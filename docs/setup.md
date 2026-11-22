@@ -124,6 +124,25 @@ reviewed setup files explicitly. The tick refuses dirty non-state files, so
 finish that commit before dispatch. See [state snapshots](tick-loop.md#j-the-state-snapshot-and-keeping-out-of-the-shared-tree)
 for the runtime backup boundary.
 
+### Private run history
+
+In a subscriber checkout, `git config --local autometta.runHistory true` opts future run boundaries into local history. The tick stores card 182's compact reports in the Git ref `refs/autometta/run-history`. Each finished run or attributable budget halt updates `runs/<run-id>.json` in that ref's tree. Read it without switching branches:
+
+```sh
+git ls-tree -r --name-only refs/autometta/run-history
+git show refs/autometta/run-history:runs/run-20261122-080000.json
+git log refs/autometta/run-history -- runs/run-20261122-080000.json
+```
+
+The report history has its own root commit. The tick creates it locally and leaves the working branch, real index, checkout files and remotes alone. Normal clones do not fetch custom refs. For an operator-authorised private backup, explicitly transfer this ref to a private remote, then fetch it in another clone:
+
+```sh
+git push PRIVATE_REMOTE refs/autometta/run-history:refs/autometta/run-history
+git fetch PRIVATE_REMOTE refs/autometta/run-history:refs/autometta/run-history
+```
+
+To stop recording, run `git config --local autometta.runHistory false`. Existing history remains readable. The first observation after opt-in establishes a baseline. Runs already terminal at that point are historical.
+
 ### Queueing path claims
 
 The card template requires an explicit dispatch choice. Use `Dispatch: serial`

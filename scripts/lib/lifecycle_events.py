@@ -189,6 +189,12 @@ def _agent_event(repo, doc, finished):
          run_id=agent_run_id(repo, doc, stage))
 
 
+def run_finished(items):
+    return any(s.get("status") == "completed" for s in items) and all(
+        s.get("status") in ("completed", "superseded") and
+        (s.get("integration") or {}).get("state") != "awaiting" for s in items)
+
+
 def stage_changes(repo, before, after):
     old = {s["id"]: s for s in before.get("stages", [])}
     stages = after.get("stages", [])
@@ -218,14 +224,10 @@ def stage_changes(repo, before, after):
         emit(repo, kind, [stage.get("started_at"), stage.get("completed_at"), commit, outcome],
              stage["id"], summary=summary, commit=commit, integration=outcome, run_id=stage.get("run_id"),
              evidence=str(Path(repo) / "state/state.yaml"))
-    def finished(items):
-        return any(s.get("status") == "completed" for s in items) and all(
-            s.get("status") in ("completed", "superseded") and
-            (s.get("integration") or {}).get("state") != "awaiting" for s in items)
     for run_id in {s.get("run_id") for s in stages}:
         current = [s for s in stages if s.get("run_id") == run_id]
         previous = [s for s in before.get("stages", []) if s.get("run_id") == run_id]
-        if previous and finished(current) and not finished(previous):
+        if previous and run_finished(current) and not run_finished(previous):
             emit(repo, "run_finished", [run_id, [[s["id"], s.get("completed_at"), s.get("commit")] for s in current]],
                  summary=f'Run {run_id or "(legacy)"} finished: all remaining stages completed; none awaiting integration',
                  run_id=run_id, evidence=str(Path(repo) / "state/state.yaml"))

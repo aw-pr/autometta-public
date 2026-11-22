@@ -3378,6 +3378,17 @@ dispatch_pending_stage_if_available() {
   fi
 }
 
+observe_run_history() {
+  local repo_root="$1" store="$2" enabled=false
+  if [[ "$(git -C "$repo_root" config --local --no-includes --type=bool --get autometta.runHistory 2>/dev/null)" == true ]]; then
+    enabled=true
+  fi
+  if [[ "$enabled" == true || -f "$store/cursor.json" ]]; then
+    python3 -B "$script_dir/lib/run_history.py" "$repo_root" "$store" "$enabled" \
+      || log "run history: observation failed for ${repo_root}; see the tick error log"
+  fi
+}
+
 process_repo() {
   local repo_root="$1"
   local manifest_path="${2:-}"
@@ -3389,6 +3400,12 @@ process_repo() {
     return 0
   fi
   profile_lap "$profile_repo" "lock"
+
+  local history_store="" history_git_dir
+  if history_git_dir="$(git -C "$repo_root" rev-parse --absolute-git-dir 2>/dev/null)"; then
+    history_store="$history_git_dir/autometta-run-history"
+    observe_run_history "$repo_root" "$history_store"
+  fi
 
   run_heartbeat "$repo_root"
   profile_lap "$profile_repo" "heartbeat"
@@ -3407,6 +3424,10 @@ process_repo() {
   rc=$?
   [[ "$caller_errexit" != true ]] || set -e
   profile_lap "$profile_repo" "dispatch"
+
+  if [[ -n "$history_store" ]]; then
+    observe_run_history "$repo_root" "$history_store"
+  fi
 
   escalations_scan "$repo_root" || true
 
