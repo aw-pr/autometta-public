@@ -103,9 +103,11 @@ cleanup() {
   case "$aggregate_tmp" in /tmp/*|/private/tmp/*|/private/var/*|/var/folders/*) rm -rf -- "$aggregate_tmp" ;; esac
 }
 trap cleanup EXIT
+# Assigns into the named variable rather than printing: inside $(...) the lazy
+# aggregate_tmp would never reach this shell, so the EXIT trap could not remove it.
 new_tmp() {
   [[ -n "$aggregate_tmp" ]] || aggregate_tmp="$(mktemp -d)"
-  mktemp "$aggregate_tmp/item.XXXXXX"
+  printf -v "$1" '%s' "$(mktemp "$aggregate_tmp/item.XXXXXX")"
 }
 if [[ -z "$repo_filter" ]]; then
   mkdir -p "$dashboard_dir"
@@ -162,7 +164,7 @@ epoch_iso() {
 
 repos_array_file=""
 if [[ -z "$repo_filter" ]]; then
-  repos_array_file="$(new_tmp)"
+  new_tmp repos_array_file
   printf '[]\n' > "$repos_array_file"
 fi
 
@@ -951,7 +953,7 @@ page_size_default="${AUTOMETTA_DASHBOARD_PAGE_SIZE:-10}"
 [[ "$page_size_default" =~ ^[0-9]+$ ]] || page_size_default=10
 
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-data_tmp="$(new_tmp)"
+new_tmp data_tmp
 jq -n --arg generated_at "$generated_at" --slurpfile repos_file "$repos_array_file" \
   --argjson by_model "$by_model_json" --argjson by_day "$by_day_json" \
   --argjson fleet_totals "$fleet_totals_json" --argjson spend "$spend_json" \
@@ -964,7 +966,7 @@ jq -n --arg generated_at "$generated_at" --slurpfile repos_file "$repos_array_fi
     drain_active:$drain.active,drain_cap:$drain.cap,drain_expires_at:$drain.expires_at}' > "$data_tmp"
 mv "$data_tmp" "$data_json"
 
-js_tmp="$(new_tmp)"
+new_tmp js_tmp
 { printf 'window.AUTOMETTA_DATA = '; jq -c '.' "$data_json"; printf ';\n'; } > "$js_tmp"
 mv "$js_tmp" "$data_js"
 
