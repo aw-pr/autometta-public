@@ -417,6 +417,7 @@ def publish_codex_snapshot(reading: dict[str, Any]) -> None:
     inside the staleness window reuses it instead of starting another server."""
     quota_dir = Path(os.path.expanduser(os.environ.get("AI_QUOTA_DIR", "~/.local/state/ai-quota")))
     payload = {key: reading[key] for key in ("fetched_at", "source", "windows")}
+    payload["observed_at"] = reading["fetched_at"]
     try:
         quota_dir.mkdir(parents=True, exist_ok=True)
         target = quota_dir / "codex.json"
