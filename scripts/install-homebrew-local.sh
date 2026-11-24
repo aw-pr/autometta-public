@@ -136,10 +136,12 @@ pathlib.Path(output_path).write_text(text)
 PY
 mv "$tmp_file" "$formula_file"
 
+# By tap name, not file path: Homebrew 7 reads a path argument as a tap name.
+formula_ref="$tap_name/autometta"
 if brew list --formula autometta >/dev/null 2>&1; then
-  brew reinstall "$formula_file"
+  brew reinstall "$formula_ref"
 else
-  brew install "$formula_file"
+  brew install "$formula_ref"
 fi
 
 printf 'PASS installed autometta\n'
