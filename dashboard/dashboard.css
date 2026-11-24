@@ -27,6 +27,14 @@ body {
   border-bottom: 1px solid var(--border);
 }
 .header h1 { margin: 0 0 .25rem; font-size: 1.4rem; font-weight: 600; }
+.wordmark .brand-mark { height: .9em; width: auto; vertical-align: baseline; margin-right: .02em; }
+.wordmark .aw-gradient {
+  background-image: linear-gradient(to right, #1E6FD9 0%, #4F95EA 35%, #7EB8F7 65%, #E8F1FB 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.wordmark .title-rest { color: #E8F1FB; }
 .meta { color: var(--muted); font-size: .85rem; }
 
 /* Freshness marker beside the generated-at stamp: green while the page is

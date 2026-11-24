@@ -1613,7 +1613,7 @@
     var scoped = data.scope && data.scope !== "fleet";
     var title = scoped ? "Autometta Dashboard - " + data.scope : "Autometta Dashboard";
     document.title = title;
-    document.getElementById("page-title").textContent = title;
+    document.getElementById("page-title").textContent = title.replace(/^Autometta/, "");
     if (data.drain && data.drain.active) {
       document.getElementById("drain-banner").textContent =
         "DRAIN cap " + fmtInt(data.drain.cap) + ", expires " + data.drain.expires_at;
