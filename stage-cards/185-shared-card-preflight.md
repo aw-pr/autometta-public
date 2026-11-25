@@ -13,7 +13,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 2
+- **Recovery attempt:** 3
 - **Dispatch:** serial
 - **Depends on:** 184-preparation-receipts
 - **Pairing rationale:** Sonnet implements the shared validation. Sol verifies the historical contradictions and legacy admissions.
@@ -87,3 +87,17 @@ Start by restoring only the six implementation and guidance files from the prese
 3. Reuse the full static named-contract validator in strict lint and at insertion, including presence, valid markers, card ownership and the computed digest. Apply the same specific finding before queue mutation. Retain no-oracle compatibility and idempotence. Inspect files as data. Acceptance commands execute only in their assigned seats.
 4. Audit the frontmatter descriptions, main instructions, completion checklists and template together. Align how they describe conditional cold reads, full reference builds, baseline reuse and the 10% or 15-minute checkpoint. Report the reason for any extra preparation. The independent verifier still checks the candidate.
 5. Replay every failed observation from the archived report at both public entry points using disposable fixtures. Check the two existing passing smokes and the dependency graph regression using the interpreter named above. The independent verifier checks all three criteria again before landing.
+
+
+## Recovery log for attempt 2
+
+Dispatched at 21:04:01 UTC on 25 November 2026 from `18464a12`. The worker reported PASS. The verifier failed C1 to C3 at 21:15:24. Its successful replays include the original historical C11, worker-owned evidence, stale and wrongly owned oracles, idempotent insertion and a simple promised prerequisite deliverable. Two full pairs have now run. Attempt 2 used 2,504,339 cache-inclusive tokens. The tick retained `wip/185-shared-card-preflight-attempt-2` at `511189cb8df421b8a9dc9561d17665dff7f25ded`. The report, envelope, logs, freeze and card are archived and checksummed in `state/uat/185-shared-card-preflight/attempt-2/`. The next attempt is the third and final one.
+
+## Re-brief for attempt 3
+
+Restore the changed implementation and guidance files from attempt 2 into the fresh checkout. Use the diff from its parent to list those paths. Preserve this re-brief and the current freeze. Read both archived verifier reports. Use the matrix below and retain the previous positive controls. Add ordinary regression coverage in the worker deliverables for these actual cases. The verifier checks all three criteria through both public entry points.
+
+1. Distinguish the actor, polarity and direct object when checking evidence ownership. Permit a verifier to write its JSON report describing screenshots, to inspect worker captures, and to be explicitly prohibited from saving screenshots outside its report. Continue to refuse a verifier instructed to save screenshots outside the report, including the historical two-sentence wording. Keep the rule scoped to actual acceptance instructions.
+2. Parse literal acceptance command arguments without executing them. Cover direct relative invocation, quoted paths and interpreter invocations. Limit existence checks to concrete scripts, and recognise exact backticked paths throughout a numbered deliverable, including after longer prose and in later spans. Preserve the legacy controls and the time distinction for a prerequisite's promised file. Cover current and prerequisite cards.
+3. Share the canonical static rules for a single complete, correctly owned frozen block and digest. Structural validity, named-path existence, marker ownership and declared bytes must agree at strict lint and insertion, with a diagnostic and identical queue bytes on refusal. Keep this check local to the named card. Run the existing named-contract, legacy-template and graph cases from both reports.
+4. Read the three skills and template as an author would, including their frontmatter and checklists. State the distinction between the core red-on-base check and optional extra whole-suite work consistently. Missing evidence for an expensive suite calls for a named risk or candidate verification; it does not automatically require a whole-suite rerun. Preserve the checkpoint, seat evidence and independent final verification.
