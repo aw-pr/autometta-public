@@ -13,7 +13,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
 - **Depends on:** 184-preparation-receipts
 - **Pairing rationale:** Sonnet implements the shared validation. Sol verifies the historical contradictions and legacy admissions.
@@ -73,3 +73,17 @@ Keep the frozen block intact. Preserve historical cards, role boundaries, subscr
 ## Dispatch envelope
 
 Worker writes `state/envelopes/185-shared-card-preflight.json`. Verifier writes `state/verifiers/185-shared-card-preflight.json`.
+
+## Recovery log
+
+Attempt 1 started at 20:46:49 UTC on 25 November 2026 from `862e4a41`. The worker reported PASS. The independent verifier failed C1, C2 and C3. The tick preserved the six changed files at `wip/185-shared-card-preflight-attempt-1`, commit `dcffd5df7381956b1f03d658fb46758feca638cf`. The verified archive at `state/uat/185-shared-card-preflight/attempt-1/` contains the card, frozen test, worker envelope, verifier report and both logs. The worker used 1,175,824 and the verifier 873,836 cache-inclusive tokens. Attempt 2 has the same acceptance criteria, digest and pairing. Its re-brief is the commit introducing this entry.
+
+## Re-brief for attempt 2
+
+Start by restoring only the six implementation and guidance files from the preserved commit into the fresh worktree. Obtain their exact names with `git diff-tree --no-commit-id --name-only -r dcffd5df`. Keep this card and every frozen block from the dispatch base. The archived verifier report contains the independent observations for all three criteria.
+
+1. Check the entire historical C11 criterion from Promo Flow 71 at `8460e893`: the verifier opens the page, then “It saves screenshots under” the stage UAT directory. Compare that with “The verifier inspects the evidence after the worker saves screenshots”. Determine who performs the write across clauses and within the criterion. Preserve worker-owned writes, independent visual inspection and verifier report writes. Keep this distinction in ordinary regression tests.
+2. Parse exact backticked file paths in numbered deliverables, including prose such as “Create” before the path. Cover both the current card and its named queued prerequisite. The consumer may queue ahead of the landing. A missing, explicitly existing regression script still requires a diagnostic even if its basename contains the card ID. Honour the narrow legacy no-oracle convention covered by the card-lint smoke. A general card-ID substring exemption is too broad.
+3. Reuse the full static named-contract validator in strict lint and at insertion, including presence, valid markers, card ownership and the computed digest. Apply the same specific finding before queue mutation. Retain no-oracle compatibility and idempotence. Inspect files as data. Acceptance commands execute only in their assigned seats.
+4. Audit the frontmatter descriptions, main instructions, completion checklists and template together. Align how they describe conditional cold reads, full reference builds, baseline reuse and the 10% or 15-minute checkpoint. Report the reason for any extra preparation. The independent verifier still checks the candidate.
+5. Replay every failed observation from the archived report at both public entry points using disposable fixtures. Check the two existing passing smokes and the dependency graph regression using the interpreter named above. The independent verifier checks all three criteria again before landing.
