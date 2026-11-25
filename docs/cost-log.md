@@ -234,6 +234,34 @@ jq -c 'select((.usage_status // "legacy") != "recorded")' state/cost-log.jsonl
 jq -r 'select(.role=="verifier") | "\(.stage_id) hit=\(.cache_hit_rate)"' state/cost-log.jsonl
 ```
 
+### Session receipts
+
+`autometta prep-usage` reads explicit Claude and Codex JSONL transcript files
+for a card or run. Use `--source ROLE FAMILY FILE` for each session and record
+the paths and UTC start when work begins. Authoring and admission receipts
+cover `preparation` and `cold-read`. Landing and hand-back receipts can also
+measure `attendance` from its recorded start. Pass a UTC `--until` to repeat a
+checkpoint, or omit it to use the current time. Both interval endpoints are
+inclusive. Keep the start fixed when comparing cumulative snapshots.
+
+The receipt reports interval elapsed seconds and the dispatch ledger token
+fields per role and combined. Claude cache creation counts as fresh input.
+Codex input is split into fresh and cache reads. Shared Claude requests go to
+the first source that contains them. Within the interval, Codex counts the
+increase from the last cumulative sample before the start, or from zero for a
+session that started within the interval. A malformed, unterminated trailing
+line is skipped so a live append can finish. Take another snapshot when the
+append completes to pick up the new reading.
+
+Compare the receipt and dispatch ledger for the same card or run using
+cache-inclusive `total_tokens` and estimated USD. Supply transcripts for
+preparation, cold reads and attendance whose usage is outside the dispatch
+rows. A receipt with unknown usage exits nonzero, marks `complete` false,
+and includes diagnostics and any known subtotal. Usage can be complete when a
+model has no list price. In that case `pricing_complete` is false and
+`cost_usd_est` is null. Receipts leave the transcripts, dispatch ledger and
+budget untouched.
+
 ### Live outlier baseline
 
 The heartbeat judges live uncached tokens (`input_tokens + output_tokens`)

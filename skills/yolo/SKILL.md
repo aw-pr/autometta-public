@@ -280,6 +280,24 @@ per stage; spend against each cap (`state/cost-log.jsonl`); every halt cleared
 and why; any cap change or drain still in force; how each event reached
 you (wake-up, backstop or not at all); and the proposal ids recorded.
 
+### Snapshot attendance usage
+
+Record the UTC attendance start and transcript paths in the run log at
+admission. Take a receipt at each landing and at hand-back. Use the same start
+for both snapshots and add a source for each attendance session used by the
+run, including chats resumed in a new transcript.
+
+```sh
+autometta prep-usage --since "$attendance_started_utc" --until "$snapshot_utc" \
+  --source attendance codex "$attendance_transcript"
+```
+
+Record attendance alongside the admission preparation and cold-read receipt
+and the dispatch ledger totals for this run's attempts. Compare cache-inclusive
+`total_tokens` and list-price `cost_usd_est` in USD where available. Include
+any unknown balances or prices in the run log. See
+[Session receipts](../../docs/cost-log.md#session-receipts).
+
 ## Recording what the run taught
 
 Record each lesson in the proposals ledger as it happens, following

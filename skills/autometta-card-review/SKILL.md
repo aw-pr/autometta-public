@@ -63,6 +63,26 @@ attempt; it must not become a second implementation before the worker starts.
   heartbeat and shell state-change waits for monitoring; invoke a model for a
   concrete failure or decision. Do not spend model turns watching unchanged logs.
 
+### Snapshot preparation usage
+
+Record the UTC start and explicit transcript paths against the card or run
+when authoring starts. At the preparation checkpoint and again at admission,
+use the same start and include all authoring and cold-read sessions for that
+scope. Add one `--source` per transcript in attribution order.
+
+```sh
+autometta prep-usage --since "$authoring_started_utc" --until "$checkpoint_utc" \
+  --source preparation codex "$author_transcript" \
+  --source cold-read claude "$review_transcript"
+```
+
+Omit `--until` for a live snapshot. Keep the admission receipt with the card or
+run evidence so landing and hand-back can compare against it. Compare
+`total_tokens` with cache-inclusive dispatch `total_tokens` for the same card
+or run and compare `cost_usd_est` in USD where prices are available. Record
+incomplete usage or missing prices alongside the known subtotal. See
+[Session receipts](../../docs/cost-log.md#session-receipts).
+
 ## Recovery limit
 
 Record `Recovery attempts: 3` for a normal stage: initial attempt plus at most
