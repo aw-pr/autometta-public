@@ -14,7 +14,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 2
+- **Recovery attempt:** 3
 - **Dispatch:** serial
 - **Depends on:** 186-worktree-readiness
 - **Pairing rationale:** Sonnet wires one existing validator into two entry points. Sol checks the three entry points agree and that prose never changes an exit code.
@@ -90,6 +90,15 @@ Apply the preserved change as a patch onto the dispatch base: `git diff 3eec1600
 3. **Metadata lines are read from anywhere in the card.** A fenced quotation of `- **Evidence capture:** verifier` under Surfacing concern, on a card with no such metadata, made both entry points refuse (`scripts/card-lint.sh:125-137,185-189,210-225,234-237,342-347`). Read `Evidence capture`, `Gate` and `Depends on` only from the Metadata section and outside fenced code, so prose and quotations never decide admission.
 
 Both seats run the frozen smoke and the regressions again. The independent verifier repeats these three cases with committed fixtures at both entry points and the checker, and spot-checks the earlier passing cases.
+
+Attempt 2 started at 20:33:14 UTC on 26 November 2026. The worker reported PASS with all three defects fixed and red-first evidence cited: insertion decides the contract declaration through the shared check alone, with a form-only mode for a card outside the subscriber root; `Evidence capture` accepts exactly `worker`; metadata is read only from the Metadata section outside fences. The verifier never started. The worker's new `scripts/card-check-metadata-scope-smoke.sh` writes a literal contract BEGIN marker naming `stage-cards/91-fixture.md`, so the installed contract gate rejected the candidate before dispatch, and the tick halted the repo as a dispatch-configuration fault. The work is preserved on `wip/191-one-card-check-at-lint-and-queue-attempt-2` at `ac6d3bef836030a23d624b4555def6cd3e65f94e`; the envelope, log and the gate output are in `state/uat/191-one-card-check-at-lint-and-queue/attempt-2/`. The operator approved this final attempt and the plain requeue that clears the halt on 26 November 2026.
+
+## Re-brief for attempt 3
+
+Apply the preserved change as a patch onto the dispatch base: `git diff ac6d3bef^ ac6d3bef | git apply`. Do not check out whole files. Keep this card and the frozen smoke from the dispatch base. Make one change: in `scripts/card-check-metadata-scope-smoke.sh`, assemble the contract marker text (`"AUTOMETTA-CONTRACT-""BEGIN"`, likewise END) instead of writing it literally, as the frozen smoke does. Then, from the run worktree, run `scripts/check-contract-test-gate.sh --verify-card stage-cards/191-one-card-check-at-lint-and-queue.md` and cite its exit 0 in the envelope, together with the frozen smoke and regressions. Make no other behaviour change.
+
+The independent verifier repeats attempt 1's three failing cases and the gate check, and spot-checks the rest.
+
 
 ## Dispatch envelope
 
