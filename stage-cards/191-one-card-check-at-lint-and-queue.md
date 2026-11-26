@@ -16,16 +16,16 @@
 - **Recovery attempts:** 3
 - **Recovery attempt:** 1
 - **Dispatch:** serial
-- **Depends on:** 187-ready-sibling-overlap
+- **Depends on:** 186-worktree-readiness
 - **Pairing rationale:** Sonnet wires one existing validator into two entry points. Sol checks the three entry points agree and that prose never changes an exit code.
-- **Open decisions:** 1. Freeze the oracle and prove it red at the tip of dev once 186 and 187 have landed or parked, then run the Codex cold read.
-- **Cold read:** DRAFT, not yet done. To be run by the Codex family on the frozen card before queueing.
+- **Open decisions:** none
+- **Cold read:** Codex (GPT) read-only, 26 November 2026; findings folded in, see Surfacing concern.
 
 ## Surfacing concern
 
 Stage 185 failed all three attempts by trying to infer evidence ownership and script references from free prose. Each attempt fixed some sentences and broke others. The operator approved P-20261125-f756 on 26 November 2026: declare evidence capture in one metadata line, keep prose checks advisory, and make strict lint, queue insertion and the installed contract checker share one static contract-declaration check. The template contradiction from 185's criterion 3 was fixed directly in `eda46fa`.
 
-DRAFT: freeze the oracle and prove it red at the tip of `dev` after 186 and 187 have landed or parked, because both change `scripts/add-stage.sh` and the template.
+186 landed (`bf04c20`) and 187 was parked after three attempts (`b0e9c7f`), so `scripts/add-stage.sh` and the template are settled at the tip and the oracle was frozen there. This card depends on 186, not the parked 187. A Codex cold read raised six material points, all folded in: the checker keeps the current directory as its root, the metadata rules are lint and insertion only, prose neutrality is scoped to evidence and script mentions, `gate-smoke.sh` is dropped because it needs live DNS, the checker probe runs on a committed fixture, and the card and test are committed before queueing. `scripts/gate-smoke.sh` remains a host-only check if the operator wants it.
 
 ## Objective
 
@@ -44,18 +44,18 @@ A card that strict lint accepts is also accepted by queue insertion, and a card 
 
 ## Deliverables
 
-1. `scripts/check-contract-test-gate.sh`: expose the static named-oracle declaration check that `--verify-card` already runs (one Test file and one Assertions digest declaration, a digest that is exactly `sha256:` and 64 hex characters, a test path relative to the subscriber root, one complete frozen block, a BEGIN marker naming this card, recomputed digest equal to the declared one) as one callable check without the worktree change gate. `--verify-card` keeps its current behaviour by calling it. The subscriber root is derived from the card path, not the current directory.
+1. `scripts/check-contract-test-gate.sh`: expose the static named-oracle declaration check that `--verify-card` already runs (one Test file and one Assertions digest declaration, a digest that is exactly `sha256:` and 64 hex characters, a test path relative to the subscriber root, one complete frozen block, a BEGIN marker naming this card, recomputed digest equal to the declared one) as one callable check without the worktree change gate, taking the subscriber root explicitly. `--verify-card` keeps its current behaviour by calling it with the current directory as root, so a dispatch that passes a main-checkout card from a run worktree still checks the run tree's copy of the oracle. Strict lint passes the root derived from the card path; insertion passes its repo argument. The checker stays contract-only.
 2. `scripts/card-lint.sh`: the `contract-test` check uses that shared check. Add a `dependency-metadata` finding for a card with both a `Gate` and a `Depends on` line, and an `evidence-capture` finding for a `- **Evidence capture:**` line whose value is not `worker`. When Acceptance criteria tell the verifier to save or capture screenshots, print an advisory `evidence-capture` NOTE pointing at the metadata line. A NOTE never changes the exit code. Script paths mentioned in prose get no check at all.
 3. `scripts/add-stage.sh`: before any queue mutation, refuse the same three cases through the same shared check and rules, with a diagnostic naming the check. A refusal leaves `state/state.yaml` byte for byte unchanged. Admission stays idempotent and never executes an acceptance command or a contract test body.
 4. `templates/stage-card.md`, `templates/worker-prompt.md`, `templates/verifier-prompt.md` and `skills/autometta-card-review/SKILL.md`: document the optional `- **Evidence capture:** worker` line. The worker saves captures under `state/uat/<stage-id>/`; the verifier inspects them and writes only its JSON report. Document the line inside the template's existing metadata comment, not as a placeholder line, so the frozen card 156 fixture that fills every placeholder is unaffected.
 
 ## Acceptance criteria
 
-1. Both seats run the frozen smoke and the regressions below. For each of these cards, `scripts/card-lint.sh --strict`, `scripts/add-stage.sh` and, where a contract is named, `scripts/check-contract-test-gate.sh --verify-card` give the same verdict, and every refusal leaves the queue bytes unchanged: a digest prefixed with prose, two Assertions digest lines with the first correct, a stale well-formed digest, a BEGIN marker naming another card, a missing named test, mixed Gate and Depends on, and `Evidence capture: verifier`. A valid card with a real oracle and `Evidence capture: worker` is admitted by both without running its test body.
-2. Prose never changes an exit code or queue bytes at either entry point. Use 185's attempt-3 counterexamples as fixtures: "The verifier must save a screenshot to the stage UAT directory and describe it in the report", the historical Promo Flow 71 sentence quoted outside Acceptance criteria, and a bare backticked unused script path. Each is admitted by both. At most one literal NOTE case is asserted; NOTE precision beyond that is not judged.
-3. Compatibility: a card with no Contract test section, one reading `None`, and `Test file: None` with no digest line are admitted by both. A card file outside the subscriber repo passed to `add-stage.sh` keeps the declaration-form check only, so card 131's fixture stays green. The verifier reads the four documentation surfaces for one consistent description of the line.
+1. Both seats run the frozen smoke `bash scripts/card-check-contract-smoke.sh` and the regressions below. For a digest prefixed with prose, two Assertions digest lines with the first correct, a stale well-formed digest, a BEGIN marker naming another card and a missing named test, `scripts/card-lint.sh --strict`, `scripts/add-stage.sh` and `scripts/check-contract-test-gate.sh --verify-card` all refuse, the checker on a committed fixture so only its static check decides. For mixed Gate and Depends on and `Evidence capture: verifier`, strict lint and insertion both refuse. Every refusal leaves the queue bytes unchanged. A valid card with a real oracle and `Evidence capture: worker` is admitted by both, repeat insertion is a no-op, and nothing executes its test body. The verifier also checks that an insertion refusal names its reason.
+2. Prose about evidence capture or script paths never changes an exit code at either entry point; the existing lint rules for placeholders, absolute home paths and Inputs are unchanged. Use 185's attempt-3 counterexamples as fixtures: "The verifier must save a screenshot to the stage UAT directory and describe it in the report", a paraphrase of the Promo Flow 71 sentence quoted outside Acceptance criteria, and a bare backticked unused script path. Each is admitted by both. At most one literal NOTE case is asserted; NOTE precision beyond that is not judged.
+3. Compatibility: a Contract test section reading `None`, and `Test file: None` with no digest line, are admitted by both; a legacy card with no Contract test section at all is still admitted by insertion (strict lint keeps requiring the heading). A card file outside the subscriber repo passed to `add-stage.sh` keeps the declaration-form check only, so card 131's fixture stays green. The verifier reads the four documentation surfaces for one consistent description of the line.
 
-Regression commands, all green on base `ca14f1c` except where noted: `bash scripts/card-lint-smoke.sh`, `bash scripts/card-template-smoke.sh`, `bash scripts/card-template-fields-smoke.sh`, `bash scripts/named-verifier-contract-smoke.sh`, `bash scripts/gate-smoke.sh`, `bash scripts/serial-claims-contract-smoke.sh`, `bash scripts/pipeline-pair-smoke.sh`, `bash scripts/action-wake-policy-contract-smoke.sh`, `bash scripts/tui-smoke.sh`, `PATH="$(brew --prefix jupyterlab)/libexec/bin:$PATH" bash scripts/dependency-graph-smoke.sh`, and the frozen 186 and 187 smokes once those stages land. `scripts/shared-preflight-contract-smoke.sh` belongs to the superseded 185, asserts prose refusals this card makes advisory, and is expected to stay red; it is not a regression and neither seat edits it.
+Regression commands, all green on base except where noted: `bash scripts/card-lint-smoke.sh`, `bash scripts/card-template-smoke.sh`, `bash scripts/card-template-fields-smoke.sh`, `bash scripts/named-verifier-contract-smoke.sh`, `bash scripts/serial-claims-contract-smoke.sh`, `bash scripts/pipeline-pair-smoke.sh`, `bash scripts/action-wake-policy-contract-smoke.sh`, `bash scripts/tui-smoke.sh`, `PATH="$(brew --prefix jupyterlab)/libexec/bin:$PATH" bash scripts/dependency-graph-smoke.sh`, and `bash scripts/worktree-readiness-contract-smoke.sh` (186, landed). 187's `scripts/ready-siblings-contract-smoke.sh` stays red with 187 parked and is not a regression. `scripts/shared-preflight-contract-smoke.sh` belongs to the superseded 185, asserts prose refusals this card makes advisory, and is expected to stay red; it is not a regression and neither seat edits it.
 
 ## Constraints
 
@@ -63,13 +63,13 @@ Keep every prior frozen block intact, including card 131's fixture admitting a f
 
 ## Contract test
 
-- **Test file:** None
-- **Assertions digest:** None
-- **Oracle proof:** DRAFT. The oracle is written at freeze time, after 186 and 187 settle, through the autometta-oracle skill.
+- **Test file:** `scripts/card-check-contract-smoke.sh`
+- **Assertions digest:** `sha256:07e8120ac55386a6c437bed1f44f30ebd696fb55050a47edbe453c199820178c`
+- **Oracle proof:** On base `b0e9c7f` the valid fixture is admitted and checked, then strict lint accepts the prose-prefixed digest (first failure). Probing every case on base: lint also accepts the duplicate digest, mixed Gate and Depends on, and `Evidence capture: verifier`, and gives no NOTE for the must-save sentence; insertion admits the duplicate, stale, wrongly owned and missing-test oracles and the verifier capture line. The three prose cards and the three legacy forms are admitted on base, as they must stay. No reference implementation was built: the change is a reuse of the existing `--verify-card` check plus two metadata rules, and the assertions were reviewed for conflicts with the card 131, 156 and 157 fixtures instead.
 
 ## Out of scope
 
-Retiring or editing `scripts/shared-preflight-contract-smoke.sh`; script-existence checks on prose; the panel dry-run order (P-20261126-fccc); any change to dependency rules beyond the mixed Gate and Depends on case.
+Restoring any of 185's preserved work (its prose refusals are superseded); retiring or editing `scripts/shared-preflight-contract-smoke.sh`; script-existence checks on prose; the panel dry-run order (P-20261126-fccc); any change to dependency rules beyond the mixed Gate and Depends on case.
 
 ## Budget
 
