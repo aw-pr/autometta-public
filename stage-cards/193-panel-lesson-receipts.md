@@ -13,7 +13,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
 - **Depends on:** 192-lesson-receipts-core
 - **Pairing rationale:** Sonnet adds one hand-over hook per panel member. Sol checks refusal, crash and read-only cases on the real panel path, as it did for 189.
@@ -70,6 +70,20 @@ Anything 192 owns; panel quorum or verdict rules; the dry-run delegation order.
 - **Worker wall-clock:** 60 minutes
 - **Verifier wall-clock:** 40 minutes
 - **Spend basis:** 3M cache-inclusive tokens for one worker and verifier. Preparation checkpoint about 300k.
+
+## Recovery log
+
+Attempt 1 started at 21:01:49 UTC on 26 November 2026 from `31fa3e94`. Worker PASS, independent verifier FAIL at 21:12:02 on the observational-receipt constraint; C1, C2 and C3 passed. The tick preserved `wip/193-panel-lesson-receipts-attempt-1` at `19cb84cdee141789c1b50e024db7ada3fe101711`. The card, frozen smoke, logs, envelope and verdict are checksummed in `state/uat/193-panel-lesson-receipts/attempt-1/`. The pair used 3,042,469 cache-inclusive tokens. Attempt 2 is a repair under the standing recovery policy, with acceptance, the frozen digest and the pairing unchanged, at the same per-pair spend basis.
+
+## Re-brief for attempt 2
+
+Apply the preserved change as a patch onto the dispatch base: `git diff 19cb84cd^ 19cb84cd | git apply`. Do not check out whole files from the preserved commit. Keep this card and the frozen smoke from the dispatch base. Everything the verdict checked passed; confine changes and new regressions to this defect, reproduce it red before the fix and green after it, and cite both outputs in the envelope.
+
+**A member's hand-over can stop it reaching its provider.** The member wrapper runs the receipt `dispatch` verb before `exec`. That verb retries the ledger's directory lock for up to ten seconds, and the wrapper first waits up to ten seconds for the launch pid file (`scripts/lesson-receipts.sh:59-75`, the `locked` helper near lines 122-149). The panel counts both waits against its provider deadline and stops members still running (`scripts/spawn-verifier-panel.sh:100-109,288-318`). With `state/lesson-receipts/events.jsonl.lock` held from admission, a five-second panel whose three provider stubs pass at once stopped every member before its provider, synthesised FAIL with zero votes and charged no verifier usage. The unlocked control recorded three votes and charged 240 verifier tokens.
+
+Make a member's hand-over a bounded local write that never waits on the ledger lock, the launch pid file or any other process before `exec`, and that still records the exposure. One way: take the lock without waiting, and otherwise leave a per-member hand-over record that the next locked write or `consume` merges idempotently. With the lock held, the panel must match the unlocked control: three votes, PASS and verifier usage charged. Once the lock is released and the verdict consumed, each member that reached hand-over has exactly its own exposure joined to that verdict. If the ordinary worker and verifier path shares the change, `scripts/lesson-receipts-core-contract-smoke.sh` and `scripts/lesson-receipts-smoke.sh` stay green and the worker still binds its pid as 192 requires.
+
+Both seats run the three required smokes and `scripts/lesson-receipts-panel-smoke.sh` again. The independent verifier repeats the locked and unlocked panel pair from the attempt-1 verdict. Because the hand-over mechanics change, it also re-runs the two decisive 189 cases and the all-refused panel through the real panel path, and confirms that read-only and dry-run panels still leave `state/lesson-receipts/` byte for byte unchanged. `scripts/panel-run-tree-smoke.sh` needs `/bin/ps`, which the Codex verifier sandbox denies; if it cannot run, record that as an environment gap, not a product result.
 
 ## Dispatch envelope
 
