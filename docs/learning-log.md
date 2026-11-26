@@ -182,6 +182,43 @@ evidence. `scripts/proposals.sh lint` checks the schema, the per-event
 fields and every transition, and `scripts/proposals-smoke.sh` is its
 regression coverage.
 
+## Live lesson lookup
+
+Record a short evidence-backed check with `autometta proposals add --advice`
+and select a subscriber-relative file or directory with `--applies-to`, a
+capability with `--capability`, or both. Advice takes one printable line of
+up to 240 UTF-8 bytes and must fit when quoted in the advisory block. Use the
+source subscriber's registry key for `--repo`. An omitted key means `autometta`.
+`--share-advice` requires advice and a selector and is for reusable, non-sensitive
+wording. Shared output contains the advice and its opaque id. Only a local
+author lookup includes an evidence reference.
+
+`autometta lessons match REPO CARD --role author|worker|verifier [--json]`
+reads the current ledger. `REPO` is the subscriber checkout or its Git
+worktree. The lookup uses the registered root to identify the source
+subscriber. It compares path components in Inputs, Deliverables and Path
+claims and matches exact tags declared with `- **Capabilities:** tag-one,
+tag-two`. It ranks local advice first, then exact paths, capability tags and
+overlapping directories. Deeper matching paths rank first within the same
+class. Ties use the opening event's recorded time, newest first, then id
+ascending.
+
+Rejected, dismissed and merged-away proposals drop out of the lookup. Of
+duplicate advice texts, the best-ranked eligible record wins. A landed fix
+drops out when the checkout's HEAD contains the landing commit or the
+subscriber's `.autometta-vendor` records the affected targets at an Autometta
+revision containing that commit. With no known revision, matching landed
+advice remains eligible.
+
+The dispatch prompt block includes at most three unique ids and fits within
+300 UTF-8 bytes, including the heading and quoted advice. The lookup skips
+entries that do not fit the remaining budget. Empty matches return zero
+text bytes or `[]` in JSON. The worker and each verifier transport take a
+fresh snapshot from the live ledger at dispatch and add it to the variable
+prompt. A panel shares one snapshot. Advice is prior evidence and has no
+effect on acceptance, caps or permissions. Missing or unreadable advisory
+data leaves the prompt usable.
+
 ## What stays where
 
 - `memory/proposals.jsonl`: suggested harness changes and their lifecycle.

@@ -200,6 +200,10 @@ main() {
     fi
   fi
   prompt="$(render_prompt "$work_dir" "$card_path" "$worker_identity" "$stage_id" "$(basename "$repo_root")" "$worker_family_notes")"
+  local lessons
+  if lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role worker 2>/dev/null)"; then
+    prompt+="$lessons"
+  fi
   log_path="$logs_dir/${stage_id}-worker.log"
 
   # Resolve auth route via the canonical op-fetch pattern (auth-route-security

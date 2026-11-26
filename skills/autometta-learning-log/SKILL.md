@@ -93,7 +93,8 @@ autometta proposals add --agent "$(agent-whoami --model '<model id>')" \
   --target <autometta path>[,<path>] \
   --change "<what happened and what it cost; what to change; why>" \
   --evidence <ref>[,<ref>] \
-  [--repo <subscriber basename>] [--stage <stage-id>] [--run <run-id>]
+  [--repo <subscriber registry key>] [--stage <stage-id>] [--run <run-id>] \
+  [--advice "<one-line check>"] [--applies-to <path>] [--capability <tag>] [--share-advice]
 ```
 
 - **Identity.** Claude: `agent-whoami --model '<model id from your
@@ -128,9 +129,16 @@ autometta proposals add --agent "$(agent-whoami --model '<model id>')" \
   verifier artefact, so record after the attempt is archived and before the
   requeue, citing both the live artefact (which marks its `HARNESS:` lines as
   lifted) and the archive (which survives the purge).
-- **repo, stage, run**: `--repo` whenever the observation came from a
-  subscriber; `--stage` when one stage shows it; `--run run-YYYYMMDD-HHMMSS`
-  when you know it.
+- Use `--repo` whenever the observation came from a subscriber. Use the
+  filename stem of its subscriber registry entry, usually the repo basename.
+  Use `--stage` when one stage shows it and
+  `--run run-YYYYMMDD-HHMMSS` when you know it.
+- **advice** is a practical check supported by the evidence. Use one printable
+  line of up to 240 UTF-8 bytes. Give it a subscriber-relative file or
+  directory with `--applies-to`, an exact card tag with `--capability`, or both.
+  Advice stays scoped to the source subscriber by default. Use `--share-advice`
+  only for reusable wording that contains no private details. Sharing requires
+  advice and at least one selector.
 
 The command prints the new id. Quote it wherever the lesson is mentioned:
 the yolo log entry, the ack note, the incident table, the hand-back.

@@ -231,7 +231,8 @@ def main() -> int:
             out,
             verifier_identity=VERIFIER_IDENTITY,
             worker_notes=args.worker_notes,
-        ).replace("scripts/verify-sdk.py", "scripts/verify-sdk-agent.py")
+            entrypoint="scripts/verify-sdk-agent.py",
+        )
         schema = shared.verifier_schema()
         validator = Validator(schema)
         prompt = f"{static_block}\n\n{variable_block}"

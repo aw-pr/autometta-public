@@ -196,7 +196,8 @@ run_panel() {
 
   # Panellist 0: Opus via SDK.
   # shellcheck disable=SC2086
-  ( cd "$work_dir" && op-fetch $PANEL_CLAUDE_AUTH_PAIRS -- \
+  ( cd "$work_dir" && AUTOMETTA_DISPATCH_LESSONS="$PANEL_LESSONS" \
+      op-fetch $PANEL_CLAUDE_AUTH_PAIRS --pass AUTOMETTA_DISPATCH_LESSONS -- \
       python3 "$PANEL_SDK_SCRIPT" \
         --stage-id "$stage_id" \
         --card "$card_path" \
@@ -209,7 +210,8 @@ run_panel() {
 
   # Panellist 1: Sonnet via SDK.
   # shellcheck disable=SC2086
-  ( cd "$work_dir" && op-fetch $PANEL_CLAUDE_AUTH_PAIRS -- \
+  ( cd "$work_dir" && AUTOMETTA_DISPATCH_LESSONS="$PANEL_LESSONS" \
+      op-fetch $PANEL_CLAUDE_AUTH_PAIRS --pass AUTOMETTA_DISPATCH_LESSONS -- \
       python3 "$PANEL_SDK_SCRIPT" \
         --stage-id "$stage_id" \
         --card "$card_path" \
@@ -224,6 +226,7 @@ run_panel() {
   # JSON artefact directly to p2_out.
   local codex_prompt
   codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$p2_out")"
+  codex_prompt+="$PANEL_LESSONS"
 
   if [[ -n "$PANEL_CODEX_HOME_OVERRIDE" ]]; then
     # shellcheck disable=SC2086
@@ -424,6 +427,7 @@ main() {
     log_msg "required contract check failed; panel dispatch stopped before acceptance"
     exit 1
   }
+  PANEL_LESSONS="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role verifier 2>/dev/null)" || PANEL_LESSONS=""
   local effort
   effort="$(sed -n 's/^- \*\*Verifier effort:\*\* //p' "$card_path" | head -n1)"
 

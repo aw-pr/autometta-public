@@ -166,7 +166,8 @@ def main() -> int:
             out,
             verifier_identity=VERIFIER_IDENTITY,
             worker_notes=args.worker_notes,
-        ).replace("scripts/verify-sdk.py", "scripts/verify-sdk-openai.py")
+            entrypoint="scripts/verify-sdk-openai.py",
+        )
         if args.effort:
             variable_block += f"\n- Declared verifier effort: `{args.effort}`\n"
         validator = Validator(shared.verifier_schema())

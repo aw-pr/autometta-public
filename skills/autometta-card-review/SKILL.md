@@ -131,6 +131,12 @@ enough that its diff fits one sentence:
    earlier attempt (`git checkout <<sha>> -- .`), check what else that
    rewinds: the card file itself is usually in that tree.
 
+Once Inputs, Deliverables and Path claims are drafted, run
+`autometta lessons match "$repo" "$card" --role author`. Check the local
+evidence the lookup cites and apply relevant lessons to the draft before
+freezing it. Use `- **Capabilities:** tag-one, tag-two` for capabilities the
+card explicitly exercises. Workers and verifiers get fresh advice at dispatch.
+
 ## 2. The oracle
 
 If the card earns a contract test, run `autometta-oracle` now; the answers

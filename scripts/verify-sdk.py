@@ -447,6 +447,8 @@ def build_variable_block(
     out: Path,
     verifier_identity: str = VERIFIER_IDENTITY,
     worker_notes: str | None = None,
+    *,
+    entrypoint: str = "scripts/verify-sdk.py",
 ) -> str:
     """Return the per-stage, non-cached portion of the prompt."""
     contract_context, contract_exit = contract_check_context(card)
@@ -473,16 +475,20 @@ def build_variable_block(
             f"Worker notes: {worker_notes}\n\n"
         )
 
+    # The dispatcher passes its already-rendered snapshot through op-fetch.
+    lessons = os.environ.get("AUTOMETTA_DISPATCH_LESSONS", "")
+    lessons_section = f"{lessons}\n\n" if lessons else ""
     return (
         "## Stage-specific context\n\n"
         f"- Stage id: `{stage_id}`\n"
         f"- Stage card: `{card}`\n"
         f"- Verifier artefact path: `{out}`\n"
         f"- Verifier identity: `{verifier_identity}`\n"
-        f"- Verifier invocation: `scripts/verify-sdk.py --stage-id {stage_id} "
+        f"- Verifier invocation: `{entrypoint} --stage-id {stage_id} "
         f"--card {card} --artefact-glob <redacted> --out {out}`\n\n"
         f"{contract_context}\n"
         f"{partial_section}"
+        f"{lessons_section}"
         "## Stage card with line numbers\n\n"
         f"{numbered(card, read_text(card))}\n"
         "## Worker artefacts with line numbers\n\n"

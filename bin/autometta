@@ -57,6 +57,7 @@ Usage:
   autometta first-attempts <repo-path> [--json] [--since <n>]
   autometta retro-grade [--last N] [--dry-run]
   autometta proposals <add|list|show|approve|reject|merge|card|land|dismiss|unlifted|lint> [args]
+  autometta lessons match REPO CARD --role author|worker|verifier [--json]
   autometta install-launchagent [<repo-path>] [--interval N]
   autometta uninstall-launchagent [<repo-path>]
   autometta uninstall-launchagent-phat-controller
@@ -216,6 +217,13 @@ case "$command_name" in
     run_script retro-grade.sh "$@"
     ;;
   proposals)
+    run_script proposals.sh "$@"
+    ;;
+  lessons)
+    if [[ "${1:-}" != match ]]; then
+      printf 'usage: autometta lessons match REPO CARD --role author|worker|verifier [--json]\n' >&2
+      exit 2
+    fi
     run_script proposals.sh "$@"
     ;;
   install-launchagent)

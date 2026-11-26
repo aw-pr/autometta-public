@@ -629,6 +629,9 @@ main() {
     log_msg "required contract check failed; verifier dispatch stopped before acceptance"
     exit 1
   }
+  local lessons
+  lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role verifier 2>/dev/null)" || lessons=""
+  prompt+="$lessons"
 
   if [[ "${AUTOMETTA_DRY_RUN:-}" == "1" ]]; then
     printf '%s\n' "$prompt"
@@ -745,7 +748,8 @@ main() {
         fi
         log_msg "verifier-transport: sdk auth-route=${codex_mode} CODEX_HOME=${codex_home_override} auth_mode=$(jq -r '.auth_mode' "$codex_home_override/auth.json")"
         # shellcheck disable=SC2086
-        ( cd "$work_dir" && CODEX_HOME="$codex_home_override" op-fetch $auth_pairs --pass CODEX_HOME -- \
+        ( cd "$work_dir" && CODEX_HOME="$codex_home_override" AUTOMETTA_DISPATCH_LESSONS="$lessons" \
+            op-fetch $auth_pairs --pass CODEX_HOME --pass AUTOMETTA_DISPATCH_LESSONS -- \
             python3 "$sdk_script" \
               --stage-id "$stage_id" \
               --card "$card_path" \
@@ -867,7 +871,8 @@ main() {
           notes_arg=(--worker-notes "$family_notes")
         fi
         # shellcheck disable=SC2086
-        ( cd "$work_dir" && op-fetch $auth_pairs -- \
+        ( cd "$work_dir" && AUTOMETTA_DISPATCH_LESSONS="$lessons" \
+            op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS -- \
             python3 "$sdk_script" \
               --stage-id "$stage_id" \
               --card "$card_path" \
@@ -894,7 +899,8 @@ main() {
           notes_arg=(--worker-notes "$family_notes")
         fi
         # shellcheck disable=SC2086
-        ( cd "$work_dir" && op-fetch $auth_pairs -- \
+        ( cd "$work_dir" && AUTOMETTA_DISPATCH_LESSONS="$lessons" \
+            op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS -- \
             python3 "$agent_sdk_script" \
               --stage-id "$stage_id" \
               --card "$card_path" \
