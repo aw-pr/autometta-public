@@ -15,7 +15,7 @@
 - **Recovery attempts:** 3
 - **Recovery attempt:** 1
 - **Dispatch:** serial
-- **Depends on:** 185-shared-card-preflight
+- **Depends on:** 184-preparation-receipts
 - **Pairing rationale:** Sol implements worktree provisioning, with Sonnet exercising failure and recovery from a disposable checkout.
 - **Open decisions:** none
 - **Cold read:** Claude Sonnet reviewed the four cards and frozen fixtures together. Its material findings are incorporated in the criteria. Review used 48,965 cache-inclusive tokens.
