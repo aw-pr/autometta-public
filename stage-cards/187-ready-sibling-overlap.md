@@ -13,7 +13,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
 - **Depends on:** 186-worktree-readiness
 - **Pairing rationale:** Sonnet implements the narrow graph exception. Sol verifies ancestry, scope and existing ordered landing.
@@ -69,6 +69,20 @@ Keep the frozen block intact. Preserve historical cards, role boundaries, subscr
 - **Worker wall-clock:** 60 minutes
 - **Verifier wall-clock:** 40 minutes
 - **Spend basis:** 3.5M cache-inclusive tokens for one worker and verifier. Four first attempts total 12M, with 12M pooled for diagnosed retries. Recent harness pairs typically used around 2.5M. Track preparation and attendance separately.
+
+## Recovery log
+
+Attempt 1 started at 17:52:55 UTC on 26 November 2026 from `bf04c202`. Worker PASS, independent verifier FAIL at 18:08:46 on C1, C2 and C3. All four required smokes passed in both seats; refusals, the dependency graph, headroom, quota gating, disjoint landing and conflict escalation passed. The tick preserved `wip/187-ready-sibling-overlap-attempt-1` at `e9ea9a4815190b433fa5df47c6a81b1d84267396`. The card, frozen smoke, logs, envelope and verdict are checksummed in `state/uat/187-ready-sibling-overlap/attempt-1/`. The pair used 4,463,408 cache-inclusive tokens. The verdict's two `HARNESS:` lines are recorded as `P-20261126-b8e4` and `P-20261126-c4d1`. Attempt 2 is a repair under the standing recovery policy, with acceptance, the frozen digest and the pairing unchanged.
+
+## Re-brief for attempt 2
+
+Apply the preserved change as a patch onto the dispatch base: `git diff e9ea9a48^ e9ea9a48 | git apply`. It applied cleanly at `cd088d4`. Do not check out whole files from the preserved commit. Keep this card and the frozen smoke from the dispatch base. Everything else the verdict checked passed; confine changes and new regressions to these three defects, and reproduce each one red before the fix and green after it, citing both outputs in the envelope.
+
+1. **A second Dispatch line is ignored.** A card with `- **Dispatch:** pipeline` followed by `- **Dispatch:** serial` was admitted as pipeline and its tail started (`scripts/add-stage.sh:199-216,273-274`, `scripts/tick.sh:1304-1315,1505-1514`). Refuse a card carrying more than one Dispatch line at admission, leaving the queue bytes unchanged, and add the case to an ordinary regression.
+2. **A tail paired on a moved base lands ahead of its head.** With `dev` moved after the head's dispatch, the tail started at a different `dispatch_base_tip`, the head recorded `integration.state=awaiting`, and the tail's PASS merged into `dev` before the head (`scripts/tick.sh:1527-1537,1648-1671`). Pair a tail only when its base tip equals the head's recorded `dispatch_base_tip`; otherwise leave it pending for ordinary serial dispatch. A tail never lands while its head's integration is awaiting or unresolved; it waits behind the head. The landing-order defect in `scripts/tick.sh:1688-1703` predates this card (`P-20261126-b8e4`); fix only what this pair path needs.
+3. **Run-design guidance contradicts itself.** `skills/autometta-run-design/SKILL.md:64-69` still tells operators to use a legacy Gate for any card reading another stage's output, which admission now refuses for dependency cards; point it at `Depends on`. Lines 31-37 and 80-85 say alternating workers put the overlapping roles on different provider windows, contradicting the Ready siblings section at 103-112 and the same-provider quota case; make all three agree that the tail worker can share the head verifier's provider and is held by the ordinary quota gate.
+
+Both seats run the four required smokes again. The independent verifier repeats the duplicate-Dispatch and moved-base scenarios with fresh disposable fixtures through real admission and the real pair path, spot-checks the earlier passing cases, and reads the run-design skill and template through as an author would.
 
 ## Dispatch envelope
 
