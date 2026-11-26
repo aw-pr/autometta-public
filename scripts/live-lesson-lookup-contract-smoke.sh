@@ -50,7 +50,7 @@ jq -e 'length==3 and ([.[].id]|unique|length)==3' "$tmp/a" >/dev/null
 printf '# Unrelated card\n\n## Inputs\n\n- `src/other.js`\n' >"$card"
 match verifier >"$tmp/empty"
 test ! -s "$tmp/empty"
-shared="$("$root/scripts/proposals.sh" add --title 'Source repo private context' --kind skill --target templates/verifier-prompt.md --capability browser-evidence --share-advice --advice 'Check which role owns the screenshots.' --change 'Private description' --evidence 'private/source#45' --repo elsewhere)"
+shared="$("$root/scripts/proposals.sh" add --title 'Source repo private context' --kind skill --target templates/verifier-prompt.md --capability browser-evidence --share-advice --advice 'Check which role owns the screenshots.' --change 'Private description.' --evidence 'private/source#45' --repo elsewhere)"
 printf '%s\n' '- **Capabilities:** browser-evidence' >>"$card"
 match verifier >"$tmp/shared"
 grep -Fq "$shared" "$tmp/shared"
