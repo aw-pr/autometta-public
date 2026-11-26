@@ -14,7 +14,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
 - **Depends on:** 188-live-lesson-lookup
 - **Pairing rationale:** Sonnet restores proven work and makes one narrow identity change. Sol, which found every remaining 189 defect, independently checks attempt isolation on the real tick path.
@@ -83,6 +83,18 @@ Per-member panel receipts (stage 193); the panel dry-run delegation order (P-202
 - **Worker wall-clock:** 60 minutes
 - **Verifier wall-clock:** 40 minutes
 - **Spend basis:** 3M cache-inclusive tokens for one worker and verifier. 189's three pairs used 9.85M, 5.78M and 3.96M; this card mostly restores proven work. Preparation checkpoint 10% of that, about 300k.
+
+## Recovery log
+
+Attempt 1 started at 18:38:59 UTC on 26 November 2026 from `cd088d4`. Worker PASS, independent verifier FAIL at 18:50:39 on C2 only; C1 and C3 passed. The same-second replacement, recorded binding, partial write, concurrent writers, blocked receipt I/O, panel isolation and the `worker_dispatch_id` lifecycle all passed on the real paths. The tick preserved `wip/192-lesson-receipts-core-attempt-1` at `8de000c9d0a72850140f255acf0e5f8c98577218`. The card, frozen smoke, logs, envelope, verdict and the verifier's drivers are archived in `state/uat/192-lesson-receipts-core/attempt-1/` (drivers in `verifier-drivers/`, unchecksummed). The pair used 3,637,724 cache-inclusive tokens. Attempt 2 is a repair under the standing recovery policy; acceptance, the frozen digest and the pairing are unchanged.
+
+## Re-brief for attempt 2
+
+Apply the preserved change as a patch onto the dispatch base: `git diff 8de000c9^ 8de000c9 | git apply`. Do not check out whole files. Keep this card and the frozen smoke from the dispatch base. Everything else passed; confine changes and regressions to this one defect, and cite red and green output for it in the envelope.
+
+**An exposure is recorded for a refused invocation.** With `op-fetch` refusing the credential (a stub `op read` exiting 17), the ordinary Codex worker and Claude CLI verifier still appended `started` and `shown` events, because `scripts/spawn-worker.sh` and `scripts/spawn-verifier.sh` write receipts after forking `op-fetch`, with no delivery signal (`scripts/spawn-worker.sh:281,300-323`, `scripts/spawn-verifier.sh:917,926-948`, `scripts/lesson-receipts.sh:263-295`). Write the ordinary role's receipt at hand-over instead: a step inside the command `op-fetch` admits, run immediately before the provider CLI or SDK process starts, that records the exposure and then execs the provider. Carry the lessons block and the identifiers it needs through `op-fetch` the way the panel path already passes `AUTOMETTA_DISPATCH_LESSONS`. A refusal before hand-over records nothing; a provider that starts and then fails keeps its exposure. Keep the worker's `worker_dispatch_id`, its binding and every other receipt behaviour exactly as attempt 1 had them, and keep dry runs and previews read-only.
+
+The independent verifier reruns `refused-real-wrapper.sh` and `refused-verifier.sh` from `state/uat/192-lesson-receipts-core/attempt-1/verifier-drivers/` (each takes the candidate checkout and a fresh directory) and expects zero events for the refused role, adds a positive control where the provider starts and exits non-zero, then reruns `ordinary.sh`, `same.sh` and `partial.sh` as a spot check.
 
 ## Dispatch envelope
 
