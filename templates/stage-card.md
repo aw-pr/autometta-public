@@ -110,7 +110,7 @@ Each criterion names the seat that judges it and the command that produces its e
 ## Contract test
 
 <!--
-Optional but recommended for any stage with executable acceptance. Before dispatch, the orchestrator writes the assertions from the card's intent, freezes them between the AUTOMETTA-CONTRACT-BEGIN/END markers, and records their digest on the card before it is queued. The BEGIN marker in the test file names this card (card=<path-to-this-card>). The worker makes the assertions pass and must not edit the frozen block. The verifier rejects any assertion change whose digest differs from the value recorded below. Leave the whole section as "None" for prose-only or throwaway stages. See docs/dispatch-contract.md (Contract tests). -->
+Required for any stage with executable acceptance (see the autometta-oracle skill). Before dispatch, the orchestrator writes the assertions from the card's intent, freezes them between the AUTOMETTA-CONTRACT-BEGIN/END markers, and records their digest on the card before it is queued. The BEGIN marker in the test file names this card (card=<path-to-this-card>). The worker makes the assertions pass and must not edit the frozen block. The verifier rejects any assertion change whose digest differs from the value recorded below. Leave the whole section as "None" only for a prose-only, throwaway or exploratory stage, and say why in its Surfacing concern. See docs/dispatch-contract.md (Contract tests). -->
 
 - **Test file:** <<contract-test-path-or-None>>
 - **Assertions digest:** <<sha256-of-frozen-block-or-None>>
