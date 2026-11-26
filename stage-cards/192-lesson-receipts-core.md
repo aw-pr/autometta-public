@@ -14,7 +14,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 2
+- **Recovery attempt:** 3
 - **Dispatch:** serial
 - **Depends on:** 188-live-lesson-lookup
 - **Pairing rationale:** Sonnet restores proven work and makes one narrow identity change. Sol, which found every remaining 189 defect, independently checks attempt isolation on the real tick path.
@@ -62,7 +62,9 @@ Start from the preserved work: `git diff beeafbb1^ beeafbb1 | git apply` onto th
 2. The independent verifier repeats 189's attempt-3 real-path scenarios for ordinary dispatches with fresh disposable state and stub providers, through the real spawn-worker, spawn-verifier and tick consumption: captured prompts across a ledger edit, worker PASS pending verification, optional feedback and older envelopes, partial append then restart, two concurrent writers, and blocked receipt I/O leaving dispatch, verdict and budget handling unchanged. In the same-second replacement scenario, with the replacement's receipt and binding both suppressed, the earlier attempt's exposures stay null after the replacement's verdict is consumed.
 3. A real panel launch with stub members, a `--read-only` panel and `AUTOMETTA_DRY_RUN=1 scripts/spawn-verifier.sh` on a panel stage each leave `state/lesson-receipts/` byte for byte unchanged. Schema validation accepts a state file carrying `worker_dispatch_id`, and a requeue clears it.
 
-The attempt-3 verifier's drivers were written under `/tmp` and are gone; the attempt-2 drivers are archived under `state/uat/189-lesson-outcome-receipts/attempt-2/verifier-drivers/`. Reuse or reconstruct them, and confirm in the same-second scenario that both the replacement's receipt and its binding were suppressed. Both seats record commands and observed results. Fixtures run locally without provider spend. Baseline on `ca14f1c`: the frozen smoke and both regressions fail because `scripts/lesson-receipts.sh` does not exist yet.
+The attempt-3 verifier's drivers were written under `/tmp` and are gone; the attempt-2 drivers are archived under `state/uat/189-lesson-outcome-receipts/attempt-2/verifier-drivers/`. Reuse or reconstruct them, and confirm in the same-second scenario that both the replacement's receipt and its binding were suppressed. **Amendment (operator-approved, 26 November 2026).** An exposure means the admitted command reached hand-over: it is recorded immediately before the provider process is exec'd, after any `op-fetch` refusal point. A provider that then fails to exec (for example a missing binary or a bad interpreter) keeps that exposure. This is a documented limit, not a defect; such a dispatch already fails loudly. It replaces the stricter reading of "delivered prompt" for that case only.
+
+Both seats record commands and observed results. Fixtures run locally without provider spend. Baseline on `ca14f1c`: the frozen smoke and both regressions fail because `scripts/lesson-receipts.sh` does not exist yet.
 
 ## Constraints
 
@@ -95,6 +97,15 @@ Apply the preserved change as a patch onto the dispatch base: `git diff 8de000c9
 **An exposure is recorded for a refused invocation.** With `op-fetch` refusing the credential (a stub `op read` exiting 17), the ordinary Codex worker and Claude CLI verifier still appended `started` and `shown` events, because `scripts/spawn-worker.sh` and `scripts/spawn-verifier.sh` write receipts after forking `op-fetch`, with no delivery signal (`scripts/spawn-worker.sh:281,300-323`, `scripts/spawn-verifier.sh:917,926-948`, `scripts/lesson-receipts.sh:263-295`). Write the ordinary role's receipt at hand-over instead: a step inside the command `op-fetch` admits, run immediately before the provider CLI or SDK process starts, that records the exposure and then execs the provider. Carry the lessons block and the identifiers it needs through `op-fetch` the way the panel path already passes `AUTOMETTA_DISPATCH_LESSONS`. A refusal before hand-over records nothing; a provider that starts and then fails keeps its exposure. Keep the worker's `worker_dispatch_id`, its binding and every other receipt behaviour exactly as attempt 1 had them, and keep dry runs and previews read-only.
 
 The independent verifier reruns `refused-real-wrapper.sh` and `refused-verifier.sh` from `state/uat/192-lesson-receipts-core/attempt-1/verifier-drivers/` (each takes the candidate checkout and a fresh directory) and expects zero events for the refused role, adds a positive control where the provider starts and exits non-zero, then reruns `ordinary.sh`, `same.sh` and `partial.sh` as a spot check.
+
+Attempt 2 started at 19:46:44 UTC on 26 November 2026. Worker PASS, independent verifier FAIL at 19:56:11 on C2 only; C1 and C3 passed. The credential refusal is fixed for both roles, with positive controls keeping their exposures, and every other real-path scenario passed again. The one remaining case was a provider that cannot exec, which the hand-over mechanism this card prescribed cannot detect; the operator amended the acceptance above rather than spend the final attempt on it. The tick preserved `wip/192-lesson-receipts-core-attempt-2` at `7ad193addfaadb4360b928d59b94f286bfa91162`. Archive and the verifier's drivers in `state/uat/192-lesson-receipts-core/attempt-2/`. The pair used 2,735,861 cache-inclusive tokens.
+
+## Re-brief for attempt 3
+
+Apply the preserved change as a patch onto the dispatch base: `git diff 7ad193ad^ 7ad193ad | git apply`. Do not check out whole files. Keep this card and the frozen smoke from the dispatch base. Make no behaviour change. Document the amended delivery definition in `docs/learning-log.md` beside the receipt description: an exposure is recorded at hand-over, a refusal before it records nothing, and a provider that fails to exec keeps its exposure. Run the frozen smoke and the two receipt regressions, and cite their output in the envelope.
+
+The independent verifier reruns the archived `refused-real-wrapper.sh`, `refused-verifier.sh`, `ordinary.sh`, `same.sh` and `partial.sh` drivers from `state/uat/192-lesson-receipts-core/attempt-2/verifier-drivers/`, checks the diff against the preserved commit is documentation only, and judges the exec-failure case against the amendment.
+
 
 ## Dispatch envelope
 
