@@ -529,13 +529,22 @@ provided with `--socket <path>`. There is no fallback to another daemon.
 
 The broker runs once at the end of the existing fleet tick. Worker and verifier
 starts and finishes, stalled or failed stages, integration outcomes and run
-completion or halts qualify. The first event waits ten seconds for batching,
-then events for the same card share a row with their transitions and latest
-outcome. Eligible chats take turns by their most recent delivery, oldest first,
-so a busy fleet owner cannot repeatedly take the slot ahead of repo owners.
-A chat owning multiple scopes shares one place in that ordering. A retry start
-does not hide an earlier stalled or failed transition. Delivery is normally at
-the next eligible tick; a long tick adds its own runtime to that latency.
+completion or halts qualify. The first event waits ten seconds for batching.
+A wake contains either action or routine notices. Eligible actions take
+priority across the fleet. Within each class, chats take turns by their most
+recent reservation, oldest first. A chat owning multiple scopes shares one
+place in that ordering. Routine notices for the same card share a digest row
+with their transitions and latest outcome. Delivery is normally at the next
+eligible tick; a long tick adds its own runtime to that latency.
+
+Actions cover a stage still requiring repair, a latched halt, integration
+still awaiting, and a landed card with `- **Landing action:** queue-successor`
+recorded at admission. Use that marker for an expected preparation or restack
+handoff. The marked landing qualifies while its merged commit matches, it is
+the repo's latest admitted card and there is no other pending or in-progress
+card in the same run. A subsequent admission resolves the handoff, including
+when that admission opens a new run. Ordinary starts, passes, run completions,
+unmarked landings and quota-clear broadcasts use routine capacity.
 
 - **Claude Code:** native
   [`asyncRewake`](https://code.claude.com/docs/en/hooks#command-hook-fields)
@@ -564,14 +573,27 @@ writes. Defaults are deliberately fixed in `scripts/lib/wakeups.py`:
 | --- | --- |
 | Outstanding wake-ups | One per chat, even across multiple scopes |
 | Fleet cooldown | At least 120 seconds between reservations |
-| Fleet rate limits | Six per rolling hour; 24 per rolling 24 hours |
-| Repeated card | At most four appearances per rolling hour |
+| Fleet total | 15 per rolling hour and 72 per rolling 24 hours |
+| Routine within fleet total | Six per rolling hour and 24 per rolling 24 hours |
+| Repeated routine card | At most four appearances per repo and card per rolling hour |
 | Digest | At most eight complete rows and 3,500 characters; outcomes first |
-| Event freshness | After registration and no older than 15 minutes |
+| Routine event freshness | After registration and no older than 15 minutes |
+| Action event freshness | After registration, up to 24 hours and 15 minutes from the event while the registration and decision remain live |
 | Registration and Claude waiter | Bounded to 12 hours; human prompts renew the lease |
 
-Reservations consume capacity before native delivery. A failed or ambiguous
-delivery latches an error and is never retried automatically. Corrupt safety
+Each digest consumes one reservation before native delivery. An action uses
+the fleet total. A routine digest uses both the fleet total and routine
+allowance, with one appearance per routine card row. Untyped historical
+reservations count towards both limits and keep their recorded card
+appearances. Action wakes can use all remaining fleet capacity. The broker
+checks the exact episode against current state at reservation time so retries,
+cleared halts and completed integration resolve earlier decisions. An
+unresolved decision can wait across a capacity hold and restart. The broker
+remembers each represented action episode and leaves rows omitted from a full
+digest eligible for a later wake. The original event time determines retention
+and the existing lease still applies.
+
+A failed or ambiguous delivery latches an error and requires manual review. Corrupt safety
 state fails closed. Restarting, changing owners, compaction, and disabling then
 enabling do not reset the rolling counters. Synthetic wake prompts cannot
 register a chat, renew its lease or produce more events. Workers, verifiers,
@@ -580,8 +602,11 @@ or closed chats fall back to ordinary advisory delivery, without replaying a
 history backlog into new turns. A dormant Claude waiter eventually exits; a
 later genuine prompt or session start rearms it.
 
-Use `scripts/wakeups.sh status` to inspect registration, counters, pending
-delivery and errors. `scripts/wakeups.sh disable` stops new reservations and
+Use `scripts/wakeups.sh status` to inspect registration, reservations, pending
+delivery and errors. `class` identifies `action` or `routine` in the reservation
+and pending rows. Action reservations list their represented lifecycle event
+IDs. Historical rows without a class count as routine.
+`scripts/wakeups.sh disable` stops new reservations and
 Claude waiters; it cannot retract a message already handed to Codex. After
 reviewing an ambiguous delivery in the native queue, explicitly clear only that
 reservation with `scripts/wakeups.sh acknowledge --session <id> --batch <id>`.

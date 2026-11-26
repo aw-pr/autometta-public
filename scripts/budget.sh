@@ -747,7 +747,7 @@ budget_halt() {
   local repo_root="$1"
   local reason="$2"
   local previous_halt
-  previous_halt="$(jq -r '[.halted, .halt_reason] | @json' "$(budget_file "$repo_root")" 2>/dev/null || true)"
+  previous_halt="$(jq -r 'select((.halted_at // "") != "") | [.halted, .halt_reason] | @json' "$(budget_file "$repo_root")" 2>/dev/null || true)"
   local reasons="${3:-}"
   if [[ -z "$reasons" ]]; then
     if [[ "${BUDGET_CHECK_ALL_HITS:-}" == "$reason" || "${BUDGET_CHECK_ALL_HITS:-}" == "$reason "* ]]; then
@@ -757,12 +757,14 @@ budget_halt() {
     fi
   fi
   local ts
-  ts="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  ts="$(python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')"
+  # Repeated observations of the same latched halt keep its episode identity.
   budget_write_atomic "$repo_root" '
-    .halted = true
+    .halted_at = (if .halted == true and .halt_reason == $reason and (.halted_at // "") != ""
+                  then .halted_at else $ts end)
+    | .halted = true
     | .halt_reason = $reason
     | .halt_reasons = ($reasons | split(" ") | map(select(. != "")))
-    | .halted_at = $ts
     | .halt_logged_at = null
     | .halt_logged_reason = null
   ' --arg reason "$reason" --arg reasons "$reasons" --arg ts "$ts" || return 1

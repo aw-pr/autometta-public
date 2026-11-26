@@ -8,10 +8,12 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -37,7 +39,21 @@ class WakeupTests(unittest.TestCase):
         self.socket = socket.socket(socket.AF_UNIX)
         self.addCleanup(self.socket.close)
         self.socket_path = str(self.root / "server.sock")
-        self.socket.bind(self.socket_path)
+        try:
+            self.socket.bind(self.socket_path)
+        except PermissionError:
+            # Sandboxed workers cannot bind AF_UNIX. Model only the fixture
+            # inode; the real socket validation and native argv still run.
+            fixture, real_stat = Path(self.socket_path), Path.stat
+
+            def socket_stat(path, *args, **kwargs):
+                if path == fixture:
+                    return SimpleNamespace(st_mode=stat.S_IFSOCK)
+                return real_stat(path, *args, **kwargs)
+
+            socket_fixture = patch.object(Path, "stat", socket_stat)
+            socket_fixture.start()
+            self.addCleanup(socket_fixture.stop)
         self.state = wakeups.initial()
         self.state["enabled"] = True
         self.owner = wakeups.register(self.state, str(self.repo), "codex", "chat", self.now - 100,
@@ -166,7 +182,7 @@ class WakeupTests(unittest.TestCase):
         self.assertEqual(len(self.dispatch([self.event(2)], self.now + 120)), 1)
 
     def test_hourly_and_daily_caps_persist_across_restart_and_owner_changes(self):
-        for n in range(wakeups.HOURLY_CAP):
+        for n in range(wakeups.ROUTINE_HOURLY_CAP):
             self.owner["pending"] = None
             self.assertEqual(len(self.dispatch([self.event(n, at=self.now + n * 121 - 20,
                                                           stage=f"{n:02}-card")], self.now + n * 121)), 1)
@@ -176,12 +192,12 @@ class WakeupTests(unittest.TestCase):
         self.owner = self.state["owners"][str(self.repo)]
         self.assertEqual(self.dispatch([self.event(999)], self.now + 1000), [])
         self.state["attempts"] = [dict(at=self.now - 4000 - n, cards=[], session="old", scope="old", batch=str(n))
-                                  for n in range(wakeups.DAILY_CAP)]
+                                  for n in range(wakeups.ROUTINE_DAILY_CAP)]
         self.owner["closed"] = True
         self.owner = wakeups.register(self.state, str(self.repo), "codex", "new-chat", self.now,
                                       self.socket_path)
         self.assertEqual(self.dispatch([self.event(888, at=self.now + 10)], self.now + 30), [])
-        self.assertEqual(len(self.state["attempts"]), wakeups.DAILY_CAP)
+        self.assertEqual(len(self.state["attempts"]), wakeups.ROUTINE_DAILY_CAP)
 
     def test_retry_storm_has_a_per_card_cap(self):
         for n in range(wakeups.CARD_HOURLY_CAP):
@@ -253,16 +269,32 @@ class WakeupTests(unittest.TestCase):
         wakeups.register(self.state, str(self.repo), "claude", "chat", self.now - 100)
         self.dispatch([self.event()])
         payload = dict(session_id="chat", hook_event_name="Stop", cwd=str(self.repo))
-        result = subprocess.run([str(wakeups.SCRIPTS / "wakeups.sh"), "wait", "claude"],
+        command = [str(wakeups.SCRIPTS / "wakeups.sh")]
+        try:
+            mock_ancestry = session_context.headless_ancestor()
+        except PermissionError:
+            mock_ancestry = True
+        if mock_ancestry:
+            command = [sys.executable, "-c", """
+from pathlib import Path
+import runpy
+import sys
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+import session_context
+session_context.ancestors = lambda: iter([(2, '/bin/claude --model fixture')])
+runpy.run_path(sys.argv[0], run_name='__main__')
+""", str(Path(wakeups.__file__).resolve())]
+        result = subprocess.run(command + ["wait", "claude"],
                                 input=json.dumps(payload), text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(result.stdout, "")
         self.assertIn(wakeups.PREFIX, result.stderr)
         self.assertEqual(wakeups.load()["owners"][str(self.repo)]["pending"]["status"], "delivered")
         payload["hook_event_name"] = "SessionEnd"
-        subprocess.run([str(wakeups.SCRIPTS / "wakeups.sh"), "hook", "claude"],
+        subprocess.run(command + ["hook", "claude"],
                        input=json.dumps(payload), text=True, capture_output=True, check=True)
-        result = subprocess.run([str(wakeups.SCRIPTS / "wakeups.sh"), "wait", "claude"],
+        result = subprocess.run(command + ["wait", "claude"],
                                 input=json.dumps(payload), text=True, capture_output=True, timeout=5)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
@@ -392,6 +424,235 @@ class WakeupTests(unittest.TestCase):
         rows = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
         self.assertEqual(rows[0]["kind"], "run_blocked")
         self.assertIn("other cards coalesced", text)
+
+
+class WakeupPolicyTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.now = int(time.time())
+        self.repos = [self.root / name for name in ("first", "second")]
+        env = patch.dict(os.environ, AUTOMETTA_HOME=str(self.root / "controller"), AUTOMETTA_WAKEUPS="1")
+        env.start()
+        self.addCleanup(env.stop)
+        wakeups.directory().mkdir(parents=True)
+        state = wakeups.initial()
+        state["enabled"] = True
+        for repo in self.repos:
+            (repo / "state").mkdir(parents=True)
+            self.set_stages(repo, [])
+            wakeups.register(state, str(repo), "claude", repo.name, self.now - 100)
+        wakeups.save(state)
+
+    def iso(self, offset):
+        return datetime.fromtimestamp(self.now + offset, timezone.utc).isoformat()
+
+    def set_stages(self, repo, stages):
+        (repo / "state/state.yaml").write_text(json.dumps(dict(stages=stages)))
+
+    def stage(self, stage_id="01-card", started=-80):
+        return dict(id=stage_id, run_id="run-20261126-010203", status="in_progress", started_at=self.iso(started))
+
+    def transition(self, repo, before, after, kind):
+        self.set_stages(repo, after)
+        lifecycle_events.stage_changes(repo, dict(stages=before), dict(stages=after))
+        stages = {row["id"] for row in after}
+        return {record["id"] for record in lifecycle_events.records([repo])
+                if record["kind"] == kind and record["stage"] in stages}
+
+    def block(self, repo, started=-80):
+        row = self.stage(started=started)
+        return self.transition(repo, [row], [dict(row, status="failed")], "stage_blocked")
+
+    def routine(self, repo, stage="01-card"):
+        return lifecycle_events.emit(repo, "worker_started", stage, stage, summary="Worker started").stem
+
+    def history(self, count, age, *, routine=0, same_card=0):
+        state = wakeups.load()
+        card = wakeups.card_key(dict(repo=str(self.repos[0]), stage="01-card"))
+        state["attempts"] = [dict(at=self.now - age - i, cards=[card] if i < same_card else [],
+                                  batch=f"historical-{i}") for i in range(count)]
+        for attempt in state["attempts"][routine:]:
+            attempt["class"] = "action"
+        wakeups.save(state)
+
+    def flush(self, offset):
+        with patch.object(wakeups, "repos", return_value=self.repos), \
+             patch.object(wakeups.time, "time", return_value=self.now + offset), \
+             patch.object(wakeups, "native_queue", side_effect=AssertionError("unexpected native queue")) as send:
+            wakeups.flush()
+        send.assert_not_called()
+        return wakeups.load()
+
+    def clear(self, state, repo):
+        state["owners"][str(repo)]["pending"] = None
+        wakeups.save(state)
+
+    def test_mixed_history_action_wins_last_slot_and_hour_releases(self):
+        routine, action = self.repos
+        self.history(14, 1300, routine=5)
+        self.routine(routine)
+        first = self.block(action)
+        state = self.flush(20)
+        self.assertEqual(len(state["attempts"]), 15)
+        self.assertEqual(state["attempts"][-1]["class"], "action")
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), first)
+        self.assertIsNone(state["owners"][str(routine)]["pending"])
+        self.clear(state, action)
+        newer = self.block(action, started=-50) - first
+        self.assertEqual(len(self.flush(150)["attempts"]), 15)
+        state = self.flush(2300)
+        self.assertEqual(len(state["attempts"]), 16)
+        self.assertEqual(sum(self.now + 2300 - row["at"] < wakeups.HOUR for row in state["attempts"]), 2)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), newer)
+        self.assertIsNone(state["owners"][str(routine)]["pending"])
+
+    def test_new_attempt_cannot_revive_old_failure_or_spend_routine_card_capacity(self):
+        repo = self.repos[0]
+        self.history(6, 250, routine=6, same_card=4)
+        self.routine(repo)
+        old = self.block(repo)
+        new = self.block(repo, started=-70) - old
+        state = self.flush(20)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), new)
+        self.assertIn("stage_blocked", state["owners"][str(repo)]["pending"]["message"])
+        self.assertNotIn("worker_started", state["owners"][str(repo)]["pending"]["message"])
+        self.clear(state, repo)
+        newer = self.block(repo, started=-60) - old - new
+        state = self.flush(145)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), newer)
+        self.assertEqual(len(state["attempts"]), 8)
+        self.clear(state, repo)
+        self.assertEqual(len(self.flush(270)["attempts"]), 8)
+
+    def test_actions_take_turns_and_outstanding_chat_blocks_its_other_scope(self):
+        first, second = self.repos
+        state = wakeups.load()
+        wakeups.register(state, "fleet", "claude", first.name, self.now - 100)
+        wakeups.save(state)
+        outside = self.root / "outside"
+        (outside / "state").mkdir(parents=True)
+        self.repos.append(outside)
+        first_ids = self.block(first)
+        second_ids = self.block(second)
+        fleet_ids = self.block(outside)
+        state = self.flush(20)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), first_ids)
+        state = self.flush(145)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), second_ids)
+        self.assertEqual(len(self.flush(270)["attempts"]), 2)
+        self.clear(state, first)
+        state = self.flush(395)
+        self.assertEqual(state["attempts"][-1]["scope"], "fleet")
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), fleet_ids)
+
+    def test_less_recent_chat_wins_when_both_have_eligible_actions(self):
+        first, second = self.repos
+        first_ids = self.block(first)
+        second_ids = self.block(second)
+        state = self.flush(20)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), first_ids)
+        self.clear(state, first)
+        newest = self.block(first, started=-60) - first_ids
+        state = self.flush(145)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), second_ids)
+        self.assertIsNone(state["owners"][str(first)]["pending"])
+        state = self.flush(270)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), newest)
+
+    def test_capacity_release_rechecks_active_cleared_halt_and_integration(self):
+        first, second = self.repos
+        command = '''source "$1/budget.sh"
+budget_halt "$2" state-corrupt
+budget_halt "$2" state-corrupt
+budget_halt "$3" state-corrupt
+'''
+        for repo in self.repos:
+            (repo / "state/budget.json").write_text('{"halted":false}')
+        subprocess.run(["bash", "-c", command, "test", str(wakeups.SCRIPTS), str(first), str(second)],
+                       check=True, capture_output=True)
+        halts = {row["repo"]: row["id"] for row in lifecycle_events.records(self.repos)}
+        self.assertEqual(len(lifecycle_events.records(self.repos)), 2)
+        row = self.stage()
+        awaiting = dict(row, status="completed", completed_at=self.iso(-20),
+                        integration=dict(state="awaiting", head="a" * 40))
+        first_awaiting = self.transition(first, [row], [awaiting], "stage_awaiting_integration")
+        second_awaiting = self.transition(second, [row], [awaiting], "stage_awaiting_integration")
+        self.history(72, wakeups.DAY - 1000, routine=24)
+        self.assertEqual(len(self.flush(20)["attempts"]), 72)
+        (second / "state/budget.json").write_text('{"halted":false}')
+        landed = dict(awaiting, integration=dict(state="merged", head="a" * 40))
+        self.transition(first, [awaiting], [landed], "stage_landed")
+        state = self.flush(1050)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), {halts[str(first)]})
+        self.assertTrue(first_awaiting.isdisjoint(state["seen_actions"]))
+        state = self.flush(1175)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), second_awaiting)
+        self.assertNotIn(halts[str(second)], state["seen_actions"])
+
+    def test_setup_stall_without_worker_start_has_new_identity_after_retry(self):
+        repo = self.repos[0]
+        self.set_stages(repo, [dict(self.stage(), status="pending", started_at=None)])
+        command = '''source "$1/tick.sh"
+state_apply_json "$2/state/state.yaml" '.stages[0].status = "stalled"'
+state_apply_json "$2/state/state.yaml" '.stages[0].status = "pending"'
+state_apply_json "$2/state/state.yaml" '.stages[0].status = "stalled"'
+'''
+        subprocess.run(["bash", "-c", command, "test", str(wakeups.SCRIPTS), str(repo)],
+                       check=True, capture_output=True)
+        events = lifecycle_events.records([repo])
+        self.assertEqual([row["kind"] for row in events], ["stage_blocked", "stage_blocked"])
+        state = self.flush(20)
+        self.assertEqual(state["attempts"][-1]["event_ids"], [events[-1]["id"]])
+        self.assertNotIn(events[0]["id"], state["seen_actions"])
+
+    def test_omitted_action_rows_remain_eligible_and_each_is_reserved_once(self):
+        repo = self.repos[0]
+        rows = [self.stage(f"{i:02d}-card") for i in range(12)]
+        event_ids = self.transition(repo, rows, [dict(row, status="stalled") for row in rows], "stage_blocked")
+        state = self.flush(20)
+        sent = set(state["attempts"][-1]["event_ids"])
+        self.assertLess(len(sent), len(event_ids))
+        self.assertLessEqual(len(sent), wakeups.MAX_ROWS)
+        self.assertIn("other decisions waiting", state["owners"][str(repo)]["pending"]["message"])
+        self.clear(state, repo)
+        state = self.flush(145)
+        remaining = set(state["attempts"][-1]["event_ids"])
+        self.assertEqual(remaining, event_ids - sent)
+        self.clear(state, repo)
+        self.assertEqual(len(self.flush(1050)["attempts"]), 2)
+
+    def test_deferred_actions_respect_owner_replacement_and_lease_expiry(self):
+        first, second = self.repos
+        self.history(72, wakeups.DAY - 1000)
+        self.block(first)
+        self.block(second)
+        state = self.flush(20)
+        wakeups.register(state, str(first), "claude", "replacement", self.now + 30, replace=True)
+        state["owners"][str(second)]["expires_at"] = self.now + 30
+        wakeups.save(state)
+        with patch.object(wakeups.time, "time", return_value=self.now + 40), \
+             patch.object(wakeups, "interactive", return_value=True):
+            wakeups.observe(dict(cwd=str(second), session_id=second.name, hook_event_name="UserPromptSubmit"), "claude")
+        state = self.flush(1050)
+        self.assertEqual(state["attempts"], [])
+        self.assertEqual(state["owners"][str(second)]["registered_at"], self.now + 40)
+
+    def test_original_action_can_wait_a_full_daily_window_under_a_renewed_lease(self):
+        repo = self.repos[0]
+        self.history(72, 150)
+        episodes = self.block(repo)
+        state = self.flush(20)
+        self.assertEqual(len(state["attempts"]), 72)
+        original = state["owners"][str(repo)]["registered_at"]
+        for offset in (40000, 80000):
+            wakeups.register(state, str(repo), "claude", repo.name, self.now + offset)
+        wakeups.save(state)
+        state = self.flush(wakeups.DAY)
+        self.assertEqual(state["owners"][str(repo)]["registered_at"], original)
+        self.assertEqual(len(state["attempts"]), 1)
+        self.assertEqual(set(state["attempts"][-1]["event_ids"]), episodes)
 
 
 if __name__ == "__main__":

@@ -176,7 +176,7 @@ main() {
     exit 1
   fi
 
-  local stage_id worker_identity verifier_identity gate_type gate_stage_id gate_json path_claims_json path_claims_state_json depends_on_json dispatch_line exists_count run_id candidate_json
+  local stage_id worker_identity verifier_identity gate_type gate_stage_id gate_json path_claims_json path_claims_state_json depends_on_json dispatch_line landing_action exists_count run_id candidate_json
   stage_id="$(extract_stage_id "$stage_card_path")"
   validate_contract_test "$stage_card_path"
   exists_count="$(STAGE_ID="$stage_id" yq -r '.stages | map(select(.id == strenv(STAGE_ID))) | length' "$state_path")"
@@ -190,6 +190,7 @@ main() {
   path_claims_json="$(extract_path_claims "$stage_card_path")"
   depends_on_json="$(extract_depends_on "$stage_card_path")"
   dispatch_line="$(grep -m1 -E '^- \*\*Dispatch' "$stage_card_path" || true)"
+  landing_action="$(grep -Fxm1 -- '- **Landing action:** queue-successor' "$stage_card_path" || true)"
   if [[ "$(jq 'length' <<<"$depends_on_json")" != "0" ]]; then
     if [[ -n "$gate_type" ]]; then
       log_msg 'refusing dependency card with Gate metadata; Depends on replaces legacy gates'
@@ -243,7 +244,7 @@ main() {
   fi
 
   STAGE_ID="$stage_id" WORKER="$worker_identity" VERIFIER="$verifier_identity" \
-    RUN_ID="$run_id" GATE_JSON="$gate_json" PATH_CLAIMS_STATE_JSON="$path_claims_state_json" DEPENDS_ON_JSON="$depends_on_json" DISPATCH_LINE="$dispatch_line" yq -i \
+    RUN_ID="$run_id" GATE_JSON="$gate_json" PATH_CLAIMS_STATE_JSON="$path_claims_state_json" DEPENDS_ON_JSON="$depends_on_json" DISPATCH_LINE="$dispatch_line" LANDING_ACTION="$landing_action" yq -i \
     '.stages += [({
       "id": strenv(STAGE_ID),
       "run_id": strenv(RUN_ID),
@@ -259,6 +260,7 @@ main() {
     } + (strenv(GATE_JSON) | from_json)
       + (strenv(PATH_CLAIMS_STATE_JSON) | from_json)
       + (if strenv(DISPATCH_LINE) == "- **Dispatch:** serial" then {"dispatch": "serial"} else {} end)
+      + (if strenv(LANDING_ACTION) != "" then {"landing_action": "queue-successor"} else {} end)
       + ((strenv(DEPENDS_ON_JSON) | from_json) as $depends
          | if ($depends | length) > 0 then {"depends_on": $depends} else {} end))]' "$state_path"
   log_msg "added: ${stage_id}"

@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -13,6 +15,8 @@ import time
 RETENTION_SECONDS = 7 * 86400
 CATCHUP_SECONDS = 15 * 60
 QUOTA_CLEARED = "quota_window_cleared"
+BLOCKED_STATUSES = ("stalled", "verifier_failed", "failed")
+QUEUE_SUCCESSOR = "queue-successor"
 
 
 def fleet_broadcast(record):
@@ -28,10 +32,14 @@ def home():
     return current if current.exists() or not legacy.exists() else legacy
 
 
+def event_id(repo, kind, episode, stage):
+    return hashlib.sha256(json.dumps([repo, kind, episode, stage]).encode()).hexdigest()
+
+
 def emit(repo, kind, episode, stage="", **details):
     try:
         repo = "fleet" if repo is None else str(Path(repo).resolve())
-        key = hashlib.sha256(json.dumps([repo, kind, episode, stage]).encode()).hexdigest()
+        key = event_id(repo, kind, episode, stage)
         directory = home() / "lifecycle-events"
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         path = directory / (key + ".json")
@@ -195,6 +203,97 @@ def run_finished(items):
         (s.get("integration") or {}).get("state") != "awaiting" for s in items)
 
 
+def is_timestamp(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def stage_notice_episode(kind, stage):
+    if kind == "stage_blocked":
+        return [stage.get("started_at"), stage.get("verifier_started_at"), stage.get("status")]
+    integration = stage.get("integration") or {}
+    commit = integration.get("rebased_tip") or integration.get("head") or stage.get("commit")
+    return [stage.get("started_at"), stage.get("completed_at"), commit,
+            integration.get("state", "unrecorded")]
+
+
+def stage_wake_episode(kind, stage):
+    notice = stage_notice_episode(kind, stage)
+    if kind == "stage_blocked":
+        if stage.get("status") not in BLOCKED_STATUSES or not any(
+                is_timestamp(stage.get(key)) for key in ("blocked_at", "started_at", "verifier_started_at")):
+            return None
+        return [stage.get("run_id"), *notice, stage.get("blocked_at"),
+                stage.get("verifier_attempts"), stage.get("repair_attempts")]
+    _, completed, commit, outcome = notice
+    expected = "merged" if kind == "stage_landed" else "awaiting"
+    if (stage.get("status") != "completed" or outcome != expected or not is_timestamp(completed)
+            or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{7,40}", commit)):
+        return None
+    return [stage.get("run_id"), *notice, stage.get("verifier_started_at"), stage.get("verifier_attempts")]
+
+
+def halt_episode(budget):
+    return [budget.get("halted_at"), budget.get("halt_reason")]
+
+
+def read_wake_state(repo, kind):
+    try:
+        if kind == "run_blocked":
+            return json.loads((Path(repo) / "state/budget.json").read_text())
+        path = Path(repo) / "state/state.yaml"
+        if path.is_file():
+            return json.loads(subprocess.check_output(["yq", "-o=json", ".", str(path)],
+                                                      stderr=subprocess.DEVNULL, timeout=5))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def live_wake_episode(record, state):
+    """Return the canonical id only when the notice still matches its decision."""
+    if not isinstance(state, dict):
+        return None
+    kind, stage_id = record["kind"], record.get("stage", "")
+    if kind == "run_blocked":
+        episode = halt_episode(state)
+        halted_at, reason = episode
+        if (state.get("halted") is not True or not is_timestamp(halted_at)
+                or not isinstance(reason, str) or not reason or stage_id):
+            return None
+        old_episode = episode
+    else:
+        stages = state.get("stages")
+        if not isinstance(stages, list) or not all(isinstance(row, dict) for row in stages):
+            return None
+        matches = [row for row in stages if row.get("id") == stage_id]
+        if len(matches) != 1 or matches[0].get("run_id") != record.get("run_id"):
+            return None
+        stage = matches[0]
+        if stage.get("integration") is not None and not isinstance(stage["integration"], dict):
+            return None
+        if kind == "stage_landed":
+            if (stage.get("landing_action") != QUEUE_SUCCESSOR or stage is not stages[-1]
+                    or not stage.get("run_id") or any(
+                        row.get("run_id") == stage["run_id"] and row.get("status") in ("pending", "in_progress")
+                        for row in stages[:-1])):
+                return None
+        episode = stage_wake_episode(kind, stage)
+        if episode is None:
+            return None
+        old_episode = None if stage.get("blocked_at") and kind == "stage_blocked" else stage_notice_episode(kind, stage)
+    key = event_id(record["repo"], kind, episode, stage_id)
+    if record["id"] == key:
+        return key
+    if not record.get("wake_action") and old_episode is not None:
+        if record["id"] == event_id(record["repo"], kind, old_episode, stage_id):
+            return key
+    return None
+
+
 def stage_changes(repo, before, after):
     old = {s["id"]: s for s in before.get("stages", [])}
     stages = after.get("stages", [])
@@ -203,10 +302,11 @@ def stage_changes(repo, before, after):
         integration = stage.get("integration") or {}
         previous_integration = previous.get("integration") or {}
         status = stage.get("status")
-        if status in ("stalled", "verifier_failed", "failed") and previous.get("status") != status:
-            emit(repo, "stage_blocked", [stage.get("started_at"), stage.get("verifier_started_at"), status],
-                 stage["id"], summary=f"Stage needs attention: {status}",
-                 result=status,
+        if status in BLOCKED_STATUSES and previous.get("status") != status:
+            kind = "stage_blocked"
+            episode = stage_wake_episode(kind, stage)
+            emit(repo, kind, episode or stage_notice_episode(kind, stage), stage["id"],
+                 summary=f"Stage needs attention: {status}", result=status, wake_action=bool(episode),
                  run_id=stage.get("run_id"),
                  evidence=str(Path(repo) / "state/state.yaml"))
         if status != "completed":
@@ -221,8 +321,12 @@ def stage_changes(repo, before, after):
             kind, summary = "stage_awaiting_integration", "Verifier PASS; awaiting integration, not landed"
         else:
             kind, summary = "stage_finished", "Stage completed; integration was not recorded"
-        emit(repo, kind, [stage.get("started_at"), stage.get("completed_at"), commit, outcome],
+        landing_action = stage.get("landing_action") if kind == "stage_landed" else None
+        episode = (stage_wake_episode(kind, stage)
+                   if kind == "stage_awaiting_integration" or landing_action == QUEUE_SUCCESSOR else None)
+        emit(repo, kind, episode or stage_notice_episode(kind, stage),
              stage["id"], summary=summary, commit=commit, integration=outcome, run_id=stage.get("run_id"),
+             wake_action=bool(episode), landing_action=landing_action,
              evidence=str(Path(repo) / "state/state.yaml"))
     for run_id in {s.get("run_id") for s in stages}:
         current = [s for s in stages if s.get("run_id") == run_id]
@@ -242,7 +346,7 @@ def main():
             budget = json.loads((Path(repo) / "state/budget.json").read_text())
             if budget.get("halted") is not True:
                 return
-            emit(repo, "run_blocked", [budget.get("halted_at"), budget.get("halt_reason")],
+            emit(repo, "run_blocked", halt_episode(budget), wake_action=True,
                  summary=f'Run blocked: {budget.get("halt_reason", "unknown")}',
                  evidence=str(Path(repo) / "state/budget.json"))
     except Exception:

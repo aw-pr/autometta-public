@@ -870,6 +870,7 @@ state_apply_json() {
   # object carrying a .stages array. Never let a degenerate document
   # (e.g. {"stages":[]} or null) overwrite good state.
   if [[ ! -s "$tmp_json" ]] || ! lifecycle_changed="$(python3 - "$tmp_json" "$cur_json" 2>/dev/null <<'PY'
+from datetime import datetime, timezone
 import json
 import sys
 with open(sys.argv[1]) as source:
@@ -882,6 +883,18 @@ def lifecycle(doc):
     return [{key: stage.get(key) for key in ("id", "status", "integration", "run_id")}
             if isinstance(stage, dict) else stage for stage in doc.get("stages", [])]
 if lifecycle(before) != lifecycle(after):
+    previous = {row.get("id"): row.get("status") for row in before.get("stages", []) if isinstance(row, dict)}
+    blocked = [row for row in after["stages"] if isinstance(row, dict)
+               and row.get("status") in ("stalled", "verifier_failed", "failed")
+               and row["status"] != previous.get(row.get("id"))]
+    if blocked:
+        # Worktree setup can stall before started_at exists. Stamp the transition
+        # itself so a later attempt cannot inherit the earlier decision notice.
+        stamp = datetime.now(timezone.utc).isoformat()
+        for row in blocked:
+            row["blocked_at"] = stamp
+        with open(sys.argv[1], "w") as target:
+            json.dump(after, target)
     print("changed")
 PY
 )"; then

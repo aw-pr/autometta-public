@@ -55,6 +55,13 @@ absolute paths, dot segments and empty entries at queue time:
 
     - **Path claims:** scripts/report.sh, docs/report.md
     - **Dispatch:** serial
+
+For a card expected to hand back to the orchestrator for preparation or restack
+of a successor after landing, add this optional line under Metadata:
+
+    - **Landing action:** queue-successor
+
+Omit the line for ordinary landings and planned automatic progression.
 -->
 - **Pairing rationale:** <<why-this-worker-verifier-pair>>
 <!--

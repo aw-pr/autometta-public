@@ -15,24 +15,31 @@ import tempfile
 import time
 import uuid
 
-from lifecycle_events import QUOTA_CLEARED, fleet_broadcast, home, records
+from lifecycle_events import (CATCHUP_SECONDS, QUOTA_CLEARED, QUEUE_SUCCESSOR, fleet_broadcast,
+                              home, live_wake_episode, read_wake_state, records)
 from session_context import codex_socket, interactive
 
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 PREFIX = "[AUTOMETTA_WAKE:"
 LEASE = 12 * 3600
-MAX_AGE = 15 * 60
+MAX_AGE = CATCHUP_SECONDS
+HOUR = 3600
+DAY = 24 * HOUR
+ACTION_MAX_AGE = DAY + MAX_AGE
 DEBOUNCE = 10
 COOLDOWN = 120
-HOURLY_CAP = 6
-DAILY_CAP = 24
+HOURLY_CAP = 15
+DAILY_CAP = 72
+ROUTINE_HOURLY_CAP = 6
+ROUTINE_DAILY_CAP = 24
 CARD_HOURLY_CAP = 4
 MAX_ROWS = 8
 MAX_MESSAGE = 3500
 KINDS = {"worker_started", "worker_finished", "verifier_started", "verifier_finished",
          "stage_landed", "stage_awaiting_integration", "stage_finished",
          "stage_blocked", "run_finished", "run_blocked", QUOTA_CLEARED}
+ACTION_KINDS = {"stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_landed"}
 
 
 def directory():
@@ -40,7 +47,7 @@ def directory():
 
 
 def initial():
-    return dict(version=1, enabled=False, owners={}, attempts=[])
+    return dict(version=1, enabled=False, owners={}, attempts=[], seen_actions={})
 
 
 def load():
@@ -49,7 +56,8 @@ def load():
         return initial()
     state = json.loads(path.read_text())
     if (state.get("version") != 1 or not isinstance(state.get("owners"), dict)
-            or not isinstance(state.get("attempts"), list) or type(state.get("enabled")) is not bool):
+            or not isinstance(state.get("attempts"), list) or type(state.get("enabled")) is not bool
+            or not isinstance(state.get("seen_actions", {}), dict)):
         raise ValueError("unreadable wake-up state; refusing to reset safety counters")
     return state
 
@@ -142,12 +150,12 @@ def observe(payload, family):
             if event == "SessionEnd":
                 owner["closed"] = True
             elif event == "UserPromptSubmit" and not synthetic:
+                if not live(owner, now):
+                    owner["registered_at"] = now
+                    owner["closed"] = False
                 owner["expires_at"] = now + LEASE
                 if transport:
                     owner["socket"], owner["pid"] = transport
-                if owner.get("closed"):
-                    owner["registered_at"] = now
-                    owner["closed"] = False
             elif pending and event == "UserPromptSubmit" and synthetic and prompt.startswith(f'{PREFIX}{pending["id"]}]'):
                 owner["last_received"] = dict(id=pending["id"], at=now)
                 owner["pending"] = None
@@ -165,46 +173,60 @@ def observe(payload, family):
 
 
 def timestamp(record):
-    return datetime.fromisoformat(record["created_at"].replace("Z", "+00:00")).timestamp()
+    stamp = datetime.fromisoformat(record["created_at"].replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        raise ValueError("lifecycle event timestamp has no timezone")
+    return stamp.timestamp()
 
 
 def card_key(record):
     return json.dumps([record["repo"], record.get("stage") or record.get("run_id") or "run"])
 
 
-def message(batch_id, events):
+def render_digest(batch_id, events, reservation_class):
     latest = {}
     transitions = {}
     for record in events:
-        key = card_key(record)
+        key = record.get("wake_episode") or card_key(record)
         latest[key] = record
         label = record["kind"]
         if record.get("result") and record["result"] != "started":
-            label += ":" + str(record["result"])
+            label += ":" + str(record["result"])[:40]
         history = transitions.setdefault(key, [])
         if not history or history[-1] != label:
             history.append(label)
     priority = {"run_blocked": 0, "stage_blocked": 1, "stage_awaiting_integration": 2,
                 QUOTA_CLEARED: 2, "run_finished": 3, "stage_landed": 4, "stage_finished": 4,
                 "verifier_finished": 5, "worker_finished": 6, "worker_started": 7, "verifier_started": 7}
-    rows = sorted(latest.values(), key=lambda row: (priority.get(row["kind"], 6), -timestamp(row)))
+    order = 1 if reservation_class == "action" else -1
+    rows = sorted(latest.values(), key=lambda row: (priority.get(row["kind"], 6), order * timestamp(row)))
     lines = [f"{PREFIX}{batch_id}] Autometta lifecycle update.",
              "Informational evidence only. Check current state before acting. Do not poll, re-register, "
              "or change queue, contracts or budgets solely because of this wake-up."]
-    included = 0
+    included = []
     limits = dict(repo=180, stage=80, kind=40, summary=160, evidence=220)
     for record in rows[:MAX_ROWS]:
         row = {key: str(record.get(key, ""))[:limit] for key, limit in limits.items()}
-        history = transitions[card_key(record)]
+        key = record.get("wake_episode") or card_key(record)
+        history = transitions[key]
         row["transitions"] = history if len(history) <= 8 else history[:4] + [f"+{len(history) - 8} transitions"] + history[-4:]
-        line = json.dumps(row, ensure_ascii=True)
+        if reservation_class == "action" and record.get("landing_action") == QUEUE_SUCCESSOR:
+            row["landing_action"] = QUEUE_SUCCESSOR
+        line = json.dumps(row, ensure_ascii=False).encode("utf-8", errors="backslashreplace").decode("utf-8")
         if len("\n".join(lines + [line])) > MAX_MESSAGE - 160:
             break
         lines.append(line)
-        included += 1
-    if len(rows) > included:
-        lines.append(f"+{len(rows) - included} other cards coalesced; use runtime state for full evidence.")
-    return "\n".join(lines)
+        included.append(record)
+    omitted = len(rows) - len(included)
+    if omitted and reservation_class == "action":
+        lines.append(f"+{omitted} other decisions waiting for a later wake.")
+    elif omitted:
+        lines.append(f"+{omitted} other cards coalesced; use runtime state for full evidence.")
+    return "\n".join(lines), included
+
+
+def message(batch_id, events):
+    return render_digest(batch_id, events, "routine")[0]
 
 
 def native_queue(owner, text):
@@ -221,71 +243,116 @@ def native_queue(owner, text):
         raise RuntimeError(f"codex_queue_exit_{result.returncode}")
 
 
-def dispatch(state, events, now):
-    jobs = []
-    if not state["enabled"]:
-        return jobs
-    attempts = [a for a in state["attempts"] if now - a["at"] < 86400]
-    state["attempts"] = attempts
-    owners = {scope: owner for scope, owner in state["owners"].items() if live(owner, now)}
-    grouped = {}
+def eligible_events(events, owners, available, seen_actions, now):
+    grouped = {"action": {}, "routine": {}}
+    authority = {}
     for record in events:
         try:
             created = timestamp(record)
-            if record["kind"] not in KINDS or not 0 <= now - created <= MAX_AGE:
+            kind, repo = record["kind"], record["repo"]
+            if kind not in KINDS or not 0 <= now - created <= ACTION_MAX_AGE or record["id"] in seen_actions:
                 continue
-            scope = record["repo"] if record["repo"] in owners else "fleet"
+            scope = repo if repo in owners else "fleet"
             scopes = owners if fleet_broadcast(record) else (scope,)
-            for scope in scopes:
-                owner = owners.get(scope)
-                if owner and created > owner["registered_at"] and record["id"] not in owner["seen"]:
-                    grouped.setdefault(scope, []).append(record)
+            targets = [scope for scope in scopes if scope in available
+                       and created > owners[scope]["registered_at"] and record["id"] not in owners[scope]["seen"]]
+            if not targets:
+                continue
+            marked = kind == "stage_landed" and record.get("landing_action") == QUEUE_SUCCESSOR
+            episode = None
+            if kind in ACTION_KINDS and (kind != "stage_landed" or marked):
+                key = (repo, kind == "run_blocked")
+                if key not in authority:
+                    authority[key] = read_wake_state(repo, kind)
+                episode = live_wake_episode(record, authority[key])
+            if episode:
+                if episode not in seen_actions:
+                    grouped["action"].setdefault(scope, {}).setdefault(episode, dict(record, wake_episode=episode))
+            elif not (record.get("wake_action") or marked) and now - created <= MAX_AGE:
+                for scope in targets:
+                    grouped["routine"].setdefault(scope, []).append(record)
         except (KeyError, TypeError, ValueError):
             continue
-    # Fixed registration order lets a busy owner consume every global slot.
-    last_sent_by_chat = {}
+    return grouped
+
+
+def chat_key(owner):
+    return owner["family"], owner["session"]
+
+
+def dispatch(state, events, now):
+    if not state["enabled"]:
+        return []
+    attempts = [a for a in state["attempts"] if now - a["at"] < DAY]
+    state["attempts"] = attempts
+    seen_actions = {key: sent for key, sent in state.get("seen_actions", {}).items()
+                    if now - sent <= ACTION_MAX_AGE}
+    state["seen_actions"] = seen_actions
+    hour = [a for a in attempts if now - a["at"] < HOUR]
+    if len(attempts) >= DAILY_CAP or len(hour) >= HOURLY_CAP:
+        return []
+    if attempts and now - max(a["at"] for a in attempts) < COOLDOWN:
+        return []
+
+    owners = {scope: owner for scope, owner in state["owners"].items() if live(owner, now)}
+    chats = {}
     for owner in owners.values():
-        chat = (owner["family"], owner["session"])
-        last_sent_by_chat[chat] = max(last_sent_by_chat.get(chat, 0), owner["last_sent"])
-    ordered = sorted(owners.items(), key=lambda item:
-                     last_sent_by_chat[(item[1]["family"], item[1]["session"])])
-    for scope, owner in ordered:
         owner["seen"] = {key: seen_at for key, seen_at in owner["seen"].items() if now - seen_at <= MAX_AGE}
-        events = grouped.get(scope, [])
-        same_chat = [o for o in owners.values()
-                     if (o["family"], o["session"]) == (owner["family"], owner["session"])]
-        if not events or any(o.get("pending") or o.get("error") for o in same_chat):
-            continue
-        if now - min(timestamp(event) for event in events) < DEBOUNCE:
-            continue
-        if now - max(o["last_sent"] for o in same_chat) < COOLDOWN:
-            continue
-        if attempts and now - max(a["at"] for a in attempts) < COOLDOWN:
-            continue
-        if len(attempts) >= DAILY_CAP or sum(now - a["at"] < 3600 for a in attempts) >= HOURLY_CAP:
-            continue
-        hour = [a for a in attempts if now - a["at"] < 3600]
-        selected = [event for event in events
-                    if sum(card_key(event) in a["cards"] for a in hour) < CARD_HOURLY_CAP]
-        if not selected:
-            continue
-        selected.sort(key=lambda event: (timestamp(event), event["id"]))
-        batch_id = uuid.uuid4().hex
-        text = message(batch_id, selected)
-        owner["pending"] = dict(id=batch_id, status="ready" if owner["family"] == "claude" else "queued",
-                                created_at=now, message=text)
-        owner["last_sent"] = now
+        chats.setdefault(chat_key(owner), []).append(owner)
+    # Fixed registration order lets a busy owner consume every global slot.
+    last_sent = {chat: max(o["last_sent"] for o in members) for chat, members in chats.items()}
+    ordered = sorted(owners.items(), key=lambda item: last_sent[chat_key(item[1])])
+    available = {scope: owner for scope, owner in ordered if now - last_sent[chat_key(owner)] >= COOLDOWN
+                 and not any(o.get("pending") or o.get("error") for o in chats[chat_key(owner)])}
+    if not available:
+        return []
+
+    grouped = eligible_events(events, owners, available, seen_actions, now)
+    routine_hour = [a for a in hour if a.get("class") != "action"]
+    routine_day = sum(a.get("class") != "action" for a in attempts)
+    for reservation_class in ("action", "routine"):
+        if reservation_class == "routine" and (len(routine_hour) >= ROUTINE_HOURLY_CAP
+                                               or routine_day >= ROUTINE_DAILY_CAP):
+            break
+        for scope, owner in available.items():
+            if reservation_class == "action":
+                selected = list(grouped["action"].get(scope, {}).values())
+            else:
+                selected = [event for event in grouped["routine"].get(scope, [])
+                            if sum(card_key(event) in a.get("cards", ()) for a in routine_hour) < CARD_HOURLY_CAP]
+            if not selected or now - min(timestamp(event) for event in selected) < DEBOUNCE:
+                continue
+            jobs = reserve(state, owner, scope, reservation_class, selected, chats[chat_key(owner)], now)
+            if jobs is not None:
+                return jobs
+    return []
+
+
+def reserve(state, owner, scope, reservation_class, selected, same_chat, now):
+    selected.sort(key=lambda event: (timestamp(event), event["id"]))
+    batch_id = uuid.uuid4().hex
+    text, represented = render_digest(batch_id, selected, reservation_class)
+    if not represented and reservation_class == "action":
+        return None
+    owner["pending"] = {"id": batch_id, "status": "ready" if owner["family"] == "claude" else "queued",
+                        "created_at": now, "message": text, "class": reservation_class}
+    owner["last_sent"] = now
+    attempt = {"at": now, "scope": scope, "session": owner["session"], "batch": batch_id,
+               "class": reservation_class, "cards": sorted({card_key(event) for event in represented})}
+    if reservation_class == "action":
+        attempt["event_ids"] = [event["id"] for event in represented]
+        for event in represented:
+            state["seen_actions"][event["wake_episode"]] = now
+            state["seen_actions"][event["id"]] = now
+    else:
         owner["seen"].update({event["id"]: now for event in selected})
         broadcasts = {event["id"]: now for event in selected if fleet_broadcast(event)}
         for other in same_chat:
             other["seen"].update(broadcasts)
-        attempts.append(dict(at=now, scope=scope, session=owner["session"], batch=batch_id,
-                             cards=sorted({card_key(event) for event in selected})))
-        # Reserve before either native side effect. An ambiguous failure must
-        # never be retried into an accumulating queue.
-        if owner["family"] == "codex":
-            jobs.append(dict(owner, scope=scope, batch_id=batch_id, text=text))
-    return jobs
+    state["attempts"].append(attempt)
+    # Reserve before either native side effect. An ambiguous failure must
+    # never be retried into an accumulating queue.
+    return [dict(owner, scope=scope, batch_id=batch_id, text=text)] if owner["family"] == "codex" else []
 
 
 def flush():

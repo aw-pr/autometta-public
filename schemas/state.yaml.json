@@ -129,6 +129,11 @@
             "enum": ["serial"],
             "description": "Explicit serial dispatch intent retained from the source card at queue time, independently of path_claims. Either member declaring serial prevents a pipeline pair. Historic rows without this field fall back to the source card declaration."
           },
+          "landing_action": {
+            "type": "string",
+            "enum": ["queue-successor"],
+            "description": "Optional card intent recorded at admission. Its landing may require preparation or admission of a successor."
+          },
           "path_claims": {
             "type": "array",
             "minItems": 1,
@@ -156,6 +161,11 @@
             "type": ["string", "null"],
             "format": "date-time",
             "description": "ISO 8601 timestamp of worker dispatch. Null while pending."
+          },
+          "blocked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Most recent transition into a blocked status, including a setup stall before worker dispatch. Used to distinguish decision episodes across retries."
           },
           "completed_at": {
             "type": ["string", "null"],
