@@ -102,3 +102,9 @@ Both seats run the three required smokes and `scripts/lesson-receipts-panel-smok
 ## Dispatch envelope
 
 Worker writes `state/envelopes/193-panel-lesson-receipts.json`. Verifier writes `state/verifiers/193-panel-lesson-receipts.json`.
+
+## Final disposition
+
+Attempt 3 started at 21:58:50 UTC on 26 November 2026 from `0e68709`. The worker reported PASS. Independent verification failed C1 at 22:21:56; C2 and C3 passed. The held-lock and delayed-`yq` cases now match the control, but three cases remain. A nine-second delay in the first receipt-directory `mkdir`, before the members launch, let the tick reap the verifier: the tick stamps `verifier_started_at` before the panel's own deadline starts. A nine-second delay in the post-synthesis conversion left the frozen smoke reading zero member exposures, because the synthesis is written before member records are converted. With the lock held and the pending-spill path blocked, the spill swallowed its I/O error and the caller deleted the hand-over record, losing six exposures. The tick preserved `wip/193-panel-lesson-receipts-attempt-3` at `c97ee69b06f72c7c4302a12586cbf11273c2d3c4`. Archives for all three attempts are under `state/uat/193-panel-lesson-receipts/`, with the attempt-3 verifier's replay drivers. The three pairs used 3,042,469, 2,635,023 and 4,700,714 cache-inclusive tokens. The stage is parked at its three-attempt cap.
+
+Recommended next step: a re-card that states the non-interference rule as a bounded, testable rule, with an oracle that injects the delays. No receipt-path external command may run between the tick's verifier clock and a member's exec. Hand-over records must be readable before consumption without any post-synthesis work. A hand-over record is deleted only once it is in the ledger. Alternatively, the operator's timing-resilience variant gives each receipt step a small fail-open time bound instead. Lessons: `P-20261126-e4a4` and `P-20261126-aabd`.
