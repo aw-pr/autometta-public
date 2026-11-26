@@ -9,11 +9,11 @@
 - **Base branch:** dev
 - **Run branch:** autometta/189-lesson-outcome-receipts
 - **Proposal:** P-20261125-24de
-- **Worker effort:** high
+- **Worker effort:** medium
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
 - **Depends on:** 188-live-lesson-lookup
 - **Pairing rationale:** Sonnet integrates the role receipts. Sol independently checks attempt isolation, replay and honest unknowns.
@@ -74,3 +74,16 @@ Use the existing Git and filesystem architecture and both model families. Keep p
 ## Dispatch envelope
 
 Write the worker envelope to `state/envelopes/189-lesson-outcome-receipts.json` and the independent verdict to `state/verifiers/189-lesson-outcome-receipts.json`.
+
+## Recovery log
+
+Attempt 1 started at 00:44:06 UTC on 26 November 2026 from `a4f2f575`. Worker PASS, independent verifier FAIL at 01:06:45. C1 passed. C2 and C3 failed on real panel and tick boundaries. The tick preserved `wip/189-lesson-outcome-receipts-attempt-1` at `888f993f56616c42562b9418cc0ef08016a7ea52`. The old card, frozen smoke, logs, envelope and verdict are checksummed in `state/uat/189-lesson-outcome-receipts/attempt-1/`. The worker and verifier together used 9,848,563 cache-inclusive tokens. This commit re-briefs the second worker attempt. Acceptance and the frozen digest remain in force.
+
+## Re-brief for attempt 2
+
+Restore the implementation files from the preserved commit relative to its parent, retaining this card and the current frozen smoke from the dispatch base. The outcomes reader, ordinary worker and verifier flow, optional feedback and historical envelopes already passed the cited checks. Concentrate changes and ordinary regression tests on these three specific integration failures. Preserve the successful behaviours through the public CLI.
+
+1. Record a panel exposure only for the individual member whose actual role invocation received that specific advisory block. The panel's synthesis alone cannot establish the other members' exposures. Exercise a mixed panel, including a refused invocation, successful members with and without reported use, and an ordinary missing vote. Preserve the exposure if delivery is established even when no verdict follows. An operator's read-only panel and every dry-run path must leave the event store untouched, including when a previous panel dispatch and new lesson exist for the same stage.
+2. Bind the worker identity to its actual dispatch while the tick still has a unique authoritative registration. Carry that exact binding through verifier consumption and recovery. Recover only when identity is established; unmatched or ambiguous dispatches retain an unknown verdict. Do not fall back to a timestamp prefix or a previous matching stage. Probe two worker starts in the same second, an unrecorded replacement and replay after the worker PID is cleared.
+3. Preserve enough durable information at the consumption boundary to finish a partially written group of outcome receipts after restart, including when the stage has already landed. Detect short writes and handle or reconcile truncated output under concurrent writers. Keep recovery idempotent, stage accounting and decisions independent of receipt storage, and uncertainty explicit if durable evidence is unavailable. Use the smallest persistent record that binds this consumed verdict to these exposures. Reconcile through a real subsequent tick or the ordinary read path, without requiring an operator command or re-dispatch.
+4. Both seats run the frozen outcome smoke and the scoped receipt regression. The independent verifier repeats the first verdict's scenarios with fresh disposable state and stub providers, using actual spawn, panel and tick-consumption paths. Compare the event ledger before and after a read-only panel, a refused member, partial append and restart. Check the same-second replacement, two concurrent writers, the independent verdict, and the budget counters. A helper-only pass is insufficient for these boundaries. Record commands and actual results, including fresh output for each failed case. No live provider is needed inside a regression fixture.
