@@ -129,7 +129,7 @@ update_stage_worker_pid() {
     exit 1
   fi
   STAGE_ID="$stage_id" PID="$pid" yq -i \
-    '(.stages[] | select(.id == strenv(STAGE_ID))).worker_pid = (strenv(PID) | tonumber) | .current_stage = strenv(STAGE_ID)' \
+    '(.stages[] | select(.id == strenv(STAGE_ID))).worker_pid = (strenv(PID) | tonumber) | (.stages[] | select(.id == strenv(STAGE_ID))).worker_dispatch_id = ("worker:" + ((.stages[] | select(.id == strenv(STAGE_ID))).started_at | tostring) + ":" + strenv(PID)) | .current_stage = strenv(STAGE_ID)' \
     "$state_path"
 }
 
@@ -200,7 +200,7 @@ main() {
     fi
   fi
   prompt="$(render_prompt "$work_dir" "$card_path" "$worker_identity" "$stage_id" "$(basename "$repo_root")" "$worker_family_notes")"
-  local lessons
+  local lessons=""
   if lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role worker 2>/dev/null)"; then
     prompt+="$lessons"
   fi
@@ -264,6 +264,10 @@ main() {
   # Non-interactive bash otherwise leaves background jobs in the tick's
   # process group. Job control gives each worker wrapper its own group, led by
   # the PID recorded below, while disown still protects it when the tick exits.
+  local receipt_launch_dir
+  receipt_launch_dir="$(mktemp -d 2>/dev/null || true)"
+  receipt_handover=("$script_dir/lesson-receipts.sh" handover "$repo_root" "$stage_id" worker --)
+  export AUTOMETTA_DISPATCH_LESSONS="${lessons-}" AUTOMETTA_RECEIPT_LAUNCH_DIR="$receipt_launch_dir"
   set -m
   case "$family" in
     codex)
@@ -275,13 +279,13 @@ main() {
           exit 1
         fi
         # shellcheck disable=SC2086
-        op-fetch $auth_pairs -- codex exec --oss --local-provider=ollama -m "$local_model" -C "$work_dir" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
+        op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" codex exec --oss --local-provider=ollama -m "$local_model" -C "$work_dir" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
       elif [[ -n "$codex_home_override" ]]; then
         # shellcheck disable=SC2086
-        CODEX_HOME="$codex_home_override" op-fetch $auth_pairs --pass CODEX_HOME -- codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
+        CODEX_HOME="$codex_home_override" op-fetch $auth_pairs --pass CODEX_HOME --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
       else
         # shellcheck disable=SC2086
-        op-fetch $auth_pairs -- codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
+        op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
       fi
       ;;
     claude)
@@ -289,7 +293,7 @@ main() {
       # "Total tokens:" line budget_parse_tokens_from_log needs. stderr goes
       # straight to the log so errors are never filtered.
       # shellcheck disable=SC2086
-      ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") -- claude --model "$(claude_model_for_identity "$worker_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
+      ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" claude --model "$(claude_model_for_identity "$worker_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
       ;;
     *)
       log_msg "unsupported worker family for identity: ${worker_identity}"
@@ -301,6 +305,7 @@ main() {
   # LaunchAgent tick exits after dispatch; disown prevents that SIGHUP reaching the worker subshell.
   disown "$pid" 2>/dev/null || true
   update_stage_worker_pid "$state_path" "$stage_id" "$pid"
+  "$script_dir/lesson-receipts.sh" launched "$receipt_launch_dir" "$pid" >/dev/null 2>&1 || true
 
   # Register into the per-agent liveness registry so the heartbeat watchdog
   # and the agent ticker can see this worker. Best-effort; never fatal.

@@ -3295,6 +3295,7 @@ consume_verifier_artefact() {
     *)    verifier_result="fail" ;;
   esac
   costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct"
+  "$script_dir/lesson-receipts.sh" consume "$repo_root" "$stage_id" "$artefact" >/dev/null 2>&1 || true
   _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path"
 
   local pair_head pair_tail
@@ -3738,6 +3739,8 @@ _process_repo_locked() {
     return 1
   fi
 
+  "$script_dir/lesson-receipts.sh" reconcile "$repo_root" >/dev/null 2>&1 || true
+
   # Budget-integrity guard: never dispatch against a budget that cannot be
   # read. A missing, empty or corrupt budget.json reads as "no cap hit" to
   # every jq comparison, so it would otherwise lift every cap at once. The
@@ -4150,6 +4153,7 @@ _process_repo_locked() {
         # Cost-log: the worker has exited and its log is final. Result is
         # read from the dispatch envelope inside the helper.
         costlog_emit_worker "$repo_root" "$state_yaml" "$current_stage" "$started_at"
+        "$script_dir/lesson-receipts.sh" bind-worker "$repo_root" "$current_stage" "$worker_pid" >/dev/null 2>&1 || true
         state_apply_json "$state_yaml" \
           '(.stages[] | select(.id == $id)).worker_pid = null' \
           --arg id "$current_stage"
@@ -4216,6 +4220,7 @@ _process_repo_locked() {
         env_notes_val="$(jq -r '.notes // ""' "$envelope_path")"
         local env_status_val
         env_status_val="$(jq -r '.status' "$envelope_path")"
+        "$script_dir/lesson-receipts.sh" worker-applied "$repo_root" "$current_stage" "$envelope_path" >/dev/null 2>&1 || true
 
         # fail: the worker itself says the run did not succeed. Do not
         # dispatch a verifier over a run its own author disowns.

@@ -228,6 +228,7 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
           | .verifier_completed_receipt = null
           | .started_at = null
           | .worker_pid = null
+          | .worker_dispatch_id = null
           | .verifier_pid = null
           | .worker_tokens = 0
           | .verifier_tokens = 0

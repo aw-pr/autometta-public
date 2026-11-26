@@ -727,6 +727,10 @@ main() {
     cloud_model="$(codex_cloud_model_for_identity "$verifier_identity")"
   fi
 
+  local receipt_launch_dir
+  receipt_launch_dir="$(mktemp -d 2>/dev/null || true)"
+  receipt_handover=("$script_dir/lesson-receipts.sh" handover "$repo_root" "$stage_id" verifier --)
+  export AUTOMETTA_DISPATCH_LESSONS="$lessons" AUTOMETTA_RECEIPT_LAUNCH_DIR="$receipt_launch_dir"
   case "$family" in
     codex)
       if [[ "$codex_transport" == "sdk" ]]; then
@@ -749,7 +753,7 @@ main() {
         log_msg "verifier-transport: sdk auth-route=${codex_mode} CODEX_HOME=${codex_home_override} auth_mode=$(jq -r '.auth_mode' "$codex_home_override/auth.json")"
         # shellcheck disable=SC2086
         ( cd "$work_dir" && CODEX_HOME="$codex_home_override" AUTOMETTA_DISPATCH_LESSONS="$lessons" \
-            op-fetch $auth_pairs --pass CODEX_HOME --pass AUTOMETTA_DISPATCH_LESSONS -- \
+            op-fetch $auth_pairs --pass CODEX_HOME --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" \
             python3 "$sdk_script" \
               --stage-id "$stage_id" \
               --card "$card_path" \
@@ -767,13 +771,13 @@ main() {
           exit 1
         fi
         # shellcheck disable=SC2086
-        op-fetch $auth_pairs -- codex exec --oss --local-provider=ollama -m "$local_model" -C "$work_dir" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
+        op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" codex exec --oss --local-provider=ollama -m "$local_model" -C "$work_dir" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
       elif [[ -n "$codex_home_override" ]]; then
         # shellcheck disable=SC2086
-        CODEX_HOME="$codex_home_override" op-fetch $auth_pairs --pass CODEX_HOME -- codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
+        CODEX_HOME="$codex_home_override" op-fetch $auth_pairs --pass CODEX_HOME --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
       else
         # shellcheck disable=SC2086
-        op-fetch $auth_pairs -- codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
+        op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
       fi
       ;;
     claude)
@@ -872,7 +876,7 @@ main() {
         fi
         # shellcheck disable=SC2086
         ( cd "$work_dir" && AUTOMETTA_DISPATCH_LESSONS="$lessons" \
-            op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS -- \
+            op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" \
             python3 "$sdk_script" \
               --stage-id "$stage_id" \
               --card "$card_path" \
@@ -900,7 +904,7 @@ main() {
         fi
         # shellcheck disable=SC2086
         ( cd "$work_dir" && AUTOMETTA_DISPATCH_LESSONS="$lessons" \
-            op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS -- \
+            op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" \
             python3 "$agent_sdk_script" \
               --stage-id "$stage_id" \
               --card "$card_path" \
@@ -914,7 +918,7 @@ main() {
         # Stream JSON + claude-token-log.sh forward progress and restore the
         # "Total tokens:" line; see spawn-worker.sh claude branch.
         # shellcheck disable=SC2086
-        ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") -- claude --model "$(claude_model_for_identity "$verifier_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
+        ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" claude --model "$(claude_model_for_identity "$verifier_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
       fi
       ;;
     *)
@@ -927,6 +931,7 @@ main() {
   # LaunchAgent tick exits after dispatch; disown prevents that SIGHUP reaching the verifier subshell.
   disown "$pid" 2>/dev/null || true
   update_verifier_state "$state_path" "$stage_id" "$pid" "$artefact_path"
+  "$script_dir/lesson-receipts.sh" launched "$receipt_launch_dir" "$pid" >/dev/null 2>&1 || true
 
   # Register into the per-agent liveness registry. Best-effort.
   local budget_secs=0

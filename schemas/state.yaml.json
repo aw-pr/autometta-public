@@ -196,6 +196,10 @@
             "type": ["integer", "null"],
             "description": "OS pid of the dispatched worker process, if applicable. Null for sub-agent dispatches that run in-harness."
           },
+          "worker_dispatch_id": {
+            "type": ["string", "null"],
+            "description": "Identity of the latest worker launch, worker:<started_at>:<pid>, written by spawn-worker.sh. Lesson receipts join a verdict only to the worker dispatch this names. Reset by a requeue."
+          },
           "verifier_pid": {
             "type": ["integer", "null"],
             "description": "OS pid of the dispatched verifier process, if applicable."

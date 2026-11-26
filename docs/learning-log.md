@@ -219,6 +219,51 @@ prompt. A panel shares one snapshot. Advice is prior evidence and has no
 effect on acceptance, caps or permissions. Missing or unreadable advisory
 data leaves the prompt usable.
 
+## Lesson outcomes
+
+Each dispatch that is shown a lesson leaves a receipt in
+`state/lesson-receipts/events.jsonl` in the subscriber, written by
+`scripts/lesson-receipts.sh`. Receipts hold ids, never advice text, prompts
+or notes. The block is parsed from the exact text the role received and is
+recorded at hand-over, immediately before the provider process is exec'd and
+after any `op-fetch` refusal point, so a dry run, an author preview or a
+refusal before hand-over records nothing. A provider that then fails to exec
+(a missing binary or a bad interpreter) keeps its exposure; that is a
+documented limit, as such a dispatch already fails loudly. Every worker start takes its own attempt
+ordinal; a rewind or redispatch is a new dispatch. A verifier dispatch is
+identified by `<verifier_attempts>:<verifier_started_at>`. A verifier panel
+writes no receipts, whether launched by the tick, read-only or a dry run; on a
+stage verified by a panel the worker's exposures keep a `null` verdict.
+
+A worker dispatch is `worker:<started_at>:<pid>`. `spawn-worker.sh` records it
+as `worker_dispatch_id` on the stage record, and a requeue clears it. While the
+state still holds the worker's pid, the tick writes a `bound` event for it.
+When a verifier is dispatched, the worker it verifies is fixed from
+`worker_dispatch_id`, and only if a `bound` event exists for exactly that
+identity; the verifier start, the worker's reported ids and the verdict join
+through it. With no such binding no worker exposure gains a verdict and
+existing verdicts are unchanged. Nothing matches by `started_at`, pid or
+position.
+
+A role that used a displayed lesson may put `USED-LESSON: P-YYYYMMDD-xxxx` on
+a line of its own in its worker notes or verifier `additional_findings`. It
+is optional. An omission reads as `unreported`, and an id the role was not
+shown on that dispatch is dropped. A panel artefact is ignored.
+
+When the tick consumes an independent verifier verdict it joins that PASS or
+FAIL to the worker dispatch the verifier checked and to the verifying
+dispatch. The first consumed verdict for an exposure stands. A worker PASS is
+never an outcome, and an exposure with no consumed verdict reports `null`.
+Each consumed verdict is first pinned in `state/lesson-receipts/consumed/`
+(atomic, first write wins). Events a crash kept out of the ledger are
+re-appended from those records by the next tick, `reconcile` or read.
+
+`autometta lessons outcomes REPO [--id ID] [--json]` prints one row per
+exposure (lesson, run, stage, attempt, role, dispatch, `applied` or
+`unreported`, verdict) or a human summary with counts and references. It reads
+the receipts alone and changes no proposal. A PASS after an applied lesson is
+an observation, not evidence that the lesson caused it.
+
 ## What stays where
 
 - `memory/proposals.jsonl`: suggested harness changes and their lifecycle.
