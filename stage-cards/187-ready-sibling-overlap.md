@@ -13,7 +13,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 2
+- **Recovery attempt:** 3
 - **Dispatch:** serial
 - **Depends on:** 186-worktree-readiness
 - **Pairing rationale:** Sonnet implements the narrow graph exception. Sol verifies ancestry, scope and existing ordered landing.
@@ -83,6 +83,19 @@ Apply the preserved change as a patch onto the dispatch base: `git diff e9ea9a48
 3. **Run-design guidance contradicts itself.** `skills/autometta-run-design/SKILL.md:64-69` still tells operators to use a legacy Gate for any card reading another stage's output, which admission now refuses for dependency cards; point it at `Depends on`. Lines 31-37 and 80-85 say alternating workers put the overlapping roles on different provider windows, contradicting the Ready siblings section at 103-112 and the same-provider quota case; make all three agree that the tail worker can share the head verifier's provider and is held by the ordinary quota gate.
 
 Both seats run the four required smokes again. The independent verifier repeats the duplicate-Dispatch and moved-base scenarios with fresh disposable fixtures through real admission and the real pair path, spot-checks the earlier passing cases, and reads the run-design skill and template through as an author would.
+
+Attempt 2 started at 18:16:02 UTC on 26 November 2026 from `a435caf`. Worker PASS, independent verifier FAIL at 18:33:03 on C2 and C3; C1 passed. All three attempt-1 defects are fixed: duplicate Dispatch lines are refused, a tail on a moved base stays pending, and the run-design guidance agrees. The tick preserved `wip/187-ready-sibling-overlap-attempt-2` at `e22128748aff6d2a7f22657f9c50eca219015b95`, which contains attempt 1's work plus the repairs. Archive checksummed in `state/uat/187-ready-sibling-overlap/attempt-2/`. The pair used 8,255,286 cache-inclusive tokens. The verdict's `HARNESS:` line is `P-20261126-57c0`. Attempt 3 is the final attempt; it exceeds the pooled retry allowance and dispatches only with the operator's explicit approval.
+
+## Re-brief for attempt 3
+
+Apply the preserved change as a patch onto the dispatch base: `git diff e2212874^ e2212874 | git apply`. It applied cleanly at `a435caf`. Do not check out whole files. Keep this card and the frozen smoke from the dispatch base. Reproduce each defect red before the fix and green after it, and cite both outputs in the envelope; an envelope without them is incomplete. Confine changes and new regressions to these four defects.
+
+1. **Base moves during admission.** The verifier advanced `dev` during network preflight, after the tip comparison; the tail worktree was cut on the new tip and the pair ran with unequal tips (`scripts/tick.sh:1594-1601,1653-1683,2297-2301`). After cutting the tail worktree, compare its actual HEAD with the head's recorded `dispatch_base_tip`; on a mismatch remove the worktree, spawn nothing, and leave the tail pending.
+2. **merge-awaiting lands a tail past its head.** With the head awaiting on a conflict and the tail awaiting on a disjoint diff, `scripts/phat-controller.sh merge-awaiting` merged the tail, because the pair link was deleted at cleanup (`scripts/tick.sh:1900-1910,3376-3383`, `scripts/phat-controller.sh:1114-1134,1142-1173`). Keep the head-before-tail relation until the head has landed, and have every landing path, merge-awaiting included, leave a dependent tail awaiting while its head is unlanded.
+3. **The tip check applies to legacy pairs.** Historical claims-only rows with no `dispatch` field were refused after `dev` moved, where the unchanged HEAD started them (`scripts/tick.sh:1529-1547,1594-1601`). Apply the tip check only to opted-in dependency sibling pairs; legacy claims-only pairing keeps its previous behaviour exactly.
+4. **Schema lags the new phase.** The state written by the awaiting-head transition fails validation because `head-awaiting` is absent from `pipeline_pair.phase` (`scripts/tick.sh:1729-1738`, `schemas/state.yaml.json:43-46`). Add it, and validate a state file from each new transition in an ordinary regression.
+
+Both seats run the four required smokes again. The independent verifier repeats these four scenarios with fresh disposable fixtures through real admission, the real pair path and merge-awaiting, spot-checks the earlier passing cases, and validates the full state after each pair transition.
 
 ## Dispatch envelope
 
