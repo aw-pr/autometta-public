@@ -17,12 +17,12 @@
 - **Dispatch:** serial
 - **Depends on:** 192-lesson-receipts-core
 - **Pairing rationale:** Sonnet adds one hand-over hook per panel member. Sol checks refusal, crash and read-only cases on the real panel path, as it did for 189.
-- **Open decisions:** 1. Freeze the oracle against the receipts module once 192 has landed, prove it red there, and run the Codex cold read.
-- **Cold read:** DRAFT, not yet done.
+- **Open decisions:** none
+- **Cold read:** Codex (GPT) read-only, 26 November 2026; findings folded in.
 
 ## Surfacing concern
 
-Stage 189 inferred panel delivery after the fact, from liveness, an artefact or exit 0. That counted a Codex member refused by `op-fetch` before exec and missed an SDK member that received the advice and then exited non-zero. On 26 November 2026 the operator approved this card as the second half of the 189 split. Delivery is recorded by a launcher step at hand-over, not inferred afterwards. Stage 192 deliberately leaves panels writing no receipts.
+Stage 189 inferred panel delivery after the fact, from liveness, an artefact or exit 0. That counted a Codex member refused by `op-fetch` before exec and missed an SDK member that received the advice and then exited non-zero. On 26 November 2026 the operator approved this card as the second half of the 189 split. Delivery is recorded by a launcher step at hand-over, not inferred afterwards. Stage 192 landed (`8dbe2ad`) with panels writing no receipts and with the operator's amendment that an exposure means the admitted command reached hand-over. Its `scripts/lesson-receipts.sh handover` verb already does that for ordinary roles; this card uses the same verb for every panel member. A Codex cold read raised five material points, folded in: the worker joins a panel verdict only when a member reached hand-over, the frozen assertions pin member ids, the pre-consumption state and the FAIL synthesis, hand-over entry is observed directly in isolated read-only and dry-run fixtures, the verifier reconstructs the decisive real-path cases from 189's attempt-3 verdict, and the learning-log doc is corrected.
 
 ## Objective
 
@@ -34,19 +34,21 @@ Each panel member that was actually handed the advisory block has exactly its ow
 - `scripts/spawn-verifier.sh`
 - `scripts/lesson-receipts.sh`
 - `scripts/verify-sdk.py`
+- `scripts/lesson-receipts-panel-smoke.sh`
 - `docs/learning-log.md`
 - `state/uat/189-lesson-outcome-receipts/`
 
 ## Deliverables
 
-1. A hand-over step that runs inside each panel member's admitted command, after `op-fetch` has admitted it and immediately before the provider process starts. For the Codex CLI member it writes that member's `shown` exposures and then execs `codex`. For an SDK member the SDK script writes them just before its first request. A member refused before that point records nothing. A member that crashes after it records its exposure, with a null verdict until an independent verdict is consumed.
-2. `consume` joins the panel's consumed verdict and each member's own `USED-LESSON:` lines to that member's exposures only. A panellist's use is never attributed to another member.
+1. `scripts/spawn-verifier-panel.sh` runs every member's provider through `scripts/lesson-receipts.sh handover` inside the command `op-fetch` admits, keyed to that member (`<verifier dispatch>#<member id>`), extending the verb for a member id. A member refused before hand-over records nothing; a member that reaches hand-over keeps its exposure whatever happens after, with a null verdict until an independent verdict is consumed. Keep invoking the SDK member as `python3 <script>` and the Codex member as `codex` inside the admitted command; the frozen fixture substitutes providers at exactly those points.
+2. `consume` joins the panel's consumed verdict to each member exposure and to the worker dispatch the panel verified (the same recorded-binding rule as 192), and each member's own `USED-LESSON:` lines to that member only. The worker joins a panel verdict only when at least one member reached hand-over; a synthesis with no member hand-over leaves the worker null, as `scripts/lesson-receipts-smoke.sh` expects. Repeat consumption changes nothing.
 3. A read-only panel, a dry run and a preview never run the hand-over step.
+4. `docs/learning-log.md`: replace the statement that panels write no receipts and ignore panel artefacts with the per-member hand-over behaviour.
 
 ## Acceptance criteria
 
-1. Both seats run the frozen smoke (to be written after 192 lands) and `bash scripts/lesson-receipts-smoke.sh`. With stub providers: a Codex member refused by an `op-fetch` stub records zero exposures; a Codex member and an SDK member that each receive the block and exit non-zero before voting each keep their exposures; a voting member's applied use is credited to it alone.
-2. The independent verifier repeats 189's attempt-3 panel scenarios through the real `scripts/spawn-verifier-panel.sh` and tick consumption, using the archived drivers under `state/uat/189-lesson-outcome-receipts/` as reference. A read-only panel and `AUTOMETTA_DRY_RUN=1 scripts/spawn-verifier.sh` on a panel stage leave `state/lesson-receipts/` byte for byte unchanged.
+1. Both seats run the frozen smoke `bash scripts/panel-receipts-contract-smoke.sh`, `bash scripts/lesson-receipts-smoke.sh` and `bash scripts/lesson-receipts-core-contract-smoke.sh`. In the frozen fixture the Opus member is refused before hand-over and records nothing, the Sonnet SDK member votes and reports use, and the Codex member reaches hand-over and exits 17 without a vote; before consumption exactly members 1 (Sonnet) and 2 (Codex) have exposures with null verdicts; the one-vote synthesis is FAIL; use is credited to Sonnet alone; both members and the verified worker take that FAIL; read-only and dry-run panels, the dry run on an isolated copy, never enter hand-over; and repeat consumption is a no-op. `scripts/lesson-receipts-panel-smoke.sh` asserts 192's no-receipt panels; update it to 193's behaviour, keeping its read-only and dry-run checks.
+2. The independent verifier repeats the two decisive 189 attempt-3 cases through the real `scripts/spawn-verifier-panel.sh` and tick consumption, with the opposite family assignments to the frozen fixture: a Codex member refused before exec records nothing, and a Sonnet member that reaches hand-over and exits 17 keeps its exposure. Reconstruct them from `state/uat/189-lesson-outcome-receipts/attempt-3/verifier.json`; the archived attempt-2 drivers assume the provider is the first admitted argument and need adapting. Also check that a panel whose members are all refused leaves the worker null. A read-only panel and `AUTOMETTA_DRY_RUN=1 scripts/spawn-verifier.sh` on a panel stage leave `state/lesson-receipts/` byte for byte unchanged.
 3. Ordinary worker and verifier receipts from 192 are unchanged: its frozen smoke stays green.
 
 ## Constraints
@@ -55,9 +57,9 @@ Keep prior frozen contracts unchanged. Receipt writes stay observational and nev
 
 ## Contract test
 
-- **Test file:** None
-- **Assertions digest:** None
-- **Oracle proof:** DRAFT. Written through autometta-oracle after 192 lands.
+- **Test file:** `scripts/panel-receipts-contract-smoke.sh`
+- **Assertions digest:** `sha256:6b2086cfa02c25c5d52962e669a68fc706e0200cde4f64a776950ebb74d55975`
+- **Oracle proof:** On base `8dbe2ad` the read-only and dry-run assertions pass, as they must stay, and the first member assertion fails: the panel records no member exposures and the worker verdict stays null, which is 192's documented behaviour. No reference implementation was built; the fixture reuses 192's panel harness with a stub `op-fetch` that refuses before running anything, so a correct hand-over wrapper is the only way to produce member exposures.
 
 ## Out of scope
 
