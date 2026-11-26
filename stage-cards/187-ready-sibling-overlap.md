@@ -100,3 +100,7 @@ Both seats run the four required smokes again. The independent verifier repeats 
 ## Dispatch envelope
 
 Worker writes `state/envelopes/187-ready-sibling-overlap.json`. Verifier writes `state/verifiers/187-ready-sibling-overlap.json`.
+
+## Final disposition
+
+Attempt 3 started at 19:18:26 UTC on 26 November 2026. The worker reported PASS. Independent verification failed C2 at 19:35:17; C1 and C3 passed. Attempt 2's four defects are fixed: the post-cut tip check, merge-awaiting holding a tail behind a conflicted head, legacy claims-only pairs and the schema enum. Three cases remain. A tail fast-forwards to `dev` when its head ends `verifier_failed` with no integration record. Bulk merge-awaiting lands sibling edits to distinct hunks of one file, bypassing the file-overlap escalation. A missing head `dispatch_base_tip` skips both tip guards. The tick preserved `wip/187-ready-sibling-overlap-attempt-3` at `a87e0a39073eb6d564153e98c1e6bd6da42822dd`. All three attempt archives are under `state/uat/187-ready-sibling-overlap/`. The three pairs used 4,463,408, 8,255,286 and 5,450,546 cache-inclusive tokens. The verdict's `HARNESS:` line is `P-20261126-94ff`. The stage is parked at its three-attempt cap. Recommended next step: a redesign card whose rule is that a tail lands only after its head has landed, and otherwise drops to serial, with an oracle built on real worktrees.
