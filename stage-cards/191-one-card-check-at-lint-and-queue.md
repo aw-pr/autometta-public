@@ -14,7 +14,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
 - **Depends on:** 186-worktree-readiness
 - **Pairing rationale:** Sonnet wires one existing validator into two entry points. Sol checks the three entry points agree and that prose never changes an exit code.
@@ -76,6 +76,20 @@ Restoring any of 185's preserved work (its prose refusals are superseded); retir
 - **Worker wall-clock:** 60 minutes
 - **Verifier wall-clock:** 40 minutes
 - **Spend basis:** 3M cache-inclusive tokens for one worker and verifier, from 185's three pairs (2.05M, 2.50M, 1.93M). Preparation checkpoint 10% of that, about 300k.
+
+## Recovery log
+
+Attempt 1 started at 20:15:52 UTC on 26 November 2026 from `8dbe2ad`. Worker PASS, independent verifier FAIL at 20:24:09 on C1 and C2; C3 passed. The frozen smoke, every named refusal on committed fixtures, idempotent admission, the three prose fixtures, the existing lint regressions and the documentation all passed. The tick preserved `wip/191-one-card-check-at-lint-and-queue-attempt-1` at `3eec160076aa7fe8b134a904e450de2a4d8089f3`. Archive checksummed in `state/uat/191-one-card-check-at-lint-and-queue/attempt-1/`. The pair used 1,821,484 cache-inclusive tokens. Attempt 2 is a repair under the standing recovery policy; acceptance, the frozen digest and the pairing are unchanged.
+
+## Re-brief for attempt 2
+
+Apply the preserved change as a patch onto the dispatch base: `git diff 3eec1600^ 3eec1600 | git apply`. Do not check out whole files. Keep this card and the frozen smoke from the dispatch base. Reproduce each defect red before the fix and green after it, and cite both outputs in the envelope. Confine changes and new ordinary regressions to these three defects.
+
+1. **Insertion keeps a second digest parser.** A correct backticked digest followed by two trailing spaces gave lint 0 and checker 0 but insertion 1: the shared check trims the declaration (`scripts/check-contract-test-gate.sh:169-187`), then `scripts/add-stage.sh:132-149,182-187` re-parses it and rejects. Insertion must decide the contract declaration through the shared check alone.
+2. **`Evidence capture` accepts more than `worker`.** `- **Evidence capture:** worker.` was admitted and queued because the shared predicate allows a trailing period (`scripts/card-lint.sh:185-189,219-225,342-347`). Accept exactly `worker` (surrounding whitespace aside) and refuse anything else at both entry points.
+3. **Metadata lines are read from anywhere in the card.** A fenced quotation of `- **Evidence capture:** verifier` under Surfacing concern, on a card with no such metadata, made both entry points refuse (`scripts/card-lint.sh:125-137,185-189,210-225,234-237,342-347`). Read `Evidence capture`, `Gate` and `Depends on` only from the Metadata section and outside fenced code, so prose and quotations never decide admission.
+
+Both seats run the frozen smoke and the regressions again. The independent verifier repeats these three cases with committed fixtures at both entry points and the checker, and spot-checks the earlier passing cases.
 
 ## Dispatch envelope
 
