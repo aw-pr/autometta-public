@@ -21,6 +21,8 @@ source "$script_dir/resolve-root.sh"
 source "$script_dir/vendor-set.sh"
 # shellcheck source=./escalations.sh
 source "$script_dir/escalations.sh"
+# shellcheck source=./worktree-readiness.sh
+source "$script_dir/worktree-readiness.sh"
 
 controller_home="$(autometta_controller_home)"
 controller_log_dir="$controller_home/log"
@@ -1596,7 +1598,7 @@ pipeline_try_dispatch_tail() {
     return 1
   fi
 
-  local card_path work_dir now_iso base_tip dispatch_base_tip
+  local card_path work_dir now_iso base_tip dispatch_base_tip worktree_rc=0
   card_path="$(stage_card_for_id "$repo_root" "$tail_stage" "$manifest_path")"
   [[ -n "$card_path" ]] || { log "pipeline pair ${head_stage} + ${tail_stage} refused: tail card missing"; return 1; }
   if ! quota_gate_role_dispatch "$repo_root" "$state_yaml" "$tail_stage" worker; then
@@ -1618,7 +1620,11 @@ pipeline_try_dispatch_tail() {
     return 1
   fi
   base_tip="$(git -C "$repo_root" rev-parse "refs/heads/${base_branch}" 2>/dev/null || true)"
-  if ! work_dir="$(ensure_run_worktree "$repo_root" "$tail_stage" "$base_branch")" || [[ -z "$work_dir" ]]; then
+  work_dir="$(ensure_run_worktree "$repo_root" "$tail_stage" "$base_branch" "$card_path")" || worktree_rc=$?
+  if (( worktree_rc == 2 )); then
+    return 1
+  fi
+  if (( worktree_rc != 0 )) || [[ -z "$work_dir" ]]; then
     log "pipeline pair ${head_stage} + ${tail_stage} refused: tail run worktree failed"
     return 1
   fi
@@ -2192,17 +2198,34 @@ run_worktree_holds_unpinned_work() {
 # state/ to the shared repo_root/state/ (state.yaml, budget.json, logs,
 # handoffs, verifier artefacts all stay centralised; only code deliverables
 # live in the worktree). Prints the worktree path on success, prints
-# nothing and returns non-zero on failure.
+# nothing and returns 2 on a dependency deferral or 1 on a worktree failure.
 #
 # It refuses, removing nothing, when the prior attempt left work it cannot
 # pin first (see run_worktree_holds_unpinned_work).
 ensure_run_worktree() {
   local repo_root="$1" stage_id="$2" base_branch="$3"
-  local run_branch work_dir
+  local card_path="${4-}" dependency_mode='' dependency_source diagnostic run_branch work_dir
+  if (( $# < 4 )); then
+    card_path="$(stage_card_for_id "$repo_root" "$stage_id")"
+  fi
+  if [[ -n "$card_path" ]] && ! dependency_mode="$(worktree_dependency_mode "$card_path" 2>&1)"; then
+    log "dispatch deferred: worktree readiness for ${stage_id} ($dependency_mode)"
+    return 2
+  fi
+  if [[ "$dependency_mode" == "local-copy" ]]; then
+    if ! dependency_source="$(worktree_dependency_source "$repo_root" 2>&1)"; then
+      log "dispatch deferred: worktree readiness for ${stage_id} ($dependency_source)"
+      return 2
+    fi
+  fi
   run_branch="$(run_branch_for_stage "$stage_id")"
   work_dir="$(worktree_path_for_stage "$repo_root" "$stage_id")"
   if run_worktree_holds_unpinned_work "$repo_root" "$stage_id" "$base_branch"; then
     return 1
+  fi
+  if [[ "$dependency_mode" == "local-copy" ]] && ! clear_interrupted_dependency_staging "$work_dir"; then
+    log "dispatch deferred: worktree readiness for ${stage_id} (cannot clear interrupted node_modules staging in ${work_dir}; check write permissions)"
+    return 2
   fi
   remove_run_worktree "$repo_root" "$stage_id"
   (
@@ -2237,26 +2260,21 @@ ensure_run_worktree() {
   if ! assert_run_worktree_state_link "$repo_root" "$stage_id"; then
     return 1
   fi
-  # A fresh worktree has no node_modules, so every gate the card leans on
-  # (tsc, vitest, the verify script) exits 127 and the stage comes back
-  # partial with its acceptance criteria unverified rather than failed --
-  # observed on emergence-lab stage 13, 2026-08-23. Share the checkout's
-  # own install rather than running npm ci per dispatch, which would add
-  # minutes to every worktree in every repo, node or not.
-  if [[ -d "$repo_root/node_modules" && ! -e "$work_dir/node_modules" ]]; then
+  if [[ "$dependency_mode" == "local-copy" ]]; then
+    if ! diagnostic="$(provision_worktree_dependencies "$dependency_source" "$work_dir" 2>&1)"; then
+      log "dispatch deferred: worktree readiness for ${stage_id} (${diagnostic:-cannot provision node_modules; check the run worktree})"
+      return 2
+    fi
+  # Older cards share the checkout's install to make tool checks available
+  # without a package install on each dispatch.
+  elif [[ -d "$repo_root/node_modules" && ! -e "$work_dir/node_modules" ]]; then
     ln -s "../$(basename "$repo_root")/node_modules" "$work_dir/node_modules"
     # A repo that ignores "node_modules/" does not ignore this, because the
     # trailing slash matches a directory and what we just made is a symlink.
     # emergence-lab's stage-57 worker duly committed it, putting a link that
     # dangles in every clone onto the base branch. Exclude it per worktree so
     # no subscriber has to fix its own .gitignore for an artefact we created.
-    local exclude_file
-    exclude_file="$(git -C "$work_dir" rev-parse --git-path info/exclude 2>/dev/null)"
-    if [[ -n "$exclude_file" ]]; then
-      mkdir -p "$(dirname "$exclude_file")"
-      grep -qxF '/node_modules' "$exclude_file" 2>/dev/null \
-        || printf '/node_modules\n' >>"$exclude_file"
-    fi
+    worktree_exclude "$work_dir" '/node_modules'
   fi
   printf '%s\n' "$work_dir"
 }
@@ -3359,8 +3377,12 @@ dispatch_pending_stage_if_available() {
     local next_stage_reserve_exempt=false
     [[ "$QUOTA_GATE_RESOLVED_WINDOW" == "overnight" || "$QUOTA_GATE_RESOLVED_WINDOW" == "drain-ignore-reserve" ]] \
       && next_stage_reserve_exempt=true
-    local work_dir dispatch_base_tip
-    if ! work_dir="$(ensure_run_worktree "$repo_root" "$next_stage" "$base_branch")" || [[ -z "$work_dir" ]]; then
+    local work_dir dispatch_base_tip worktree_rc=0
+    work_dir="$(ensure_run_worktree "$repo_root" "$next_stage" "$base_branch" "$card_path")" || worktree_rc=$?
+    if (( worktree_rc == 2 )); then
+      return 0
+    fi
+    if (( worktree_rc != 0 )) || [[ -z "$work_dir" ]]; then
       log "could not cut a run worktree for ${next_stage} in ${repo_root} from ${base_branch}, stalling stage"
       state_apply_json "$state_yaml" \
         '(.stages[] | select(.id == $id)).status = "stalled" | (.stages[] | select(.id == $id)).stall_marker = "run_worktree_failed"' \
@@ -3382,7 +3404,7 @@ dispatch_pending_stage_if_available() {
         --arg id "$next_stage" --arg now "$now_iso" --arg base "$base_branch" --arg dispatch_base_tip "$dispatch_base_tip" \
         --argjson exempt "$next_stage_reserve_exempt"
       local worker_spawn_rc=0
-      AUTOMETTA_RESERVE_GATED=1 "$script_dir/spawn-worker.sh" "$card_path" "$repo_root" "$work_dir" || worker_spawn_rc=$?
+      spawn_worker_for_stage "$card_path" "$repo_root" "$work_dir" || worker_spawn_rc=$?
       if (( worker_spawn_rc != 0 )); then
         halt_dispatch_configuration_fault "$repo_root" "$next_stage" worker
         log "stage ${next_stage} halted: worker dispatch command failed before an agent started (dispatch-configuration-fault, exit ${worker_spawn_rc})"

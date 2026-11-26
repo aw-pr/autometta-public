@@ -168,6 +168,53 @@ that check. Claims are a dispatch precondition,
 not a landing guarantee: after N passes, the tick checks both actual diffs and
 escalates rather than rebasing on any file overlap or conflict.
 
+### Worktree dependencies
+
+Add `- **Worktree dependencies:** local-copy` to a card when its tools need a
+real `node_modules` inside the run worktree. Omit the line for the usual
+worktree setup, which links to the subscriber's dependencies when available.
+`local-copy` is the only accepted mode.
+
+From the Autometta checkout, run the read-only check with the subscriber
+checkout and the card path:
+
+```sh
+scripts/worktree-readiness.sh REPO CARD
+```
+
+Exit 0 means the card omits the declaration or the source directory is readable.
+Exit 1 asks you to restore `node_modules` in the subscriber checkout and rerun
+the check. `add-stage` reports this temporary gap and still queues the card.
+Exit 2 identifies invalid metadata or invocation. Correct the declaration
+before queueing.
+
+The tick rechecks readiness before starting either an ordinary or pipelined
+worker. It clones the dependency files where supported or copies them and
+checks that relative symlinks stay inside the copy. For an unsafe link, restore
+the source with files or relative links that stay inside `node_modules`. For a
+copy error, check source permissions and free space. The tick logs the cause
+and leaves the stage pending without consuming a worker attempt. A complete
+copy is moved into place in one step and excluded through Git's local
+`info/exclude`. The verifier uses the same run worktree. The check and copy use
+local files. The existing network and provider gates still apply to dispatch.
+
+### Acceptance environment
+
+Use a small capability probe in the judging seat when the acceptance command
+depends on its harness, sandbox or worktree. Examples include launching the
+required browser, creating and removing a scratch file in the permitted
+evidence directory, and running `/bin/ps` against a known process when host
+process inspection is part of acceptance. Run dependency-sensitive probes
+in a disposable worktree with the declared dependency layout. Use the existing
+network and provider checks for connectivity and route availability.
+
+Keep a short receipt with the card evidence. Record the commit, judging role
+and harness, worktree and sandbox, probe command, exit status and observed
+result. For example, if the browser launch worked at carding and now exits
+before the app loads on the same commit, record the runtime error and when it
+was observed. A product assertion has a verdict once the probe succeeds and
+the assertion actually runs.
+
 ## 4. Scheduling
 
 macOS uses one fleet LaunchAgent, `com.autometta.tick.fleet`, installed once per

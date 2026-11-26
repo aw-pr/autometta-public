@@ -108,7 +108,15 @@ enough that its diff fits one sentence:
    and can that seat run it? Codex roles run under workspace-write: no
    socket unless `Requires network`, no browser unless `Requires GUI`. A
    one-shot `claude -p` session cannot wait for a background batch. The
-   wall clock is what the card declares.
+   wall clock is what the card declares. If the command depends on the
+   harness or worktree, run a quick probe in the actual judging seat. Check
+   that the browser launches, the seat can write to its permitted evidence
+   directory, or `/bin/ps` can inspect a known process on the host, according
+   to what the criterion needs. Use the existing network and provider gates
+   for connectivity and route availability. Record the commit, seat, sandbox,
+   worktree, command, exit status and observed result with the card evidence.
+   Record an unavailable capability as an environment gap and preserve the
+   cause separately from the result of any product assertion that ran.
 3. **Baseline.** Record red or green for each acceptance command, reusing
    evidence on unchanged source/environment. Run missing or invalidated checks.
    An unintended baseline failure (card 116), or
@@ -164,6 +172,14 @@ the card or assign it explicitly as evidence work for a bounded attempt. A same-
 all you can use, say so in the card's Surfacing concern.
 
 ## 4. Lint, then queue
+
+If tools need private dependencies in the run worktree, declare
+`- **Worktree dependencies:** local-copy` and run
+`scripts/worktree-readiness.sh REPO CARD`. The command checks for a readable
+source `node_modules` without copying or installing anything. A missing source
+is reported and the card can still queue. Restore the source before dispatch.
+The tick checks again and reports copy or unsafe symlink errors as runtime
+deferrals. See [Worktree dependencies](../../docs/setup.md#worktree-dependencies).
 
 Before queue review, run `scripts/readiness-headroom.sh REPO CARD BATCH RETRY`.
 Use nonnegative integer token estimates: CARD is one worker/verifier attempt,

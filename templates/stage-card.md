@@ -23,6 +23,9 @@ Dispatch happens in an ephemeral worktree cut from the base branch (`git worktre
 - **Requires GUI:** <<true if any role must drive a browser, screenshot, or otherwise reach the window server; omit otherwise. Codex roles are sandboxed and every browser aborts at NSApplication init without this, headless included. It grants that agent full machine access, so declare it only when the acceptance criteria genuinely need it.>>
 - **Requires network:** <<true if any role must reach the network from a shell command it runs, for example a stage whose deliverable is itself an agent session; omit otherwise. Codex roles run under workspace-write, which denies the socket: an agent session started without this dies on "Unable to connect to API (FailedToOpenSocket)" before its first tool call. Unlike Requires GUI this keeps the filesystem sandbox and opens only the socket, so prefer it whenever the network is all that is missing.>>
 - **Requires agent home:** <<true if a role spawns an agent session that needs to write under the Claude home directory, for example the per-session directory Claude Code creates at startup; omit otherwise. Reads of $HOME are already permitted, so this grants write access only, to the `session-env` directory inside it, and the sandbox mode is unchanged. Without it an SDK session dies on "EPERM ... mkdir '~/.claude/session-env/<session-id>'".>>
+<!-- Add `- **Worktree dependencies:** local-copy` under Metadata when the
+worker and verifier need a private copy of the subscriber's node_modules.
+Omit it to use the usual worktree setup. -->
 - **Verifier panel:** false
 - **Recovery attempts:** 3
 - **Recovery attempt:** 1

@@ -179,6 +179,13 @@ main() {
   local stage_id worker_identity verifier_identity gate_type gate_stage_id gate_json path_claims_json path_claims_state_json depends_on_json dispatch_line landing_action exists_count run_id candidate_json
   stage_id="$(extract_stage_id "$stage_card_path")"
   validate_contract_test "$stage_card_path"
+  local readiness_rc=0
+  "$script_dir/worktree-readiness.sh" "$repo_root" "$stage_card_path" || readiness_rc=$?
+  case "$readiness_rc" in
+    0) ;;
+    1) log_msg "worktree dependencies for ${stage_id} are temporarily unavailable; dispatch will recheck" ;;
+    *) exit "$readiness_rc" ;;
+  esac
   exists_count="$(STAGE_ID="$stage_id" yq -r '.stages | map(select(.id == strenv(STAGE_ID))) | length' "$state_path")"
   if [[ "$exists_count" != "0" ]]; then
     log_msg "exists: ${stage_id}"
