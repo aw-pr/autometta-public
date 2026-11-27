@@ -52,7 +52,7 @@ use `requeue-stage.sh --keep-budget` for policy-driven recovery. Existing budget
 quota, pause, failure-cap and schedule gates still apply. Do not increase caps,
 clear a halt, renew a wake lease or change provider pairing to obtain a retry.
 
-Stop on the third failed attempt, a requirement/design change, a weaker
+Stop when the last allowed attempt fails, on a requirement/design change, a weaker
 threshold or omitted evidence, an exhausted gate, or a defect that cannot be
 repaired safely within scope. Report the evidence and recommended next action.
 A new attempt beyond the allowance needs explicit operator authority. No

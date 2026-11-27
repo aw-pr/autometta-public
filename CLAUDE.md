@@ -105,7 +105,7 @@ Invariants when reviewing or writing scaffolding. This list is numbered on its o
 - `skills/autometta-escalations/` - work the operator's pending escalations from an orchestration chat.
 - `skills/autometta-learning-log/` - where and how any orchestration chat records halts, harness-caused failures, workarounds and missing guidance as they happen, for the weekly review. Every other orchestration skill points here.
 - `skills/autometta-weekly-review/` - once a week, decide the open harness proposals in `memory/proposals.jsonl` with the operator and card the approved ones (`docs/learning-log.md`).
-- `skills/yolo/` - attend a queued run with the operator away: caps and stop time agreed in one prompt, a written standing authority, a hard stop at a stage's third failed attempt, and a decision log whose lessons go to the proposals ledger.
+- `skills/yolo/` - attend a queued run with the operator away: caps and stop time agreed in one prompt, a written standing authority, a hard stop at a stage's agreed attempt ceiling (three unless the operator sets more), and a decision log whose lessons go to the proposals ledger.
 - `skills/phat-controller/` - a pointer: the role is retired, work the queue through `autometta-escalations`.
 
 ## Auth routes: subscription vs API key (agents: read this before any dispatch)

@@ -5,9 +5,9 @@ description: >-
   stop time and whether to carry on across Claude session windows in one
   prompt before they leave, then work every failure, stall,
   halt and awaiting integration on the queued run under a written standing
-  authority, park whatever needs the operator, stop any stage at its third
-  failed attempt, and hand back a decision log with the lessons recorded for
-  the weekly review. Use ONLY when the operator says "yolo", "YOLO this run",
+  authority, park whatever needs the operator, stop any stage at its agreed
+  attempt ceiling (three unless the operator set more), and hand back a
+  decision log with the lessons recorded for the weekly review. Use ONLY when the operator says "yolo", "YOLO this run",
   "attend the run without me", "run it overnight", "mind it while I'm away",
   or "spend the window down before it resets". Needs an Autometta subscriber
   repo with a run already queued. Not for designing or queueing a run
@@ -57,6 +57,9 @@ This is the only time you may ask anything. Do all of it in one go.
      if it is on. YOLO sets no figure of its own.
    - **Repo token cap:** the resting cap and the headroom left in this UTC
      day. Offer a drain only if the queued cards' spend basis exceeds it.
+   - **Attempts per stage:** default three. In force: each card's `Recovery
+     attempts`. A higher figure applies only to the cards that carry it, and
+     only for this run.
    - **Stop time:** default the end of the declared overnight window, else
      eight hours from now. Spending a window down, it is that window's
      reset. Never later than twelve hours after this prompt: the wake-up
@@ -229,11 +232,14 @@ and a plain `requeue-stage.sh` (no `--keep-budget`) on the affected stage.
 
 ## Hard stops
 
-**The third failed attempt ends a stage.** Count every worker dispatch as the
-escalations skill does. When a stage's third attempt fails there is no
-fourth: not on a card that allows more, not when the diagnosis is certain,
-not through a new pairing, a new card, a new stage id or a new chat. A
-stricter limit on the card still wins. Preserve the work, park the stage and
+**The last agreed attempt ends a stage.** Count every worker dispatch as the
+escalations skill does. The ceiling is three, or the figure the operator
+agreed at the start prompt where the card's `Recovery attempts` allows it.
+When a stage's attempt at the ceiling fails there is no further attempt: not
+when the diagnosis is certain, not through a new pairing, a new card, a new
+stage id or a new chat. A stricter limit on the card still wins. From the
+fourth attempt a retry must differ in kind from those before it: a re-brief
+on a changed approach, never the same remedy again. Preserve the work, park the stage and
 everything that depends on it, and go on attending whatever is independent.
 
 Never, whatever the evidence says:
