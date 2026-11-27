@@ -4,19 +4,19 @@
 
 - **Authored:** 2026-11-26
 - **Orchestrator:** Claude Opus 5.5 <claude-opus-5-5@local>
-- **Worker:** Claude Fable 5.2 <claude-fable-5-2@local>
+- **Worker:** Claude Opus 5.5 <claude-opus-5-5@local>
 - **Verifier:** GPT-6.2 Astra <gpt-6-2-astra@local>
 - **Base branch:** dev
 - **Run branch:** autometta/194-ready-siblings-land-in-order
 - **Supersedes:** 187-ready-sibling-overlap
 - **Proposal:** P-20261125-be8f
-- **Worker effort:** high
+- **Worker effort:** medium
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
-- **Pairing rationale:** The operator chose a Fable worker and an Astra verifier on 26 November 2026, for a clearer result after Sonnet failed all three 187 attempts. Fable implements landing state across several paths in `scripts/tick.sh` and `scripts/phat-controller.sh`. Astra checks every landing path against the stated rules, a judgement-heavy cross-family verification.
+- **Pairing rationale:** The operator chose a Fable worker and an Astra verifier on 26 November 2026, for a clearer result after Sonnet failed all three 187 attempts. Fable implements landing state across several paths in `scripts/tick.sh` and `scripts/phat-controller.sh`. Astra checks every landing path against the stated rules, a judgement-heavy cross-family verification. For the attempt-2 repair the operator stepped the worker down to Opus at medium effort and kept Astra (27 November 2026).
 - **Open decisions:** none
 - **Cold read:** Codex GPT-6.2 Sol, read-only, 26 November 2026, 99,490 tokens. Its material findings are folded in: the third landing path, the link and comparison rules, stricter refusal and fixture checks, and rows F10 and L16 to L18.
 
@@ -155,6 +155,19 @@ Chaining (a rebased tail heading the next pair), deferred by the operator. The l
 - **Worker wall-clock:** 60 minutes
 - **Verifier wall-clock:** 45 minutes
 - **Spend basis:** 6M cache-inclusive tokens for one worker and verifier attempt, against 187's three Sonnet and Sol attempts of 4.5M, 8.3M and 5.5M; up to 18M across the three allowed attempts. The oracle's full run takes about three minutes. Preparation is recorded separately.
+
+## Recovery log
+
+Attempt 1 started at 06:16:34 UTC on 27 November 2026 from `b3fa38d`. The Fable worker reported PASS at 06:56. The independent Astra verifier failed C2 at 07:02:28; C1 and C3 passed. All 37 oracle fixtures and the six smokes passed in both seats, and nine named reproductions passed 102 schema validations. The tick preserved `wip/194-ready-siblings-land-in-order-attempt-1` at `649f31b460d7fb4d13bbfec498004337e0ef9eb3`. The card, frozen oracle, logs, envelope and verdict are checksummed in `state/uat/194-ready-siblings-land-in-order/attempt-1/`. The pair used 15,791,796 cache-inclusive tokens (worker 13,630,258, verifier 2,161,538) against the 6M basis. The verdict's `HARNESS:` line is `P-20261127-6383`. Attempt 2 is a repair under the standing recovery policy, with acceptance and the frozen digest unchanged. On 27 November 2026 the operator approved the extra spend (about 4-7M, about 20-23M in total) and stepped the worker down to Opus at medium effort, keeping Astra.
+
+## Re-brief for attempt 2
+
+Apply the preserved change as a patch onto the dispatch base: `git diff 649f31b4^ 649f31b4 | git apply`. Do not check out whole files. Keep this card and the frozen oracle from the dispatch base. Everything else the verdict checked passed: confine changes and new regressions to these two defects, reproduce each one red before the fix and green after it, and cite both outputs in the envelope; an envelope without them is incomplete. Line numbers below refer to attempt 1's patched tree.
+
+1. **A rename hides an overlap.** In an L8 fixture the head renamed `shared.txt` to `moved-shared.txt` and edited line 1, and the tail edited line 7 under the original name. Once the head's conflict cleared, `merge-awaiting` landed both. `git diff --name-only` with rename detection reports only `moved-shared.txt`, so the overlap checks saw no shared path (`scripts/tick.sh:1768,1833-1835`, `scripts/phat-controller.sh:1076-1084`). At the tick's pre-verifier rebase the same edits stalled the tail with only `pipeline-rebase-conflict`, without the file's name (`scripts/tick.sh:2055-2067,2100-2103`). Compute changed paths with rename detection off at every overlap check, so a rename counts as both its old and its new path. A tail that touches either path stays awaiting in `merge-awaiting`, or escalates in the tick naming the file.
+2. **A missing head tip falls back.** A claims-only pair formed after the base moved, the head landed, and its `dispatch_base_tip` was then removed. The tick rebased the tail on the pair's different base, verified it and landed it (`scripts/tick.sh:2034-2051`, link removal at `2112`). The head's landed diff runs from the head's own dispatch base tip; when that evidence is missing, the tail rebase holds the tail and escalates, naming the missing evidence, and never falls back to another base.
+
+Both seats run the frozen oracle and the six smokes again, the smokes with a disposable `AUTOMETTA_HOME`. The independent verifier repeats both reproductions with fresh disposable fixtures: a rename at the tick's tail rebase and in `merge-awaiting`, with the base checked out and not checked out, and the missing head tip. It spot-checks the earlier passing cases and validates the full state after each transition.
 
 ## Dispatch envelope
 
