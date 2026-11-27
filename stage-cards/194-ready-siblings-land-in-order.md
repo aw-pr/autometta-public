@@ -192,3 +192,7 @@ Worker writes `state/envelopes/194-ready-siblings-land-in-order.json`. Verifier 
 ## Family-specific notes
 
 The Codex verifier runs under workspace-write. The oracle writes only under its own temporary directory and exports a temporary `AUTOMETTA_HOME`, so it touches no live controller state. It needs no network and no GUI.
+
+## Final disposition
+
+Attempt 3 started at 19:54 UTC on 27 November 2026 from `09bf4ae`. The Opus worker reported PASS at 20:35. Independent verification failed C2 at 21:01; C1 and C3 passed again. The stale-phase repair holds, but one race inside a single tick remains. The tail rebase step saw T's worker alive and returned 2 (`scripts/tick.sh:2035-2039`), the caller stops only on 1, and T's worker exited before the same fire's worker check, so T's verifier started without the rebase or the file-overlap stall. The tick preserved `wip/194-ready-siblings-land-in-order-attempt-3` at `a0fdc21f638e72716296f493f056387ff1fc7ee3`; all three attempts are archived under `state/uat/194-ready-siblings-land-in-order/`. The pair used 9,644,574 tokens, and the stage used 32,480,000 in total. The stage is parked at its three-attempt cap. Recommended next step: a small operator-approved card that starts from attempt 3's work and makes the tail's pre-verifier decision and its verifier dispatch use one liveness observation, so a tail never reaches its verifier in the fire in which its rebase was deferred.
