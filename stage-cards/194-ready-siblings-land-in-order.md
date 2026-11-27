@@ -14,7 +14,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 2
+- **Recovery attempt:** 3
 - **Dispatch:** serial
 - **Pairing rationale:** The operator chose a Fable worker and an Astra verifier on 26 November 2026, for a clearer result after Sonnet failed all three 187 attempts. Fable implements landing state across several paths in `scripts/tick.sh` and `scripts/phat-controller.sh`. Astra checks every landing path against the stated rules, a judgement-heavy cross-family verification. For the attempt-2 repair the operator stepped the worker down to Opus at medium effort and kept Astra (27 November 2026).
 - **Open decisions:** none
@@ -172,6 +172,18 @@ Both seats run the frozen oracle and the six smokes again, the smokes with a dis
 Attempt 2 started at 18:29:30 UTC on 27 November 2026 from `b7602d1`. The Opus worker reported PASS at 18:52 with red and green receipts. The independent Astra verifier failed C2 at 18:58:24; C1 and C3 passed. Both attempt-1 defects are fixed: renames are named on both landing paths, and a missing head tip stalls the tail. One new interleaving fails L3. With H awaiting, `merge-awaiting` landed H while T's worker was still running. The pair kept a stale `head-awaiting` phase with `rebase_required=false`, so T skipped the rebase and the file-overlap check. T was verified on a tree without H's change and only then held at landing. The base never moved. The tick preserved `wip/194-ready-siblings-land-in-order-attempt-2` at `7839385bcc3a4e8c43ce9f6645c3416e5799c564`. The archive is checksummed in `state/uat/194-ready-siblings-land-in-order/attempt-2/`, and the worker's receipts are in `attempt-2-worker/`. The pair used 7,041,315 cache-inclusive tokens (worker 4,556,789, verifier 2,484,526); the stage has used 22,833,111. The worker also changed `scripts/pipeline-pair-smoke.sh` fixture setup, outside the named deliverables, to record the head's dispatch tip.
 
 Parked on 27 November 2026 at 18:59 UTC by the attending YOLO chat (log `20261127T1723Z-autometta`, entry 5), pending the operator's decision. A third attempt needs spend beyond the approved 20-23M, and the repo reached its failure cap with unrelated causes. Recommended: approve attempt 3 (Opus worker, Astra verifier, about 7M more), re-briefed on one rule. Before T's verifier, read H's live integration state rather than the pair phase, so H landing by `merge-awaiting` mid-flight still triggers T's rebase and the file-overlap stall. A plain requeue then clears the failure cap.
+
+On 27 November 2026 at about 19:50 UTC the operator approved the final attempt 3: Opus worker and Astra verifier, about 7M more (about 30M for the stage), and a plain requeue to clear the failure cap.
+
+## Re-brief for attempt 3
+
+Apply the preserved change as a patch onto the dispatch base: `git diff 7839385b^ 7839385b | git apply`. Do not check out whole files. Keep this card and the frozen oracle from the dispatch base. Confine changes and new regressions to this defect, reproduce it red before the fix and green after it, and cite both outputs in the envelope; an envelope without them is incomplete. Attempt 2's fixture change in `scripts/pipeline-pair-smoke.sh`, outside its frozen block, is in scope. Line numbers refer to attempt 2's patched tree.
+
+**A head landed mid-flight leaves a stale pair phase.** H passed but ended awaiting, so the pair moved to `head-awaiting` with `rebase_required=false` (`scripts/tick.sh:1903-1908`). The operator then ran `merge-awaiting` and H landed while T's worker was still running (`scripts/phat-controller.sh:1147-1152`). The pair still read `head-awaiting`, so the pre-verifier step returned on the stale flag (`scripts/tick.sh:2006-2008,4225-4231`). T was sent to its verifier on a tree without H's change (`scripts/tick.sh:4758`) and only then held at landing (`scripts/tick.sh:3476-3485`). In the verifier's fixture, H renamed `shared.txt` and edited line 2, and T edited line 8 under the original name.
+
+The rule: before T's verifier is dispatched, the tick decides T's rebase from H's live integration state, never from the pair phase. If H has landed (`integration.state: merged`), whether through the tick or through `merge-awaiting` at any time before T's verifier starts, T goes through the same rebase and file-overlap check as L1 to L3. A disjoint T is rebased and its verifier sees H's change. A T that changed a file H changed stalls before its verifier, naming the file. If H is still unlanded, T goes to its verifier on its own base and is held at landing, as in L4. A H that lands after T's verifier has started changes nothing about that verification; T then lands only through the file-disjoint check in the Rules.
+
+Both seats run the frozen oracle and the six smokes again, the smokes with a disposable `AUTOMETTA_HOME`. The independent verifier repeats the mid-flight landing with fresh disposable fixtures in three variants: a tail that touches H's renamed file, a tail that touches H's file under the same name, and a disjoint tail. The first two must stall before the verifier, naming the file; the disjoint tail must be rebased, verified with H's change and land. It spot-checks the attempt-1 and attempt-2 repairs and the earlier passing cases, and validates the full state after each transition.
 
 ## Dispatch envelope
 
