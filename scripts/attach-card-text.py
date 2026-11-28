@@ -72,7 +72,7 @@ def main():
 
     for repo in data.get("repos") or []:
         root = repo.get("repo_path") or ""
-        for stage in repo.get("stages") or []:
+        for stage in (repo.get("stages") or []) + (repo.get("unqueued_cards") or []):
             card = stage.get("card")
             if card:
                 stage["card_text"] = card_text(root, card)

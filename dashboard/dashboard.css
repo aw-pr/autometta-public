@@ -211,6 +211,8 @@ table.stages td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .status.working         { background: rgba(88,166,255,.15); color: var(--accent); }
 .status.verifying       { background: rgba(163,113,247,.15); color: #a371f7; }
 .status.pending         { background: rgba(110,118,129,.15); color: var(--pending); }
+/* Outlined, not filled: the card exists but the queue has never held it. */
+.status.unqueued        { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
 .status .live-share { font-weight: 500; opacity: .85; }
 .status .live-share.high { color: var(--stall); opacity: 1; font-weight: 600; }
 .status .live-share.outlier { color: var(--fail); opacity: 1; font-weight: 700; }
@@ -364,7 +366,7 @@ pre.card-text {
 #panel-quota summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 
 .stage-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-bottom: .75rem; }
-.stage-heading h2, .stage-heading #stage-order { margin: 0; }
+.stage-heading h2, .stage-heading #stage-order, .stage-heading #stage-unqueued { margin: 0; }
 
 .usage-total-cell { min-width: 21rem; width: 20%; }
 .usage-total-cell .role-usage { flex-wrap: nowrap; }

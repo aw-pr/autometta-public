@@ -239,7 +239,8 @@ records, because that is the file the controller dispatches from. `PLAN.md`
 and `state/recent-agents/` are consulted only for cards `state.yaml` has never
 seen. A card on disk that has never been queued is labelled `unqueued`, which
 is deliberately not the same word as `pending`: it is a real and useful
-category, but it is not queue depth.
+category, but it is not queue depth. The HTML dashboard draws the same set as
+`unqueued` rows in its Per stage table (`docs/dashboard.md`, Unqueued cards).
 
 `autometta-autometta` is the fleet viewer, and card 66 applied card 63's
 "fits its pane" discipline to it. It has five windows: `tui` (window 0, the

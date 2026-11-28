@@ -75,6 +75,38 @@ never ran. By repo groups each set by repo, with dated stages newest first
 within each repo. The Started column reports dispatch start time; it remains
 blank until a queued card runs.
 
+### Unqueued cards
+
+A card on disk that the queue has never been given appears in Per stage as a
+row with the status `unqueued`, drawn as an outline. It is not queue depth: the
+tick dispatches none of them until they are queued. The row shows the worker
+and verifier named on the card with the usual prediction beside a spend of
+zero, so it also answers what queueing the card is likely to cost. Opening the
+row shows the card and when its file last changed.
+
+An unqueued card has no start or completion time, so its file's last change
+stands in for both orders. A card a model has just written sits near the top of
+newest first and an untouched one sinks with age. It is never pinned with the
+queued cards. The time is the file's on this machine, not the card's authored
+date: a checkout, merge or bulk move that rewrites a card re-dates it, so a
+batch of cards sharing one minute was moved together, not written together.
+
+The `unqueued cards` switch beside the order buttons shows or hides the rows,
+remembered per viewer, and carries the count across the visible repos. Typing
+`unqueued` in the Status filter shows them alone. Each repo tile carries its
+own count.
+
+The rule is the one `scripts/list-cards.sh` uses: the file name is a stage id,
+`state.yaml` has no stage for it, no registered agent names it, and neither a
+done row in `PLAN.md` nor a completed registry record says it landed before the
+ledger kept count. The walker derives it from the card index and the stage list
+it already holds, because `list-cards.sh` takes seconds a repo;
+`scripts/dashboard-unqueued-smoke.sh` holds the two to one answer.
+
+Unknown is not unqueued. With no readable stage list every card on disk would
+read as never queued, so a repo whose `state.yaml` or card set cannot be read
+reports `unavailable` on its tile and in the switch, and adds no rows.
+
 The stage chart follows the same order, newest card first, and a runs slider
 beside the range control scopes it to the most recent N runs (remembered per
 viewer). Nothing is dropped for having spent nothing: a queued card sits at
@@ -445,6 +477,21 @@ fleet. The freshness marker therefore names the transport it is on, and
             "total_uncached_tokens": 159000
           },
           "live_share": null
+        }
+      ],
+      // Cards on disk the queue has never held. Beside the stages, never
+      // among them: every figure read from "stages" is about dispatched work.
+      // null when the stage list or the card set could not be read.
+      "unqueued_cards": [
+        {
+          "id": "12-...",
+          "status": "unqueued",
+          "card": "stage-cards/12-....md",
+          "orchestrator": "Claude Fable 5.2 <claude-fable-5-2@local>",
+          "worker": "Claude Opus 5.5 <claude-opus-5-5@local>",
+          "verifier": "GPT-6.2 Astra <gpt-6-2-astra@local>",
+          "card_modified_at": "...",
+          "estimate": {"worker": null, "verifier": null, "total_uncached_tokens": null}
         }
       ]
     }

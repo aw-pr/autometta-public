@@ -162,6 +162,25 @@ epoch_iso() {
     || true
 }
 
+# Card ids named by the registry records in a directory, one per line, for the
+# records the jq filter selects. The whole directory goes through one jq; a
+# record jq cannot parse aborts that batch, so only then is each file read on
+# its own and the unreadable ones skipped.
+registry_card_ids() {
+  local dir="$1" selector="$2" file ids
+  local -a files=("$dir"/*.json)
+  [[ -f "${files[0]}" ]] || return 0
+  local filter="$selector"' | (.card_path // "") | tostring | select(length > 0) |
+    split("/") | last | sub("\\.[^.]*$"; "")'
+  if ids="$(jq -r "$filter" "${files[@]}" 2>/dev/null)"; then
+    printf '%s\n' "$ids"
+    return 0
+  fi
+  for file in "${files[@]}"; do
+    jq -r "$filter" "$file" 2>/dev/null || true
+  done
+}
+
 repos_array_file=""
 if [[ -z "$repo_filter" ]]; then
   new_tmp repos_array_file
@@ -190,6 +209,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
   fi
 
   card_globs=()
+  cards_known=true
   if [[ -n "$manifest_path" && -f "$manifest_path" ]]; then
     # `// empty` is jq's alternative operator; mikefarah yq rejects it with
     # `lexer: invalid input text "empty"`, so this query has failed for every
@@ -199,6 +219,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     if card_glob_output="$(yq -r '.stage_card_globs[]?' "$manifest_path" 2>/dev/null)"; then
       while IFS= read -r g; do [[ -n "$g" ]] && card_globs+=("$g"); done <<<"$card_glob_output"
     else
+      cards_known=false
       append_state_error "subscriber manifest unparseable"
     fi
   fi
@@ -212,9 +233,10 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
   # the orchestrator line: a fifty-stage repo with eighty cards paid several
   # thousand forks for a question the glob already knew, and that was two
   # thirds of the walk's wall clock. Suffix stripping is parameter expansion
-  # and the orchestrator lines come out of a single awk pass over the same
-  # file list. Earlier globs still win, and within a glob the earlier
-  # candidate wins, so the index answers exactly what the lookup did.
+  # and the role lines (orchestrator, worker, verifier) come out of a single
+  # awk pass over the same file list. Earlier globs still win, and within a
+  # glob the earlier candidate wins, so the index answers exactly what the
+  # lookup did.
   card_paths=()
   card_index_lines=""
   for card_glob in "${card_globs[@]}"; do
@@ -230,24 +252,33 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
   cards_json='{}'
   if [[ ${#card_paths[@]} -gt 0 ]]; then
     if ! cards_json="$(awk '
-      FNR == 1 { matched = 0 }
-      !matched && /^- \*\*Orchestrator:\*\*/ {
+      function emit(key,   value) {
         value = $0
-        sub(/^- \*\*Orchestrator:\*\*[[:space:]]*/, "", value)
-        printf "%s\t%s\n", FILENAME, value
-        matched = 1
-      }' "${card_paths[@]}" 2>/dev/null | jq -R -s -c \
+        sub(/^- \*\*[A-Za-z]+:\*\*[[:space:]]*/, "", value)
+        printf "%s\t%s\t%s\n", FILENAME, key, value
+      }
+      FNR == 1 { got_orchestrator = 0; got_worker = 0; got_verifier = 0 }
+      !got_orchestrator && /^- \*\*Orchestrator:\*\*/ { emit("orchestrator"); got_orchestrator = 1 }
+      !got_worker && /^- \*\*Worker:\*\*/ { emit("worker"); got_worker = 1 }
+      !got_verifier && /^- \*\*Verifier:\*\*/ { emit("verifier"); got_verifier = 1 }
+      ' "${card_paths[@]}" 2>/dev/null | jq -R -s -c \
       --arg index_lines "$card_index_lines" '
-      ([splits("\n") | select(length > 0) | split("\t")] |
-        reduce .[] as $row ({}; . + {($row[0]): ($row[1] // "")})) as $orchestrators |
+      def role_line($lines; $key): ($lines[$key] // "") | if . == "" then null else . end;
+      # split, not splits: the regex form is superlinear, and three role lines
+      # a card took this join from 30ms to 210ms on a two-hundred-card repo.
+      (split("\n") | map(select(length > 0) | split("\t")) |
+        reduce .[] as $row ({}; .[$row[0]][$row[1]] = ($row[2:] | join("\t")))) as $role_lines |
       ($index_lines | split("\n") | map(select(length > 0) | split("\t"))) |
       reduce .[] as $row ({};
         if has($row[0]) then .
-        else . + {($row[0]): {path: $row[1],
-          orchestrator: (($orchestrators[$row[1]] // "") |
-            if . == "" then null else . end)}} end)' \
+        else ($role_lines[$row[1]] // {}) as $lines |
+          . + {($row[0]): {path: $row[1],
+            orchestrator: role_line($lines; "orchestrator"),
+            worker: role_line($lines; "worker"),
+            verifier: role_line($lines; "verifier")}} end)' \
       )"; then
       cards_json='{}'
+      cards_known=false
       append_state_error "stage cards unreadable"
     fi
   fi
@@ -351,6 +382,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
 
   stages_json='[]'; last_tick_at=null; tick_count=0; current_stage=null; run_started_at=null
   current_run_id=null; current_run_started_at=null; current_run_stages='[]'
+  stages_known=false
   if [[ ! -r "$state_yaml" ]]; then
     append_state_error "state.yaml unreadable"
   elif state_doc="$(state_yaml_to_json "$state_yaml" 2>/dev/null)" \
@@ -382,6 +414,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
       IFS= read -r stages_json; IFS= read -r last_tick_at; IFS= read -r tick_count
       IFS= read -r current_stage; IFS= read -r artefact_rel_line; IFS= read -r run_started_at
     } <<<"$state_fields"
+    stages_known=true
 
     # Verifier artefacts, read as a set. Per stage this was a jq for .overall,
     # a stat and a date for the mtime; one jq and one stat over the whole list
@@ -562,6 +595,65 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
       append_state_error "live token reading unavailable"
     else
       agents_json="$enriched_agents_json"
+    fi
+  fi
+
+  # Cards on disk the queue has never recorded: what scripts/list-cards.sh
+  # calls `unqueued`, by its rule. The file name is a stage id, state.yaml has
+  # no stage for it, no registered agent names it, and neither a done row in
+  # PLAN.md nor a completed registry record says it landed before the ledger
+  # kept count. That script forks per card and takes about five seconds a
+  # repo, which a walk of every subscriber cannot spend, so this answers from
+  # the card index and the stage list already in hand;
+  # scripts/dashboard-unqueued-smoke.sh holds the two to one answer.
+  #
+  # They travel beside the stages, not among them: the queue counts, the spend
+  # joins, the charts and the tickers all read .stages as dispatched work.
+  #
+  # Unknown is not unqueued. With no stage list every card on disk would read
+  # as never queued, so an unreadable state file or card set yields null.
+  unqueued_json=null
+  if [[ "$stages_known" == true && "$cards_known" == true ]]; then
+    plan_path="$repo_path/stage-cards/PLAN.md"
+    [[ -f "$plan_path" ]] || plan_path="$repo_path/examples/self-host/PLAN.md"
+    plan_done_ids=""
+    if [[ -f "$plan_path" ]]; then
+      plan_done_ids="$(sed -nE \
+        '/\| done \|/s/.*\[`([0-9]{2,}[a-z]*-[a-z0-9-]+)\.md`\].*/\1/p' "$plan_path" 2>/dev/null || true)"
+    fi
+    registry_done_ids="$(registry_card_ids "$repo_path/state/recent-agents" \
+      'select(type == "object" and ((.outcome // "") | tostring | ascii_downcase) == "completed")')"
+    registered_ids="$(registry_card_ids "$active_agents_dir" 'select(type == "object")')"
+    card_mtime_lines=""
+    if [[ ${#card_paths[@]} -gt 0 ]]; then
+      card_mtime_lines="$(stat -f '%m' "${card_paths[@]}" 2>/dev/null \
+        || stat -c '%Y' "${card_paths[@]}" 2>/dev/null || true)"
+    fi
+    if ! unqueued_json="$(printf '%s' "$stages_json" | jq -c \
+      --arg repo_path "$repo_path" --argjson cards "$cards_json" \
+      --arg index_lines "$card_index_lines" --arg mtime_lines "$card_mtime_lines" \
+      --arg accounted "$plan_done_ids"$'\n'"$registry_done_ids"$'\n'"$registered_ids" '
+      (reduce (([.[].id | tostring] + ($accounted | split("\n"))) | .[] | select(length > 0)) as $id
+        ({}; .[$id] = true)) as $accounted_for |
+      ($index_lines | split("\n") | map(select(length > 0) | split("\t")[1])) as $paths |
+      ($mtime_lines | split("\n") | map(select(length > 0))) as $mtimes |
+      (if ($mtimes | length) == ($paths | length)
+       then reduce range(0; $paths | length) as $i ({};
+         .[$paths[$i]] = ($mtimes[$i] | if test("^[0-9]+$") then tonumber else 0 end))
+       else {} end) as $mtime_by_path |
+      [$cards | to_entries[] |
+        select(.key | test("^[0-9]{2,}[a-z]*-[a-z0-9-]+$")) |
+        select($accounted_for[.key] != true) |
+        .value as $card | ($mtime_by_path[$card.path] // 0) as $epoch |
+        {id: .key, status: "unqueued",
+         card: (if ($card.path | startswith($repo_path + "/"))
+           then $card.path[($repo_path | length) + 1:] else $card.path end),
+         orchestrator: $card.orchestrator, worker: $card.worker, verifier: $card.verifier,
+         card_modified_at: (if $epoch > 0 then ($epoch | strftime("%Y-%m-%dT%H:%M:%SZ"))
+           else null end)}] |
+      sort_by(.id)' 2>/dev/null)" || [[ -z "$unqueued_json" ]]; then
+      unqueued_json=null
+      append_state_error "unqueued cards unavailable"
     fi
   fi
 
@@ -791,6 +883,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     --argjson verifier_attempt_cap 3 \
     --argjson stages "$stages_json" --argjson alerts "$alerts_json" --argjson agents "$agents_json" \
     --argjson queue "$queue_json" --argjson queue_counts "$queue_counts_json" \
+    --argjson unqueued "$unqueued_json" \
     --argjson quota "$quota" --argjson state_error "$state_error" \
     --argjson heartbeat_checked_at "$heartbeat_checked_at" --argjson drain_active "$drain_active" \
     --argjson heartbeat_baselines "$heartbeat_baselines" \
@@ -851,6 +944,14 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
              level: (if ((.flags // []) | index("token-outlier")) != null then "outlier"
                      elif $percent >= 200 then "high" else "normal" end)}] |
           max_by(.percent) end)})) as $stages |
+    # An unqueued card names its roles on the card, so it takes the same
+    # estimate a queued stage would: what queueing it is likely to cost.
+    (if $unqueued == null then null else ($unqueued | map(
+      role_estimate(.worker; "worker") as $w |
+      role_estimate(.verifier; "verifier") as $v |
+      . + {estimate: {worker: $w, verifier: $v,
+        total_uncached_tokens: (if $w == null or $v == null then null
+          else $w.uncached_tokens + $v.uncached_tokens end)}})) end) as $unqueued_cards |
     # The run carries the same stage objects as the board, estimate and live
     # share included, so the TUI run panel reads what the web table reads.
     (reduce $stages[] as $stage ({}; . + {($stage.id | tostring): $stage})) as $stage_by_id |
@@ -881,7 +982,8 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
      build_check:$build_check,
      queue_depth:($queue|length), in_flight:([$stages[] | select(.status == "in_progress")] | length),
      alerts:$alerts, agents:$agents, active_agents:$agents, queue:$queue, queue_counts:$queue_counts,
-     stages:$stages, spend:$spend, history:$spend.history, quota:$quota,
+     stages:$stages, unqueued_cards:$unqueued_cards,
+     spend:$spend, history:$spend.history, quota:$quota,
      today_tokens:$spend.tokens_total, today_cost_usd_est:$spend.cost_usd_est,
      seven_day_cost_usd_est:$spend.seven_day_cost_usd_est,
      last_hour_tokens:$spend.last_hour_tokens, last_dispatch_at:$spend.last_dispatch_at}')"

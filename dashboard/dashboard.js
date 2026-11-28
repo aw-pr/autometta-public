@@ -38,6 +38,7 @@
     // Row keys in the order the paged table last drew them, after filtering.
     rowOrder: Object.create(null),
     stageOrder: null,
+    showUnqueued: null,
     lastGeneratedAt: null,
     pollFailures: 0
   };
@@ -1137,6 +1138,9 @@
         '<div class="row"><span>tokens spent</span><span>' + fmtInt(r.tokens_spent) + "</span></div>" +
         '<div class="row"><span>cap</span><span>' + fmtInt(r.token_cap_total) + " (" + pct + "%)</span></div>" +
         '<div class="row"><span>stages</span><span>' + r.stages.length + "</span></div>" +
+        (r.unqueued_cards === undefined ? "" :
+          '<div class="row"><span>unqueued cards</span><span>' +
+          (r.unqueued_cards === null ? "unavailable" : r.unqueued_cards.length) + "</span></div>") +
         (r.halted ? '<div class="row"><span>halted</span><span>' + esc(r.halt_reason || "") + "</span></div>" : "");
       grid.appendChild(div);
     });
@@ -1286,9 +1290,64 @@
     });
   }
 
-  // A stage's last movement: finished if it has, else when it started.
+  // --- unqueued cards ------------------------------------------------------
+  //
+  // A card on disk the queue has never been given. The aggregator lists them
+  // beside a repo's stages, not among them, because every figure drawn from
+  // the stage list is a figure about dispatched work. They join the stage
+  // table alone, as rows with a status of their own that this switch hides.
+
+  function unqueuedShown() {
+    if (state.showUnqueued == null) state.showUnqueued = storeGet("autometta.showUnqueued") !== "0";
+    return state.showUnqueued;
+  }
+
+  // null says the walker could not tell, and an absent key that the payload
+  // predates the listing. Neither is a count of zero, so neither adds a row.
+  function unqueuedCards(repo) {
+    return Array.isArray(repo.unqueued_cards) ? repo.unqueued_cards : [];
+  }
+
+  function tableStages(repo) {
+    var stages = repo.stages || [];
+    return unqueuedShown() ? stages.concat(unqueuedCards(repo)) : stages;
+  }
+
+  function renderUnqueuedSwitch(repos) {
+    var wrap = document.getElementById("stage-unqueued");
+    if (!wrap) return;
+    var listed = repos.filter(function (r) { return r.unqueued_cards !== undefined; });
+    if (!listed.length) { wrap.innerHTML = ""; return; }
+    var unknown = listed.filter(function (r) { return r.unqueued_cards === null; }).length;
+    var count = listed.reduce(function (n, r) { return n + unqueuedCards(r).length; }, 0);
+    var shown = unqueuedShown();
+    wrap.innerHTML =
+      '<span class="filter-label" title="Cards on disk that have never been queued. Not queue depth: ' +
+      'the tick dispatches none of them until they are queued.">unqueued cards ' + fmtInt(count) +
+      (unknown ? " (" + unknown + " repo" + (unknown === 1 ? "" : "s") + " unavailable)" : "") + "</span>" +
+      [{ on: true, label: "show" }, { on: false, label: "hide" }].map(function (choice) {
+        return '<button type="button" data-unqueued="' + (choice.on ? "1" : "0") + '"' +
+          (choice.on === shown ? ' class="on"' : "") + ">" + choice.label + "</button>";
+      }).join("");
+    wrap.querySelectorAll("button[data-unqueued]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.showUnqueued = btn.getAttribute("data-unqueued") === "1";
+        storeSet("autometta.showUnqueued", state.showUnqueued ? "1" : "0");
+        state.page.stages = 0;
+        renderAll();
+      });
+    });
+  }
+
+  function unqueuedNote(card) {
+    return '<p class="usage-muted">Not queued: the tick will not dispatch this card until it is.' +
+      (card.card_modified_at ? " Card last changed " + esc(card.card_modified_at) + "." : "") + "</p>";
+  }
+
+  // A stage's last movement: finished if it has, else when it started. An
+  // unqueued card has done neither, so its file's last change stands in.
   function stageActivity(stage) {
-    return stage.completed_at || stage.started_at || "";
+    return stage.completed_at || stage.started_at || stage.card_modified_at || "";
   }
 
   // Queue position, last first. The queue array is the order the tick will
@@ -1312,15 +1371,15 @@
     var rows = [];
     repos.forEach(function (r) {
       var queuePos = queuePositions(r);
-      var group = r.stages.map(function (s) { return { repo: r.name, stage: s, queuePos: queuePos[s.id] }; });
-      function band(s) { return queuePos[s.id] ? 0 : (s.started_at || s.completed_at) ? 1 : 2; }
+      var group = tableStages(r).map(function (s) { return { repo: r.name, stage: s, queuePos: queuePos[s.id] }; });
+      function clock(s) { return s.started_at || s.completed_at || s.card_modified_at; }
+      function band(s) { return queuePos[s.id] ? 0 : clock(s) ? 1 : 2; }
       group.sort(function (a, b) {
         var ab = band(a.stage), bb = band(b.stage);
         if (ab !== bb) return ab - bb;
         if (ab === 0) return queuePos[b.stage.id] - queuePos[a.stage.id];
         if (ab === 2) return 0;
-        var at = a.stage.started_at || a.stage.completed_at;
-        var bt = b.stage.started_at || b.stage.completed_at;
+        var at = clock(a.stage), bt = clock(b.stage);
         return at < bt ? 1 : at > bt ? -1 : 0;
       });
       group.forEach(function (row, i) { row.groupStart = i === 0; rows.push(row); });
@@ -1334,7 +1393,7 @@
     var dated = [], queued = [], undated = [];
     repos.forEach(function (r) {
       var queuePos = queuePositions(r);
-      r.stages.forEach(function (s) {
+      tableStages(r).forEach(function (s) {
         var row = { repo: r.name, stage: s, queuePos: queuePos[s.id] };
         if (row.queuePos) queued.push(row);
         else if (stageActivity(s)) dated.push(row);
@@ -1362,7 +1421,7 @@
       // rather than inferred from the row above.
       var expand =
         '<div class="card-path">' + esc(cardPath) + "</div>" +
-        stageUsageDetails(byName[row.repo] || {}, s) +
+        (s.status === "unqueued" ? unqueuedNote(s) : stageUsageDetails(byName[row.repo] || {}, s)) +
         '<pre class="card-text">' + esc(s.card_text || "card not read") + "</pre>";
       return { cls: row.groupStart ? "group-start" : "", expand: expand, pinned: !!row.queuePos,
                key: stageKey(row.repo, s.id), cells: [
@@ -1592,6 +1651,7 @@
     renderRepoFilter();
     renderRangeFilter();
     renderRunsFilter(stages);
+    renderUnqueuedSwitch(repos);
 
     renderReposGrid(repos);
     renderAgents(repos);
