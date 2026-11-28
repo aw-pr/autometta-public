@@ -32,9 +32,10 @@ every card it would have observed.
 
 Cross-family per stage: worker in one family, verifier in the other, per the
 load-bearing belief. Additionally, **alternate the worker family across
-adjacent stages**. Alternation means a stage's worker and the previous
-stage's verifier draw on different provider windows, which is what makes the
-pipeline overlap class (section 4) safe against quota contention.
+adjacent stages**. With cross-family verification, alternation puts a stage's
+worker on the same provider as the previous stage's verifier, so the pipeline
+overlap class (section 4) draws on that provider twice. The ordinary
+provider-window quota gate holds such an overlap where headroom is thin.
 
 Route the open-ended brief to the stronger tier and the mechanical sweep to
 the cheaper one; record the reasoning in the card's pairing rationale.
@@ -64,8 +65,10 @@ role needs the tier.
 ## 3. Gates
 
 Draw the dependency DAG before ordering the list. Any stage that reads what
-another stage writes carries `- **Gate:** stage-completed: <full-stage-id>`.
-Express no gate by omitting the line (`none` is refused at queue time).
+another stage writes names it on a `- **Depends on:**` line; a legacy
+`- **Gate:** stage-completed:` line is refused on a card that also has
+`Depends on`. A card with neither omits both lines (`Gate: none` is refused at
+queue time).
 Cleanup and migration cards that need a quiet tree gate on `queue-empty`.
 
 ## 4. The parallelism plan
@@ -81,30 +84,68 @@ Declared here, per adjacent pair of stages, and only ever these classes:
   running. Permitted only when ALL of:
   1. Both cards carry **path claims** (the paths the stage may modify) and
      the claims are disjoint.
-  2. Worker families alternate across the pair (section 2), so the overlap
-     draws on two provider windows, not one.
+  2. Worker families alternate across the pair (section 2). The tail worker
+     can then share the head verifier's provider, and the ordinary quota gate
+     holds the overlap when that provider's headroom is thin.
   3. Remaining budget headroom covers two large dispatches (p95 of
      `state/cost-log.jsonl` for this repo, not the median), because the cap
      bounds new work, not spend.
 
-Landing policy for a `pipeline` pair, written into both cards:
+Landing policy for a `pipeline` pair, written into both cards. It holds for
+every pair, ready siblings and claims-only pairs alike, and at every place a
+base can move: the tick's fast-forward, `phat-controller.sh merge-awaiting`
+and the deprecated commit in the subscriber checkout.
 
-- Strict queue order: N lands first, always.
-- If N **fails**, nothing landed and dev never moved: N+1 lands by plain
-  fast-forward. The conflict case is the success case.
-- If N **passes**, N+1 is rebased onto the new dev **only if the two diffs
-  are file-disjoint** (a mechanical rebase, no judgement). Any conflict
-  aborts to a controller escalation; headless conflict resolution stays on
-  the forbidden list.
-- A FAIL in an overlapped pair drops only that pair to `serial`: the tail
-  lands by plain fast-forward, and the next eligible pair may overlap again
-  (card 113).
+- Head first: N lands before N+1, always. From the moment the pair forms N+1
+  carries an order link to N, and while it stands N+1 is held whenever N is
+  pending, in progress, or passed and still awaiting integration.
+- If N **fails** (a verifier FAIL, a stall, a dead agent, any end that is not
+  a PASS), the link is dropped and N+1 lands by plain fast-forward. Requeueing
+  N afterwards does not hold N+1 again.
+- If N **passes and lands**, N+1 is rebased onto the new base before its
+  verifier **only if the two diffs are file-disjoint** (a mechanical rebase,
+  no judgement), and the link is dropped once it sits on N's landed commit.
+  A shared file, at any hunk, or a rebase conflict stalls N+1 for an
+  escalation; headless conflict resolution stays on the forbidden list.
+- If N **passes but awaits integration**, N+1 is verified on its own base and
+  its PASS is recorded as awaiting. `merge-awaiting` lands N once its conflict
+  clears, then N+1 after the same file check, with no second verification. If
+  N+1 changed a file N changed, it stays awaiting and the output names the
+  file.
+- A renamed file counts as both its old and its new name, so N+1 editing a
+  file N renamed is a shared file.
+- A comparison that cannot be computed holds N+1, and so does a head that
+  records no dispatch base tip. It is never read as disjoint.
+- N+1 dispatched again outside the pair, for example after a requeue, lands on
+  its own PASS.
+- A FAIL in an overlapped pair drops only that pair to `serial`, and the next
+  eligible pair may overlap again (card 113).
+- A pair is two cards. A tail does not head the next pair.
+
+**Ready siblings.** Plan the queue with a shared prerequisite first, then
+its siblings in adjacent queue positions. Siblings that touch disjoint files
+declare the same `Depends on` set, exactly one `- **Dispatch:** pipeline` line
+and `Path claims`; queue them up front and each stays pending until the
+prerequisite has landed on the base. The pair then forms only on a proven
+common base: the head records its dispatch base tip and the base still sits
+at it, before the tail's worktree is cut and again after. If the base has
+moved, the tail simply runs serially. Admission refuses a dependency card with
+claims and no Dispatch line, claims with `Dispatch: serial`,
+`Dispatch: pipeline` without claims, a Gate line, a value other than exactly
+`serial` or `pipeline`, and any card with two or more Dispatch lines, counted
+anywhere in the card, fenced blocks included. Siblings that share a file, a
+parent and child, and a root with a serial dependent stay `serial`. Spend plan:
+only the head's verifier and the tail's worker overlap. With two alternating
+worker families and cross-family verification, the tail worker can sit on the
+head verifier's provider, and the provider-window reserve gate holds that
+overlap where headroom is thin. Provider settings do not change.
 
 **Mechanical status.** The bounded pipeline mechanism exists. Queue insertion
 parses each card's `Path claims:` line, and the tick may overlap worker N+1
 with verifier N only after checking claims, alternating families and two-p95
-budget headroom. Landing remains ordered and actual-diff checked; a failure
-drops only the affected pair to serial. A card without claims must declare
+budget headroom. Landing is head first for every pair and actual-diff
+checked, in the tick and in `merge-awaiting`; a failure drops only the affected
+pair to serial and releases its tail. A card without claims must declare
 `Dispatch: serial` itself; queue insertion refuses one that declares neither. Cross-repo parallelism remains
 independent: two subscribers with fed queues can run concurrently under one
 drain.

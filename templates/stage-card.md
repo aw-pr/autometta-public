@@ -45,14 +45,29 @@ no other stage is pending or in_progress. An unmet gate does not prevent the
 card being queued and does not change its pending status.
 
 For an explicit landed-code prerequisite graph, use `Depends on` instead of a
-Gate. List full stage IDs in queue order. Dependency cards must use serial
-dispatch and cannot also declare a Gate or Path claims:
+Gate. List full stage IDs in queue order. A dependency card cannot also
+declare a Gate. It declares serial dispatch with no Path claims, or opts in to
+overlap with `Dispatch: pipeline` and Path claims; any other combination is
+refused at queue time. Two adjacent siblings with the same Depends on set that
+both opt in may overlap once their prerequisites have landed and while the base
+still sits at the first sibling's dispatch tip. The first then lands first: the
+second is held while the first is unresolved or awaiting integration, never
+lands with a file the first changed, and is released if the first fails.
+Siblings that edit the same file stay serial:
 
     - **Depends on:** 21-backend, 22-frontend
     - **Dispatch:** serial
 
+    - **Depends on:** 20-schema
+    - **Dispatch:** pipeline
+    - **Path claims:** docs/frontend.md
+
 Required dispatch metadata. Every card must choose exactly how it dispatches:
-declare Path claims for pairing eligibility, or declare serial dispatch. Use
+declare Path claims for pairing eligibility, or declare serial dispatch. Write
+at most one line beginning `- **Dispatch` anywhere in the card, examples and
+fenced blocks included; a card with two is refused. On a dependency card its
+value is exactly `serial` or `pipeline`. Every pipeline pair, with or without
+prerequisites, lands head first as described above. Use
 comma-separated repo-relative file or directory paths; add-stage refuses
 absolute paths, dot segments and empty entries at queue time:
 

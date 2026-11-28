@@ -107,6 +107,11 @@ JSON
 EOF
   git -C "$fixture_repo" add .
   git -C "$fixture_repo" commit -qm fixture
+  # A head the tick dispatched always records its dispatch base tip, and a
+  # linked tail's rebase reads the head's landed diff from it.
+  state_apply_json "$fixture_repo/state/state.yaml" \
+    '(.stages[] | select(.id == "01-head")).dispatch_base_tip = $tip' \
+    --arg tip "$(git -C "$fixture_repo" rev-parse HEAD)"
   : >"$smoke_log"
 }
 

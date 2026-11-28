@@ -147,13 +147,46 @@ claimed stages become a pipeline pair only when the claimed paths are disjoint,
 their worker **dispatch targets** differ, and remaining token headroom covers
 twice the repo's p95 historical dispatch cost from `state/cost-log.jsonl`.
 
+A dependency card (`Depends on`) is a graph member and normally never pairs.
+The exception is two adjacent siblings that both declare `Dispatch: pipeline`
+with non-empty claims and the same prerequisite set, once the graph is valid
+and those prerequisites have landed on the base
+(`docs/dependency-graph.md`, Ready siblings). The head must record a
+`dispatch_base_tip` and the base must still sit at it, before the tail's
+worktree is cut and again after; otherwise the worktree is removed and the
+tail stays pending. Every other pair check still applies, and the queue row
+records `dispatch: pipeline`.
+
+Every pair lands head first, claims-only pairs included. The tail's row carries
+an order link, `lands_after`, from the moment the pair forms. While it stands,
+the tail is held when its head is pending, in progress, or completed without a
+merged integration, and it never lands with a file the head's landed diff
+changed. The tick's fast-forward, `phat-controller.sh merge-awaiting` and the
+deprecated commit in the subscriber checkout all honour it: a held tail's PASS
+records `integration.state: awaiting`, `merge-awaiting` leaves it awaiting and
+names a shared file, and a linked tail whose run worktree is missing stalls
+with `pipeline-tail-run-worktree-missing` and commits nothing. The link is
+dropped when the tick consumes the head's failure, when the tail is rebased
+onto the head's landed commit, and when the tail is dispatched again outside
+the pair. A failed head therefore releases its tail, which lands by a plain
+fast-forward even if the head is requeued. The pair record's `head-awaiting`
+phase marks a head that passed and has not landed; the tail is then verified on
+its own base and waits. If the head lands through `merge-awaiting` before the
+tail's verifier starts, the tick reads that from the head's integration record
+and rebases the tail first, or stalls it on a shared file. The full rules are in `docs/dependency-graph.md`,
+Head-first landing.
+
 A card that declares `Dispatch: serial` is never admitted to a pair, as head or
 tail, even if it also declares path claims. The refusal is logged as
 `pipeline pair HEAD + TAIL refused: head|tail STAGE declares serial dispatch`.
 
 The dispatch target is the vendor family by default, so the rule reads exactly
 as it always did: two Codex workers do not pair, a Codex and a Claude worker
-may. A repo can widen it with `pipeline.pair_on: target` in
+may. Provider use follows the two roles that actually overlap: the head's
+verifier and the tail's worker. With two alternating worker families and
+cross-family verification, the tail worker can land on the head verifier's
+provider, so the provider-window reserve gate is what holds a same-provider
+overlap, not the alternation rule. No provider setting changes. A repo can widen it with `pipeline.pair_on: target` in
 `.autometta.local.yaml` (env override `AUTOMETTA_PIPELINE_PAIR_ON`), which
 appends the weights for an identity that names local Ollama models, giving
 `codex/llama3.3:70b` against `codex/gpt-oss:20b`. That exists because the
@@ -179,7 +212,7 @@ provider-window and `budget_gate_dispatch` checks still guard the second worker
 spawn individually.
 
 Cards declaring `depends_on`, and roots named by such cards, never form a
-pipeline pair. Before both ordinary pending selection and this refusal, the
+pipeline pair, ready siblings aside. Before both ordinary pending selection and this refusal, the
 tick resolves the intended base branch and asks the shared dependency inspector
 whether the recorded prerequisite commits are ancestors of that base. An unmet
 dependency is a deferral: the child remains pending without an attempt or

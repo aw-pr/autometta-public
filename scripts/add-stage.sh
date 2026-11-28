@@ -198,17 +198,25 @@ main() {
   depends_on_json="$(extract_depends_on "$stage_card_path")"
   dispatch_line="$(grep -m1 -E '^- \*\*Dispatch' "$stage_card_path" || true)"
   landing_action="$(grep -Fxm1 -- '- **Landing action:** queue-successor' "$stage_card_path" || true)"
+  if [[ "$(grep -cE '^- \*\*Dispatch' "$stage_card_path" || true)" -gt 1 ]]; then
+    log_msg 'refusing card with more than one Dispatch line'
+    exit 1
+  fi
   if [[ "$(jq 'length' <<<"$depends_on_json")" != "0" ]]; then
     if [[ -n "$gate_type" ]]; then
       log_msg 'refusing dependency card with Gate metadata; Depends on replaces legacy gates'
       exit 1
     fi
-    if [[ "$(jq 'length' <<<"$path_claims_json")" != "0" ]]; then
-      log_msg 'refusing dependency card with Path claims; dependency graphs dispatch serially'
+    if [[ "$dispatch_line" == '- **Dispatch:** pipeline' ]]; then
+      if [[ "$(jq 'length' <<<"$path_claims_json")" == "0" ]]; then
+        log_msg 'refusing dependency card with "- **Dispatch:** pipeline" and no Path claims'
+        exit 1
+      fi
+    elif [[ "$(jq 'length' <<<"$path_claims_json")" != "0" ]]; then
+      log_msg 'refusing dependency card with Path claims and no explicit "- **Dispatch:** pipeline"'
       exit 1
-    fi
-    if [[ "$dispatch_line" != '- **Dispatch:** serial' ]]; then
-      log_msg 'refusing dependency card without "- **Dispatch:** serial"'
+    elif [[ "$dispatch_line" != '- **Dispatch:** serial' ]]; then
+      log_msg 'refusing dependency card without "- **Dispatch:** serial" or "- **Dispatch:** pipeline"'
       exit 1
     fi
   elif [[ "$(jq 'length' <<<"$path_claims_json")" == "0" ]]; then
@@ -267,6 +275,7 @@ main() {
     } + (strenv(GATE_JSON) | from_json)
       + (strenv(PATH_CLAIMS_STATE_JSON) | from_json)
       + (if strenv(DISPATCH_LINE) == "- **Dispatch:** serial" then {"dispatch": "serial"} else {} end)
+      + (if strenv(DISPATCH_LINE) == "- **Dispatch:** pipeline" and ((strenv(DEPENDS_ON_JSON) | from_json) | length) > 0 then {"dispatch": "pipeline"} else {} end)
       + (if strenv(LANDING_ACTION) != "" then {"landing_action": "queue-successor"} else {} end)
       + ((strenv(DEPENDS_ON_JSON) | from_json) as $depends
          | if ($depends | length) > 0 then {"depends_on": $depends} else {} end))]' "$state_path"

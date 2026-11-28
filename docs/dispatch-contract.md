@@ -58,8 +58,9 @@ Before dispatch, the orchestrator runs `templates/orchestrator-checklist.md` aga
 Every queued card must also state its scheduling choice. It either declares
 repo-relative `Path claims` and is eligible for pairing, or carries the exact
 line `- **Dispatch:** serial`. `add-stage.sh` refuses a new card that declares
-neither. Historic queued cards without claims remain serial and are not
-rewritten.
+neither. A dependency card (`Depends on`) may opt in to overlap with
+`- **Dispatch:** pipeline` plus claims; see `docs/dependency-graph.md`. Historic
+queued cards without claims remain serial and are not rewritten.
 
 ### Step 2: Worker prompt assembly
 
@@ -100,6 +101,18 @@ claiming `scripts/tick.sh` or `scripts/lib` remains serial. `current_stage`
 stays the ordered landing head. The tail waits for the head, then passes through
 the actual-diff overlap check and rebase path before verification, so strict
 landing order does not change.
+
+Landing is head first for every pair. The tail carries an order link to its
+head from the moment the pair forms. While the link stands, the tail does not
+land ahead of a head that is pending, in progress or awaiting integration, and
+never lands with a file its head's landed diff changed, at the tick's
+fast-forward, at `phat-controller.sh merge-awaiting` or at the deprecated
+commit in the subscriber checkout. A head that fails releases its tail, which
+then lands by a plain fast-forward. Two adjacent dependency siblings may pair
+only when both opt in with `Dispatch: pipeline` and claims, share the same
+prerequisite set, and the base still sits at the head's recorded dispatch tip.
+Siblings that edit the same file stay serial. `docs/dependency-graph.md` holds
+the full rules.
 
 A member failure drops only the current pair to serial and never latches
 pairing off for the repository. Only failures caused by pairing are counted:

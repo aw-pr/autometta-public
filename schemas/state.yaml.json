@@ -42,7 +42,7 @@
         },
         "phase": {
           "type": "string",
-          "enum": ["workers-overlapped", "head-landed", "head-failed", "tail-rebased", "controller-escalation"]
+          "enum": ["workers-overlapped", "head-awaiting", "head-landed", "head-failed", "tail-rebased", "controller-escalation"]
         },
         "rebase_required": {
           "type": "boolean"
@@ -126,8 +126,8 @@
           },
           "dispatch": {
             "type": "string",
-            "enum": ["serial"],
-            "description": "Explicit serial dispatch intent retained from the source card at queue time, independently of path_claims. Either member declaring serial prevents a pipeline pair. Historic rows without this field fall back to the source card declaration."
+            "enum": ["serial", "pipeline"],
+            "description": "Explicit dispatch intent retained from the source card at queue time, independently of path_claims. serial: either member declaring it prevents a pipeline pair. pipeline: recorded only for a dependency card (depends_on) that opted in with non-empty path_claims; two such adjacent siblings with the same prerequisite set may pair once those prerequisites have landed on the base and the base still sits at the head's dispatch_base_tip. Historic rows without this field fall back to the source card declaration and keep their historical meaning."
           },
           "landing_action": {
             "type": "string",
@@ -335,6 +335,11 @@
             "type": ["string", "null"],
             "pattern": "^[0-9a-f]{7,40}$",
             "description": "Exact base branch tip from which the run worktree was cut. tick.sh uses it to compare base movement with the verified run diff before a mechanical landing rebase."
+          },
+          "lands_after": {
+            "type": "string",
+            "pattern": "^[0-9]{2,}[a-z]*-[a-z0-9-]+$",
+            "description": "Order link: the head stage this pipeline pair tail must land behind. Set for every pair when it forms and kept after the pair record is cleared. While it stands, the tick and phat-controller merge-awaiting hold the tail when the head is pending, in progress, or completed without a merged integration, and never land it with a file the head's landed diff changed. Dropped when the tick consumes the head's failure, when the tail is rebased onto the head's landed commit, and when the tail is dispatched again outside the pair."
           },
           "reserve_exempt": {
             "type": "boolean",

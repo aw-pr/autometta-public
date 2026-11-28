@@ -21,7 +21,8 @@ dependency work changes the ledger.
 
 It is not a workflow engine and not a new agent role. The existing tick still
 runs one transition per fire, the dispatch contract and the cross-family
-verifier boundary are unchanged, and graph members stay serial.
+verifier boundary are unchanged, and graph members stay serial unless two
+adjacent siblings opt in to overlap (see Ready siblings below).
 
 ## Operator guide
 
@@ -90,7 +91,8 @@ The graph is executed by the existing tick, nothing else. Each fire the tick
 resolves the repo's base branch, asks the inspector, and dispatches the first
 pending card in queue order whose dependencies are landed and whose own gates
 and admission checks pass. Graph members are serial: one active stage, no
-pipeline pairing. For the example above:
+pipeline pairing, except for opted-in ready siblings (below). For the example
+above:
 
 1. `20-schema` dispatches, is verified and lands on base.
 2. `21-backend` and `22-frontend` are both dependency ready. `21-backend` runs
@@ -196,8 +198,11 @@ Use one metadata line with full stage IDs in the order they are declared:
 The referenced cards must already be in the queue. Queue admission constructs
 the prospective queue and asks the inspector to validate it before it writes
 anything, so missing IDs, self references, duplicates and cycles are rejected
-without changing the queue. A dependency card cannot also use `Gate` or `Path
-claims`; it is serial even where its files would otherwise be disjoint.
+without changing the queue. A dependency card cannot also use `Gate`. It is
+serial unless it opts in to overlap with `- **Dispatch:** pipeline` and
+non-empty `Path claims` (see Ready siblings). `Path claims` without that
+explicit line, `Dispatch: pipeline` without claims, and `Dispatch: serial` with
+claims are all refused on a dependency card.
 
 At every tick the selector resolves the intended base using the normal
 base-branch policy, then asks the inspector again. It selects the first pending
@@ -206,7 +211,120 @@ blocked child to independent work later in queue order. An unlanded, failed or
 awaiting parent changes neither the child status nor its counters. After a
 parent lands, the next tick rechecks actual Git ancestry, so no requeue is
 needed. Pipeline pairing is refused for either endpoint of a dependency graph,
-including a root named only by another card.
+including a root named only by another card, with the one exception below.
+
+### Ready siblings
+
+Two siblings that share a prerequisite and touch different files need not wait
+for each other. Queue both up front, each with:
+
+```md
+- **Depends on:** 72-shared-parent
+- **Dispatch:** pipeline
+- **Path claims:** docs/first.md
+```
+
+Both stay pending until the inspector proves the prerequisite commits are
+ancestors of the base. The first then dispatches as usual. While its verifier
+runs, the tick may start the adjacent next card's worker, but only when all of
+these hold; otherwise the pair is refused and logged, and the tail waits its
+turn:
+
+- both cards opted in with `Dispatch: pipeline` and carry disjoint claims;
+- both declare the same non-empty `Depends on` set, in any order, so neither
+  is the other's ancestor (a parent and its child never pair, nor does a root with a serial
+  dependent);
+- the graph is valid and both cards report `dependency_ready: true`, so a
+  non-ancestor, missing, awaiting-integration or invalid prerequisite refuses;
+- the head records a `dispatch_base_tip` and the base branch still sits at it.
+  This is the proven common base. It is checked before the tail's worktree
+  is cut and again after, when the worktree and the base must both sit at
+  that tip. If the head has no recorded tip, or the base moved after
+  the head dispatched or during the cut, the worktree and run branch are
+  removed, nothing is spawned and the tail stays pending for ordinary serial
+  dispatch. Claims-only pairs, which carry no opt-in and no prerequisites,
+  are not held to this check and cut the tail at the current base as before;
+- the usual pipeline checks still apply: neither card is serial, restricted
+  paths (`scripts/tick.sh` as tail, `scripts/lib`) stay serial, worker targets
+  alternate, budget headroom covers two p95 dispatches, and the provider
+  window, budget and network gates admit the tail.
+
+The pair is exactly two cards. A tail does not head the next pair.
+
+Admission (`add-stage.sh`) reads a Dispatch line as any line beginning
+`- **Dispatch`, anywhere in the card, fenced blocks included. For a dependency
+card it accepts two shapes only: `Dispatch: serial` with no `Path claims`, or
+`Dispatch: pipeline` with claims. It refuses claims with no Dispatch line,
+claims with `Dispatch: serial`, `Dispatch: pipeline` without claims, any value
+that is not exactly `serial` or `pipeline` (`Pipeline`, or a trailing space),
+and a `Gate` line of either form. A card with two or more Dispatch lines is
+refused whatever else it declares. Every refusal leaves the queue unchanged.
+State records the opt-in as `dispatch: pipeline`. A card with claims and no
+prerequisites is admitted claims-only, with or without `Dispatch: pipeline`,
+and already pairs.
+
+### Head-first landing
+
+These rules apply to every pipeline pair, ready siblings and claims-only pairs
+alike.
+
+When a pair forms, the tail's state row gains an order link,
+`lands_after: <head>`, which outlives the pair record. While the link stands
+the tail is held whenever its head is pending, in progress, or completed
+without a merged integration. A head whose record was closed to `merged`
+because its commit is already on the base counts as landed. Any other head
+status releases the tail.
+
+The link is dropped in three cases:
+
+- the tick consumes the head's failure: a verifier FAIL, a stall, a dead agent
+  or any other end that is not a PASS. The tail then lands by a plain
+  fast-forward, and requeueing the failed head later does not hold it again;
+- the tail is rebased onto the head's landed commit, once that commit is on
+  the base. From then on it lands as any single stage does;
+- the tail is dispatched again outside the pair, for example after a requeue.
+
+A base moves in three places, and each honours the link:
+
+- the tick's fast-forward on PASS, alone or after a disjoint rebase. A held
+  tail records `integration.state: awaiting` and its run branch stays
+  standing;
+- `phat-controller.sh merge-awaiting`, named or for every awaiting stage,
+  whether it fast-forwards, merges in a checked-out base or writes the merge
+  with `commit-tree` and a ref update. It judges the link under the repo lock,
+  against the run branch it is about to merge, and a held tail stays awaiting.
+  Run for every stage, it lands a head whose conflict has cleared and then its
+  tail in the same pass;
+- the deprecated PASS commit in the subscriber checkout, used when a run
+  worktree is missing. A linked tail never takes it. It stalls with
+  `pipeline-tail-run-worktree-missing` and nothing is committed.
+
+A tail whose link stands never lands with a file its head's landed diff
+changed, at any hunk. The head's landed diff runs from the head's own
+`dispatch_base_tip` to the run tip it landed. The tick's tail rebase runs
+before the tail's verifier, so the verifier sees the head's change; a shared
+file there stalls the tail with `pipeline-actual-diff-overlap:<file>` and goes
+to an escalation. Whether the tail is rebased is read from the head's live
+integration record just before the tail's verifier starts, not from the pair
+phase, so a head that ended awaiting and then landed through `merge-awaiting`
+while the tail's worker ran still sends the tail through this rebase and file
+check. A fire that finds the tail's worker still running defers the rebase and
+dispatches no verifier for the tail, even if the worker exits later in that
+fire; the next fire rebases the tail, or stalls it on a shared file, before its
+verifier starts. A tail verified while its head was still awaiting may land
+after the same file check without a second verification, as with any
+mechanical rebase. A shared file found by `merge-awaiting` leaves the tail
+awaiting, and its output names the file. Every one of these file checks runs
+with rename detection off, so a renamed file counts as both its old and its new
+path. A comparison that cannot be computed, such as an unreadable commit or a
+failed diff, holds the tail. So does a head that records no `dispatch_base_tip`
+or no landed run tip: the tail rebase stalls with
+`pipeline-rebase-input-missing:<what is missing>` and never falls back to the
+pair's own base. No conflict is resolved headlessly.
+
+Siblings that edit the same file therefore stay `serial`: declare the second
+as a dependant of the first, or leave both without claims. Manual integration
+by the operator is outside these rules.
 
 `stage_completed` and `queue_empty` retain their legacy, status-only meaning.
 In particular, a legacy completion gate can pass when the recorded parent is

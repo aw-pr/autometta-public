@@ -1069,6 +1069,21 @@ pc_merge_awaiting_candidate() {
     return 1
   fi
 
+  # The order link is judged under the lock, against the run branch this call
+  # is about to merge, and before any of the three ways pc_merge_clean can
+  # advance the base. A held tail is not a failed remediation, so it does not
+  # count towards the no-progress cap.
+  if git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" >/dev/null 2>&1; then
+    local tail_hold_reason
+    tail_hold_reason="$(pipeline_tail_landing_hold_reason "$repo_root" "$state_yaml" "$stage_id" \
+      "$base_branch" "$run_branch" || true)"
+    if [[ -n "$tail_hold_reason" ]]; then
+      log "merge-awaiting: ${repo_root} ${stage_id} stays awaiting: ${tail_hold_reason}"
+      release_repo_lock "$repo_root"
+      return 3
+    fi
+  fi
+
   local cap decision
   cap="$(pc_mandate_get '.escalation.same_remediation_without_progress_cap' 2)"
   decision="$(pc_progress_check "$repo_root" "$stage_id" merge-awaiting "$cap")"
