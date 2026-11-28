@@ -9,8 +9,10 @@
 # the tick's own fire function (_process_repo_locked) and the real
 # merge-awaiting verb. Only the providers, the spend, quota and network gates,
 # the state-branch snapshot and the moment the tail worker exits are stood in
-# for. The fixture builders repeat those frozen for card 194, so that this
-# block decides its own verdict. Every failing exit point is reported.
+# for. A last case keeps the fire's stall checks: a tail worker past its wall
+# clock is still stalled once its head has landed. The fixture builders repeat
+# those frozen for card 194, so that this block decides its own verdict. Every
+# failing exit point is reported.
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -404,6 +406,22 @@ exit_point() {
   if [[ "$diff" == disjoint ]]; then disjoint_tail_lands; else overlapping_tail_stalls; fi
 }
 
+# The fire that defers the tail's rebase still runs its stall checks: a tail
+# worker past its wall clock is stalled although its head has landed.
+overdue_worker_stalls() {
+  siblings tick-disjoint-overdue disjoint
+  form_pair
+  head_lands_mid_flight tick
+  state_apply_json "$state" '(.stages[] | select(.id == "03-tail")).started_at = "2026-01-01T00:00:00Z"'
+  tick
+  tick
+  [[ "$(st 03-tail .status)" == stalled ]] \
+    || fail "a tail worker past its wall clock was not stalled once its head had landed ($(st 03-tail .status))"
+  [[ ! -e "$scratch/marks/$name/03-tail.verified-head" ]] || fail "a stalled tail reached its verifier"
+  if on_dev tail.txt 'tail change'; then fail "a stalled tail reached dev"; fi
+  validate "tail stalled on its wall clock"
+}
+
 cases=(
   'tick same-file'
   'tick disjoint'
@@ -451,6 +469,16 @@ for case_spec in "${cases[@]}"; do
     n=$((n + 1))
   done
 done
+landing=tick
+diff=disjoint
+set +e
+( set -e; overdue_worker_stalls ) >"$scratch/overdue.out" 2>"$scratch/overdue.err"
+rc=$?
+set -e
+if (( rc != 0 )); then
+  reason="$(grep -v '^[[:space:]]*$' "$scratch/overdue.err" | tail -n 1 || true)"
+  report "worker past its wall clock: ${reason:-exited $rc}"
+fi
 (( failed == 0 )) || exit 1
 # AUTOMETTA-CONTRACT-END
 printf 'PASS: a tail whose head landed mid-flight never reaches its verifier without it, wherever its worker exits\n'
