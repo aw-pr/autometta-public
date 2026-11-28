@@ -77,9 +77,10 @@ This is the only time you may ask anything. Do all of it in one go.
    `scripts/install-escalation-hook.sh --check --family all` reports both
    families installed. `scripts/wakeups.sh status` shows this chat as the
    live owner of the repo scope, with a lease that outlasts the stop time, no
-   latched error, and room within the fleet's rolling caps of 15 in the last
-   hour and 72 in the last 24 hours. Routine wakes may use up to six an hour
-   and 24 a day and expire after 15 minutes. Confirmed actions take priority
+   latched error, and room within the fleet's rolling caps. `scripts/wakeups.sh
+   limits` prints the bounds in force: 15 in the last hour and 72 in the last
+   24 hours, with routine wakes at up to six an hour and 24 a day, unless the
+   operator set others for this run. Routine wakes expire after 15 minutes. Confirmed actions take priority
    and can wait for capacity while the episode and lease remain live. Say what
    you found.
 5. **Arm the backstop.** If your harness has a native timer (Claude Code: a

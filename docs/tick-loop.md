@@ -567,12 +567,21 @@ unmarked landings and quota-clear broadcasts use routine capacity.
 
 Safety counters and outstanding reservations live in
 `$AUTOMETTA_HOME/wakeups/state.json`, protected by a non-blocking lock and atomic
-writes. Defaults are deliberately fixed in `scripts/lib/wakeups.py`:
+writes. The defaults are fixed in `scripts/lib/wakeups.py`. An operator may set
+the rate bounds for one run with `scripts/wakeups.sh limits --set NAME=VALUE`
+(`hourly_cap`, `daily_cap`, `routine_hourly_cap`, `routine_daily_cap`,
+`card_hourly_cap`, `cooldown_seconds`, `per_flush`); each has an allowed range
+that the verb prints, a value outside it is refused, and a limits file that is
+malformed or out of range changes nothing. `scripts/wakeups.sh limits --clear`
+returns to the defaults. One wake outstanding per chat, the digest size, the
+freshness rules and the 12-hour lease are not settable. Every wake is a turn
+in a chat, so a wider bound spends that chat's provider window:
 
 | Bound | Default |
 | --- | --- |
 | Outstanding wake-ups | One per chat, even across multiple scopes |
-| Fleet cooldown | At least 120 seconds between reservations |
+| Fleet cooldown | At least 120 seconds between one tick's reservations and the next's |
+| Reservations per tick | One, for one chat (`per_flush`) |
 | Fleet total | 15 per rolling hour and 72 per rolling 24 hours |
 | Routine within fleet total | Six per rolling hour and 24 per rolling 24 hours |
 | Repeated routine card | At most four appearances per repo and card per rolling hour |

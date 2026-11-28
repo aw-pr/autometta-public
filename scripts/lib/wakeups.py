@@ -34,6 +34,7 @@ DAILY_CAP = 72
 ROUTINE_HOURLY_CAP = 6
 ROUTINE_DAILY_CAP = 24
 CARD_HOURLY_CAP = 4
+PER_FLUSH = 1
 MAX_ROWS = 8
 MAX_MESSAGE = 3500
 KINDS = {"worker_started", "worker_finished", "verifier_started", "verifier_finished",
@@ -42,8 +43,60 @@ KINDS = {"worker_started", "worker_finished", "verifier_started", "verifier_fini
 ACTION_KINDS = {"stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_landed"}
 
 
+# The bounds an operator may set for a run, with the range each must stay in.
+# The constants above remain the defaults and the values the tests reason about.
+LIMITS = {"hourly_cap": ("HOURLY_CAP", 1, 600), "daily_cap": ("DAILY_CAP", 1, 10000),
+          "routine_hourly_cap": ("ROUTINE_HOURLY_CAP", 0, 600),
+          "routine_daily_cap": ("ROUTINE_DAILY_CAP", 0, 10000),
+          "card_hourly_cap": ("CARD_HOURLY_CAP", 1, 60), "cooldown_seconds": ("COOLDOWN", 10, 3600),
+          "per_flush": ("PER_FLUSH", 1, 20)}
+
+
 def directory():
     return home() / "wakeups"
+
+
+def checked_limits(chosen):
+    if not isinstance(chosen, dict) or set(chosen) - set(LIMITS):
+        raise ValueError("unknown wake-up limit")
+    for key, value in chosen.items():
+        _, low, high = LIMITS[key]
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"{key} must be a whole number from {low} to {high}")
+    return chosen
+
+
+def limits():
+    """The bounds in force: the defaults, unless the operator set others for a run.
+
+    A file that is unreadable, malformed or out of range changes nothing, so a
+    typing mistake can never widen a bound.
+    """
+    values = {key: globals()[name] for key, (name, _, _) in LIMITS.items()}
+    try:
+        values.update(checked_limits(json.loads((directory() / "limits.json").read_text())))
+    except (OSError, ValueError):
+        pass
+    return values
+
+
+def set_limits(pairs, clear):
+    path = directory() / "limits.json"
+    if clear:
+        path.unlink(missing_ok=True)
+        return
+    try:
+        chosen = json.loads(path.read_text())
+    except (OSError, ValueError):
+        chosen = {}
+    for pair in pairs:
+        key, _, value = pair.partition("=")
+        chosen[key] = int(value) if value.lstrip("-").isdigit() else value
+    checked_limits(chosen)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as handle:
+        json.dump(chosen, handle, indent=2)
+    os.replace(handle.name, path)
 
 
 def initial():
@@ -281,6 +334,18 @@ def chat_key(owner):
 
 
 def dispatch(state, events, now):
+    """Reserve up to per_flush wakes, each for a different chat."""
+    limit, jobs = limits(), []
+    for reserved in range(limit["per_flush"]):
+        before = len(state["attempts"])
+        found = reserve_next(state, events, now, limit, in_flush=reserved > 0)
+        if len(state["attempts"]) <= before:
+            break
+        jobs += found
+    return jobs
+
+
+def reserve_next(state, events, now, limit, in_flush):
     if not state["enabled"]:
         return []
     attempts = [a for a in state["attempts"] if now - a["at"] < DAY]
@@ -289,9 +354,10 @@ def dispatch(state, events, now):
                     if now - sent <= ACTION_MAX_AGE}
     state["seen_actions"] = seen_actions
     hour = [a for a in attempts if now - a["at"] < HOUR]
-    if len(attempts) >= DAILY_CAP or len(hour) >= HOURLY_CAP:
+    if len(attempts) >= limit["daily_cap"] or len(hour) >= limit["hourly_cap"]:
         return []
-    if attempts and now - max(a["at"] for a in attempts) < COOLDOWN:
+    # The fleet cooldown separates one flush from the next, not the wakes within one.
+    if not in_flush and attempts and now - max(a["at"] for a in attempts) < limit["cooldown_seconds"]:
         return []
 
     owners = {scope: owner for scope, owner in state["owners"].items() if live(owner, now)}
@@ -302,7 +368,8 @@ def dispatch(state, events, now):
     # Fixed registration order lets a busy owner consume every global slot.
     last_sent = {chat: max(o["last_sent"] for o in members) for chat, members in chats.items()}
     ordered = sorted(owners.items(), key=lambda item: last_sent[chat_key(item[1])])
-    available = {scope: owner for scope, owner in ordered if now - last_sent[chat_key(owner)] >= COOLDOWN
+    available = {scope: owner for scope, owner in ordered
+                 if now - last_sent[chat_key(owner)] >= limit["cooldown_seconds"]
                  and not any(o.get("pending") or o.get("error") for o in chats[chat_key(owner)])}
     if not available:
         return []
@@ -311,15 +378,16 @@ def dispatch(state, events, now):
     routine_hour = [a for a in hour if a.get("class") != "action"]
     routine_day = sum(a.get("class") != "action" for a in attempts)
     for reservation_class in ("action", "routine"):
-        if reservation_class == "routine" and (len(routine_hour) >= ROUTINE_HOURLY_CAP
-                                               or routine_day >= ROUTINE_DAILY_CAP):
+        if reservation_class == "routine" and (len(routine_hour) >= limit["routine_hourly_cap"]
+                                               or routine_day >= limit["routine_daily_cap"]):
             break
         for scope, owner in available.items():
             if reservation_class == "action":
                 selected = list(grouped["action"].get(scope, {}).values())
             else:
                 selected = [event for event in grouped["routine"].get(scope, [])
-                            if sum(card_key(event) in a.get("cards", ()) for a in routine_hour) < CARD_HOURLY_CAP]
+                            if sum(card_key(event) in a.get("cards", ())
+                                   for a in routine_hour) < limit["card_hourly_cap"]]
             if not selected or now - min(timestamp(event) for event in selected) < DEBOUNCE:
                 continue
             jobs = reserve(state, owner, scope, reservation_class, selected, chats[chat_key(owner)], now)
@@ -430,14 +498,27 @@ def wait(payload):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("enable", "disable", "status", "acknowledge", "flush", "hook", "wait"))
+    parser.add_argument("command", choices=("enable", "disable", "status", "acknowledge", "flush", "hook", "wait",
+                                            "limits"))
     parser.add_argument("family", nargs="?", choices=("claude", "codex"))
     parser.add_argument("--session")
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--fleet", action="store_true")
     parser.add_argument("--socket")
     parser.add_argument("--batch")
+    parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", dest="chosen")
+    parser.add_argument("--clear", action="store_true")
     args = parser.parse_args()
+    if args.command == "limits":
+        if args.chosen or args.clear:
+            try:
+                set_limits(args.chosen, args.clear)
+            except ValueError as exc:
+                parser.error(f"{exc}; nothing was changed")
+        defaults = {key: globals()[name] for key, (name, _, _) in LIMITS.items()}
+        print(json.dumps({"in_force": limits(), "defaults": defaults,
+                          "allowed": {key: [low, high] for key, (_, low, high) in LIMITS.items()}}, indent=2))
+        return 0
     if args.command in ("hook", "wait"):
         try:
             payload = json.load(sys.stdin)

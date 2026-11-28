@@ -19,11 +19,10 @@ import subprocess
 import sys
 import time
 
+from wakeups import limits as wake_limits
+
 SCRIPTS = Path(__file__).resolve().parents[1]
 BLOCKED = {"verifier_failed", "failed", "stalled"}
-# Mirrors scripts/lib/wakeups.py; only used to show how much room is left.
-WAKE_HOURLY_CAP, WAKE_DAILY_CAP = 15, 72
-WAKE_ROUTINE_HOURLY_CAP, WAKE_ROUTINE_DAILY_CAP = 6, 24
 
 
 def env_seconds(name, default):
@@ -332,7 +331,9 @@ def fleet_picture(args):
     wake_use = dict(hour=len(hour), day=len(attempts),
                     routine_hour=sum(a.get("class") != "action" for a in hour),
                     routine_day=sum(a.get("class") != "action" for a in attempts))
-    if wake_use["day"] >= WAKE_DAILY_CAP - 12 or wake_use["hour"] >= WAKE_HOURLY_CAP - 3:
+    wake_use["limits"] = wake_limits()
+    if (wake_use["day"] * 6 >= wake_use["limits"]["daily_cap"] * 5
+            or wake_use["hour"] * 5 >= wake_use["limits"]["hourly_cap"] * 4):
         signal("wake-allowance-low", watch=False)
 
     logs = sorted((home / "log").glob("tick-*.log"), key=lambda path: path.stat().st_mtime)
@@ -386,9 +387,10 @@ def render(picture):
     drain = "none" if picture["drain_seconds_left"] is None else span(picture["drain_seconds_left"]) + " left"
     wakes = picture["wakeups"]
     out.append(f"tick {tick} | drain {drain} | fleet owner {owner_text(picture['fleet_owner'])} | "
-               f"wakes {wakes['hour']}/{WAKE_HOURLY_CAP} hour {wakes['day']}/{WAKE_DAILY_CAP} day "
-               f"(routine {wakes['routine_hour']}/{WAKE_ROUTINE_HOURLY_CAP}, "
-               f"{wakes['routine_day']}/{WAKE_ROUTINE_DAILY_CAP})")
+               f"wakes {wakes['hour']}/{wakes['limits']['hourly_cap']} hour "
+               f"{wakes['day']}/{wakes['limits']['daily_cap']} day "
+               f"(routine {wakes['routine_hour']}/{wakes['limits']['routine_hourly_cap']}, "
+               f"{wakes['routine_day']}/{wakes['limits']['routine_daily_cap']})")
     quota_text = []
     for window in picture["quota"]:
         used = "?" if window["used"] is None else f"{window['used']:.0f}%"

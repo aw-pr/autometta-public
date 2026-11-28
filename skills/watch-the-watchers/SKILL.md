@@ -57,6 +57,8 @@ This is the only time you may ask anything. Do all of it in one go.
      you may queue its next card (see Idle seats).
    - **Spend:** read back the token caps, the drain and the reserve in force.
      They are the operator's to set before leaving and are fixed afterwards.
+   - **Wake-up limits:** read back `scripts/wakeups.sh limits`. Default: you
+     change nothing. With a ceiling per bound you may raise towards it.
    - **Reaching the operator:** whether to send a push notification, for
      which of the cases under The operator, and any quiet hours.
    - **Stop time and summary times.**
@@ -106,7 +108,7 @@ episode since the picture was taken.
 | `quota-reading-stale`, `quota-unreadable` | the operator | Admission may be holding every repo. The exporter is not yours to repair. |
 | `quota-above-admit-line`, `quota-exhausted` | nobody | A session window resolves itself. A weekly or model window is days from reset: tell the operator, since it decides queue order and any reset they hold. |
 | `tick-stale` | the operator | The loop has stopped. `autometta status`, then tell them at once. Never run the tick or dispatch yourself. |
-| `wake-allowance-low` | nobody | Wake-ups will start to drop. The backstop still covers you; say so in the log. |
+| `wake-allowance-low` | the operator | Wake-ups will start to drop. The backstop still covers you. `scripts/wakeups.sh limits` prints the bounds in force; raising one is the operator's, unless they gave you a ceiling (see Standing authority). |
 | `escalation-on-disabled-repo` | the operator | Report it. Nothing dispatches there. |
 | `fleet-owner-missing` | you | Your own registration has lapsed. Say so at your next turn with the operator. |
 
@@ -151,6 +153,7 @@ Inside the ceilings from the start prompt, and only as this table allows:
 | `scripts/phat-controller.sh merge-awaiting <repo>` and `push` | For a repo that is yours, when clean and on a `PUSH` verdict. `ASK` is parked and `HOLD` stands |
 | Queue the next card from a ready list | Only with the operator's list, after `scripts/card-lint.sh --strict` passes |
 | Nudge a repo chat | Once per episode |
+| Raise a wake-up bound with `scripts/wakeups.sh limits --set` | Only towards a ceiling the operator gave, one step at a time, when the picture shows `wake-allowance-low` with failures or halts undelivered. Log before and after. Every wake is a turn in a chat, so say what it will spend |
 
 Parking is always allowed: leave the stage as it stands, preserve its work,
 and write the decision the operator must make with your recommendation.

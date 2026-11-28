@@ -209,6 +209,52 @@ class WakeupTests(unittest.TestCase):
         self.assertEqual(len(self.dispatch([self.event(1000, at=self.now + 500, stage="02-next")],
                                            self.now + 600)), 1)
 
+    def set_limits(self, chosen):
+        (wakeups.directory() / "limits.json").write_text(json.dumps(chosen))
+
+    def test_operator_limits_replace_the_defaults_only_while_the_file_is_valid(self):
+        defaults = {key: getattr(wakeups, name) for key, (name, _, _) in wakeups.LIMITS.items()}
+        self.assertEqual(wakeups.limits(), defaults)
+        self.set_limits(dict(routine_hourly_cap=2, cooldown_seconds=30))
+        for n in range(2):
+            self.owner["pending"] = None
+            self.assertEqual(len(self.dispatch([self.event(n, at=self.now + n * 31 - 20, stage=f"{n:02}-card")],
+                                               self.now + n * 31)), 1)
+        self.owner["pending"] = None
+        self.assertEqual(self.dispatch([self.event(9, at=self.now + 80, stage="09-card")], self.now + 100), [])
+        for bad in (dict(hourly_cap=100000), dict(cooldown_seconds=0), dict(daily_cap="many"),
+                    dict(per_flush=2, no_such_limit=1), [1]):
+            self.set_limits(bad)
+            self.assertEqual(wakeups.limits(), defaults)
+        (wakeups.directory() / "limits.json").write_text("{not json")
+        self.assertEqual(wakeups.limits(), defaults)
+
+    def test_one_flush_wakes_one_chat_unless_the_operator_allows_more(self):
+        other = wakeups.register(self.state, str(self.other), "claude", "other-chat", self.now - 100)
+        self.dispatch([self.event(1), self.event(2, repo=self.other, stage="02-other")])
+        self.assertEqual(len(self.state["attempts"]), 1)
+        self.assertIsNone(other["pending"])
+        self.owner["pending"] = None
+        self.set_limits(dict(per_flush=3))
+        later = self.now + 2 * wakeups.COOLDOWN
+        jobs = self.dispatch([self.event(3, at=later - 20, stage="03-card"),
+                              self.event(4, at=later - 20, repo=self.other, stage="04-other")], later)
+        self.assertEqual([job["session"] for job in jobs], ["chat"])
+        self.assertEqual(other["pending"]["status"], "ready")
+        self.assertEqual(len({attempt["batch"] for attempt in self.state["attempts"]}), 3)
+        self.assertEqual(self.dispatch([self.event(5, at=later - 20, stage="05-card")], later), [])
+
+    def test_limits_verb_refuses_a_value_outside_its_range_and_changes_nothing(self):
+        wakeups.set_limits(["hourly_cap=60", "per_flush=4"], False)
+        self.assertEqual((wakeups.limits()["hourly_cap"], wakeups.limits()["per_flush"]), (60, 4))
+        for refused in ("cooldown_seconds=1", "hourly_cap=lots", "lease_hours=48"):
+            with self.assertRaises(ValueError):
+                wakeups.set_limits([refused], False)
+        self.assertEqual((wakeups.limits()["cooldown_seconds"], wakeups.limits()["hourly_cap"]),
+                         (wakeups.COOLDOWN, 60))
+        wakeups.set_limits([], True)
+        self.assertEqual(wakeups.limits()["hourly_cap"], wakeups.HOURLY_CAP)
+
     def test_ambiguous_native_failure_is_latched_and_never_retried(self):
         with patch.object(wakeups, "repos", return_value=[str(self.repo)]), \
              patch.object(wakeups, "records", return_value=[self.event()]), \
