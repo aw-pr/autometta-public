@@ -8,11 +8,13 @@ is listed and left out of the digest.
 """
 
 import argparse
+from bisect import bisect_right
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -36,7 +38,10 @@ TICK_STALE = env_seconds("FLEET_WATCH_TICK_STALE_SECONDS", 15 * 60)
 QUOTA_STALE = env_seconds("FLEET_WATCH_QUOTA_STALE_SECONDS", 15 * 60)
 DRAIN_WARN = env_seconds("FLEET_WATCH_DRAIN_WARN_SECONDS", 2 * 3600)
 CAP_WARN_PERCENT = 85
-QUOTA_ADMIT_PERCENT = 90
+SESSION_WINDOWS_SHOWN = 4
+QUOTA_LINE = re.compile(r"^(\S+Z) quota claude: 5-hour ([0-9.]+)% used, resets (\S+?Z)")
+HOLD_LINE = re.compile(r"^(\S+Z) .*held in \d+% reserve on 5-hour")
+LIMIT_LINE = re.compile(r"^(\S+Z) .*was refused by the provider, not failed")
 
 
 def controller_home():
@@ -149,6 +154,63 @@ def quota(path):
         return json.loads(done.stdout) if done and done.returncode == 0 else None
     except ValueError:
         return None
+
+
+def admit_percent(home):
+    """The session line new cards stop at: 100 less the mandate's reserve."""
+    mandate = os.environ.get("AUTOMETTA_CONTROLLER_MANDATE") or home / "phat-controller-mandate.yaml"
+    done = run(["yq", "-r", ".window_reserve.percent // 10", str(mandate)])
+    value = done.stdout.strip() if done and done.returncode == 0 else ""
+    return 100 - int(value) if value.isdigit() and 0 <= int(value) < 100 else 90
+
+
+def session_windows(home, now, admit):
+    """What each recent Claude session window reached, from the tick's own log lines."""
+    logs = sorted((home / "log").glob("tick-*.log"), key=lambda path: path.stat().st_mtime)[-3:]
+    windows, readings, holds, exits = {}, [], [], []
+    for path in logs:
+        try:
+            lines = path.read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            found = QUOTA_LINE.match(line)
+            if found:
+                at, reset = epoch(found.group(1)), epoch(found.group(3))
+                if at is None or reset is None:
+                    continue
+                # Readings of one window can differ by a second or two in the reset they name.
+                key = round(reset / 600) * 600
+                used = float(found.group(2))
+                window = windows.setdefault(key, dict(resets_at=reset, peak=used, over_since=None, last_at=at))
+                window["peak"] = max(window["peak"], used)
+                window["last_at"] = max(window["last_at"], at)
+                readings.append((at, key))
+                if used >= admit and window["over_since"] is None:
+                    window["over_since"] = at
+                continue
+            for pattern, bucket in ((HOLD_LINE, holds), (LIMIT_LINE, exits)):
+                found = pattern.match(line)
+                if found and epoch(found.group(1)) is not None:
+                    bucket.append(epoch(found.group(1)))
+    # An event belongs to the window the latest reading before it named: after an early reset the
+    # nominal five hours of two windows overlap.
+    readings.sort()
+    times = [at for at, _ in readings]
+
+    def tally(events, key):
+        return sum(1 for at in events if bisect_right(times, at) and readings[bisect_right(times, at) - 1][1] == key)
+
+    shown = []
+    for key in sorted(windows)[-SESSION_WINDOWS_SHOWN:]:
+        window = windows[key]
+        end = window["resets_at"]
+        # Measured to the last reading that named this window, so one reset early is not counted to its nominal end.
+        over = None if window["over_since"] is None else int(window["last_at"] - window["over_since"])
+        shown.append(dict(resets_at=datetime.fromtimestamp(end, timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
+                          current=end > now, peak=window["peak"], seconds_at_or_over_line=over,
+                          holds=tally(holds, key), limit_exits=tally(exits, key)))
+    return shown
 
 
 def owner_view(owner, now):
@@ -283,6 +345,7 @@ def fleet_picture(args):
     if drain_left is not None and 0 < drain_left < DRAIN_WARN:
         signal("drain-ending")
 
+    admit = admit_percent(home)
     reading = quota(args.quota_json)
     windows = []
     if not reading:
@@ -296,7 +359,7 @@ def fleet_picture(args):
             used = window.get("utilization")
             windows.append(dict(family=family, key=window.get("key"), used=used,
                                 resets_at=window.get("resets_at"), age_seconds=age))
-            if isinstance(used, (int, float)) and used >= QUOTA_ADMIT_PERCENT:
+            if isinstance(used, (int, float)) and used >= admit:
                 # A session window comes back within hours; a weekly or model window does not.
                 signal("quota-exhausted" if used >= 100 else "quota-above-admit-line",
                        f"{family}:{window.get('key')}", watch=window.get("key") != "5-hour")
@@ -306,7 +369,8 @@ def fleet_picture(args):
     return dict(generated_at=datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 digest=digest, repos=rows, signals=signals, quota=windows, wakeups=wake_use,
                 fleet_owner=fleet_owner, tick_age_seconds=tick_age, drain_seconds_left=drain_left,
-                disabled_subscribers=len(disabled))
+                disabled_subscribers=len(disabled), admit_percent=admit,
+                session_windows=session_windows(home, now, admit))
 
 
 def owner_text(owner):
@@ -331,6 +395,15 @@ def render(picture):
         age = "" if window["age_seconds"] is None else f", read {span(window['age_seconds'])} ago"
         quota_text.append(f"{window['family']} {window['key']} {used} (resets {window['resets_at']}{age})")
     out.append("quota " + ("; ".join(quota_text) or "unreadable"))
+    if picture["session_windows"]:
+        out.append(f"claude session windows, newest last (new cards stop at {picture['admit_percent']}%)")
+        for window in picture["session_windows"]:
+            over = window["seconds_at_or_over_line"]
+            reached = "below the line throughout" if over is None else f"{span(over)} at or over the line"
+            left = "" if window["current"] else f", {100 - window['peak']:.0f}% unused at reset"
+            out.append(f"  {'resets' if window['current'] else 'reset '} {window['resets_at']}  "
+                       f"{'now up to' if window['current'] else 'peak'} {window['peak']:.0f}%{left}, {reached}, "
+                       f"{window['holds']} holds, {window['limit_exits']} limit exits")
     out.append("")
     header = ("repo", "in flight", "queue", "blkd", "fails", "tokens", "ticks", "state", "owner", "esc")
     table = [header]

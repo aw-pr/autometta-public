@@ -24,7 +24,18 @@ iso() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 mkdir -p "$AUTOMETTA_HOME"/{subscribers,wakeups,log,escalations/pending}
 printf 'version: 1\ntoken_cap_total: 1000\n' > "$AUTOMETTA_HOME/config.yaml"
-: > "$AUTOMETTA_HOME/log/tick-fixture.log"
+printf 'window_reserve:\n  percent: 20\n  action: hold\n' > "$AUTOMETTA_HOME/phat-controller-mandate.yaml"
+unset AUTOMETTA_CONTROLLER_MANDATE
+# One session window that ran over the line and ended half an hour ago, then the current one.
+ended="$((now - 1800))" current="$((now + 10800))"
+{
+  printf '%s quota claude: 5-hour 40.0%% used, resets %s; Weekly 10.0%% used, resets x\n' "$(iso "$((ended - 9000))")" "$(iso "$ended")"
+  printf '%s quota claude: 5-hour 95.0%% used, resets %s; Weekly 10.0%% used, resets x\n' "$(iso "$((ended - 3600))")" "$(iso "$((ended + 1))")"
+  printf '%s quota worker 01-a (claude): held in 20%% reserve on 5-hour (default schedule); paused until later\n' "$(iso "$((ended - 3000))")"
+  printf '%s stage 01-a worker was refused by the provider, not failed: session limit\n' "$(iso "$((ended - 2400))")"
+  printf '%s quota claude: 5-hour 97.0%% used, resets %s; Weekly 10.0%% used, resets x\n' "$(iso "$((ended - 600))")" "$(iso "$ended")"
+  printf '%s quota claude: 5-hour 12.0%% used, resets %s; Weekly 10.0%% used, resets x\n' "$(iso "$((now - 60))")" "$(iso "$current")"
+} > "$AUTOMETTA_HOME/log/tick-fixture.log"
 
 # make_repo <name> <enabled> <state.yaml stages> <budget.json>
 make_repo() {
@@ -122,6 +133,13 @@ want stopped escalation-waiting old-stopped
 refuse busy escalation-waiting
 want fleet escalation-on-disabled-repo old-retired
 
+window() { printf '%s' "$picture" | jq -e ".session_windows[$1] | $2" >/dev/null; }
+[[ "$(printf '%s' "$picture" | jq -r '.admit_percent')" == "80" ]] || fail "the admit line is not 100 less the mandate's reserve"
+[[ "$(printf '%s' "$picture" | jq -r '.session_windows | length')" == "2" ]] || fail "two session windows were logged and not two reported"
+window 0 '.current == false and .peak == 97 and .holds == 1 and .limit_exits == 1 and .seconds_at_or_over_line == 3000' \
+  || fail "the ended window's peak, holds, limit exits or time over the line is wrong"
+window 1 '.current == true and .peak == 12 and .holds == 0 and .limit_exits == 0 and .seconds_at_or_over_line == null' \
+  || fail "the current window is wrong"
 want fleet quota-above-admit-line claude:5-hour
 refuse fleet quota-above-admit-line claude:weekly
 want fleet quota-exhausted codex:primary
@@ -150,6 +168,8 @@ quiet_line="$("$watch" --since-digest "$digest" --quota-json "$tmp/quota.json" -
 
 "$watch" --quota-json "$tmp/quota.json" --now "$now" | grep -q '^stopped .*HALT failure-cap' \
   || fail "the table does not show the halt"
+"$watch" --quota-json "$tmp/quota.json" --now "$now" | grep -q 'peak 97%, 3% unused at reset, 50m at or over the line, 1 holds, 1 limit exits' \
+  || fail "the table does not show what the ended session window reached"
 [[ "$(checksum)" == "$before" ]] || fail "fleet-watch.sh changed a file"
 
 escalation held "$((now - 3600))" old-held

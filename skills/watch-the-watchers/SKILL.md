@@ -110,6 +110,25 @@ episode since the picture was taken.
 | `escalation-on-disabled-repo` | the operator | Report it. Nothing dispatches there. |
 | `fleet-owner-missing` | you | Your own registration has lapsed. Say so at your next turn with the operator. |
 
+## The session reserve
+
+The picture lists the last few Claude session windows: the peak each reached,
+what was left unused at its reset, how long it sat at or over the line where
+new cards stop, and the holds and provider limit exits inside it. Read the
+window that has just ended at your first check-in after each reset, and log
+one line for it.
+
+- **Unused headroom with cards waiting.** A window that reset well short of
+  its limit while a repo had work held or pending wasted that headroom. Two
+  in a row: recommend a narrower reserve in the next summary, with the
+  figures.
+- **Limit exits.** A window with provider limit exits ran dry with work in
+  flight, and each of those workers starts again from nothing. Two in a row:
+  recommend a wider reserve, or fewer repos in flight.
+
+The reserve is the operator's dial. You report and recommend; you never edit
+the mandate.
+
 ## Shared causes first
 
 Two repos failing in the same odd way share a cause. Before any repo spends
