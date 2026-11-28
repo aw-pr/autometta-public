@@ -196,3 +196,9 @@ The Codex verifier runs under workspace-write. The oracle writes only under its 
 ## Final disposition
 
 Attempt 3 started at 19:54 UTC on 27 November 2026 from `09bf4ae`. The Opus worker reported PASS at 20:35. Independent verification failed C2 at 21:01; C1 and C3 passed again. The stale-phase repair holds, but one race inside a single tick remains. The tail rebase step saw T's worker alive and returned 2 (`scripts/tick.sh:2035-2039`), the caller stops only on 1, and T's worker exited before the same fire's worker check, so T's verifier started without the rebase or the file-overlap stall. The tick preserved `wip/194-ready-siblings-land-in-order-attempt-3` at `a0fdc21f638e72716296f493f056387ff1fc7ee3`; all three attempts are archived under `state/uat/194-ready-siblings-land-in-order/`. The pair used 9,644,574 tokens, and the stage used 32,480,000 in total. The stage is parked at its three-attempt cap. Recommended next step: a small operator-approved card that starts from attempt 3's work and makes the tail's pre-verifier decision and its verifier dispatch use one liveness observation, so a tail never reaches its verifier in the fire in which its rebase was deferred.
+
+## Retired
+
+- **Retired:** 2026-11-28 by the operator ("yes to all four, queue it"), recorded by Claude Fable 5.2 <claude-fable-5-2@local>
+- **Reason:** superseded by `195-tail-verifier-waits-for-its-rebase`, which lands this card's preserved attempt 3 (`a0fdc21`) with one repair for the in-tick race described under Final disposition, and a frozen test for it.
+- **What stands:** the three failed verdicts above stay as recorded. The Rules of this card bind 195 in full, and the frozen oracle `scripts/ready-siblings-landing-contract-smoke.sh` stays untouched as one of 195's acceptance commands.

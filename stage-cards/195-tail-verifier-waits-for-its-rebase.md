@@ -17,7 +17,7 @@
 - **Recovery attempt:** 1
 - **Dispatch:** serial
 - **Pairing rationale:** Opus 5.5 at medium made both of 194's repairs correctly, and Astra at high found each remaining edge, a judgement-heavy cross-family verification of landing order in `scripts/tick.sh`. The operator kept this pairing for 194's repairs on 27 November 2026 and this card continues that work.
-- **Open decisions:** 1. Acceptance scope: criterion 2 lets attempt 3's passing findings stand and widens only where the change against attempt 3 leaves the named files and functions (recommended, yes accepts). 2. Pairing: Opus 5.5 worker at medium and Astra verifier at high, as above (recommended, yes accepts). 3. Limits: two attempts and a 16M token ceiling, as in Recovery attempts and Budget (recommended, yes accepts).
+- **Open decisions:** none
 - **Cold read:** Codex GPT-6.2 Sol, read-only, 28 November 2026, 64,759 tokens. Its material findings are folded in: the verifier's fixture matrix, the review of the change against attempt 3 and against the dispatch base, the bounds on liveness readings, and what the frozen test asserts as against what stands from attempt 3.
 
 ## Surfacing concern
@@ -29,6 +29,8 @@ The remaining race is in the tick's fire function. `pipeline_prepare_tail_rebase
 Preparation for this card found the race is wider than the verdict's fixture, which landed the head with `merge-awaiting`. It is reached whenever the head lands while the tail's worker is still running, the tick's own fast-forward included, and that is the ordinary pipeline flow. The frozen test below makes the tail worker exit straight after each liveness reading the tick takes in one fire. On attempt 3's work it fails at the exits after the first and second readings in all five cases, and passes when the worker outlives the fire.
 
 This card lands 194's preserved work with that one repair. It applies P-20261127-75a5 to an actor the repository lock does not order, the worker's exit: the rule is stated for every point at which that exit can fall, with a frozen assertion for each point.
+
+On 28 November 2026 the operator approved this card as written, in answer to four numbered questions: the acceptance scope of criterion 2, where attempt 3's passing findings stand and verification widens only where the change leaves the named files and functions; the pairing of an Opus 5.5 worker at medium with an Astra verifier at high; the limit of two attempts and 16M tokens; and leaving 183, 191 and 193 parked. Their words: "yes to all four, queue it".
 
 ## Objective
 
