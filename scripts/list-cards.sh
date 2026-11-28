@@ -56,7 +56,10 @@ declare -a patterns=()
 if [[ -n "$manifest_path" ]] && command -v yq >/dev/null 2>&1; then
   while IFS= read -r line; do
     [[ -n "$line" ]] && patterns+=("$line")
-  done < <(yq -r '.stage_card_globs[]? // empty' "$manifest_path" 2>/dev/null || true)
+  # No `// empty`: that is jq's alternative operator, mikefarah yq rejects it,
+  # and the manifest's globs were then never read. `[]?` alone yields nothing
+  # for a missing key.
+  done < <(yq -r '.stage_card_globs[]?' "$manifest_path" 2>/dev/null || true)
 fi
 patterns+=("stage-cards/*.md")
 # Legacy fallback for subscribers that used the former common layout.
