@@ -12,7 +12,7 @@
 - **Verifier effort:** medium
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
 - **Pairing rationale:** Sol implements the enqueue and tick shell paths. Sonnet independently checks event ordering and installation compatibility.
 - **Open decisions:** none
@@ -69,6 +69,7 @@ Use the same fleet job and periodic scanner. Do not use chat wakeups or introduc
 
 Worker writes `state/envelopes/196-wake-tick-on-enqueue.json`. Verifier writes `state/verifiers/196-wake-tick-on-enqueue.json` and cites commands and results from the candidate.
 
-### Independent observation for the verifier
+## Recovery log
 
-The orchestrator exercised the worker candidate at 20:41 UTC on 29 November. With an empty request directory at mode 0755, a normal timer invocation exited zero before reaching the fleet scan. See `state/uat/196-wake-tick-on-enqueue/timer-fallback-observation.txt`. Reproduce this against deliverable 1's heartbeat fallback after a signal failure. Repeated timer fires must still be able to process the queued card while the signal path is unavailable.
+- Attempt 1 started at 20:33:42 UTC on 29 November 2026 from e1bb3d4. Worker passed; independent verifier failed criterion 3. An empty unsafe request directory prevented a timer invocation reaching a queued row. The verifier independently reproduced the same issue. Preserved at f01fe3f8be8fa8215e5e5f73db0cb0b9bdc2e1cd on wip/196-wake-tick-on-enqueue-attempt-1. Evidence is in state/uat/196-wake-tick-on-enqueue/timer-fallback-observation.txt and fallback-replay.log.
+- Attempt 2 repairs the heartbeat fallback on 656e26a2255df94fbd24b3e81bf69848fa6a7e74. The original eligibility checks and oracle are unchanged. Candidate passes the failed replay, both card smokes and the custom interval boundary. Send this exact commit to the independent verifier under the existing allowance.
