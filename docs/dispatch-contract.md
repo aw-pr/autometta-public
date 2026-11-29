@@ -242,6 +242,25 @@ The gate distinguishes three states for a staged file, not two. A file no card n
 
 A regression smoke that no stage card freezes may instead declare `AUTOMETTA-CONTRACT-NONE reason=<text>` on a comment line of its own. This opt-out is for regression suites, not a test a card relies on as its contract: the gate rejects a file that carries both markers, omits the reason, or is named by a card with a real `sha256:` assertions digest.
 
+### Tuning after landing
+
+A card may designate a setting for operator tuning after landing. Record the
+value used for acceptance, the permitted range and units, and the behavioural
+checks that must continue to pass. In the frozen test, exercise the accepted
+value through an explicit fixture and check that the production setting is in
+range. During initial verification, read the actual production default and record
+its agreement with the acceptance value in the verdict. If the exact default
+must stay fixed for future releases, assert it in the regression instead.
+
+Once independent verification has passed and the revision has landed, the
+operator may select a value in the declared range. Record the accepted revision,
+digest and value, the operator's selection, and the affected regression results
+with the tuning change. Exercise the new production value as well as the
+original fixture. The accepted run and its verdict remain historical evidence.
+For older cards with an exact frozen default, or a value outside the agreed
+range, obtain an explicit amendment and retain the earlier digest and verdict.
+An open or failed run still uses its original acceptance criteria.
+
 ### Card lint
 
 `scripts/card-lint.sh` reads stage cards without changing them and checks for

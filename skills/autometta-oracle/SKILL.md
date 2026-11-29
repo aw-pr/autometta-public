@@ -137,6 +137,10 @@ An oracle or harness defect found while freezing or re-freezing (a gate that
 misreads the test, a fixture the seat cannot reach) is recorded with
 `autometta-learning-log`, whether or not the recovery policy let you repair it.
 
+For a setting declared tunable after landing, follow “Tuning after landing” in
+`docs/dispatch-contract.md`. Exercise the agreed run value explicitly, check
+the production range, and retain the behavioural assertions across later tuning.
+
 ## When a verifier disputes the test
 
 Identify the approved observable behaviour and the assertion that measures it.
