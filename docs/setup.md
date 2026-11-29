@@ -240,8 +240,9 @@ start of a scan. Arrivals during a scan can request another pass. The
 configured interval still handles normal transitions and picks up cards
 whose request could not be written.
 
-To activate after upgrading, wait until the fleet job is between ticks and
-there are no workers or verifiers in flight. Save a copy of the existing fleet
+To activate after upgrading, reload between fleet ticks. The standard plist uses
+`AbandonProcessGroup` so detached workers and verifiers can finish. On an
+older install without that setting, wait for those processes to exit first. Save a copy of the existing fleet
 plist outside `~/Library/LaunchAgents/`, then rerun the installer with your
 usual controller home, subscriber template argument and interval. Check the
 loaded job and the rendered plist's `QueueDirectories`, `StartInterval`
@@ -252,9 +253,9 @@ To roll back to the saved timer-only plist, use another idle gap. Boot out
 saved plist in `~/Library/LaunchAgents/`, and load it with
 `launchctl bootstrap "gui/$(id -u)"` followed by the restored plist path.
 Move `$AUTOMETTA_HOME/tick-requests` out of the controller home while the job
-is unloaded so further admissions use the timer only. If the tick reports
-that it cannot clear the request directory, check its ownership, mode
-(`0700`) and contents before reactivating event scheduling.
+is unloaded so further admissions use the timer only. If the request directory cannot be cleared, the scheduler continues to scan
+at the configured heartbeat interval. Check directory ownership, mode
+(`0700`) and contents to restore immediate pickup.
 
 The installed plist is written to `~/Library/LaunchAgents/` and is not committed.
 It runs `autometta tick` in the user's Aqua session so CLI credentials stored in

@@ -4901,9 +4901,27 @@ main() {
 
   mkdir -p "$controller_log_dir"
 
-  if ! consume_fleet_tick_request; then
-    log "could not clear the fleet tick request directory; skipping this scan"
-    return 0
+  local request_dir scan_receipt scanned_at now interval
+  request_dir="$(tick_request_dir)"
+  if [[ -e "$request_dir" || -L "$request_dir" ]]; then
+    scan_receipt="$controller_log_dir/fleet-scan-start"
+    now="$(date +%s)"
+    if ! consume_fleet_tick_request; then
+      # launchd also fires repeatedly while an unreadable request remains.
+      # Keep scanning at heartbeat cadence until the request path recovers.
+      interval="${AUTOMETTA_TICK_INTERVAL_SECONDS:-300}"
+      [[ "$interval" =~ ^[1-9][0-9]*$ ]] || interval=300
+      scanned_at=0
+      if [[ -r "$scan_receipt" ]]; then
+        IFS= read -r scanned_at < "$scan_receipt" || scanned_at=0
+      fi
+      if [[ "$scanned_at" =~ ^[1-9][0-9]*$ ]] &&
+          (( now >= scanned_at && now - scanned_at < interval )); then
+        return 0
+      fi
+      log "could not clear the fleet tick request directory; running the heartbeat scan"
+    fi
+    printf '%s\n' "$now" > "$scan_receipt"
   fi
 
   local fire_start_ns=""

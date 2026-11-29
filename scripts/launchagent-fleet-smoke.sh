@@ -178,4 +178,23 @@ request_dir="$custom_controller/tick-requests"
 [[ "$(plist_value "$fleet_plist" FixtureMarker)" == beta-template ]] || fail "custom plist key was lost"
 cmp -s "$fixture/legacy-template" "$legacy_template" || fail "legacy template changed on disk"
 
+interval="$(plist_value "$fleet_plist" EnvironmentVariables:AUTOMETTA_TICK_INTERVAL_SECONDS)"
+[[ "$interval" == 225 ]] || fail "heartbeat fallback lost the custom interval"
+# Make the signal path unusable and exercise repeated fires with a mock clock.
+chmod 0755 "$request_dir"
+fire_at() (
+  export AUTOMETTA_HOME="$custom_controller" AUTOMETTA_TICK_INTERVAL_SECONDS="$interval"
+  source "$repo_root/scripts/tick.sh"
+  local epoch="$1"
+  date() {
+    if [[ "${1:-}" == +%s ]]; then printf '%s\n' "$epoch"; else command date "$@"; fi
+  }
+  quota_refresh_tick() { printf '%s\n' "$epoch" >> "$fixture/scans"; exit 0; }
+  main
+)
+fire_at 10000
+fire_at 10224
+fire_at 10225
+[[ "$(cat "$fixture/scans")" == $'10000\n10225' ]] || fail "unusable signal path broke heartbeat cadence"
+
 printf 'PASS launchagent-fleet-smoke\n'

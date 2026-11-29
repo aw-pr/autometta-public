@@ -169,7 +169,9 @@ with open(path, "rb") as source:
 plist["QueueDirectories"] = [request_dir]
 plist["WorkingDirectory"] = home
 plist["AbandonProcessGroup"] = True
-plist.setdefault("EnvironmentVariables", {})["AUTOMETTA_HOME"] = home
+env = plist.setdefault("EnvironmentVariables", {})
+env["AUTOMETTA_HOME"] = home
+env["AUTOMETTA_TICK_INTERVAL_SECONDS"] = str(plist["StartInterval"])
 with open(path, "wb") as target:
     plistlib.dump(plist, target)
 PY
