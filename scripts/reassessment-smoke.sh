@@ -5,12 +5,14 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export AUTOMETTA_HOME="$tmp/controller" AUTOMETTA_ROOT="$(dirname "$dir")"
+export HOME="$tmp/home"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-mkdir -p "$AUTOMETTA_HOME"
+mkdir -p "$AUTOMETTA_HOME" "$HOME"
 source "$dir/phat-controller.sh"
 set -euo pipefail
 repo="$tmp/subscriber"
 stage=99-reassessment
+next=100-next
 card="$repo/stage-cards/$stage.md"
 report="$repo/state/verifiers/$stage.json"
 decision="$tmp/decision.json"
@@ -27,6 +29,7 @@ fixture() {
   git -C "$repo" config user.email fixture@local
   mkdir -p "$repo"/{stage-cards,state/{verifiers,envelopes,logs}} "$repo/state/uat/$stage"
   printf '/state\n' >"$repo/.gitignore"
+  printf '# Successor fixture\n' >"$repo/stage-cards/$next.md"
   printf '# Stage card 99\n\n## Metadata\n\n- **Orchestrator:** Fixture <owner@local>\n- **Recovery attempt:** 1\n- **Recovery attempts:** 3\n\n## Acceptance criteria\n\n1. Show the result.\n' >"$card"
   if [[ "${1:-}" == oracle ]]; then
     local marker=AUTOMETTA-CONTRACT-
@@ -61,7 +64,15 @@ plan() {
     '.route="evidence" | .diagnosis="Evidence handoff repaired" | .evidence=$e' >"$decision"
 }
 arm() { ctl reassess "$repo" "$stage" "$decision"; }
+add_successor() {
+  state_apply_json "$yaml" '.stages += [{id:$next,status:"pending",depends_on:[$stage]}]' \
+    --arg next "$next" --arg stage "$stage"
+}
 fixture
+queue="$AUTOMETTA_HOME/tick-requests"
+mkdir -m 0700 "$queue"
+mkdir -p "$AUTOMETTA_HOME/subscribers"
+printf 'repo_path: "%s"\nenabled: true\n' "$repo" >"$AUTOMETTA_HOME/subscribers/subscriber.yaml"
 stamp_verifier_completion "$repo" "$yaml" "$stage" "state/verifiers/$stage.json"
 python3 "$dir/lib/recovery_report.py" observe "$repo" "$stage" "$report"
 plan
@@ -96,8 +107,8 @@ refuse "$dir/requeue-stage.sh" --keep-budget "$repo" "$stage"
 refuse "$dir/requeue-stage.sh" --worktree-only "$repo" "$stage"
 export AUTOMETTA_REPAIR_SESSION="$winner"
 activity fixing
-mkdir -p "$AUTOMETTA_HOME/subscribers" "$AUTOMETTA_HOME/escalations/pending"
-printf 'repo_path: "%s"\nenabled: true\n' "$repo" >"$AUTOMETTA_HOME/subscribers/subscriber.yaml"
+mkdir -p "$AUTOMETTA_HOME/escalations/pending"
+[[ ! -e "$queue/pending" ]]
 printf 'repo: "%s"\nstage: "%s"\nkind: "verifier_failed"\ncreated: "2026-01-01T00:01:01Z"\n' "$repo" "$stage" >"$AUTOMETTA_HOME/escalations/pending/episode.md"
 printf '{"families":{}}\n' >"$tmp/quota.json"
 fleet() { "$dir/fleet-watch.sh" --json --quota-json "$tmp/quota.json"; }
@@ -137,8 +148,22 @@ refuse arm
 cp "$tmp/original" "$report"
 git -C "$repo" worktree remove "$work"
 git -C "$repo" branch -D "autometta/$stage" >/dev/null
-arm
+[[ ! -e "$queue/pending" ]]
+mkdir "$tmp/bin"
+cat >"$tmp/bin/mkdir" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${*: -1}" == "$AUTOMETTA_HOME/tick-requests/pending" ]]; then
+  [[ ! -e "$REASSESSMENT_REPO/state/.tick.lock" ]] || exit 1
+  [[ "$(yq -r '.stages[0].status' "$REASSESSMENT_REPO/state/state.yaml")" == in_progress ]] || exit 1
+fi
+exec /bin/mkdir "$@"
+STUB
+chmod +x "$tmp/bin/mkdir"
+PATH="$tmp/bin:$PATH" REASSESSMENT_REPO="$repo" arm
+[[ -d "$queue/pending" ]]
+rmdir "$queue/pending"
 refuse arm
+[[ ! -e "$queue/pending" ]]
 [[ ! -e "$claim" ]]
 "$dir/status.sh" --repo "$repo" >"$tmp/status"
 grep -F 'Waiting for verifier' "$tmp/status"
@@ -154,7 +179,10 @@ grep -F 'Repeat the measurement' "$tmp/prompt"
 # consume the new verifier attempt and integrate the preserved tree.
 network_preflight_ok() { return 0; }
 quota_gate_role_dispatch() { return 0; }
-spawn_worker_for_stage() { echo "unexpected worker dispatch" >&2; return 1; }
+spawn_worker_for_stage() {
+  [[ "$1" == "$repo/stage-cards/$next.md" ]] || { echo "unexpected worker dispatch" >&2; return 1; }
+  echo successor >>"$tmp/spawns"
+}
 spawn_verifier_for_stage() {
   echo verifier >>"$tmp/spawns"
   jq -n --arg id "$stage" '{stage_id:$id,overall:"PASS",criteria:[{id:1,verdict:"PASS",evidence:"measured"}]}' >"$report"
@@ -164,9 +192,19 @@ _process_repo_locked "$repo" ""
 [[ "$(cat "$tmp/spawns")" == verifier && "$(yq '.stages[0].verifier_attempts' "$yaml")" == 2 ]]
 "$dir/status.sh" --repo "$repo" >"$tmp/status"
 grep -F 'Verifying' "$tmp/status"
+add_successor
+sleep 30 &
+live_verifier=$!
+state_apply_json "$yaml" '.stages[0].verifier_pid = $pid' --argjson pid "$live_verifier"
+_process_repo_locked "$repo" ""
+kill "$live_verifier"
+wait "$live_verifier" 2>/dev/null || true
+[[ "$(yq -r '.stages[0].status' "$yaml")" == in_progress ]]
+[[ "$(yq -r '.stages[1].status' "$yaml")" == pending ]]
 _process_repo_locked "$repo" ""
 [[ "$(yq -r '.stages[0].status' "$yaml")" == completed && "$(yq -r '.stages[0].integration.state' "$yaml")" == merged ]]
 [[ "$(git -C "$repo" rev-parse dev)" == "$wip" ]]
+[[ "$(tail -n1 "$tmp/spawns")" == successor && "$(yq -r '.stages[1].status' "$yaml")" == in_progress ]]
 ctl recovery-report "$repo" --since 2026-01-01 | jq -e '
   length == 1 and .[0].route == "evidence" and .[0].next_verdict == "PASS" and
   .[0].acceptance_integration == "merged" and .[0].role_receipts.worker == 0 and
@@ -180,7 +218,10 @@ jq --arg c "$candidate" '.route="repair"|.candidate=$c' "$decision" >"$tmp/repai
 mv "$tmp/repair" "$decision"
 refuse arm
 sed -i.bak 's/Recovery attempt:\*\* 1/Recovery attempt:** 2/' "$card"
+: >"$queue/pending"
 arm
+[[ -f "$queue/pending" ]]
+rm "$queue/pending"
 [[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 2 ]]
 _process_repo_locked "$repo" ""
 _process_repo_locked "$repo" ""
@@ -243,4 +284,29 @@ plan
 activity claim Successor
 "$dir/requeue-stage.sh" --keep-budget "$repo" "$stage" >/dev/null
 [[ ! -e "$claim" && "$(yq '.stages[0].status' "$yaml")" == pending ]]
-printf 'PASS reassessment: exclusive repair claim, takeover, status, evidence, verifier dispatch, landing, caps and drift\n'
+
+for verdict in PASS FAIL; do
+  fixture
+  add_successor
+  : >"$tmp/spawns"
+  state_apply_json "$yaml" '.current_stage = $stage | .stages[0] |= (.status = "in_progress" | .verifier_pid = 99999999)' --arg stage "$stage"
+  jq -n --arg id "$stage" --arg verdict "$verdict" '{stage_id:$id,overall:$verdict,criteria:[]}' >"$report"
+  if [[ "$verdict" == PASS ]]; then
+    echo overlap >"$repo/output"
+    git -C "$repo" add output
+    git -C "$repo" commit -qm 'overlapping operator change'
+  fi
+  before="$(shasum "$yaml" "$report" "$repo/state/budget.json")"
+  consume_fleet_tick_request
+  request_fleet_tick "$repo"
+  [[ -d "$queue/pending" && "$(shasum "$yaml" "$report" "$repo/state/budget.json")" == "$before" ]]
+  consume_fleet_tick_request
+  _process_repo_locked "$repo" ""
+  [[ ! -s "$tmp/spawns" && "$(yq -r '.stages[1].status' "$yaml")" == pending ]]
+  if [[ "$verdict" == PASS ]]; then
+    [[ "$(yq -r '.stages[0].integration.state' "$yaml")" == awaiting ]]
+  else
+    [[ "$(yq -r '.stages[0].status' "$yaml")" == verifier_failed ]]
+  fi
+done
+printf 'PASS reassessment: repair ownership, after-unlock wake, refusal, dispatch, landing, dependency gates, caps and drift\n'

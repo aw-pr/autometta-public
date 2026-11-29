@@ -234,11 +234,20 @@ predates these settings.
 autometta install-launchagent [<path-to-repo>] [--interval N]
 ```
 
-New cards for enabled subscribers request a scan via
-`$AUTOMETTA_HOME/tick-requests`. The fleet job clears pending requests at the
-start of a scan. Arrivals during a scan can request another pass. The
-configured interval still handles normal transitions and picks up cards
-whose request could not be written.
+New cards and successful verifier resumes or reassessments for enabled
+subscribers request a scan via `$AUTOMETTA_HOME/tick-requests` after saving
+state and releasing the repo lock. On macOS, a detached observer also
+requests a scan when the recorded verifier process exits, including the
+aggregate process for a panel. A report written while the verifier is
+still running waits for its exit. The observer stops at the verifier's
+wall-clock allowance plus 50% grace, using a ten-minute allowance when
+the registration has none.
+
+The fleet job clears coalesced requests at the start of a scan. Arrivals
+during a scan can request another pass. Each scan applies the usual
+report, integration and dispatch checks. The configured heartbeat
+interval, 300 seconds by default, handles lost requests and hosts
+without a supported observer or installed request directory.
 
 To activate after upgrading, reload between fleet ticks. The standard plist uses
 `AbandonProcessGroup` so detached workers and verifiers can finish. On an

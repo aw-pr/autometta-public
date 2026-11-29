@@ -3,12 +3,15 @@ set -euo pipefail
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=./tick.sh
-source "$script_dir/tick.sh"
-
+real_scripts="$script_dir"
 fixture_root="$(mktemp -d)"
 fixture_log="$fixture_root/tick.log"
 trap 'rm -rf "$fixture_root"' EXIT
+export HOME="$fixture_root/home" AUTOMETTA_HOME="$fixture_root/controller"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME" "$AUTOMETTA_HOME"
+# shellcheck source=./tick.sh
+source "$script_dir/tick.sh"
 
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 assert_eq() { [[ "$1" == "$2" ]] || fail "$3 (got $1, expected $2)"; }
@@ -21,8 +24,9 @@ budget_ensure_window() { return 0; }
 budget_pause_active() { return 1; }
 budget_drain_active() { return 1; }
 budget_check_caps() { return 0; }
-quota_gate_role_dispatch() { return 0; }
-budget_gate_dispatch() { return 0; }
+quota_gate_role_dispatch() { [[ "${held_gate:-}" != quota ]]; }
+budget_gate_dispatch() { [[ "${held_gate:-}" != budget ]]; }
+network_preflight_ok() { return 0; }
 budget_increment_tick() { printf 'tick %s\n' "$2" >>"$fixture_log"; }
 commit_state_branch() { return 0; }
 pipeline_prepare_tail_rebase() { return 0; }
@@ -81,6 +85,7 @@ EOF
 run_fixture() {
   local harness="$fixture_root/harness"
   write_worker_stub "$harness"
+  ln -sf "$real_scripts/dependency-graph.sh" "$harness/scripts/dependency-graph.sh"
   script_dir="$harness/scripts"
   AUTOMETTA_LANDING_SMOKE_LOG="$fixture_log" _process_repo_locked "$fixture_repo" ""
 }
@@ -114,5 +119,16 @@ landing_respects_unmet_gate_smoke() {
 landing_dispatches_next_smoke
 landing_respects_unmet_gate_smoke
 # AUTOMETTA-CONTRACT-END
+
+for held_gate in quota budget; do
+  new_fixture "$held_gate" '{"type":"stage_completed","stage_id":"01-land"}'
+  run_fixture
+  assert_log 'landed 01-land'
+  assert_eq "$(yq -r '.stages[1].status' "$fixture_repo/state/state.yaml")" pending \
+    "$held_gate did not hold the newly eligible successor"
+  if grep -Fq 'worker 02-next' "$fixture_log"; then
+    fail "$held_gate allowed the successor to start"
+  fi
+done
 
 printf 'PASS landing dispatch smoke\n'

@@ -828,6 +828,11 @@ pc_reassessment() (
   rm -f "$repo/state/repair-claims/$stage.json" || log "reassessment armed; obsolete claim file could not be removed"
   pc_journal_outcome "$repo" "$journal" acted "queued verifier reassessment at $candidate; $archive"
   log "reassessment armed at $candidate; the next eligible tick dispatches the verifier"
+  trap - EXIT
+  rm -f "$snapshot" || true
+  if release_repo_lock "$repo"; then
+    request_fleet_tick "$repo" || true
+  fi
 )
 
 # --- Verb: resume-to-verifier ------------------------------------------------
@@ -936,7 +941,8 @@ pc_resume_to_verifier() {
 
   pc_journal_outcome "$repo_root" "$decision_id" acted "resumed to verifier dispatch"
   log "resume-to-verifier: ${repo_root} ${stage_id} resumed; the next tick dispatches its verifier"
-  release_repo_lock "$repo_root"
+  release_repo_lock "$repo_root" || return 1
+  request_fleet_tick "$repo_root" || true
   return 0
 }
 

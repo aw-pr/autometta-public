@@ -243,11 +243,12 @@ run_panel() {
 
   log_msg "panel: pids opus=${p0_pid} sonnet=${p1_pid} codex=${p2_pid}"
 
-  "$script_dir/register-agent.sh" "$repo_root" "$p0_pid" verifier claude \
+  # The aggregate PID owns the verifier handoff once all votes are reconciled.
+  AUTOMETTA_PANEL_MEMBER=1 "$script_dir/register-agent.sh" "$repo_root" "$p0_pid" verifier claude \
     "$PANELLIST_OPUS" "$card_path" "$p0_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
-  "$script_dir/register-agent.sh" "$repo_root" "$p1_pid" verifier claude \
+  AUTOMETTA_PANEL_MEMBER=1 "$script_dir/register-agent.sh" "$repo_root" "$p1_pid" verifier claude \
     "$PANELLIST_SONNET" "$card_path" "$p1_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
-  "$script_dir/register-agent.sh" "$repo_root" "$p2_pid" verifier codex \
+  AUTOMETTA_PANEL_MEMBER=1 "$script_dir/register-agent.sh" "$repo_root" "$p2_pid" verifier codex \
     "$PANELLIST_CODEX" "$card_path" "$p2_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
 
   # Wait until every panellist has exited or the deadline passes. A vote is

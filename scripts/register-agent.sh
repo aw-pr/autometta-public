@@ -66,14 +66,19 @@ if [[ "$family" == codex ]]; then
 fi
 agent_id="${pid}-$(date +%s)"
 
-tmp="$(mktemp)"
+tmp="$(mktemp "$active_dir/.register.XXXXXX")"
+trap 'rm -f -- "$tmp"' EXIT
 python3 - "$tmp" "$pid" "$role" "$family" "$identity" "$card_path" "$log_path" \
-  "$budget_seconds" "$started_at" "$agent_id" "$working_dir" "$log_streams" "$quota_start" "$script_dir" "$repo_root" <<'PY'
+  "$budget_seconds" "$started_at" "$agent_id" "$working_dir" "$log_streams" "$quota_start" "$script_dir" "$repo_root" "$active_dir/${pid}.json" <<'PY'
 import json
+import os
+import subprocess
 import sys
+from uuid import uuid4
 
 (out, pid, role, family, identity, card_path, log_path,
- budget_seconds, started_at, agent_id, working_dir, log_streams, quota_start, script_dir, repo_root) = sys.argv[1:]
+ budget_seconds, started_at, agent_id, working_dir, log_streams, quota_start,
+ script_dir, repo_root, entry) = sys.argv[1:]
 
 doc = {
     "agent_id": agent_id,
@@ -91,6 +96,9 @@ if log_streams == "1":
     doc["log_streams"] = True
 if quota_start:
     doc["quota_start"] = json.loads(quota_start)
+if role == "verifier":
+    # Registry writers replace the file when adding usage or transcript data.
+    doc["registration_id"] = uuid4().hex
 try:
     import importlib.util
     spec = importlib.util.spec_from_file_location("subscription_usage", script_dir + "/lib/subscription-usage.py")
@@ -102,16 +110,21 @@ except Exception as exc:
 with open(out, "w", encoding="utf-8") as fh:
     json.dump(doc, fh, indent=2, sort_keys=True)
     fh.write("\n")
-PY
-mv "$tmp" "$active_dir/${pid}.json"
-python3 - "$script_dir" "$repo_root" "$active_dir/${pid}.json" <<'PY'
-import json
-import sys
+os.replace(out, entry)
+if role == "verifier" and sys.platform == "darwin" and os.environ.get("AUTOMETTA_PANEL_MEMBER") != "1":
+    try:
+        subprocess.Popen(
+            [sys.executable, script_dir + "/lib/verifier_exit_wake.py", repo_root, entry, doc["registration_id"],
+             pid, os.path.splitext(os.path.basename(card_path))[0], budget_seconds],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=True, start_new_session=True,
+        )
+    except OSError:
+        pass
 try:
-    sys.path.insert(0, sys.argv[1] + "/lib")
+    sys.path.insert(0, script_dir + "/lib")
     from lifecycle_events import agent_event
-    with open(sys.argv[3]) as source:
-        agent_event(sys.argv[2], json.load(source))
+    agent_event(repo_root, doc)
 except Exception:
     pass
 PY
