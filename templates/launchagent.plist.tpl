@@ -15,6 +15,10 @@
   <true/>
   <key>StartInterval</key>
   <integer>{{INTERVAL_SECONDS}}</integer>
+  <key>QueueDirectories</key>
+  <array>
+    <string>{{TICK_REQUEST_DIR}}</string>
+  </array>
   <key>WorkingDirectory</key>
   <string>{{AUTOMETTA_HOME}}</string>
   <key>StandardOutPath</key>
@@ -23,6 +27,8 @@
   <string>{{LOG_DIR}}/launchagent.err.log</string>
   <key>EnvironmentVariables</key>
   <dict>
+    <key>AUTOMETTA_HOME</key>
+    <string>{{AUTOMETTA_HOME}}</string>
     <key>PATH</key>
     <string>{{PATH}}</string>
   </dict>

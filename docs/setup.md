@@ -226,17 +226,35 @@ With no repo argument, the installer uses the canonical
 `.autometta/launchagent.plist.tpl` (a gitignored, per-machine copy), copying the
 canonical template there if it is missing. Both forms replace the same fleet
 agent and remove any legacy tick agents. Set the interval in seconds (default
-300) with `--interval N`:
+300) with `--interval N`. The installer sets the fleet request directory and
+controller home in the rendered plist, including when a subscriber template
+predates these settings.
 
 ```sh
 autometta install-launchagent [<path-to-repo>] [--interval N]
 ```
 
-After upgrading from the former home name, wait for a queue gap and rerun
-`autometta install-launchagent` once per machine.
-This is the only manual migration step: it reloads the plist with
-`~/.autometta` as its working directory. Do not reload it while a worker or
-verifier is in flight.
+New cards for enabled subscribers request a scan via
+`$AUTOMETTA_HOME/tick-requests`. The fleet job clears pending requests at the
+start of a scan. Arrivals during a scan can request another pass. The
+configured interval still handles normal transitions and picks up cards
+whose request could not be written.
+
+To activate after upgrading, wait until the fleet job is between ticks and
+there are no workers or verifiers in flight. Save a copy of the existing fleet
+plist outside `~/Library/LaunchAgents/`, then rerun the installer with your
+usual controller home, subscriber template argument and interval. Check the
+loaded job and the rendered plist's `QueueDirectories`, `StartInterval`
+and `EnvironmentVariables.AUTOMETTA_HOME`.
+
+To roll back to the saved timer-only plist, use another idle gap. Boot out
+`gui/$(id -u)/com.autometta.tick.fleet` with `launchctl bootout`, restore the
+saved plist in `~/Library/LaunchAgents/`, and load it with
+`launchctl bootstrap "gui/$(id -u)"` followed by the restored plist path.
+Move `$AUTOMETTA_HOME/tick-requests` out of the controller home while the job
+is unloaded so further admissions use the timer only. If the tick reports
+that it cannot clear the request directory, check its ownership, mode
+(`0700`) and contents before reactivating event scheduling.
 
 The installed plist is written to `~/Library/LaunchAgents/` and is not committed.
 It runs `autometta tick` in the user's Aqua session so CLI credentials stored in

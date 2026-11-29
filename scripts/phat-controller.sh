@@ -1318,15 +1318,22 @@ pc_queue_card() {
     return 1
   fi
   mkdir -p "$pc_log_dir"
-  if "$script_dir/add-stage.sh" "$repo_root" "$card_path" >>"$pc_log_dir/phat-controller-$(date +%F).log" 2>&1; then
+  local add_rc=0
+  "$script_dir/add-stage.sh" --locked "$repo_root" "$card_path" >>"$pc_log_dir/phat-controller-$(date +%F).log" 2>&1 || add_rc=$?
+  release_repo_lock "$repo_root"
+  if (( add_rc == 0 )); then
+    request_fleet_tick "$repo_root"
     pc_journal_outcome "$repo_root" "$decision_id" acted "queued ${stage_id}"
     log "queue-card: ${repo_root} queued ${stage_id}"
-    release_repo_lock "$repo_root"
+    return 0
+  fi
+  if (( add_rc == 10 )); then
+    pc_journal_outcome "$repo_root" "$decision_id" acted "already queued ${stage_id}"
+    log "queue-card: ${repo_root} already queued ${stage_id}"
     return 0
   fi
   pc_journal_outcome "$repo_root" "$decision_id" failed "add-stage.sh returned non-zero"
   log "queue-card: ${repo_root} add-stage.sh failed for ${stage_id}"
-  release_repo_lock "$repo_root"
   return 1
 }
 

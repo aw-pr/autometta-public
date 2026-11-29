@@ -386,40 +386,10 @@ quota_gate_role_dispatch() {
   quota_gate_stage_family "$repo_root" "$stage_id" "$role" "$family" "$role" "$model"
 }
 
-# Per-repo advisory lock. mkdir is atomic on POSIX and works on macOS
-# without a flock binary. The lock holder records its PID; a stale lock
-# from a crashed tick is detected by kill -0.
-acquire_repo_lock() {
-  local repo_root="$1"
-  local lock_dir="$repo_root/state/.tick.lock"
-  if mkdir "$lock_dir" 2>/dev/null; then
-    printf '%s\n' "$$" > "$lock_dir/pid"
-    return 0
-  fi
-  local lock_pid=""
-  if [[ -f "$lock_dir/pid" ]]; then
-    lock_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
-  fi
-  if [[ -n "$lock_pid" ]] && ! kill -0 "$lock_pid" 2>/dev/null; then
-    log "stale tick lock for ${repo_root} (pid ${lock_pid} not running), reclaiming"
-    rm -rf "$lock_dir"
-    if mkdir "$lock_dir" 2>/dev/null; then
-      printf '%s\n' "$$" > "$lock_dir/pid"
-      return 0
-    fi
-  fi
-  return 1
-}
-
 repair_worktree_available() {
   local repo="$1" stage="$2"
   [[ ! -e "$repo/state/repair-claims/$stage.json" ]] ||
     python3 "$script_dir/lib/repair_activity.py" check-housekeeping "$repo" "$stage"
-}
-
-release_repo_lock() {
-  local repo_root="$1"
-  rm -rf "$repo_root/state/.tick.lock"
 }
 
 # repair_mode: the unattended, every-subscriber form of requeue-stage.sh.
@@ -4930,6 +4900,11 @@ main() {
   fi
 
   mkdir -p "$controller_log_dir"
+
+  if ! consume_fleet_tick_request; then
+    log "could not clear the fleet tick request directory; skipping this scan"
+    return 0
+  fi
 
   local fire_start_ns=""
   if tick_profile_enabled; then

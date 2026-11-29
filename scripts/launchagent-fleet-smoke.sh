@@ -152,4 +152,30 @@ for doc in MANUAL.md docs/setup.md; do
 done
 # AUTOMETTA-CONTRACT-END
 
+legacy_template="$fixture/repos/beta/.autometta/launchagent.plist.tpl"
+sed '/<key>QueueDirectories<\/key>/,/<\/array>/d
+     /<key>AUTOMETTA_HOME<\/key>/,+1d
+     /<key>AbandonProcessGroup<\/key>/,+1d' "$legacy_template" > "$fixture/legacy-template"
+cp "$fixture/legacy-template" "$legacy_template"
+custom_controller="$fixture/custom & controller"
+AUTOMETTA_HOME="$custom_controller" HOME="$home" AUTOMETTA_ROOT="$repo_root" \
+  AUTOMETTA_LAUNCHAGENT_BIN=/usr/local/bin/autometta PATH="$bin_dir:$PATH" \
+  "$repo_root/scripts/install-launchagent.sh" "$fixture/repos/beta" --interval 225 >/dev/null
+request_dir="$custom_controller/tick-requests"
+[[ "$(plist_value "$fleet_plist" QueueDirectories:0)" == "$request_dir" ]] ||
+  fail "legacy template did not gain the controller request directory"
+[[ "$(stat -f '%u %Lp' "$request_dir")" == "$(id -u) 700" ]] ||
+  fail "request directory has unexpected ownership or mode"
+[[ "$(plist_value "$fleet_plist" EnvironmentVariables:AUTOMETTA_HOME)" == "$custom_controller" ]] ||
+  fail "fleet environment does not agree with its request directory"
+[[ "$(plist_value "$fleet_plist" WorkingDirectory)" == "$custom_controller" ]] ||
+  fail "fleet working directory does not agree with its environment"
+[[ "$(plist_value "$fleet_plist" AbandonProcessGroup)" == true ]] ||
+  fail "legacy template did not retain children on job exit"
+[[ "$(plist_value "$fleet_plist" ProgramArguments:0)" == /usr/local/bin/autometta ]] ||
+  fail "stable CLI path was changed"
+[[ "$(plist_value "$fleet_plist" StartInterval)" == 225 ]] || fail "legacy template interval changed"
+[[ "$(plist_value "$fleet_plist" FixtureMarker)" == beta-template ]] || fail "custom plist key was lost"
+cmp -s "$fixture/legacy-template" "$legacy_template" || fail "legacy template changed on disk"
+
 printf 'PASS launchagent-fleet-smoke\n'

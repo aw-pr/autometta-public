@@ -3,6 +3,8 @@ set -euo pipefail
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./subscribers.sh
+source "$script_dir/subscribers.sh"
 
 log_msg() {
   printf '%s\n' "$1" >&2
@@ -150,6 +152,11 @@ validate_contract_test() {
 }
 
 main() {
+  local locked_by_controller=false
+  if [[ "${1:-}" == --locked && $# -eq 3 ]]; then
+    locked_by_controller=true
+    shift
+  fi
   if [[ $# -ne 2 ]]; then
     log_msg "usage: $0 <repo-root> <stage-card-path>"
     exit 1
@@ -186,9 +193,25 @@ main() {
     1) log_msg "worktree dependencies for ${stage_id} are temporarily unavailable; dispatch will recheck" ;;
     *) exit "$readiness_rc" ;;
   esac
+
+  if [[ "$locked_by_controller" == true ]]; then
+    if [[ "$(cat "$repo_root/state/.tick.lock/pid" 2>/dev/null || true)" != "$PPID" ]]; then
+      log_msg "cannot queue ${stage_id}: parent does not hold the repository lock"
+      exit 1
+    fi
+  else
+    if ! acquire_repo_lock "$repo_root"; then
+      log_msg "cannot queue ${stage_id}: repository is locked; retry after the lock clears"
+      exit 1
+    fi
+    locked_repo="$repo_root"
+    trap 'release_repo_lock "$locked_repo"' EXIT
+  fi
   exists_count="$(STAGE_ID="$stage_id" yq -r '.stages | map(select(.id == strenv(STAGE_ID))) | length' "$state_path")"
   if [[ "$exists_count" != "0" ]]; then
     log_msg "exists: ${stage_id}"
+    # The lock owner needs to distinguish a new row from a duplicate.
+    [[ "$locked_by_controller" != true ]] || exit 10
     exit 0
   fi
   worker_identity="$(extract_identity "$stage_card_path" "Worker")"
@@ -280,6 +303,11 @@ main() {
       + ((strenv(DEPENDS_ON_JSON) | from_json) as $depends
          | if ($depends | length) > 0 then {"depends_on": $depends} else {} end))]' "$state_path"
   log_msg "added: ${stage_id}"
+  if [[ "$locked_by_controller" == false ]]; then
+    release_repo_lock "$repo_root"
+    trap - EXIT
+    request_fleet_tick "$repo_root"
+  fi
 }
 
 main "$@"
