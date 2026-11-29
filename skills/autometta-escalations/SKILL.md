@@ -76,6 +76,20 @@ episode, preserved commit, returned verdict and attempt limits. Read the failing
 criteria and original evidence. Reconcile the card counter against actual worker
 dispatches, previous repairs, the budget and the authority for this run.
 
+When you take responsibility for a failure, save that plan as JSON and run
+`autometta phat-controller repair-activity REPO STAGE claim PLAN.json "Codex · repo chat"`
+with your own recognisable seat label. A claim starts in **Investigating**.
+Switch to `fixing PLAN.json` when you start a repair. Repeat the current phase
+at work checkpoints to refresh the 30-minute claim. Scope ownership to this chat
+with its Codex thread ID or Claude session ID. If neither is exported, set
+`AUTOMETTA_REPAIR_SESSION` to the same unique chat ID for each command,
+including reassessment or requeue. A second chat reads the owner in the plan.
+After expiry, confirm the earlier chat has stopped, then use `takeover PLAN.json "your seat"`.
+Release with `release PLAN.json` when parking or stepping away. Reassessment
+and a successful full requeue end the claim automatically. A claim records
+activity only. The escalation stays open until its usual acknowledgement.
+If the plan is stale, read the new episode before acting on it.
+
 | Diagnosis | Action within authority |
 | --- | --- |
 | Evidence handoff, verifier environment or verifier exit without a report | Fix the handoff or reproduce the environment fault. Choose `evidence` with the identical preserved commit. A timeout alone does not establish a transient fault. Keep both observations. |

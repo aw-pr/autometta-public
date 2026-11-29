@@ -105,7 +105,12 @@ down a tier as `autometta-requeue` describes; it never steps up, changes
 family or changes auth route. YOLO adds three things:
 
 - **Choose the recovery route autonomously.** For every failed verifier, use
-  the decision table and JSON form in `autometta-escalations`. Within the
+  the decision table and JSON form in `autometta-escalations`. Claim the
+  episode when investigation starts and mark it
+  fixing when editing begins. Refresh at work checkpoints. Release when
+  parking or reaching the mandate cutoff. An unattended claim can be taken
+  over after reconciling its episode and previous owner's work. No claim
+  extends the run mandate or wake-up lease. Within the
   signed run scope, you may hand over missing evidence, make a bounded repair
   on the preserved commit or correct a proven test defect. Set
   `dispatch_before` to the last UTC time the mandate allows a fresh verifier

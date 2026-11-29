@@ -1142,6 +1142,13 @@
           '<div class="row"><span>unqueued cards</span><span>' +
           (r.unqueued_cards === null ? "unavailable" : r.unqueued_cards.length) + "</span></div>") +
         (r.halted ? '<div class="row"><span>halted</span><span>' + esc(r.halt_reason || "") + "</span></div>" : "");
+      (r.stages || []).forEach(function (stage) {
+        if (!stage.repair_activity) return;
+        var line = document.createElement("div");
+        line.className = "repair-activity";
+        line.textContent = stage.id + " · " + stage.repair_activity.display;
+        div.appendChild(line);
+      });
       grid.appendChild(div);
     });
   }
@@ -1408,6 +1415,22 @@
     return queued.concat(dated, undated);
   }
 
+  function stageStatusCell(stage) {
+    var activity = stage.repair_activity;
+    var phase = stage.phase || stage.status;
+    var label = phase;
+    if (activity) {
+      label = stage.status === "verifier_failed" ? "Verification failed" : stage.status;
+      if (stage.status === "in_progress") label = activity.label;
+    }
+    var html = '<span class="status ' + esc(stage.status) + " " + esc(phase || "") + '">' +
+      esc(label) + liveShareMarkup(stage.live_share) + "</span>";
+    if (activity && stage.status !== "in_progress") {
+      html += '<div class="repair-activity">' + esc(activity.display) + "</div>";
+    }
+    return { html: html, sort: activity ? activity.label : label };
+  }
+
   function renderStagesTable(repos) {
     renderStageOrder();
     var rows = stageOrder() === "repo" ? stageRowsByRepo(repos) : stageRowsByRecency(repos);
@@ -1427,8 +1450,7 @@
                key: stageKey(row.repo, s.id), cells: [
         row.repo,
         { html: '<span class="caret">\u25b8</span> ' + esc(s.id), sort: s.id },
-        { html: '<span class="status ' + esc(s.status) + " " + esc(s.phase || "") + '">' + esc(s.phase || s.status) +
-            liveShareMarkup(s.live_share) + "</span>", sort: s.phase || s.status },
+        stageStatusCell(s),
         stageRoleCell(byName[row.repo] || {}, s, "worker"),
         stageRoleCell(byName[row.repo] || {}, s, "verifier"),
         stageUsageTotal(byName[row.repo] || {}, s),

@@ -260,6 +260,7 @@ def main():
     binding = episode(repo, stage, row, archive)
     candidate = binding["preserved"]
     if mode == "plan":
+        from repair_activity import current_view
         report = repo / "state/verifiers" / (stage + ".json")
         findings = contents(report).get("criteria", []) if report.is_file() else []
         attempts_left = max(0, int(cap) - (binding["verifier_attempts"] or 0))
@@ -270,7 +271,7 @@ def main():
         else:
             review = "Compare each failed criterion to its reproduction and approved requirement before selecting a route."
         print(json.dumps(dict(
-            review=review, episode=binding, route="park", candidate=candidate, diagnosis="", evidence="", dispatch_before=None,
+            review=review, repair_activity=current_view(repo, row), episode=binding, route="park", candidate=candidate, diagnosis="", evidence="", dispatch_before=None,
             verifier_cap=int(cap), verifier_attempts_left=attempts_left,
             implementation_attempt=number(card.read_text(), "Recovery attempt", 1),
             implementation_cap=number(card.read_text(), "Recovery attempts", 3),

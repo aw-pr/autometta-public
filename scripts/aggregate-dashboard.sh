@@ -386,9 +386,10 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
   if [[ ! -r "$state_yaml" ]]; then
     append_state_error "state.yaml unreadable"
   elif state_doc="$(state_yaml_to_json "$state_yaml" 2>/dev/null)" \
-    && state_fields="$(printf '%s' "$state_doc" | jq -r '
+    && repair_views="$(printf '%s' "$state_doc" | python3 "$script_dir/lib/repair_activity.py" views "$repo_path")" \
+    && state_fields="$(printf '%s' "$state_doc" | jq -r --argjson repairs "$repair_views" '
       [.stages[]? | {
-        id, run_id:(.run_id // null), status:(.status // "pending"),
+        id, run_id:(.run_id // null), status:(.status // "pending"), repair_activity:($repairs[.id] // null),
         phase:(if (.status // "pending") == "in_progress"
                then (if (.verifier_pid // null) != null then "verifying"
                      elif (.worker_pid // null) != null then "working"

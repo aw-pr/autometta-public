@@ -55,6 +55,7 @@ IFS=$' \t\n'
 
 usage() { sed -n '2,44p' "$0"; exit 2; }
 
+original_args=("$@")
 worktree_only=false
 force=false
 discard=false
@@ -74,6 +75,13 @@ done
 repo_root="$(cd "$1" && pwd)"
 stage_id="$2"
 [ -n "$stage_id" ] || usage
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  operation=requeue
+  [[ "$worktree_only" != true ]] || operation=housekeeping
+  exec python3 "$script_dir/lib/repair_activity.py" "$operation" "$repo_root" "$stage_id" \
+    "$script_dir/requeue-stage.sh" "${original_args[@]}"
+fi
 
 # Removing a worktree needs neither yq nor jq, and --worktree-only is called
 # from housekeeping paths that must not fail a tick over a missing tool.
@@ -275,6 +283,7 @@ if [ "$keep_budget" = false ] && [ -f "$budget_json" ]; then
   mv "$tmp_budget" "$budget_json"
 fi
 
+rm -f "$repo_root/state/repair-claims/$stage_id.json" || echo "requeue: obsolete repair claim file could not be removed" >&2
 echo "requeue: $stage_id in $repo_root reset to pending; stale envelopes purged."
 echo "requeue: next tick dispatches a fresh worker. If the card was re-briefed,"
 echo "requeue: make sure the re-brief references committed work, not the tree."

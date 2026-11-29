@@ -198,6 +198,12 @@ print_repo() {
     fi
   fi
 
+  local repair_lines
+  if repair_lines="$(yq -o=json '.' "$state_file" | python3 "$script_dir/lib/repair_activity.py" lines "$repo_root")"; then
+    if [[ -n "$repair_lines" && "$status" == idle ]]; then status="recovery"; fi
+  else
+    repair_lines="  repair activity unavailable"
+  fi
   if [[ "$halted" == "true" ]]; then
     status="halted:${halt_reason}"
   fi
@@ -207,6 +213,7 @@ print_repo() {
   else
     printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "on" "$current_stage" "$status" "ticks:${tick_count}/fail:${failures}" "$pid_summary $log_path"
   fi
+  [[ -z "$repair_lines" ]] || printf '%s\n' "$repair_lines"
   print_awaiting_integration "$state_file"
 }
 

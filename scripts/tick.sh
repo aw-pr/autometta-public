@@ -398,6 +398,12 @@ acquire_repo_lock() {
   return 1
 }
 
+repair_worktree_available() {
+  local repo="$1" stage="$2"
+  [[ ! -e "$repo/state/repair-claims/$stage.json" ]] ||
+    python3 "$script_dir/lib/repair_activity.py" check-housekeeping "$repo" "$stage"
+}
+
 release_repo_lock() {
   local repo_root="$1"
   rm -rf "$repo_root/state/.tick.lock"
@@ -495,6 +501,7 @@ repair_mode() {
     while IFS=$'\t' read -r stage_id status repair_attempts; do
       [[ -n "$stage_id" ]] || continue
       [[ "$repair_attempts" =~ ^[0-9]+$ ]] || repair_attempts=0
+      repair_worktree_available "$repo_path" "$stage_id" || continue
 
       if (( repair_attempts >= attempt_cap )); then
         log "repair: ${repo_path} ${stage_id} at repair cap (${repair_attempts}/${attempt_cap}), staying ${status}"
@@ -2953,6 +2960,7 @@ auto_retry_dead_workers() {
       continue
     fi
     reason="${marker:-worker ended without a usable envelope}"
+    repair_worktree_available "$repo_root" "$stage_id" || continue
     if ! preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "" "$reason" "stalled"; then
       log "stage ${stage_id} automatic retry skipped: preservation failed (${reason})"
       continue

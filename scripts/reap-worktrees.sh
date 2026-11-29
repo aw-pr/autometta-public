@@ -106,6 +106,10 @@ consider() {
     return 0
   fi
 
+  if ! repair_worktree_available "$repo_root" "$stage_id"; then
+    say "$stage_id: worktree held for failure recovery"
+    return 0
+  fi
   wip_branch="$(stage_field "$stage_id" wip_branch)"
   wip_commit="$(stage_field "$stage_id" wip_commit)"
   if [[ -n "$wip_branch" && -n "$wip_commit" ]] \
@@ -194,7 +198,11 @@ consider() {
     return 0
   fi
   remove_run_worktree "$repo_root" "$stage_id"
-  say "${stage_id}: reaped ${work_dir} (status=${status})"
+  if [[ -d "$work_dir" ]]; then
+    say "${stage_id}: retained ${work_dir} (status=${status})"
+  else
+    say "${stage_id}: reaped ${work_dir} (status=${status})"
+  fi
 }
 
 while IFS= read -r line; do

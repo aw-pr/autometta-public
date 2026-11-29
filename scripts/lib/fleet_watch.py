@@ -20,6 +20,7 @@ import sys
 import time
 
 from wakeups import limits as wake_limits
+from repair_activity import activity_text, current_view
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 BLOCKED = {"verifier_failed", "failed", "stalled"}
@@ -141,6 +142,7 @@ def escalations(home):
     for path in sorted(pending.glob("*.md")):
         fields = flat_yaml(path)
         found.append(dict(id=path.stem, repo=os.path.realpath(fields.get("repo", "")),
+                          stage=fields.get("stage"), kind=fields.get("kind"),
                           created=epoch(fields.get("created", "")) or path.stat().st_mtime))
     return found
 
@@ -238,12 +240,23 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
     by_status = {}
     for stage in listed:
         by_status.setdefault(stage.get("status"), []).append(stage.get("id"))
+    repairs = {}
+    for stage in listed:
+        activity = current_view(Path(repo), stage, now)
+        if activity:
+            repairs[stage["id"]] = dict(status=stage["status"], **activity)
+            if activity["phase"] == "unattended":
+                signal("repair-unattended", stage["id"])
+            elif activity["phase"] == "unknown":
+                signal("repair-ownership-unreadable", stage["id"])
+    row["repair_activity"] = repairs
     row["in_flight"] = by_status.get("in_progress", [])
     row["pending"] = len(by_status.get("pending", []))
     row["blocked"] = sum(len(by_status.get(status, [])) for status in BLOCKED)
     active = Path(repo) / "state" / "active-agents"
     row["agents"] = len(list(active.glob("*.json"))) if active.is_dir() else 0
-    if not row["in_flight"] and not row["pending"]:
+    attended = any(activity["phase"] in ("investigating", "fixing") for activity in repairs.values())
+    if not row["in_flight"] and not row["pending"] and not attended:
         signal("queue-empty")
     if row["in_flight"] and not row["agents"]:
         signal("in-flight-without-agent", row["in_flight"][0], watch=False)
@@ -281,7 +294,12 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
     row["escalations"] = len(waiting)
     row["oldest_escalation_seconds"] = int(now - min(item["created"] for item in waiting)) if waiting else None
     for item in waiting:
-        if now - item["created"] >= ESCALATION_WAIT:
+        stage = next((s for s in listed if s["id"] == item.get("stage")), {})
+        repair = repairs.get(item.get("stage"), {})
+        blocked_since = epoch(stage.get("blocked_at") or stage.get("verifier_started_at") or stage.get("started_at"))
+        claimed = (repair.get("phase") in ("investigating", "fixing") and stage.get("status") == item.get("kind")
+                   and blocked_since is not None and item["created"] >= int(blocked_since))
+        if not claimed and now - item["created"] >= ESCALATION_WAIT:
             signal("escalation-waiting", item["id"])
 
     owner = owner_view(wake_owners.get(repo) or wake_owners.get(os.path.realpath(repo)), now)
@@ -421,6 +439,10 @@ def render(picture):
     widths = [max(len(line[i]) for line in table) for i in range(len(header))]
     out += ["  ".join(cell.ljust(width) for cell, width in zip(line, widths)).rstrip() for line in table]
     out.append("")
+    for row in picture["repos"]:
+        for stage, activity in row.get("repair_activity", {}).items():
+            out.append(f"  {row['name']} / {stage} · {activity['status']} · "
+                       + activity_text(activity, epoch(picture["generated_at"])))
     watched = sum(s["watch"] for s in picture["signals"])
     out.append(f"signals ({watched} in the digest, {len(picture['signals']) - watched} that resolve themselves, marked ~)")
     out += [("- " if s["watch"] else "~ ") + f"{s['scope']}: {s['signal']}" + (f" {s['subject']}" if s["subject"] else "")

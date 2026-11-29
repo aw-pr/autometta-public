@@ -524,6 +524,11 @@ pc_preserve() {
     return 1
   fi
 
+  if [[ -e "$repo_root/state/repair-claims/$stage_id.json" ]] &&
+     ! python3 "$script_dir/lib/repair_activity.py" check-owner "$repo_root" "$stage_id"; then
+    release_repo_lock "$repo_root"
+    return 3
+  fi
   local decision_id
   decision_id="$(pc_journal_decision "$repo_root" preserve "$stage_id" \
     "stage status ${status}${marker:+ (${marker})}: its run worktree holds work that is not in git" \
@@ -729,6 +734,23 @@ pc_requeue() {
   return 1
 }
 
+pc_repair_activity() (
+  local repo="$1" stage="$2"
+  shift 2
+  validate_stage_id "$stage" || return 2
+  acquire_repo_lock "$repo" || { log "repo locked; inspect the episode again"; return 3; }
+  trap 'release_repo_lock "$repo"' EXIT
+  local decision_id outcome
+  decision_id="$(pc_journal_decision "$repo" repair-activity "$stage" "$1" "current recovery plan" "update repair ownership")"
+  if outcome="$(python3 "$script_dir/lib/repair_activity.py" mutate "$repo" "$stage" "$@")"; then
+    pc_journal_outcome "$repo" "$decision_id" acted "$outcome"
+    printf '%s\n' "$outcome"
+  else
+    pc_journal_outcome "$repo" "$decision_id" refused "$1"
+    return 3
+  fi
+)
+
 pc_reassessment() (
   local mode="$1" repo="$2" stage="$3" decision="${4:-}"
   local yaml="$repo/state/state.yaml" work card envelope cap record candidate original head branch report journal
@@ -747,6 +769,7 @@ pc_reassessment() (
     python3 "$helper" plan "${inputs[@]}"
     return
   fi
+  python3 "$script_dir/lib/repair_activity.py" check-owner "$repo" "$stage" || return 3
   local snapshot
   snapshot="$(mktemp)" || return 1
   trap 'rm -f "$snapshot"; release_repo_lock "$repo"' EXIT
@@ -802,6 +825,7 @@ pc_reassessment() (
       | .worker_pid = null | .verifier_pid = null | .verifier_started_at = null
       | .verifier_completed_at = null | .verifier_completed_receipt = null | .verifier_artefact = null
       | .reassessment = $record) | .current_stage = $id' --arg id "$stage" --argjson record "$record" || return 1
+  rm -f "$repo/state/repair-claims/$stage.json" || log "reassessment armed; obsolete claim file could not be removed"
   pc_journal_outcome "$repo" "$journal" acted "queued verifier reassessment at $candidate; $archive"
   log "reassessment armed at $candidate; the next eligible tick dispatches the verifier"
 )
@@ -1327,6 +1351,8 @@ exactly what it is asked for.
                                         requeues nothing
   requeue <repo> <stage-id>             run requeue-stage.sh
   recovery-report <repo> --since DATE   report the first ten recorded failures since DATE
+  repair-activity <repo> <stage> <claim|takeover|investigating|fixing|release> <plan.json> [owner]
+                                        record who is working a failure
   recovery-plan <repo> <stage-id>       print an episode-bound JSON decision form
   reassess <repo> <stage-id> <json>     verify a preserved or repaired candidate
   resume-to-verifier <repo> <stage-id> [--accept-partial]
@@ -1362,6 +1388,13 @@ main() {
     propose-amendment) [[ $# -eq 3 ]] || { usage >&2; exit 2; }; pc_propose_amendment "$(cd "$1" && pwd)" "$2" "$3" ;;
     requeue)        [[ $# -eq 2 ]] || { usage >&2; exit 2; }; pc_requeue "$(cd "$1" && pwd)" "$2" ;;
     recovery-report) python3 "$script_dir/lib/recovery_report.py" "$@" ;;
+    repair-activity)
+      [[ $# -ge 4 && $# -le 5 ]] || return 2
+      local claim_repo
+      claim_repo="$(cd "$1" && pwd -P)" || return 2
+      shift
+      pc_repair_activity "$claim_repo" "$@"
+      ;;
     recovery-plan) [[ $# -eq 2 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" ;;
     reassess) [[ $# -eq 3 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" "$3" ;;
     resume-to-verifier)

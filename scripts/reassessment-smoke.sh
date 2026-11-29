@@ -8,6 +8,7 @@ export AUTOMETTA_HOME="$tmp/controller" AUTOMETTA_ROOT="$(dirname "$dir")"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$AUTOMETTA_HOME"
 source "$dir/phat-controller.sh"
+set -euo pipefail
 repo="$tmp/subscriber"
 stage=99-reassessment
 card="$repo/stage-cards/$stage.md"
@@ -64,7 +65,60 @@ fixture
 stamp_verifier_completion "$repo" "$yaml" "$stage" "state/verifiers/$stage.json"
 python3 "$dir/lib/recovery_report.py" observe "$repo" "$stage" "$report"
 plan
+claim="$repo/state/repair-claims/$stage.json"
+[[ ! -e "$claim" ]]
+activity() {
+  local action="$1"
+  shift
+  ctl repair-activity "$repo" "$stage" "$action" "$decision" "$@"
+}
+before="$(shasum "$yaml" "$report" "$repo/state/budget.json")"
+(AUTOMETTA_REPAIR_SESSION=alice activity claim Alice) >"$tmp/alice" 2>&1 & a=$!
+(AUTOMETTA_REPAIR_SESSION=bob activity claim Bob) >"$tmp/bob" 2>&1 & b=$!
+won=0
+if wait "$a"; then winner=alice; other=bob; won=$((won+1)); fi
+if wait "$b"; then winner=bob; other=alice; won=$((won+1)); fi
+if [[ "$won" != 1 || ! -s "$claim" ]]; then
+  cat "$tmp/alice" "$tmp/bob" >&2
+  exit 1
+fi
+export AUTOMETTA_REPAIR_SESSION="$other"
+ctl recovery-plan "$repo" "$stage" | jq -e '.repair_activity.phase=="investigating"' >/dev/null
+refuse activity claim Other
+refuse activity fixing
+refuse activity release
+refuse activity takeover Other
+refuse arm
+refuse "$dir/requeue-stage.sh" --keep-budget "$repo" "$stage"
+refuse "$dir/requeue-stage.sh" --worktree-only "$repo" "$stage"
+export AUTOMETTA_REPAIR_SESSION="$winner"
+activity fixing
+mkdir -p "$AUTOMETTA_HOME/subscribers" "$AUTOMETTA_HOME/escalations/pending"
+printf 'repo_path: "%s"\nenabled: true\n' "$repo" >"$AUTOMETTA_HOME/subscribers/subscriber.yaml"
+printf 'repo: "%s"\nstage: "%s"\nkind: "verifier_failed"\ncreated: "2026-01-01T00:01:01Z"\n' "$repo" "$stage" >"$AUTOMETTA_HOME/escalations/pending/episode.md"
+printf '{"families":{}}\n' >"$tmp/quota.json"
+fleet() { "$dir/fleet-watch.sh" --json --quota-json "$tmp/quota.json"; }
+"$dir/status.sh" --repo "$repo" >"$tmp/status"
+grep -F "$stage · verifier_failed · Fixing failure" "$tmp/status"
+fleet | jq -e --arg id "$stage" '.repos[0].repair_activity[$id].phase=="fixing" and
+  .repos[0].blocked==1 and .repos[0].escalations==1 and all(.signals[]; .signal!="escalation-waiting")' >/dev/null
+"$dir/aggregate-dashboard.sh" --only "$repo" --out-dir "$tmp/dash" >/dev/null
+jq -e '.repos[0].stages[0] | .status=="verifier_failed" and .repair_activity.phase=="fixing"' "$tmp/dash/data.json" >/dev/null
+"$dir/reap-worktrees.sh" "$repo" >/dev/null
+[[ -f "$work/output" ]]
+yq -i -o=json '.expires_at=1' "$claim"
+fleet | jq -e 'any(.signals[]; .signal=="repair-unattended")' >/dev/null
+refuse activity fixing
+export AUTOMETTA_REPAIR_SESSION="$other"
+activity takeover Successor
+AUTOMETTA_REPAIR_SESSION="$winner" refuse activity release
+activity release
+[[ ! -e "$claim" && -f "$AUTOMETTA_HOME/escalations/pending/episode.md" ]]
+[[ "$(shasum "$yaml" "$report" "$repo/state/budget.json")" == "$before" ]]
+activity claim Successor
+activity fixing
 yq -i '.stages[0].verifier_attempts=3' "$yaml"
+refuse activity fixing
 refuse arm
 yq -i '.stages[0].verifier_attempts=1' "$yaml"
 yq -i '.halted=true' -o=json "$repo/state/budget.json"
@@ -82,6 +136,9 @@ git -C "$repo" worktree remove "$work"
 git -C "$repo" branch -D "autometta/$stage" >/dev/null
 arm
 refuse arm
+[[ ! -e "$claim" ]]
+"$dir/status.sh" --repo "$repo" >"$tmp/status"
+grep -F 'Waiting for verifier' "$tmp/status"
 archive="$(yq -r '.stages[0].reassessment.archive' "$yaml")"
 cmp "$tmp/original" "$repo/$archive/verifier.json"
 [[ ! -e "$report" && -L "$work/state" && "$(git -C "$work" rev-parse HEAD)" == "$wip" ]]
@@ -97,10 +154,12 @@ spawn_worker_for_stage() { echo "unexpected worker dispatch" >&2; return 1; }
 spawn_verifier_for_stage() {
   echo verifier >>"$tmp/spawns"
   jq -n --arg id "$stage" '{stage_id:$id,overall:"PASS",criteria:[{id:1,verdict:"PASS",evidence:"measured"}]}' >"$report"
-  state_apply_json "$yaml" '(.stages[0].verifier_artefact)=$p' --arg p "state/verifiers/$stage.json"
+  state_apply_json "$yaml" '.stages[0] |= (.verifier_artefact=$p | .verifier_pid=99999999)' --arg p "state/verifiers/$stage.json"
 }
 _process_repo_locked "$repo" ""
 [[ "$(cat "$tmp/spawns")" == verifier && "$(yq '.stages[0].verifier_attempts' "$yaml")" == 2 ]]
+"$dir/status.sh" --repo "$repo" >"$tmp/status"
+grep -F 'Verifying' "$tmp/status"
 _process_repo_locked "$repo" ""
 [[ "$(yq -r '.stages[0].status' "$yaml")" == completed && "$(yq -r '.stages[0].integration.state' "$yaml")" == merged ]]
 [[ "$(git -C "$repo" rev-parse dev)" == "$wip" ]]
@@ -175,4 +234,9 @@ archive="$(yq -r '.stages[0].reassessment.archive' "$yaml")"
 echo tampered >>"$repo/$archive/evidence.md"
 refuse guard_reassessment "$repo" "$yaml" "$stage" "$card" dispatch
 [[ "$(yq '.stages[0].status' "$yaml")" == stalled ]]
-printf 'PASS reassessment: immutable evidence, real verifier dispatch and landing, caps, replay, repair and drift\n'
+fixture
+plan
+activity claim Successor
+"$dir/requeue-stage.sh" --keep-budget "$repo" "$stage" >/dev/null
+[[ ! -e "$claim" && "$(yq '.stages[0].status' "$yaml")" == pending ]]
+printf 'PASS reassessment: exclusive repair claim, takeover, status, evidence, verifier dispatch, landing, caps and drift\n'

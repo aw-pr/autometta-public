@@ -442,6 +442,13 @@ class TuiState:
 
 def stage_state(payload, stage):
     status = stage.get("status") or "pending"
+    activity = stage.get("repair_activity")
+    if activity:
+        if status in ALERT_STAGE_STATUSES:
+            return "✖", activity["label"], None
+        if status == "in_progress":
+            verifying = activity["phase"] == "verifying"
+            return "▶", activity["label"], "verifier" if verifying else None
     agent = next((a for a in payload.get("agents") or [] if a.get("stage_id") == stage.get("id")), None)
     if status == "completed":
         return "✔", "done", None
@@ -489,7 +496,8 @@ def escalation_rows(payload):
         rows.append(("HALTED", "halted", payload.get("halt_reason") or "budget"))
     for stage in current_run_stages(payload):
         if stage.get("status") in ALERT_STAGE_STATUSES:
-            rows.append((stage.get("id") or "?", stage.get("status"), failure_reason(stage)))
+            activity = stage.get("repair_activity") or {}
+            rows.append((stage.get("id") or "?", stage.get("status"), activity.get("display") or failure_reason(stage)))
     return rows
 
 
