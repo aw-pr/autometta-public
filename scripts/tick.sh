@@ -285,6 +285,19 @@ quota_gate_family_dispatch() {
   return 1
 }
 
+quota_gate_stage_family() {
+  local repo="$1" stage="$2" role="$3" family="$4" label="$5" model="${6:-}"
+  if quota_gate_family_dispatch "$repo" "$family" "$label $stage" "$model"; then
+    return 0
+  fi
+  if [[ -z "$QUOTA_GATE_RESET" ]]; then
+    quota_data_holds="$(jq -c --arg family "$family" --arg role "$role" --arg stage "$stage" \
+      --arg reason "$QUOTA_GATE_REASON" '. + [{$family,$role,$stage,$reason}] | unique_by([.stage,.role,.family])' \
+      <<< "${quota_data_holds:-[]}")"
+  fi
+  return 1
+}
+
 # Resolve a stage role to its family, then use the same gate as the controller
 # pass. Keeping one family gate prevents the two dispatch paths drifting.
 #
@@ -341,7 +354,7 @@ quota_gate_role_dispatch() {
         claude_identity="$pace_verifier"
       fi
       claude_model="$(claude_model_for_identity "$claude_identity")"
-      quota_gate_family_dispatch "$repo_root" claude "card ${stage_id}" "$claude_model" || return 1
+      quota_gate_stage_family "$repo_root" "$stage_id" worker claude card "$claude_model" || return 1
     fi
   fi
   if quota_codex_card_policy; then
@@ -352,7 +365,7 @@ quota_gate_role_dispatch() {
       uses_codex=true
     fi
     if [[ "$role" == worker && "$uses_codex" == true ]]; then
-      quota_gate_family_dispatch "$repo_root" codex "card ${stage_id}" || return 1
+      quota_gate_stage_family "$repo_root" "$stage_id" worker codex card || return 1
       [[ "$family" != codex ]] || return 0
     elif [[ "$role" == verifier && "$family" == codex ]]; then
       log "quota verifier ${stage_id} (codex): finishing the admitted card; overage permitted"
@@ -370,7 +383,7 @@ quota_gate_role_dispatch() {
       return 0
     fi
   fi
-  quota_gate_family_dispatch "$repo_root" "$family" "${role} ${stage_id}" "$model"
+  quota_gate_stage_family "$repo_root" "$stage_id" "$role" "$family" "$role" "$model"
 }
 
 # Per-repo advisory lock. mkdir is atomic on POSIX and works on macOS
@@ -3855,7 +3868,14 @@ process_repo() {
   local rc=0 caller_errexit=false
   [[ "$-" != *e* ]] || caller_errexit=true
   set +e
-  ( set -e; _process_repo_locked "$repo_root" "$manifest_path" )
+  (
+    set -e
+    local quota_state_due=false quota_data_holds='[]'
+    _process_repo_locked "$repo_root" "$manifest_path"
+    if [[ "$quota_state_due" == true ]]; then
+      quota_write_repo_state "$repo_root" "$quota_data_holds"
+    fi
+  )
   rc=$?
   [[ "$caller_errexit" != true ]] || set -e
   profile_lap "$profile_repo" "dispatch"
@@ -4185,7 +4205,7 @@ _process_repo_locked() {
   # The reader ran once for this tick fire. Persist only its sanitised result
   # for the dashboard surfaces; no publisher payload or credential field can
   # cross this seam.
-  quota_write_repo_state "$repo_root"
+  quota_state_due=true
 
   # Budget window auto-reset: a halted-or-at-cap budget from a prior run
   # window (UTC calendar day) is not terminal for this window. See

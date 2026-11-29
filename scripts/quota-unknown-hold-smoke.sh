@@ -302,3 +302,29 @@ grep -qF '"~/.local/state/ai-quota"' "$script_dir/quota-window.py" || fail "the 
 # AUTOMETTA-CONTRACT-END
 
 printf 'PASS quota-unknown-hold-smoke: stale, malformed and reader-failed Claude readings hold; over-100 is exhausted; absent, codex-only, reserve-off, observe and --ignore-reserve unchanged\n'
+
+# Replay a waiting verifier and the next admitted fire through the status surfaces.
+printf 'enabled: true\nrepo_path: "%s"\n' "$repo" > "$AUTOMETTA_HOME/subscribers/replay.yaml"
+write_mandate 10 hold
+write_claude "$STALE_AT" 18
+refresh
+quota_data_holds='[]'
+gate 03-claude-verifier verifier
+assert_eq 1 "$GATE_RC" "stale verifier held"
+quota_write_repo_state "$repo" "$quota_data_holds"
+"$script_dir/status.sh" --repo "$repo" > "$fixture/status"
+grep -F '03-claude-verifier verifier · claude' "$fixture/status"
+grep -F "source claude, last observation $STALE_AT" "$fixture/status"
+"$script_dir/aggregate-dashboard.sh" --repo "$repo" | jq -e '
+  .quota.data_holds == [{family:"claude",role:"verifier",stage:"03-claude-verifier",reason:.quota.data_holds[0].reason}]
+  and (.quota.data_holds[0].reason | contains("stale"))' >/dev/null
+write_claude "$FRESH_AT" 18
+refresh
+quota_data_holds='[]'
+gate 03-claude-verifier verifier
+assert_eq 0 "$GATE_RC" "fresh observation admits the verifier"
+quota_write_repo_state "$repo" "$quota_data_holds"
+"$script_dir/status.sh" --repo "$repo" > "$fixture/status"
+if grep -F 'Waiting for quota data' "$fixture/status"; then fail "cleared hold still displayed"; fi
+assert_contains "$(tick_logs)" "quota data refreshed for 03-claude-verifier verifier (claude): claude observed at $FRESH_AT" "fresh observation logged"
+printf 'PASS stale verifier hold, source and observation shown until fresh admission\n'

@@ -214,6 +214,11 @@ print_repo() {
     printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "on" "$current_stage" "$status" "ticks:${tick_count}/fail:${failures}" "$pid_summary $log_path"
   fi
   [[ -z "$repair_lines" ]] || printf '%s\n' "$repair_lines"
+  if [[ -r "$repo_root/state/quota-window.json" ]]; then
+    jq -r '.families as $f | .data_holds[]? |
+      "  Waiting for quota data · \(.stage) \(.role) · \(.family) · \(.reason) · source \($f[.family].source // "unknown"), last observation \($f[.family].fetched_at // "unknown")"' \
+      "$repo_root/state/quota-window.json" 2>/dev/null || true
+  fi
   print_awaiting_integration "$state_file"
 }
 

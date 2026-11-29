@@ -111,7 +111,8 @@ def read_snapshot(family: str) -> dict[str, Any]:
         stale_seconds = DEFAULT_STALE_SECONDS
     age = max(0, int(now_epoch() - fetched_epoch))
     if age > max(0, stale_seconds):
-        return unknown(family, f"snapshot stale ({age}s old, limit {max(0, stale_seconds)}s)")
+        return {**unknown(family, f"snapshot stale ({age}s old, limit {max(0, stale_seconds)}s)"),
+                "source": source, "fetched_at": iso(fetched_epoch)}
     return {
         "family": family,
         "status": "known",

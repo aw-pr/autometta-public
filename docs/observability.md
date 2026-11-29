@@ -502,3 +502,15 @@ deletion. Run the reaper by hand with `--dry-run` to see what it would do.
 
 If an append-only event log is added later, it should be treated as an operator
 transcript. It must not become the state machine.
+
+### Waiting for quota data
+
+A ready role can wait for a provider reading even when the repo has no budget
+pause. The repo status and dashboard show the stage, role, provider and gate
+reason. A stale publisher reading retains its source and observation time.
+The TUI names the waiting role and provider. Refresh the publisher if the
+observation stops advancing. The tick log records a newer observation when
+the associated data hold clears. The next completed
+tick replaces the hold list with the data gates that actually refused a role
+on that fire. A fresh reading can still leave dispatch waiting on a different
+gate. The repo snapshot is `state/quota-window.json`.

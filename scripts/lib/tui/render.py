@@ -442,6 +442,9 @@ class TuiState:
 
 def stage_state(payload, stage):
     status = stage.get("status") or "pending"
+    for hold in (payload.get("quota") or {}).get("data_holds") or []:
+        if hold.get("stage") == stage.get("id") and status in ("pending", "in_progress"):
+            return "○", f"{hold['role']} waits for {hold['family']} quota data", None
     activity = stage.get("repair_activity")
     if activity:
         if status in ALERT_STAGE_STATUSES:

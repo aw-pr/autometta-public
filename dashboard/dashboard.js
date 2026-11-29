@@ -1142,6 +1142,14 @@
           '<div class="row"><span>unqueued cards</span><span>' +
           (r.unqueued_cards === null ? "unavailable" : r.unqueued_cards.length) + "</span></div>") +
         (r.halted ? '<div class="row"><span>halted</span><span>' + esc(r.halt_reason || "") + "</span></div>" : "");
+      ((r.quota || {}).data_holds || []).forEach(function (hold) {
+        var reading = r.quota.families[hold.family] || {};
+        var line = document.createElement("div");
+        line.textContent = "Waiting for quota data · " + hold.stage + " " + hold.role +
+          " · " + hold.family + " · " + hold.reason + " · source " + (reading.source || "unknown") +
+          ", last observation " + (reading.fetched_at || "unknown");
+        div.appendChild(line);
+      });
       (r.stages || []).forEach(function (stage) {
         if (!stage.repair_activity) return;
         var line = document.createElement("div");

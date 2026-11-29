@@ -73,7 +73,25 @@ quota_write_repo_state() {
   local repo_root="$1" tmp_path="$1/state/quota-window.json.tmp.$$"
   [[ -n "$AUTOMETTA_QUOTA_TICK_JSON" ]] || quota_refresh_tick || true
   mkdir -p "$repo_root/state"
-  printf '%s\n' "$AUTOMETTA_QUOTA_TICK_JSON" > "$tmp_path"
+  local holds="${2:-[]}"
+  if [[ "$holds" == '[]' ]]; then
+    printf '%s\n' "$AUTOMETTA_QUOTA_TICK_JSON" > "$tmp_path"
+  else
+    jq --argjson holds "$holds" '.data_holds = $holds' <<< "$AUTOMETTA_QUOTA_TICK_JSON" > "$tmp_path"
+  fi
+  local previous="$repo_root/state/quota-window.json" clearance
+  if [[ -f "$previous" ]] && grep -q '"data_holds"' "$previous"; then
+    # Report the publisher observation once, even if another gate still holds the role.
+    clearance="$(jq -r --slurpfile previous "$previous" '
+      . as $current | $previous[0].data_holds[]? as $hold |
+      $current.families[$hold.family] as $new |
+      select($new.status == "known" and $new.fetched_at != null and
+        $new.fetched_at > ($previous[0].families[$hold.family].fetched_at // "") and
+        all($current.data_holds[]?; [.stage,.role,.family] != [$hold.stage,$hold.role,$hold.family])) |
+      "quota data refreshed for \($hold.stage) \($hold.role) (\($hold.family)): \($new.source) observed at \($new.fetched_at)"
+    ' "$tmp_path" 2>/dev/null || true)"
+    [[ -z "$clearance" ]] || log "$clearance"
+  fi
   mv "$tmp_path" "$repo_root/state/quota-window.json"
 }
 

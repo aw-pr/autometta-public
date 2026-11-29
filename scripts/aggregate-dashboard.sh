@@ -679,7 +679,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
   quota='{"read_at":null,"families":{"claude":{"family":"claude","status":"unknown","reason":"no tick reading","source":null,"fetched_at":null,"windows":[]},"codex":{"family":"codex","status":"unknown","reason":"no tick reading","source":null,"fetched_at":null,"windows":[]}}}'
   if [[ -f "$quota_path" ]]; then
     if ! quota="$(jq -c '
-      {read_at:(.read_at // null), families:{
+      {read_at:(.read_at // null), data_holds:(.data_holds // []), families:{
         claude:(.families.claude // {family:"claude",status:"unknown",reason:"missing from tick reading",source:null,fetched_at:null,windows:[]}),
         codex:(.families.codex // {family:"codex",status:"unknown",reason:"missing from tick reading",source:null,fetched_at:null,windows:[]})}}
     ' "$quota_path" 2>/dev/null)"; then
