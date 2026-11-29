@@ -275,7 +275,8 @@ def main():
             verifier_cap=int(cap), verifier_attempts_left=attempts_left,
             implementation_attempt=number(card.read_text(), "Recovery attempt", 1),
             implementation_cap=number(card.read_text(), "Recovery attempts", 3),
-            failed_criteria=[{"id": c.get("id"), "name": c.get("name"), "verdict": c.get("verdict")}
+            verifier_report=str(report.relative_to(repo)) if report.is_file() else None,
+            failed_criteria=[{key: c.get(key) for key in ("id", "name", "verdict", "evidence")}
                              for c in findings if c.get("verdict") != "PASS"]), indent=2))
         return
     require(row["status"] in ("verifier_failed", "stalled"), "stage is not awaiting failure recovery")

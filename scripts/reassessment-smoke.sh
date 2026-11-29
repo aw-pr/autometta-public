@@ -65,6 +65,9 @@ fixture
 stamp_verifier_completion "$repo" "$yaml" "$stage" "state/verifiers/$stage.json"
 python3 "$dir/lib/recovery_report.py" observe "$repo" "$stage" "$report"
 plan
+jq -e --arg report "state/verifiers/$stage.json" '
+  .verifier_report == $report and .failed_criteria[0].evidence == "missing evidence"
+' "$decision" >/dev/null
 claim="$repo/state/repair-claims/$stage.json"
 [[ ! -e "$claim" ]]
 activity() {
@@ -145,6 +148,7 @@ cmp "$tmp/original" "$repo/$archive/verifier.json"
 [[ "$(yq -r '.stages[0].verifier_attempts' "$yaml")" == 1 ]]
 [[ "$(jq -r '.consecutive_failures' "$repo/state/budget.json")" == 1 ]]
 (cd "$work" && python3 "$dir/verify-sdk.py" --contract-context "$card") >"$tmp/prompt"
+grep -F 'independently execute the prescribed fallback' "$tmp/prompt"
 grep -F 'Repeat the measurement' "$tmp/prompt"
 # Only external processes and network are stubbed. Let the reactor reserve and
 # consume the new verifier attempt and integrate the preserved tree.

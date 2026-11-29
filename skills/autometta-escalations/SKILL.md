@@ -73,7 +73,9 @@ workaround, a signal that never came) is recorded as it happens with
 
 Run `autometta phat-controller recovery-plan REPO STAGE`. It reads the current
 episode, preserved commit, returned verdict and attempt limits. Read the failing
-criteria and original evidence. Reconcile the card counter against actual worker
+criteria with their returned evidence and follow `verifier_report` to the original verdict.
+Where a fallback was skipped, supply its exact command. Account for any product
+defect in the same verdict before choosing evidence-only reassessment. Reconcile the card counter against actual worker
 dispatches, previous repairs, the budget and the authority for this run.
 
 When you take responsibility for a failure, save that plan as JSON and run

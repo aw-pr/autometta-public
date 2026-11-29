@@ -436,6 +436,11 @@ def contract_check_context(card: Path) -> tuple[str, int]:
         "Record the command, checker exit, checked test path, declared and actual "
         "digests (or explicit no-oracle result), and routed PASS/FAIL in "
         "additional_findings. Missing evidence prevents PASS.\n"
+        "When a criterion names a fallback and its trigger applies, independently "
+        "execute the prescribed fallback or inspect the executed receipt if the card "
+        "authorises that evidence route. Record its command, result and any live "
+        "check still outstanding in the criterion evidence. If the fallback cannot "
+        "run, record the blocker. Continue checking the other criteria.\n"
     )
     if (root / "state/uat" / card.stem / "reassessments").is_dir():
         from lib.reassessment import verifier_context
