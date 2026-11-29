@@ -437,6 +437,12 @@ def contract_check_context(card: Path) -> tuple[str, int]:
         "digests (or explicit no-oracle result), and routed PASS/FAIL in "
         "additional_findings. Missing evidence prevents PASS.\n"
     )
+    if (root / "state/uat" / card.stem / "reassessments").is_dir():
+        from lib.reassessment import verifier_context
+        try:
+            receipt += verifier_context(root, card.stem)
+        except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+            return receipt + f"Reassessment handoff unavailable: {exc}\n", 1
     return receipt, code
 
 

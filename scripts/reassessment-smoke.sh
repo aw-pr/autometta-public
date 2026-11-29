@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# AUTOMETTA-CONTRACT-NONE reason=regression for verifier reassessment
+set -euo pipefail
+dir="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+export AUTOMETTA_HOME="$tmp/controller" AUTOMETTA_ROOT="$(dirname "$dir")"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$AUTOMETTA_HOME"
+source "$dir/phat-controller.sh"
+repo="$tmp/subscriber"
+stage=99-reassessment
+card="$repo/stage-cards/$stage.md"
+report="$repo/state/verifiers/$stage.json"
+decision="$tmp/decision.json"
+work="$(worktree_path_for_stage "$repo" "$stage")"
+yaml="$repo/state/state.yaml"
+ctl() { "$AUTOMETTA_ROOT/bin/autometta" phat-controller "$@"; }
+refuse() {
+  if "$@" >"$tmp/refusal" 2>&1; then echo "unexpected acceptance: $*" >&2; exit 1; fi
+}
+fixture() {
+  rm -rf "$repo" "$work"
+  git init -qb dev "$repo"
+  git -C "$repo" config user.name Fixture
+  git -C "$repo" config user.email fixture@local
+  mkdir -p "$repo"/{stage-cards,state/{verifiers,envelopes,logs}} "$repo/state/uat/$stage"
+  printf '/state\n' >"$repo/.gitignore"
+  printf '# Stage card 99\n\n## Metadata\n\n- **Orchestrator:** Fixture <owner@local>\n- **Recovery attempt:** 1\n- **Recovery attempts:** 3\n\n## Acceptance criteria\n\n1. Show the result.\n' >"$card"
+  if [[ "${1:-}" == oracle ]]; then
+    local marker=AUTOMETTA-CONTRACT-
+    printf '# %sBEGIN card=stage-cards/%s.md\nvalue=short\n[[ ${#value} -ge 6 && "$1" == valid ]]\n# %sEND\n' "$marker" "$stage" "$marker" >"$repo/check.sh"
+    local digest
+    digest="$("$dir/check-contract-test-gate.sh" print "$repo/check.sh")"
+    printf '\n## Contract test\n\n- **Test file:** `check.sh`\n- **Assertions digest:** `%s`\n' "$digest" >>"$card"
+  fi
+  git -C "$repo" add .
+  git -C "$repo" commit -qm base
+  base="$(git -C "$repo" rev-parse HEAD)"
+  ensure_run_worktree "$repo" "$stage" dev "$card" >/dev/null
+  echo implementation >"$work/output"
+  git -C "$work" add output
+  git -C "$work" commit -qm preserved
+  wip="$(git -C "$work" rev-parse HEAD)"
+  git -C "$repo" branch "wip/$stage-attempt-1" "$wip"
+  jq -n --arg id "$stage" --arg base "$base" --arg wip "$wip" \
+    '{version:1,current_stage:null,stages:[{id:$id,run_id:"run-20261128-120000",worker:"Fixture <worker@local>",
+    verifier:"Fixture <verifier@local>",status:"verifier_failed",base_branch:"dev",dispatch_base_tip:$base,
+    started_at:"2026-01-01T00:00:00Z",verifier_started_at:"2026-01-01T00:01:00Z",verifier_attempts:1,
+    wip_commit:$wip,wip_branch:("wip/"+$id+"-attempt-1"),verifier_artefact:("state/verifiers/"+$id+".json")}]}' >"$yaml"
+  jq -n --arg id "$stage" '{stage_id:$id,status:"pass",deliverables:["output"],notes:"worker finished"}' >"$repo/state/envelopes/$stage.json"
+  jq -n --arg id "$stage" '{stage_id:$id,overall:"FAIL",criteria:[{id:1,verdict:"FAIL",evidence:"missing evidence"}]}' >"$report"
+  echo 'Original evidence at sample A. Repeat the measurement.' >"$repo/state/uat/$stage/index.md"
+  jq -n --arg day "$(date -u +%F)" '{window_started_at:$day,token_cap_total:10000,tokens_spent:12,
+    clock_tick_cap:100,clock_ticks_used:2,wall_clock_cap_seconds:6000,wall_clock_elapsed_seconds:2,
+    consecutive_failures:1,consecutive_failure_cap:3,halted:false}' >"$repo/state/budget.json"
+}
+plan() {
+  ctl recovery-plan "$repo" "$stage" | jq --arg e "state/uat/$stage/index.md" \
+    '.route="evidence" | .diagnosis="Evidence handoff repaired" | .evidence=$e' >"$decision"
+}
+arm() { ctl reassess "$repo" "$stage" "$decision"; }
+fixture
+stamp_verifier_completion "$repo" "$yaml" "$stage" "state/verifiers/$stage.json"
+python3 "$dir/lib/recovery_report.py" observe "$repo" "$stage" "$report"
+plan
+yq -i '.stages[0].verifier_attempts=3' "$yaml"
+refuse arm
+yq -i '.stages[0].verifier_attempts=1' "$yaml"
+yq -i '.halted=true' -o=json "$repo/state/budget.json"
+refuse arm
+yq -i '.halted=false' -o=json "$repo/state/budget.json"
+printf 'drift\n' >>"$work/output"
+refuse arm
+git -C "$work" restore output
+jq '.criteria=[]' "$report" >"$tmp/other"
+cp "$report" "$tmp/original"
+cp "$tmp/other" "$report"
+refuse arm
+cp "$tmp/original" "$report"
+git -C "$repo" worktree remove "$work"
+git -C "$repo" branch -D "autometta/$stage" >/dev/null
+arm
+refuse arm
+archive="$(yq -r '.stages[0].reassessment.archive' "$yaml")"
+cmp "$tmp/original" "$repo/$archive/verifier.json"
+[[ ! -e "$report" && -L "$work/state" && "$(git -C "$work" rev-parse HEAD)" == "$wip" ]]
+[[ "$(yq -r '.stages[0].verifier_attempts' "$yaml")" == 1 ]]
+[[ "$(jq -r '.consecutive_failures' "$repo/state/budget.json")" == 1 ]]
+(cd "$work" && python3 "$dir/verify-sdk.py" --contract-context "$card") >"$tmp/prompt"
+grep -F 'Repeat the measurement' "$tmp/prompt"
+# Only external processes and network are stubbed. Let the reactor reserve and
+# consume the new verifier attempt and integrate the preserved tree.
+network_preflight_ok() { return 0; }
+quota_gate_role_dispatch() { return 0; }
+spawn_worker_for_stage() { echo "unexpected worker dispatch" >&2; return 1; }
+spawn_verifier_for_stage() {
+  echo verifier >>"$tmp/spawns"
+  jq -n --arg id "$stage" '{stage_id:$id,overall:"PASS",criteria:[{id:1,verdict:"PASS",evidence:"measured"}]}' >"$report"
+  state_apply_json "$yaml" '(.stages[0].verifier_artefact)=$p' --arg p "state/verifiers/$stage.json"
+}
+_process_repo_locked "$repo" ""
+[[ "$(cat "$tmp/spawns")" == verifier && "$(yq '.stages[0].verifier_attempts' "$yaml")" == 2 ]]
+_process_repo_locked "$repo" ""
+[[ "$(yq -r '.stages[0].status' "$yaml")" == completed && "$(yq -r '.stages[0].integration.state' "$yaml")" == merged ]]
+[[ "$(git -C "$repo" rev-parse dev)" == "$wip" ]]
+ctl recovery-report "$repo" --since 2026-01-01 | jq -e '
+  length == 1 and .[0].route == "evidence" and .[0].next_verdict == "PASS" and
+  .[0].acceptance_integration == "merged" and .[0].role_receipts.worker == 0 and
+  .[0].role_receipts.verifier == 1 and .[0].unknown_usage == 1' >/dev/null
+fixture
+plan
+echo fix >>"$work/output"
+git -C "$work" commit -qam repair
+candidate="$(git -C "$work" rev-parse HEAD)"
+jq --arg c "$candidate" '.route="repair"|.candidate=$c' "$decision" >"$tmp/repair"
+mv "$tmp/repair" "$decision"
+refuse arm
+sed -i.bak 's/Recovery attempt:\*\* 1/Recovery attempt:** 2/' "$card"
+arm
+[[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 2 ]]
+_process_repo_locked "$repo" ""
+_process_repo_locked "$repo" ""
+[[ "$(yq '.stages[0].integration.state' "$yaml")" == merged ]]
+[[ "$(git -C "$repo" rev-parse dev)" == "$candidate" ]]
+fixture
+git -C "$repo" worktree remove "$work"
+rm "$report"
+yq -i '.stages[0].status="stalled"' "$yaml"
+plan
+jq '.dispatch_before="2000-01-01T00:00:00Z"' "$decision" >"$tmp/expired"
+refuse ctl reassess "$repo" "$stage" "$tmp/expired"
+arm
+[[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 1 ]]
+_process_repo_locked "$repo" ""
+echo drift >>"$work/output"
+_process_repo_locked "$repo" ""
+[[ "$(yq '.stages[0].status' "$yaml")" == stalled ]]
+[[ "$(git -C "$repo" rev-parse dev)" == "$base" ]]
+fixture
+mkdir -p "$work/scripts"
+echo 'echo missing-contract' >"$work/scripts/other-smoke.sh"
+git -C "$work" add scripts/other-smoke.sh
+git -C "$work" commit -qm 'preserve an invalid sibling contract'
+bad="$(git -C "$work" rev-parse HEAD)"
+git -C "$repo" branch "wip/$stage-attempt-2" "$bad"
+WIP="$bad" BRANCH="wip/$stage-attempt-2" yq -i '.stages[0].wip_commit=strenv(WIP) | .stages[0].wip_branch=strenv(BRANCH)' "$yaml"
+plan
+refuse arm
+[[ -f "$report" && "$(yq '.stages[0].status' "$yaml")" == verifier_failed ]]
+fixture oracle
+plan
+refuse bash "$work/check.sh" valid
+sed -i.bak 's/value=short/value=longer/' "$work/check.sh"
+rm "$work/check.sh.bak"
+bash "$work/check.sh" valid
+refuse bash "$work/check.sh" invalid
+old="$("$dir/check-contract-test-gate.sh" print "$repo/check.sh")"
+new="$("$dir/check-contract-test-gate.sh" print "$work/check.sh")"
+sed -i.bak "s/$old/$new/" "$card"
+cp "$card" "$work/stage-cards/$stage.md"
+git -C "$work" commit -qam 'correct fixture and its digest'
+candidate="$(git -C "$work" rev-parse HEAD)"
+jq --arg c "$candidate" '.route="oracle" | .candidate=$c' "$decision" >"$tmp/oracle"
+refuse ctl reassess "$repo" "$stage" "$tmp/oracle"
+jq '.requirement="valid accepted" | .valid_rejected_before="old check valid exited 1" |
+ .valid_accepted_after="new check valid exited 0" | .invalid_rejected_after="new check invalid exited 1"' "$tmp/oracle" >"$decision"
+cp "$card" "$tmp/right-card"
+sed -i.bak 's/Show the result./Skip this requirement./' "$card"
+refuse arm
+cp "$tmp/right-card" "$card"
+arm
+[[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 1 ]]
+archive="$(yq -r '.stages[0].reassessment.archive' "$yaml")"
+echo tampered >>"$repo/$archive/evidence.md"
+refuse guard_reassessment "$repo" "$yaml" "$stage" "$card" dispatch
+[[ "$(yq '.stages[0].status' "$yaml")" == stalled ]]
+printf 'PASS reassessment: immutable evidence, real verifier dispatch and landing, caps, replay, repair and drift\n'

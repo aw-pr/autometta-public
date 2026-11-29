@@ -177,11 +177,25 @@
             "pattern": "^[0-9a-f]{7,40}$",
             "description": "Git commit SHA of the stage's atomic commit. Null until step 7 of the dispatch contract executes."
           },
+          "reassessment": {
+            "type": "object",
+            "required": ["candidate", "archive", "card_sha256", "handoff_sha256", "implementation_attempt", "verifier_floor"],
+            "additionalProperties": false,
+            "properties": {
+              "candidate": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+              "archive": {"type": "string", "pattern": "^state/uat/[a-z0-9-]+/reassessments/[0-9a-f]{64}$"},
+              "card_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "handoff_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "implementation_attempt": {"type": "integer", "minimum": 1},
+              "verifier_floor": {"type": "integer", "minimum": 1}
+            }
+          },
           "wip_commit": {
             "type": ["string", "null"],
             "pattern": "^[0-9a-f]{7,40}$",
             "description": "Commit SHA of the latest verifier-FAILed attempt preserved automatically by tick.sh. Retained across requeue so the next card re-brief can cite it."
           },
+          "wip_worker_started_at": {"type": ["string", "null"], "format": "date-time"},
           "wip_branch": {
             "type": ["string", "null"],
             "pattern": "^wip/[0-9]{2,}[a-z]*-[a-z0-9-]+-attempt-[1-9][0-9]*$",

@@ -1440,6 +1440,38 @@ spawn_worker_for_stage() {
   AUTOMETTA_RESERVE_GATED=1 "$script_dir/spawn-worker.sh" "$card_path" "$repo_root" "$work_dir"
 }
 
+reassessment_tree_matches() {
+  local repo="$1" stage="$2" candidate="$3" work dirty common expected
+  work="$(worktree_path_for_stage "$repo" "$stage")"
+  [[ -d "$work" && ! -L "$work" ]] || return 1
+  common="$(git -C "$work" rev-parse --path-format=absolute --git-common-dir)" || return 1
+  expected="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)" || return 1
+  [[ "$(git -C "$work" rev-parse --show-toplevel)" -ef "$work" && "$common" -ef "$expected" && "$(git -C "$work" symbolic-ref -q --short HEAD)" == "$(run_branch_for_stage "$stage")" &&
+     "$(git -C "$work" rev-parse HEAD)" == "$candidate" ]] || return 1
+  assert_run_worktree_state_link "$repo" "$stage" || return 1
+  dirty="$(git -C "$work" status --porcelain --untracked-files=all -- . ':(exclude)state')" || return 1
+  [[ -z "$dirty" ]]
+}
+
+guard_reassessment() {
+  local repo="$1" yaml="$2" stage="$3" card="$4" phase="$5" record digest floor attempts
+  record="$(state_json "$yaml" | jq -ce --arg id "$stage" '.stages[] | select(.id == $id) | .reassessment // {}')" || return 1
+  [[ "$record" != '{}' ]] || return 0
+  [[ -n "$card" ]] || card="$(stage_card_for_id "$repo" "$stage")"
+  if reassessment_tree_matches "$repo" "$stage" "$(jq -r '.candidate' <<<"$record")" &&
+     digest="$(shasum -a 256 < "$card")" && [[ "${digest%% *}" == "$(jq -r '.card_sha256' <<<"$record")" ]] &&
+     python3 "$script_dir/lib/reassessment.py" integrity "$repo" "$stage" "$record" "$phase"; then
+    if [[ "$phase" == dispatch ]]; then return 0; fi
+    floor="$(jq -r '.verifier_floor' <<<"$record")"
+    attempts="$(state_json "$yaml" | jq -r --arg id "$stage" '.stages[] | select(.id == $id) | .verifier_attempts')"
+    if (( attempts > floor )) && jq -e --arg stage "$stage" '.stage_id == $stage' "$repo/state/verifiers/$stage.json" >/dev/null; then return 0; fi
+  fi
+  state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |=
+    (.status = "stalled" | .stall_marker = $reason) | .current_stage = null' --arg id "$stage" --arg reason "reassessment-held-before-$phase"
+  log "stage $stage stalled: reassessment inputs or dispatch changed before $phase"
+  return 1
+}
+
 spawn_verifier_for_stage() {
   local card_path="$1" repo_root="$2" work_dir="$3"
   if [[ -d "$work_dir" ]]; then
@@ -2531,18 +2563,28 @@ ensure_run_worktree() {
   fi
   run_branch="$(run_branch_for_stage "$stage_id")"
   work_dir="$(worktree_path_for_stage "$repo_root" "$stage_id")"
-  if run_worktree_holds_unpinned_work "$repo_root" "$stage_id" "$base_branch"; then
-    return 1
+  if [[ "${5:-}" == restore ]]; then
+    [[ ! -e "$work_dir" && ! -L "$work_dir" ]] || return 1
+    if git -C "$repo_root" show-ref --verify --quiet "refs/heads/$run_branch"; then
+      [[ "$(git -C "$repo_root" rev-parse "refs/heads/$run_branch")" == "$base_branch" ]] || return 1
+      git -C "$repo_root" worktree add "$work_dir" "$run_branch" >/dev/null || return 1
+    else
+      git -C "$repo_root" worktree add -b "$run_branch" "$work_dir" "$base_branch" >/dev/null || return 1
+    fi
+  else
+    if run_worktree_holds_unpinned_work "$repo_root" "$stage_id" "$base_branch"; then
+      return 1
+    fi
+    if [[ "$dependency_mode" == "local-copy" ]] && ! clear_interrupted_dependency_staging "$work_dir"; then
+      log "dispatch deferred: worktree readiness for ${stage_id} (cannot clear interrupted node_modules staging in ${work_dir}; check write permissions)"
+      return 2
+    fi
+    remove_run_worktree "$repo_root" "$stage_id"
+    (
+      cd "$repo_root"
+      git worktree add "$work_dir" -b "$run_branch" "$base_branch" >/dev/null 2>&1
+    ) || { log "ensure_run_worktree: failed to cut ${work_dir} from ${base_branch} for ${stage_id}"; return 1; }
   fi
-  if [[ "$dependency_mode" == "local-copy" ]] && ! clear_interrupted_dependency_staging "$work_dir"; then
-    log "dispatch deferred: worktree readiness for ${stage_id} (cannot clear interrupted node_modules staging in ${work_dir}; check write permissions)"
-    return 2
-  fi
-  remove_run_worktree "$repo_root" "$stage_id"
-  (
-    cd "$repo_root"
-    git worktree add "$work_dir" -b "$run_branch" "$base_branch" >/dev/null 2>&1
-  ) || { log "ensure_run_worktree: failed to cut ${work_dir} from ${base_branch} for ${stage_id}"; return 1; }
   # Any path git tracks under state/ is a live threat to the symlink below.
   # `git worktree add` materialises those files, which makes state/ a real
   # directory, and so does any later checkout, restore, stash or clean the
@@ -2861,7 +2903,7 @@ preserve_failed_work() {
   rm -f "$index_backup"
 
   if ! state_apply_json "$state_yaml" \
-      '(.stages[] | select(.id == $id)).wip_commit = $sha
+      '(.stages[] | select(.id == $id)) |= (.wip_commit = $sha | .wip_worker_started_at = .started_at)
        | (.stages[] | select(.id == $id)).wip_branch = $branch' \
       --arg id "$stage_id" --arg sha "$commit_sha" --arg branch "$wip_branch"; then
     log "stage ${stage_id} ${reason_label}: work is pinned at ${commit_sha} on ${wip_branch}, but state recording failed"
@@ -3629,9 +3671,17 @@ consume_verifier_artefact() {
     PASS) verifier_result="pass" ;;
     *)    verifier_result="fail" ;;
   esac
+  if ! guard_reassessment "$repo_root" "$state_yaml" "$stage_id" "" consume; then
+    costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" fail "$verifier_work_dir_acct"
+    return 0
+  fi
   costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct"
   "$script_dir/lesson-receipts.sh" consume "$repo_root" "$stage_id" "$artefact" >/dev/null 2>&1 || true
   _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path"
+  if [[ "$verifier_result" != pass || -d "$repo_root/state/uat/$stage_id/verification-history" ]]; then
+    python3 "$script_dir/lib/recovery_report.py" observe "$repo_root" "$stage_id" "$repo_root/$artefact" ||
+      log "recovery report could not record $stage_id; verdict and costs remain available"
+  fi
   if [[ "$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
         '[.stages[] | select(.id == $id)][0].status // empty')" != "completed" ]]; then
     pipeline_release_tails "$state_yaml" "$stage_id"
@@ -4775,6 +4825,10 @@ _process_repo_locked() {
       # state movement, so the stage is dispatched unchanged next fire.
       if ! network_preflight_ok; then
         log "dispatch deferred: network preflight failed (${NETWORK_PREFLIGHT_REASON}); verifier for ${current_stage} stays pending"
+        commit_state_branch "$repo_root"
+        return 0
+      fi
+      if ! guard_reassessment "$repo_root" "$state_yaml" "$current_stage" "$card_path" dispatch; then
         commit_state_branch "$repo_root"
         return 0
       fi

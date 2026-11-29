@@ -729,6 +729,83 @@ pc_requeue() {
   return 1
 }
 
+pc_reassessment() (
+  local mode="$1" repo="$2" stage="$3" decision="${4:-}"
+  local yaml="$repo/state/state.yaml" work card envelope cap record candidate original head branch report journal
+  validate_stage_id "$stage" || { log "invalid stage id"; return 2; }
+  if [[ "$mode" == reassess ]]; then
+    acquire_repo_lock "$repo" || { log "repo locked; retry after the tick"; return 3; }
+    trap 'release_repo_lock "$repo"' EXIT
+  fi
+  card="$(stage_card_for_id "$repo" "$stage")"
+  [[ -f "$card" ]] || { log "missing stage card"; return 3; }
+  envelope="$(worker_envelope_path "$repo" "$stage")"
+  cap="$(verifier_attempt_cap_for_stage "$yaml" "$stage")" || return 3
+  local -a inputs=( "$repo" "$stage" "$card" "$envelope" "$cap" )
+  local helper="$script_dir/lib/reassessment.py"
+  if [[ "$mode" == recovery-plan ]]; then
+    python3 "$helper" plan "${inputs[@]}"
+    return
+  fi
+  local snapshot
+  snapshot="$(mktemp)" || return 1
+  trap 'rm -f "$snapshot"; release_repo_lock "$repo"' EXIT
+  cp "$decision" "$snapshot" || return 1
+  decision="$snapshot"
+  record="$(python3 "$helper" check "${inputs[@]}" "$decision")" || return 3
+  if budget_pause_active "$repo" || ! budget_check_caps "$repo"; then
+    log "reassessment held by repo budget or pause"
+    return 3
+  fi
+  candidate="$(jq -er '.candidate' <<<"$record")"
+  original="$(jq -er '.episode.preserved' "$decision")"
+  work="$(worktree_path_for_stage "$repo" "$stage")"
+  branch="$(run_branch_for_stage "$stage")"
+  journal="$(pc_journal_decision "$repo" reassess "$stage" "$(jq -r '.diagnosis' "$decision")" \
+    "$original -> $candidate" "next tick dispatches the independent verifier")"
+  trap 'rc=$?; if (( rc != 0 )); then pc_journal_outcome "$repo" "$journal" refused "reassessment did not arm"; fi; rm -f "$snapshot"; release_repo_lock "$repo"' EXIT
+  if [[ ! -e "$work" && ! -L "$work" ]]; then
+    local restore_tip="$candidate"
+    if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+      restore_tip="$(git -C "$repo" rev-parse "refs/heads/$branch")"
+      [[ "$restore_tip" == "$candidate" || "$restore_tip" == "$original" ]] || return 3
+    fi
+    ensure_run_worktree "$repo" "$stage" "$restore_tip" "$card" restore >/dev/null || return 3
+  fi
+  reassessment_tree_matches "$repo" "$stage" "$original" ||
+    reassessment_tree_matches "$repo" "$stage" "$candidate" || { log "run worktree has diverged"; return 3; }
+  head="$(git -C "$work" rev-parse HEAD)"
+  if [[ "$head" != "$candidate" ]]; then
+    git -C "$work" merge --ff-only "$candidate" >/dev/null || return 3
+  fi
+  reassessment_tree_matches "$repo" "$stage" "$candidate" || return 3
+  (cd "$work" && "$script_dir/check-contract-test-gate.sh" --verify-card "$card" --base "$(jq -er '.episode.dispatch_base' "$decision")") >&2 || return 3
+  record="$(python3 "$helper" archive "${inputs[@]}" "$decision")" || return 3
+  local archive pin
+  archive="$(jq -r '.archive' <<<"$record")"
+  pin="refs/autometta/reassessments/$stage/${archive##*/}"
+  if ! git -C "$repo" update-ref "$pin" "$candidate" "" 2>/dev/null; then
+    [[ "$(git -C "$repo" rev-parse --verify "$pin")" == "$candidate" ]] || return 3
+  fi
+  local panel_dir="$repo/state/verifiers/$stage.panel"
+  if [[ -d "$panel_dir" ]]; then
+    [[ ! -e "$repo/$archive/panel" ]] || return 3
+    mv "$panel_dir" "$repo/$archive/panel" || return 1
+  fi
+  report="$repo/state/verifiers/$stage.json"
+  if [[ -f "$report" ]]; then
+    cmp -s "$report" "$repo/$archive/verifier.json" || return 3
+    rm "$report" || return 1
+  fi
+  state_apply_json "$yaml" '
+    (.stages[] | select(.id == $id)) |= (.status = "in_progress" | .stall_marker = null
+      | .worker_pid = null | .verifier_pid = null | .verifier_started_at = null
+      | .verifier_completed_at = null | .verifier_completed_receipt = null | .verifier_artefact = null
+      | .reassessment = $record) | .current_stage = $id' --arg id "$stage" --argjson record "$record" || return 1
+  pc_journal_outcome "$repo" "$journal" acted "queued verifier reassessment at $candidate; $archive"
+  log "reassessment armed at $candidate; the next eligible tick dispatches the verifier"
+)
+
 # --- Verb: resume-to-verifier ------------------------------------------------
 #
 # The 2026-09-03 shape: a passing (or partial) worker envelope that no
@@ -803,6 +880,13 @@ pc_resume_to_verifier() {
     return 1
   fi
 
+  if [[ -e "$repo_root/state/verifiers/$stage_id.json" ]] || ! state_json "$state_yaml" |
+      jq -e --arg id "$stage_id" '.stages[] | select(.id == $id) |
+        (.status == "stalled" or .status == "in_progress") and (.reassessment == null)' >/dev/null; then
+    log "resume-to-verifier: inspect the recorded episode with recovery-plan"
+    release_repo_lock "$repo_root"
+    return 3
+  fi
   local decision_id
   decision_id="$(pc_journal_decision "$repo_root" resume-to-verifier "$stage_id" \
     "the envelope already reads ${env_status} and the run worktree stands, so the tick needs only its own fields restored" \
@@ -1242,6 +1326,9 @@ exactly what it is asked for.
                                         append and commit a PROPOSED-AMENDMENT;
                                         requeues nothing
   requeue <repo> <stage-id>             run requeue-stage.sh
+  recovery-report <repo> --since DATE   report the first ten recorded failures since DATE
+  recovery-plan <repo> <stage-id>       print an episode-bound JSON decision form
+  reassess <repo> <stage-id> <json>     verify a preserved or repaired candidate
   resume-to-verifier <repo> <stage-id> [--accept-partial]
                                         resume a passing (or, with the flag,
                                         partial) envelope to its verifier
@@ -1274,6 +1361,9 @@ main() {
     rebrief)        [[ $# -ge 3 ]] || { usage >&2; exit 2; }; pc_rebrief "$(cd "$1" && pwd)" "$2" "$3" "${4:-}" ;;
     propose-amendment) [[ $# -eq 3 ]] || { usage >&2; exit 2; }; pc_propose_amendment "$(cd "$1" && pwd)" "$2" "$3" ;;
     requeue)        [[ $# -eq 2 ]] || { usage >&2; exit 2; }; pc_requeue "$(cd "$1" && pwd)" "$2" ;;
+    recovery-report) python3 "$script_dir/lib/recovery_report.py" "$@" ;;
+    recovery-plan) [[ $# -eq 2 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" ;;
+    reassess) [[ $# -eq 3 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" "$3" ;;
     resume-to-verifier)
       [[ $# -ge 2 ]] || { usage >&2; exit 2; }
       local rtv_repo="$1" rtv_stage="$2" rtv_accept_partial=false

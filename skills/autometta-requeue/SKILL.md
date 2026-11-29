@@ -40,8 +40,8 @@ specific ways:
 
 ## Recovery allowance and evidence
 
-The standard orchestration policy allows three total worker attempts per stage,
-including the initial one; a recorded operator limit wins. Follow
+The standard orchestration policy allows three total implementation attempts per stage,
+including the initial worker and any orchestrator repair; a recorded operator limit wins. Follow
 `autometta-escalations` to diagnose and record the actual attempt number before
 requeue. This script resets per-attempt counters, not the recovery allowance.
 Archive the failed envelope, verifier artefact and logs under a numbered
@@ -99,7 +99,10 @@ After running it:
 
 ## Before re-queuing a verifier FAIL: repair, do not rerun
 
-A FAIL does not mean the next attempt repeats the whole card. Triage first,
+First consider the verifier-only routes in `autometta-escalations`.
+`phat-controller reassess` keeps the candidate, failed proof and budget;
+`requeue-stage.sh` prepares a fresh worker. Use this section when a worker
+needs to change the implementation. Triage first,
 from the verifier JSON:
 
 1. **Count what passed.** If every criterion passed except a narrow defect

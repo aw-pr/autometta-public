@@ -221,6 +221,7 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
       | if .id == $id then
           .status = "pending"
           | .auto_retries = 0
+          | del(.reassessment)
           | .verifier_attempts = 0
           | .completed_at = null
           | .verifier_started_at = null

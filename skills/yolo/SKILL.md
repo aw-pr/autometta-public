@@ -104,6 +104,16 @@ semantic-preserving oracle or harness defect, preserve, requeue with
 down a tier as `autometta-requeue` describes; it never steps up, changes
 family or changes auth route. YOLO adds three things:
 
+- **Choose the recovery route autonomously.** For every failed verifier, use
+  the decision table and JSON form in `autometta-escalations`. Within the
+  signed run scope, you may hand over missing evidence, make a bounded repair
+  on the preserved commit or correct a proven test defect. Set
+  `dispatch_before` to the last UTC time the mandate allows a fresh verifier
+  to start. Use the actual verifier cutoff if workers and verifiers have
+  separate deadlines. Log the episode, failed criteria, reason, commit,
+  proof, both remaining allowances and deadline before arming the command.
+  Park an exhausted allowance, a repeated remedy without progress, or a
+  change in the meaning of acceptance. A fresh verifier owns every verdict.
 - **Act first, report in the log.** The report that policy asks for before a
   retry (diagnosis, changed scope, headroom, attempts left) is written to the
   run log before you act, in place of telling the operator.
@@ -139,7 +149,7 @@ family or changes auth route. YOLO adds three things:
 
 | Episode | Alone, you |
 | --- | --- |
-| Implementation defect | Repair re-brief through `autometta-requeue`: preserve, archive the attempt, `--keep-budget`, next attempt recorded on the card. |
+| Broad implementation defect | Repair re-brief through `autometta-requeue`: preserve, archive the attempt, `--keep-budget`, next attempt recorded on the card. |
 | Dead or silent agent | Let the tick's single mechanical retry run. A second death is diagnosed as a failed attempt. |
 | Oracle or harness defect, criteria unchanged | Correct it under the recovery policy (`autometta-oracle` for a re-freeze), with the proof that policy asks for. |
 | Card defect, or a contract that contradicts a criterion | Park. Append `propose-amendment`; never apply it. |
@@ -280,6 +290,14 @@ entry per decision, **written before you act** and completed afterwards:
   there and then (see Recording what the run taught).
 
 ## Hand-back
+
+For a recovery pilot, run `autometta phat-controller recovery-report REPO
+--since UTC_START`. It reports the first ten recorded verifier failures from
+that time, including fresh-worker recoveries and unresolved cases. Recheck
+new failing criterion IDs against the actual verdict for additional defects
+within an existing criterion. Compare recorded role tokens, unknown usage
+and time to independent PASS. Include the normal attendance and preparation
+receipts separately.
 
 When the run ends, or at the operator's first prompt, put a summary at the
 top of the log and give it in the chat: what landed, with commits; what is
