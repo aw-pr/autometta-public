@@ -68,3 +68,7 @@ Use the same fleet job and periodic scanner. Do not use chat wakeups or introduc
 ## Dispatch envelope
 
 Worker writes `state/envelopes/196-wake-tick-on-enqueue.json`. Verifier writes `state/verifiers/196-wake-tick-on-enqueue.json` and cites commands and results from the candidate.
+
+### Independent observation for the verifier
+
+The orchestrator exercised the worker candidate at 20:41 UTC on 29 November. With an empty request directory at mode 0755, a normal timer invocation exited zero before reaching the fleet scan. See `state/uat/196-wake-tick-on-enqueue/timer-fallback-observation.txt`. Reproduce this against deliverable 1's heartbeat fallback after a signal failure. Repeated timer fires must still be able to process the queued card while the signal path is unavailable.
