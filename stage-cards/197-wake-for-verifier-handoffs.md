@@ -14,7 +14,7 @@
 - **Verifier effort:** medium
 - **Verifier panel:** false
 - **Recovery attempts:** 3
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Open decisions:** none
 - **Cold read:** Claude Sonnet requested a measurable observer setup bound and finite timeout. Criterion 3 specifies both.
 - **Pairing rationale:** Sol handles process lifecycle and controller shell code. Sonnet independently tests PID exit, state handoff and gate preservation.
@@ -68,3 +68,16 @@ The 300-second heartbeat continues and handles lost events. Waking uses the norm
 ## Dispatch envelope
 
 Worker writes `state/envelopes/197-wake-for-verifier-handoffs.json`; verifier writes `state/verifiers/197-wake-for-verifier-handoffs.json` with commands and observations.
+
+## Recovery log
+
+- Attempt 1 started 2026-11-29 21:19:58 UTC at fa5f1bf. Independent verifier failed the normal registered exit path after a dashboard refresh replaces the live registry file for the same verifier. SDK usage updates also replace the file. First pair used 5,460,716 tokens. Preserved implementation de0dbe444b35be1b61fa7fd2ca33de9c60effd41 on wip/197-wake-for-verifier-handoffs-attempt-1. Original report, logs, state and recovery plan are in state/uat/197-wake-for-verifier-handoffs/attempt-1. The native reproducer is state/uat/197-wake-for-verifier-handoffs/native-handoff.py with --enrich and the failed replay is enrichment-initial.log.
+- Attempt 2 starts from that preserved implementation. Restore only its eight implementation and smoke paths with the command below. Keep this updated card and its frozen assertion block and digest. Correct the registration semantics and the worker-authored supplementary regression that used file replacement as a proxy for re-registration. All accepted behavior stays binding.
+
+Restore before editing:
+
+```sh
+git restore --source=de0dbe444b35be1b61fa7fd2ca33de9c60effd41 -- docs/setup.md scripts/landing-dispatch-smoke.sh scripts/lib/verifier_exit_wake.py scripts/phat-controller.sh scripts/reassessment-smoke.sh scripts/register-agent.sh scripts/spawn-verifier-panel.sh scripts/verifier-tick-wake-smoke.sh
+```
+
+Bind the observer to a unique registration generation that survives normal metadata rewrites, including dashboard transcript caching and SDK usage updates. Two registrations of the same PID within one second must remain distinguishable. Demonstrate the old observer cannot signal after a real newer registration, even within that second. Independently replay both ordinary registry writers, an enrichment before or during watcher startup and an exit afterward. Use isolated fixture homes and the normal commands. No changes to existing dashboard or SDK behavior are required. Limit any diagnostic retry to the expected transient condition and a short deadline. Reuse the first verifier's passing evidence on unaffected code and rerun the named card smokes on the candidate.
