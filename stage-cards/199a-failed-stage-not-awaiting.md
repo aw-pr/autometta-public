@@ -103,8 +103,8 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Budget
 
 - **Worker wall-clock:** 45 minutes
-- **Verifier wall-clock:** 30 minutes
-- **Spend basis:** 8M cache-inclusive tokens for one worker and verifier attempt, against a fleet median of 7.8M per landed stage for a Sol worker under an Opus 5.5 verifier.
+- **Verifier wall-clock:** 60 minutes
+- **Spend basis:** 10M cache-inclusive tokens for one worker and verifier attempt, against a fleet median of 7.8M per landed stage for a Sol worker under an Opus 5.5 verifier. The verifier's clock covers the regressions in criterion 2, which take about seven minutes on their own, and the fixtures criterion 3 asks for.
 
 ## Dispatch envelope
 

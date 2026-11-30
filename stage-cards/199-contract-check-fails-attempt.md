@@ -130,8 +130,8 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Budget
 
 - **Worker wall-clock:** 60 minutes
-- **Verifier wall-clock:** 45 minutes
-- **Spend basis:** 8M cache-inclusive tokens for one worker and verifier attempt, against card 195's 7.0M and 9.6M repair attempts on the same file.
+- **Verifier wall-clock:** 90 minutes
+- **Spend basis:** 12M cache-inclusive tokens for one worker and verifier attempt, against card 195's 7.0M and 9.6M repair attempts on the same file, and allowing for the eight fixtures criterion 3 asks the verifier to drive: the oracle's author took about half an hour to build seven such cases.
 
 ## Dispatch envelope
 

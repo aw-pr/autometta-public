@@ -122,8 +122,8 @@ The worker cites the outputs of the frozen test and the six smokes in its envelo
 ## Budget
 
 - **Worker wall-clock:** 45 minutes
-- **Verifier wall-clock:** 30 minutes
-- **Spend basis:** 8M cache-inclusive tokens for one worker and verifier attempt, against a fleet median of 7.8M per landed stage for a Sol worker under an Opus 5.5 verifier.
+- **Verifier wall-clock:** 45 minutes
+- **Spend basis:** 8M cache-inclusive tokens for one worker and verifier attempt, against a fleet median of 7.8M per landed stage for a Sol worker under an Opus 5.5 verifier. The verifier's clock allows for the checks criterion 4 adds beyond the frozen test.
 
 ## Dispatch envelope
 

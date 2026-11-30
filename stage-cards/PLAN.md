@@ -586,8 +586,8 @@ once those have landed, because their anchors in `scripts/tick.sh` move with
 each landing. Before queueing, each later card goes through `autometta-card-review` and
 `autometta-oracle` as the first three did.
 
-Planning allowance, from the pair medians in the cost log: 198, 199 and
-199a about 8M cache-inclusive tokens each for one attempt, 200 and 200a about
+Planning allowance, from the pair medians in the cost log: 198 about
+8M cache-inclusive tokens for one attempt, 199 about 12M and 199a about 10M, 200 and 200a about
 8M each, 201 and 202
 about 16M each (195, on the same file, took 8M an attempt at this pairing).
 

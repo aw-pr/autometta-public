@@ -454,7 +454,7 @@ while we have big runs. 4 agreed 5 okay."
 | Rounds: five with one extension, or a flat ten | A flat ten, watched this week | `Fix rounds` defaults to 10 (card 201) |
 | Parallel start: later, or carded now | Now | Card 206, rules S1 to S8 |
 | Token caps | Agreed | Host default 100,000,000 to 2,000,000,000 and every repo's own cap removed, applied the same day |
-| Failure cap: 5 until the loop lands | Agreed | `consecutive_failure_cap` 3 to 5 in every subscriber's budget file, applied the same day |
+| Failure cap: 5 until the loop lands | Agreed | `consecutive_failure_cap` raised to 5 in every enabled subscriber's budget file where it was lower (3 in most, 1 in mcp-hub), applied the same day. emergence-lab keeps the 8 the operator approved for its run. Disabled subscribers were not touched |
 
 The values before and after are in
 `state/uat/2026-11-30-fix-loop-review/caps-before-after.json` on the host.
