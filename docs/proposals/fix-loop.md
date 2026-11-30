@@ -195,8 +195,10 @@ A landing whose frozen test was changed carries
 and both digests on the card.
 
 **What the fixer cannot do.** Edit the card or any frozen block. The existing
-repair-route check refuses such a candidate; with card 199 that costs the
-round, not the repo. The external evidence is direct: agents given more
+repair-route check refuses such a candidate before a verifier is armed, so
+it costs the round and nothing lands. Card 199 gives a worker's first
+candidate the same treatment at the verifier's preflight, where today it
+halts the repo. The external evidence is direct: agents given more
 submissions cheat slightly more, Claude-family models mostly by editing
 tests, and an explicit way to say "this test is wrong" cuts that sharply
 (ImpossibleBench, arXiv 2510.20270). `dispute` is that way out.

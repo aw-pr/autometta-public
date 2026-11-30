@@ -577,14 +577,14 @@ the code, lets `merge-awaiting` land a candidate that failed verification.
 No subscriber's state held such a record on 30 November 2026. 203 depends on 202. 204 is independent of all of them and can run as
 soon as its spend is agreed. 205 is independent and may pair with 203.
 
-Drafts exist for 198, 199, 199a and 200 only. The 200 draft holds the whole
-fixer specification and is cut into 200 and 200a at card review; it is too
-wide for one dispatch as it stands. The cards after them are written
+198, 199 and 199a are ready to queue as of 30 November 2026: frozen tests
+digested and red on the base for each card's reason, baselines recorded, a
+Codex seat check run, and one Codex cold read folded in. The 200 draft holds
+the whole fixer specification and is cut into 200 and 200a at card review;
+it is too wide for one dispatch as it stands. The cards after them are written
 once those have landed, because their anchors in `scripts/tick.sh` move with
-each landing. Before queueing, each draft goes through `autometta-card-review`
-and `autometta-oracle`: digests, baselines, seat checks and the cold read by
-the other family are all pending, and each draft says so on its Open
-decisions line.
+each landing. Before queueing, each later card goes through `autometta-card-review` and
+`autometta-oracle` as the first three did.
 
 Planning allowance, from the pair medians in the cost log: 198, 199 and
 199a about 8M cache-inclusive tokens each for one attempt, 200 and 200a about
