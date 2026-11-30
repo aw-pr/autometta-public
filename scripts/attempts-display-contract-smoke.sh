@@ -199,11 +199,12 @@ case_web_long() {
 }
 
 # Through the real aggregator: a ledger and cost rows on disk reach both surfaces.
+# The pending sibling keeps the run current, so the TUI has a run to pin the failed stage in.
 case_e2e() {
   local repo="$scratch/e2e" st=73-end-to-end f out
   mkdir -p "$repo/state/uat/$st" "$repo/stage-cards"
   printf '# Stage card %s\n\n## Metadata\n\n- **Recovery attempts:** 10\n' "$st" >"$repo/stage-cards/$st.md"
-  printf 'version: 1\ncurrent_stage: null\nstages:\n  - id: %s\n    status: verifier_failed\n    run_id: run-20261130-100000\n    worker: "w <w@local>"\n    verifier: "v <v@local>"\n' "$st" >"$repo/state/state.yaml"
+  printf 'version: 1\ncurrent_stage: null\nstages:\n  - id: %s\n    status: verifier_failed\n    run_id: run-20261130-100000\n    worker: "w <w@local>"\n    verifier: "v <v@local>"\n  - id: 74-next\n    status: pending\n    run_id: run-20261130-100000\n    worker: "w <w@local>"\n    verifier: "v <v@local>"\n' "$st" >"$repo/state/state.yaml"
   for i in 1 2; do
     printf '{"v":1,"seq":%s,"ts":"2026-11-30T1%s:00:00Z","stage":"%s","event":"worker_started","attempt":%s,"source":"live","key":"worker_started:%s","identity":"w","family":"codex","pid":%s,"started_at":"2026-11-30T1%s:00:00Z"}\n' \
       $((i * 2 - 1)) "$i" "$st" "$i" "$i" "$i" "$i" >>"$repo/state/uat/$st/attempts.jsonl"
