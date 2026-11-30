@@ -138,6 +138,16 @@ enough that its diff fits one sentence:
 9. **Restore and re-brief steps.** If the card restores files from an
    earlier attempt (`git checkout <<sha>> -- .`), check what else that
    rewinds: the card file itself is usually in that tree.
+10. **A finish line for verifier judgement.** A criterion the verifier
+   judges with fixtures of its own is a closed list of named cases. Say
+   in the criterion that the list is the whole of it, and that anything
+   further the verifier finds goes in `additional_findings` as a proposed
+   follow-up with its reproduction, failing the stage only when it breaks
+   a listed case or another criterion. A universal claim ("no path lets
+   X") is judged by the diff and the listed cases. A re-brief never asks
+   the verifier to hunt for "other members of the class". Card 199 failed
+   seven attempts and emergence-lab 170 and 171 three each because each
+   verdict found a new, narrower case (P-20261130-b587).
 
 Once Inputs, Deliverables and Path claims are drafted, run
 `autometta lessons match "$repo" "$card" --role author`. Check the local
