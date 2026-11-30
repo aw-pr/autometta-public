@@ -13,7 +13,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 8
+- **Recovery attempt:** 9
 - **Depends on:** 198-verdict-failure-class
 - **Dispatch:** serial
 - **Pairing rationale:** `scripts/tick.sh` and `scripts/spawn-verifier.sh` are harness core, so the worker sits at the frontier-reasoning tier: Sonnet 5.5 workers landed one of seven harness cards in the 183 to 193 batch. Opus 5.5 at medium made both of 194's repairs correctly. GPT-6.2 Sol at high found real defects on the harness cards it verified in that batch (33 of 37 classified GPT-6.2 FAIL verdicts were implementation defects) and costs about a sixth of Astra for each verification. This departs from the default in `skills/autometta-weekly-review/SKILL.md` of a Claude verifier for harness cards, so the seat check under the Codex sandbox at card review decides it: if any acceptance command cannot run there, the pairing becomes a GPT-6.2 Sol worker under an Opus 5.5 verifier.
@@ -260,3 +260,15 @@ Repair, attempt 8 of 10: one child commit on the preserved revision, `d193e6ad5c
 Apply the whole candidate as one patch onto the dispatch base: `git diff 12869872511392240e0745f57c91eb20b587baa1 d193e6ad5c01d5ed0ec45a0974ea30f33fc159b1 -- . ':(exclude)*.pyc' | git apply`. Change nothing else: no further clean-up, no edit to the checker, this card or the frozen test, and no `__pycache__` file committed. If the patch does not apply cleanly, stop and say so in the envelope with status `fail`. Run the frozen test and the eight regressions of criterion 2, each with a disposable `AUTOMETTA_HOME`, and cite each output.
 
 The independent verifier reads `state/uat/199-contract-check-fails-attempt/reassess-8-index.md` first and judges criterion 3 as the last Recovery log entry amends it: a closed list, with anything new recorded as a follow-up, not a failure.
+
+## Recovery log
+
+Attempt 8 started at 16:19:56 UTC on 30 November 2026 from `7913e7d`. The worker applied the reviewed patch and reported pass at 16:25:39. The independent GPT-6.2 Sol verifier judged criterion 3 by the closed list, passed criteria 1 and 2, confirmed that a stray 65 after the launch now leaves the spawn as 1, and failed closed-list case 5 and its documentation (case 8) at 16:32:24: a `python3` that exits 65 before the classifier runs still left both spawn scripts as 65, because each trusted the child's status. The tick halted correctly. The tick preserved `wip/199-contract-check-fails-attempt-attempt-8` at `a9d39930f1fe76fe7d38743f5f5371e94ea4edaa`; the verdict, envelope, logs and card are in `state/uat/199-contract-check-fails-attempt/attempt-8/`.
+
+Repair, attempt 9 of 10: one child commit on the preserved revision, `07e8b89ab266076fbb273a3d48b8098feed6dd8e`, pinned at `refs/autometta/repair/199-contract-check-fails-attempt-9`. Each spawn script returns 65 only when the context output also carries the classifier's own line that the refusal is the candidate's, the same test the tick applies, so the documented rule now holds. Before and after for the launcher case, the genuine-refusal controls, the frozen test and the eight regressions are in `state/uat/199-contract-check-fails-attempt/repair-9-evidence.txt`. `reassess` still refuses on the stale `integration.state: merged` record, so a worker applies the patch.
+
+## Re-brief for attempt 9
+
+Apply the whole candidate as one patch onto the dispatch base: `git diff 7913e7d95dd1a2c7217896138f7a587f2961bdae 07e8b89ab266076fbb273a3d48b8098feed6dd8e -- . ':(exclude)*.pyc' | git apply`. Change nothing else, commit no `__pycache__` file, and if the patch does not apply cleanly stop and say so in the envelope with status `fail`. Run the frozen test and the eight regressions of criterion 2, each with a disposable `AUTOMETTA_HOME`, and cite each output.
+
+The independent verifier reads `state/uat/199-contract-check-fails-attempt/reassess-8-index.md` and `repair-9-evidence.txt` first, and judges criterion 3 as the closed list it now is.
