@@ -226,6 +226,9 @@ def lint_card(argument):
         findings.append(("open-decisions", "resolve the listed questions and change Open decisions to none"))
 
     worker_family = family(metadata_value(lines, "Worker"))
+    fixer = metadata_value(lines, "Fixer")
+    if fixer and family(fixer) != worker_family:
+        findings.append(("pairing", "choose a Fixer in the Worker family"))
     verifier_family = family(metadata_value(lines, "Verifier"))
     rationale = metadata_value(lines, "Pairing rationale") or ""
     if (
@@ -237,7 +240,7 @@ def lint_card(argument):
 
     # xhigh and max multiply thinking tokens on every turn of a long run and
     # burned weekly quota on cards nobody had asked to run that hard.
-    for role in ("Worker", "Verifier"):
+    for role in ("Worker", "Verifier", "Fixer"):
         effort = (metadata_value(lines, f"{role} effort") or "").strip().lower()
         if effort in ("xhigh", "max") and not (metadata_value(lines, "Effort approved") or "").strip():
             findings.append(("effort", f"lower {role} effort to high, or add '- **Effort approved:** <the operator's request>'"))
@@ -245,7 +248,7 @@ def lint_card(argument):
 
     # Advisory only: the frontier tier lands high-complexity and UI work in
     # fewer attempts, and costs most when it is in a role that does not need it.
-    for role in ("Worker", "Verifier"):
+    for role in ("Worker", "Verifier", "Fixer"):
         identity = metadata_value(lines, role) or ""
         if re.search(r"fable|astra", identity, flags=re.IGNORECASE):
             if role == "Worker":

@@ -236,6 +236,11 @@
             "minimum": 0,
             "description": "Count of worker exits that matched a provider limit message later than USAGE_LIMIT_INSTANT_SECONDS after started_at and were rewound to pending after their work was pinned on a wip ref. Absent means 0. Once it reaches USAGE_LIMIT_MAX_REWINDS, a further such exit takes the ordinary missing-envelope path. Instant refusals are not counted, and a requeue does not reset it."
           },
+          "fixer_pid": {"type": ["integer", "null"]},
+          "fixer_identity": {"type": "string"},
+          "fixer_started_at": {"type": ["string", "null"], "format": "date-time"},
+          "fixer_round": {"type": "integer", "minimum": 1},
+          "fixer_tokens": {"type": "integer", "minimum": 0},
           "worker_pid": {
             "type": ["integer", "null"],
             "description": "OS pid of the dispatched worker process, if applicable. Null for sub-agent dispatches that run in-harness."

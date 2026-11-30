@@ -37,7 +37,7 @@ CARD_HOURLY_CAP = 4
 PER_FLUSH = 1
 MAX_ROWS = 8
 MAX_MESSAGE = 3500
-KINDS = {"worker_started", "worker_finished", "verifier_started", "verifier_finished",
+KINDS = {"fixer_started", "fixer_finished", "worker_started", "worker_finished", "verifier_started", "verifier_finished",
          "stage_landed", "stage_awaiting_integration", "stage_finished",
          "stage_blocked", "run_finished", "run_blocked", QUOTA_CLEARED}
 ACTION_KINDS = {"stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_landed"}
@@ -250,7 +250,7 @@ def render_digest(batch_id, events, reservation_class):
             history.append(label)
     priority = {"run_blocked": 0, "stage_blocked": 1, "stage_awaiting_integration": 2,
                 QUOTA_CLEARED: 2, "run_finished": 3, "stage_landed": 4, "stage_finished": 4,
-                "verifier_finished": 5, "worker_finished": 6, "worker_started": 7, "verifier_started": 7}
+                "verifier_finished": 5, "fixer_started": 7, "fixer_finished": 6, "worker_finished": 6, "worker_started": 7, "verifier_started": 7}
     order = 1 if reservation_class == "action" else -1
     rows = sorted(latest.values(), key=lambda row: (priority.get(row["kind"], 6), order * timestamp(row)))
     lines = [f"{PREFIX}{batch_id}] Autometta lifecycle update.",

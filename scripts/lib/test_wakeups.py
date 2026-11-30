@@ -144,6 +144,7 @@ class WakeupTests(unittest.TestCase):
 
     def test_worker_verifier_stalled_and_failed_outcomes_each_qualify(self):
         for n, (kind, result) in enumerate([
+                ("fixer_started", "started"), ("fixer_finished", "dispute"),
                 ("worker_finished", "pass"), ("worker_finished", "fail"),
                 ("verifier_started", "started"), ("verifier_finished", "FAIL"),
                 ("stage_blocked", "stalled"), ("stage_blocked", "verifier_failed"),

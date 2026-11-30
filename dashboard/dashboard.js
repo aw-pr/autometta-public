@@ -189,6 +189,10 @@
   // Dispatch history includes failed attempts as well as the landed attempt.
   // Use it consistently for totals, cache shares and cost equivalents; older
   // snapshots without role history fall back to the ledger and legacy sums.
+  function spendRole(role) {
+    return role === "fixer" ? "worker" : role;
+  }
+
   function stageSpend(repo, stage) {
     var spend = repo.spend || {};
     // A spend query that could not run reports null figures and a state_error,
@@ -212,8 +216,8 @@
         var n = row.total_tokens;
         if (n == null && row.input_tokens != null && row.cached_input_tokens != null && row.output_tokens != null)
           n = row.input_tokens + row.cached_input_tokens + row.output_tokens;
-        if (n == null) unknown[row.role] = true;
-        else if (row.role === "worker") worker += n;
+        if (n == null) unknown[spendRole(row.role)] = true;
+        else if (spendRole(row.role) === "worker") worker += n;
         else if (row.role === "verifier") verifier += n;
       });
       return {worker: unknown.worker ? null : worker, verifier: unknown.verifier ? null : verifier,
@@ -324,7 +328,7 @@
 
   function roleUsage(repo, stage, role) {
     return ((repo.spend || {}).role_usage || []).filter(function (row) {
-      return row.stage_id === stage.id && row.role === role;
+      return row.stage_id === stage.id && spendRole(row.role) === role;
     });
   }
 
@@ -347,7 +351,7 @@
     if (!rows.length && (recorded[role] !== 0 ||
         (recorded.total > 0 && !recorded.worker && !recorded.verifier))) unknown = true;
     (repo.agents || []).forEach(function (a) {
-      if (a.stage_id !== stage.id || a.role !== role) return;
+      if (a.stage_id !== stage.id || spendRole(a.role) !== role) return;
       // An agent with no reading yet adds and marks nothing: absence is not
       // a figure, and a live "?" would hide what earlier attempts settled.
       if (!a.live_usage && a.live_uncached_tokens == null && a.live_total_tokens == null) return;

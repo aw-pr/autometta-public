@@ -751,6 +751,96 @@ pc_repair_activity() (
   fi
 )
 
+pc_fix() (
+  local repo="$1" stage="$2" brief="${3-}"
+  local yaml="$repo/state/state.yaml" card cap envelope record work preserved round identity verdict base
+  validate_stage_id "$stage" || return 2
+  if (( $# == 3 )); then
+    [[ -f "$brief" && -r "$brief" ]] || { log "fix requires a readable brief"; return 3; }
+  fi
+  acquire_repo_lock "$repo" || { log "repo locked"; return 3; }
+  trap 'release_repo_lock "$repo"' EXIT
+  card="$(stage_card_for_id "$repo" "$stage")" || return 3
+  cap="$(verifier_attempt_cap_for_stage "$yaml" "$stage")" || return 3
+  envelope="$(worker_envelope_path "$repo" "$stage")" || return 3
+  record="$(python3 "$script_dir/lib/reassessment.py" fixable "$repo" "$stage" "$card" "$envelope" "$cap")" || return 3
+  local claim_helper="$script_dir/lib/repair_activity.py"
+  python3 "$claim_helper" require-owner "$repo" "$stage" || return 3
+  round="$(jq -er .round <<<"$record")"
+  identity="$(jq -er .identity <<<"$record")"
+  preserved="$(jq -er .episode.preserved <<<"$record")"
+  base="$(jq -er .episode.dispatch_base <<<"$record")"
+  verdict="$(jq -er .verdict <<<"$record")"
+  budget_pause_active "$repo" && { log "repo paused"; return 3; }
+  quota_gate_role_dispatch "$repo" "$yaml" "$stage" worker || return 3
+  budget_gate_dispatch "$repo" "fixer dispatch for $stage" || return 3
+  network_preflight_ok || return 3
+  work="$(worktree_path_for_stage "$repo" "$stage")"
+  if [[ ! -e "$work" && ! -L "$work" ]]; then
+    ensure_run_worktree "$repo" "$stage" "$preserved" "$card" restore >/dev/null || return 3
+  fi
+  reassessment_tree_matches "$repo" "$stage" "$preserved" || { log "run worktree diverged or state link invalid"; return 3; }
+
+  local dest="state/uat/$stage/fix/$round" result="state/fixers/$stage.json"
+  local claim="$repo/state/repair-claims/$stage.json" seconds journal pid started_at
+  local brief_copy=none saved_claim previous_round="" made_round=false moved_envelope=false extended=false
+  [[ ! -L "$repo/$dest" ]] || { log "round directory is a symlink"; return 3; }
+  seconds="$(worker_budget_seconds_from_card "$card")" || return 3
+  journal="$(pc_journal_decision "$repo" fix "$stage" "dispatch repair round $round" "$preserved" "start a fixer")" || return 1
+  saved_claim="$(mktemp "${claim}.XXXXXX")" || return 1
+  cp "$claim" "$saved_claim" || { rm -f "$saved_claim"; return 1; }
+  finish_fix() {
+    local rc=$?
+    if (( rc != 0 )); then
+      if [[ -n "${pid:-}" ]]; then
+        kill -TERM -- "-$pid" 2>/dev/null || true
+      fi
+      if [[ "$moved_envelope" == true ]]; then mv "$repo/$dest/stale-envelope.json" "$repo/$result"; fi
+      if [[ "$made_round" == true ]]; then
+        rm -f "$repo/$dest/brief.md"
+        rmdir "$repo/$dest"
+      fi
+      if [[ -n "$previous_round" && -d "$previous_round/round" ]]; then
+        mv "$previous_round/round" "$repo/$dest"
+        rmdir "$previous_round"
+      fi
+      if [[ "$extended" == true ]]; then mv "$saved_claim" "$claim"; fi
+      pc_journal_outcome "$repo" "$journal" refused "fixer round $round did not start"
+    fi
+    rm -f "$saved_claim"
+    release_repo_lock "$repo"
+  }
+  trap finish_fix EXIT
+  # Requeue resets the round counter. Retain the evidence from its previous use.
+  if [[ -d "$repo/$dest" ]]; then
+    previous_round="$(mktemp -d "$repo/$dest.previous.XXXXXX")" || return 1
+    mv "$repo/$dest" "$previous_round/round" || return 1
+  fi
+  mkdir -p "$repo/state/fixers" "$repo/$dest" || return 1
+  made_round=true
+  if [[ -n "$brief" ]]; then
+    brief_copy="$dest/brief.md"
+    cp "$brief" "$repo/$brief_copy" || return 1
+  fi
+  if [[ -e "$repo/$result" ]]; then
+    mv "$repo/$result" "$repo/$dest/stale-envelope.json" || return 1
+    moved_envelope=true
+  fi
+  python3 "$claim_helper" extend-fixer "$repo" "$stage" "$seconds" || return 3
+  extended=true
+  started_at="$(date -u +%FT%TZ)"
+  pid="$(AUTOMETTA_FIX_ROUND="$round" AUTOMETTA_FIX_BASE="$base" AUTOMETTA_FIX_START="$preserved" \
+    AUTOMETTA_FIX_VERDICT="$verdict" AUTOMETTA_FIX_BRIEF="$brief_copy" AUTOMETTA_RESERVE_GATED=1 \
+    "$script_dir/spawn-worker.sh" --role fixer "$card" "$repo" "$work")" || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |=
+    (.fixer_pid = $pid | .fixer_identity = $identity | .fixer_started_at = $started | .fixer_round = $round)' \
+    --arg id "$stage" --argjson pid "$pid" --arg identity "$identity" --arg started "$started_at" --argjson round "$round" || return 1
+  trap 'rm -f "$saved_claim"; release_repo_lock "$repo"' EXIT
+  pc_journal_outcome "$repo" "$journal" acted "started fixer round $round, pid $pid"
+  printf '%s\n' "$pid" "$repo/state/logs/$stage-fixer.log" "$repo/$result"
+)
+
 pc_reassessment() (
   local mode="$1" repo="$2" stage="$3" decision="${4:-}"
   local yaml="$repo/state/state.yaml" work card envelope cap record candidate original head branch report journal
@@ -1383,6 +1473,7 @@ exactly what it is asked for.
   repair-activity <repo> <stage> <claim|takeover|investigating|fixing|release> <plan.json> [owner]
                                         record who is working a failure
   recovery-plan <repo> <stage-id>       print an episode-bound JSON decision form
+  fix <repo> <stage-id> [brief-file]    dispatch a fixer on the preserved commit
   reassess <repo> <stage-id> <json>     verify a preserved or repaired candidate
   resume-to-verifier <repo> <stage-id> [--accept-partial]
                                         resume a passing (or, with the flag,
@@ -1423,6 +1514,13 @@ main() {
       claim_repo="$(cd "$1" && pwd -P)" || return 2
       shift
       pc_repair_activity "$claim_repo" "$@"
+      ;;
+    fix)
+      [[ $# -ge 2 && $# -le 3 ]] || return 2
+      local fix_repo
+      fix_repo="$(cd "$1" && pwd -P)" || return 2
+      shift
+      pc_fix "$fix_repo" "$@"
       ;;
     recovery-plan) [[ $# -eq 2 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" ;;
     reassess) [[ $# -eq 3 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" "$3" ;;

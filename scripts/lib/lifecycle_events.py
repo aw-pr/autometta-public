@@ -162,7 +162,7 @@ def agent_run_id(repo, doc, stage):
 
 def _agent_event(repo, doc, finished):
     role = doc.get("role")
-    if role not in ("worker", "verifier"):
+    if role not in ("worker", "verifier", "fixer"):
         return
     stage = doc.get("stage_id") or Path(doc.get("card_path") or "unknown").stem
     episode = doc.get("agent_id") or f'{doc.get("pid")}:{doc.get("started_at")}'
@@ -170,8 +170,11 @@ def _agent_event(repo, doc, finished):
     result = "started"
     if finished:
         result = "unknown"
-        candidates = ([f"state/envelopes/{stage}.json", f"state/handoffs/{stage}.json"]
-                      if role == "worker" else [f"state/verifiers/{stage}.json"])
+        candidates, key, accepted = {
+            "worker": ([f"state/envelopes/{stage}.json", f"state/handoffs/{stage}.json"], "status", ("pass", "partial", "fail")),
+            "verifier": ([f"state/verifiers/{stage}.json"], "overall", ("PASS", "FAIL")),
+            "fixer": ([f"state/fixers/{stage}.json"], "status", ("fixed", "dispute", "blocked")),
+        }[role]
         for relative in candidates:
             path = Path(repo) / relative
             try:
@@ -181,8 +184,7 @@ def _agent_event(repo, doc, finished):
                 artifact = json.loads(path.read_text())
                 if not isinstance(artifact, dict):
                     continue
-                verdict = artifact.get("status" if role == "worker" else "overall")
-                accepted = ("pass", "partial", "fail") if role == "worker" else ("PASS", "FAIL")
+                verdict = artifact.get(key)
                 if verdict in accepted:
                     result, evidence = verdict, str(path)
                     break

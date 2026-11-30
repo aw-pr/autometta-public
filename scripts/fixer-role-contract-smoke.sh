@@ -31,6 +31,10 @@ trap cleanup EXIT
 only="${1:-}"
 fail() { printf 'FAIL: 200-fixer-role: %s\n' "$1" >&2; exit 1; }
 
+# status --repo resolves its target through the controller's subscriber registry.
+mkdir -p "$scratch/controller/subscribers"
+printf 'repo_path: "%s"\nenabled: true\n' "$scratch/k-readers/repo" >"$scratch/controller/subscribers/subscriber.yaml"
+
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/200-fixer-role.md
 export AUTOMETTA_ROOT="$root" AUTOMETTA_HOME="$scratch/controller" PHAT_CONTROLLER_HOME="$scratch/controller"
 export AUTOMETTA_ESCALATIONS="$scratch/escalations" AUTOMETTA_NOTIFY=0

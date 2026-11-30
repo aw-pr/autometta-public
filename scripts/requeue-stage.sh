@@ -233,7 +233,7 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
           | if .stacked != null and .dispatch_base_tip == .stacked.cut_commit
             then del(.dispatch_base_tip) else . end
           | del(.stack_snapshot)
-          | del(.reassessment)
+          | del(.reassessment, .fixer_pid, .fixer_identity, .fixer_started_at, .fixer_round, .fixer_tokens)
           | .verifier_attempts = 0
           | .completed_at = null
           | .verifier_started_at = null

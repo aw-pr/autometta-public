@@ -267,6 +267,11 @@ class EscalationContextTests(unittest.TestCase):
         with patch.dict(os.environ, self.env):
             lifecycle.agent_event(self.repo, doc)
             lifecycle.agent_event(self.repo, doc, finished=True)
+            fixer = self.repo / "state/fixers/01-test.json"
+            fixer.parent.mkdir()
+            fixer.write_text('{"status":"blocked"}')
+            lifecycle.agent_event(self.repo, dict(doc, role="fixer"))
+            lifecycle.agent_event(self.repo, dict(doc, role="fixer"), finished=True)
             artifact.touch()
             lifecycle.agent_event(self.repo, dict(doc, agent_id="10-two"), finished=True)
             verifier = self.repo / "state/verifiers/01-test.json"
@@ -277,6 +282,8 @@ class EscalationContextTests(unittest.TestCase):
         self.assertEqual(observed[("worker_started", "10-one")], "started")
         self.assertEqual(observed[("worker_finished", "10-one")], "unknown")
         self.assertEqual(observed[("worker_finished", "10-two")], "pass")
+        self.assertEqual(observed[("fixer_started", "10-one")], "started")
+        self.assertEqual(observed[("fixer_finished", "10-one")], "blocked")
         self.assertEqual(observed[("verifier_finished", "10-one")], "FAIL")
 
     def test_stage_pass_is_not_landing_until_integration_and_run_is_finished(self):

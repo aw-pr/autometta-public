@@ -114,6 +114,11 @@ def mutate(repo, stage, args, now):
             return
         claim["phase"] = action
     claim.update(updated_at=now, expires_at=now + LEASE_SECONDS)
+    save_claim(path, claim)
+    print(activity_text(current_view(repo, row, now), now))
+
+
+def save_claim(path, claim):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
         json.dump(claim, stream)
@@ -121,7 +126,6 @@ def mutate(repo, stage, args, now):
         os.replace(stream.name, path)
     finally:
         Path(stream.name).unlink(missing_ok=True)
-    print(activity_text(current_view(repo, row, now), now))
 
 
 def main():
@@ -149,6 +153,18 @@ def main():
         fcntl.flock(fd, fcntl.LOCK_EX)
         if mode == "mutate":
             mutate(repo, stage, args, int(time.time()))
+            return
+        if mode in ("require-owner", "extend-fixer"):
+            _, row = stage_state(repo, stage)
+            claim = current_claim(repo, row)
+            now = int(time.time())
+            require(claim and claim["phase"] == "fixing", "a current fixing claim is required")
+            owner_check(claim, now)
+            if mode == "extend-fixer":
+                seconds = int(args[0])
+                require(seconds >= 0, "invalid worker wall-clock")
+                claim.update(updated_at=now, expires_at=now + seconds + LEASE_SECONDS)
+                save_claim(claim_file(repo, stage), claim)
             return
         if claim_file(repo, stage).exists():
             _, row = stage_state(repo, stage)

@@ -45,7 +45,7 @@ costlog_auth_route() {
   local role="$3"
   local mode=""
   local -a role_argv=()
-  case "$role" in worker|verifier) role_argv=( --role "$role" ) ;; esac
+  case "$role" in worker|verifier) role_argv=( --role "$role" ) ;; fixer) role_argv=( --role worker ) ;; esac
   mode="$(REPO_ROOT="$repo_root" "$_costlog_script_dir/auth-route.sh" "$family" \
     --print-mode ${role_argv[@]+"${role_argv[@]}"} 2>/dev/null)" || mode=""
   case "$mode" in

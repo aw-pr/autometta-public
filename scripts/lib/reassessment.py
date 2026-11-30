@@ -332,7 +332,7 @@ def main():
     require(verifier_attempts_left(row, binding, cap), "verifier attempt cap reached")
     require(binding["worker_started"] and (binding["verifier_started"] or waiting_reassessment(row, binding)),
             "missing dispatch identity")
-    for role in ("verifier_pid", "worker_pid"):
+    for role in ("verifier_pid", "worker_pid", "fixer_pid"):
         if row.get(role):
             try:
                 os.kill(row[role], 0)
@@ -353,6 +353,29 @@ def main():
                     "FAIL differs from recorded dispatch receipt")
     else:
         require(binding["report_sha256"] is None, "stalled stage has a verdict; reconcile it first")
+    if mode == "fixable":
+        require(row["status"] == "verifier_failed", "fix requires a failed verification")
+        require(isinstance(candidate, str) and re.fullmatch("[0-9a-f]{40}", candidate)
+                and git(repo, "rev-parse", candidate + "^{commit}").decode().strip() == candidate,
+                "missing preserved commit")
+        require(binding["dispatch_base"] and re.fullmatch("[0-9a-f]{40}", binding["dispatch_base"]),
+                "missing dispatch base")
+        git(repo, "merge-base", "--is-ancestor", binding["dispatch_base"], candidate)
+        for entry in (repo / "state/active-agents").glob("*.json"):
+            agent = contents(entry)
+            if agent.get("stage_id") == stage or Path(agent.get("card_path") or "").stem == stage:
+                try:
+                    os.kill(agent["pid"], 0)
+                except ProcessLookupError:
+                    continue
+                raise ValueError("live registered agent for " + stage)
+        card_text = card.read_text()
+        round_number = row.get("fixer_round", 0) + 1
+        require(1 <= round_number <= number(card_text, "Recovery attempts", 10), "fixer round limit reached")
+        verdict = report if report.exists() else archive / "verifier.json"
+        print(json.dumps(dict(episode=binding, round=round_number, verdict=str(verdict.relative_to(repo)),
+                              identity=field(card_text, "Fixer") or field(card_text, "Worker"))))
+        return
     decision = contents(Path(args[0]))
     record = validate_decision(repo, stage, card, row, decision, binding, archive)
     if mode == "archive":

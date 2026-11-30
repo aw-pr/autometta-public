@@ -98,21 +98,34 @@ render_prompt() {
   local stage_id="$4"
   local project_name="$5"
   local family_notes="${6:-None}"
-  local template_path="$work_dir/templates/worker-prompt.md"
+  local template_name="${role}-prompt.md"
+  local template_path="$work_dir/templates/$template_name"
+  local orchestrator=phat-controller
+  local -a fixer_fields=()
+  if [[ "$role" == fixer ]]; then
+    orchestrator="$(sed -n 's/^- \*\*Orchestrator:\*\* //p' "$card_path" | head -n1)"
+    fixer_fields=(
+      -e "s|<<verdict>>|$(sed_replacement_escape "$AUTOMETTA_FIX_VERDICT")|g"
+      -e "s|<<brief>>|$(sed_replacement_escape "${AUTOMETTA_FIX_BRIEF:-none}")|g"
+      -e "s|<<base>>|$(sed_replacement_escape "$AUTOMETTA_FIX_BASE")|g"
+      -e "s|<<start>>|$(sed_replacement_escape "$AUTOMETTA_FIX_START")|g"
+      -e "s|<<round>>|$(sed_replacement_escape "$AUTOMETTA_FIX_ROUND")|g"
+    )
+  fi
 
   if [[ ! -f "$template_path" ]]; then
-    template_path="$script_dir/../templates/worker-prompt.md"
+    template_path="$script_dir/../templates/$template_name"
   fi
 
   family_notes="${family_notes//$'\n'/ }"
   sed \
     -e "s|<<worker-tier>>|$(sed_replacement_escape "$worker_identity")|g" \
     -e "s|<<project-name>>|$(sed_replacement_escape "$project_name")|g" \
-    -e "s|<<orchestrator-identity>>|phat-controller|g" \
+    -e "s|<<orchestrator-identity>>|$(sed_replacement_escape "$orchestrator")|g" \
     -e "s|<<stage-card-path>>|$(sed_replacement_escape "$card_path")|g" \
     -e "s|<<stage-id>>|$(sed_replacement_escape "$stage_id")|g" \
     -e "s|<<family-specific-notes-or-none>>|$(sed_replacement_escape "$family_notes")|g" \
-    "$template_path"
+    ${fixer_fields[@]+"${fixer_fields[@]}"} "$template_path"
 }
 
 update_stage_worker_pid() {
@@ -134,8 +147,13 @@ update_stage_worker_pid() {
 }
 
 main() {
+  local role=worker
+  if [[ "${1:-}" == --role && "${2:-}" == fixer ]]; then
+    role=fixer
+    shift 2
+  fi
   if [[ $# -lt 2 || $# -gt 3 ]]; then
-    log_msg "usage: $0 <stage-card-path> <repo-root> [work-dir]"
+    log_msg "usage: $0 [--role fixer] <stage-card-path> <repo-root> [work-dir]"
     exit 1
   fi
 
@@ -155,12 +173,26 @@ main() {
   worker_identity="$(extract_worker_identity "$card_path")"
   stage_id="$(extract_stage_id "$card_path")"
   family="$(worker_family "$worker_identity")"
+  if [[ "$role" == fixer ]]; then
+    local fixer
+    fixer="$(sed -n 's/^- \*\*Fixer:\*\* //p' "$card_path" | head -n1)"
+    worker_identity="${fixer:-$worker_identity}"
+    if [[ "$family" != "$(worker_family "$worker_identity")" ]]; then
+      log_msg "Fixer must belong to the Worker family"
+      return 1
+    fi
+  fi
   if ! quota_spawn_permits "$repo_root" "$family" "$card_path"; then
     log_msg "worker ${stage_id} (${family}) not started: ${QUOTA_GATE_REASON}"
     log_msg "  no new card starts past its quota gate; AUTOMETTA_IGNORE_RESERVE=1 overrides only the legacy reserve"
     exit 4
   fi
-  effort="$(extract_worker_effort "$card_path")"
+  if [[ "$role" == fixer ]]; then
+    effort="$(sed -n 's/^- \*\*Fixer effort:\*\* //p' "$card_path" | head -n1)"
+    effort="${effort:-medium}"
+  else
+    effort="$(extract_worker_effort "$card_path")"
+  fi
   effort_argv_for_family "$family" "$effort"
   if [[ ${#AUTOMETTA_EFFORT_ARGV[@]} -gt 0 ]]; then
     log_msg "worker effort: ${effort} (${stage_id})"
@@ -201,10 +233,10 @@ main() {
   fi
   prompt="$(render_prompt "$work_dir" "$card_path" "$worker_identity" "$stage_id" "$(basename "$repo_root")" "$worker_family_notes")"
   local lessons=""
-  if lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role worker 2>/dev/null)"; then
+  if [[ "$role" == worker ]] && lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role worker 2>/dev/null)"; then
     prompt+="$lessons"
   fi
-  log_path="$logs_dir/${stage_id}-worker.log"
+  log_path="$logs_dir/${stage_id}-${role}.log"
 
   # Resolve auth route via the canonical op-fetch pattern (auth-route-security
   # skill). Subscription mode emits no pairs; api mode emits NAME=$OP_REF_NAME
@@ -265,9 +297,13 @@ main() {
   # process group. Job control gives each worker wrapper its own group, led by
   # the PID recorded below, while disown still protects it when the tick exits.
   local receipt_launch_dir
-  receipt_launch_dir="$(mktemp -d 2>/dev/null || true)"
-  receipt_handover=("$script_dir/lesson-receipts.sh" handover "$repo_root" "$stage_id" worker --)
-  export AUTOMETTA_DISPATCH_LESSONS="${lessons-}" AUTOMETTA_RECEIPT_LAUNCH_DIR="$receipt_launch_dir"
+  local -a receipt_handover=() receipt_env=()
+  if [[ "$role" == worker ]]; then
+    receipt_launch_dir="$(mktemp -d 2>/dev/null || true)"
+    receipt_handover=("$script_dir/lesson-receipts.sh" handover "$repo_root" "$stage_id" worker --)
+    export AUTOMETTA_DISPATCH_LESSONS="${lessons-}" AUTOMETTA_RECEIPT_LAUNCH_DIR="$receipt_launch_dir"
+    receipt_env=(--pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR)
+  fi
   set -m
   case "$family" in
     codex)
@@ -279,13 +315,13 @@ main() {
           exit 1
         fi
         # shellcheck disable=SC2086
-        op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" codex exec --oss --local-provider=ollama -m "$local_model" -C "$work_dir" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
+        op-fetch $auth_pairs ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} codex exec --oss --local-provider=ollama -m "$local_model" -C "$work_dir" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
       elif [[ -n "$codex_home_override" ]]; then
         # shellcheck disable=SC2086
-        CODEX_HOME="$codex_home_override" op-fetch $auth_pairs --pass CODEX_HOME --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
+        CODEX_HOME="$codex_home_override" op-fetch $auth_pairs --pass CODEX_HOME ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
       else
         # shellcheck disable=SC2086
-        op-fetch $auth_pairs --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
+        op-fetch $auth_pairs ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} codex exec -C "$work_dir" --model "$cloud_model" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} --sandbox "$codex_sandbox" ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"} ${AUTOMETTA_CODEX_NETWORK_ARGV[@]+"${AUTOMETTA_CODEX_NETWORK_ARGV[@]}"} ${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]+"${AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]}"} ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt" </dev/null >"$log_path" 2>&1 &
       fi
       ;;
     claude)
@@ -293,7 +329,7 @@ main() {
       # "Total tokens:" line budget_parse_tokens_from_log needs. stderr goes
       # straight to the log so errors are never filtered.
       # shellcheck disable=SC2086
-      ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" claude --model "$(claude_model_for_identity "$worker_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
+      ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} claude --model "$(claude_model_for_identity "$worker_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
       ;;
     *)
       log_msg "unsupported worker family for identity: ${worker_identity}"
@@ -304,8 +340,10 @@ main() {
   pid="$!"
   # LaunchAgent tick exits after dispatch; disown prevents that SIGHUP reaching the worker subshell.
   disown "$pid" 2>/dev/null || true
-  update_stage_worker_pid "$state_path" "$stage_id" "$pid"
-  "$script_dir/lesson-receipts.sh" launched "$receipt_launch_dir" "$pid" >/dev/null 2>&1 || true
+  if [[ "$role" == worker ]]; then
+    update_stage_worker_pid "$state_path" "$stage_id" "$pid"
+    "$script_dir/lesson-receipts.sh" launched "$receipt_launch_dir" "$pid" >/dev/null 2>&1 || true
+  fi
 
   # Register into the per-agent liveness registry so the heartbeat watchdog
   # and the agent ticker can see this worker. Best-effort; never fatal.
@@ -317,12 +355,18 @@ main() {
   elif [[ "$budget_line" =~ ([0-9]+)[[:space:]]*(seconds?|secs?|s)([^[:alpha:]]|$) ]]; then
     budget_secs="${BASH_REMATCH[1]}"
   fi
+  local registration_status=0
   if [[ "$family" == "claude" ]]; then
-    AUTOMETTA_LOG_STREAMS=1 "$script_dir/register-agent.sh" "$repo_root" "$pid" "worker" "$family" \
-      "$worker_identity" "$card_path" "$log_path" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
+    AUTOMETTA_LOG_STREAMS=1 "$script_dir/register-agent.sh" "$repo_root" "$pid" "$role" "$family" \
+      "$worker_identity" "$card_path" "$log_path" "$budget_secs" "$work_dir" >/dev/null 2>&1 || registration_status=$?
   else
-    "$script_dir/register-agent.sh" "$repo_root" "$pid" "worker" "$family" \
-      "$worker_identity" "$card_path" "$log_path" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
+    "$script_dir/register-agent.sh" "$repo_root" "$pid" "$role" "$family" \
+      "$worker_identity" "$card_path" "$log_path" "$budget_secs" "$work_dir" >/dev/null 2>&1 || registration_status=$?
+  fi
+  if [[ "$role" == fixer && "$registration_status" != 0 ]]; then
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    log_msg "could not register fixer $pid"
+    return 1
   fi
 
   printf '%s\n' "$pid"
