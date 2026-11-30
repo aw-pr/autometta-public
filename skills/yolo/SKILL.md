@@ -45,13 +45,15 @@ This is the only time you may ask anything. Do all of it in one go.
    - **Claude session ceiling:** default 90% used. In force:
      `100 - window_reserve.percent`, or `overnight.percent` inside a declared
      overnight window.
-   - **Carry on into the next Claude session window?** Opt-in, default no.
-     Yes: the queue stops at the ceiling, waits for the session to reset,
-     starts again, and you attend across the gap (see Session holds). No:
-     the first hold at the ceiling ends your attendance. Tell the operator
-     before they answer that no does not yet keep the queue stopped: the
-     tick restarts dispatch at the reset whoever is watching, until the
-     per-repo hold in proposal `P-20261116-4c12` lands.
+   - **Carry on into the next Claude session window?** Default yes: the
+     queue stops at the ceiling, waits for the session to reset, starts
+     again, and you attend across the gap (see Session holds). The operator
+     may decline, and the first hold at the ceiling then ends your
+     attendance. Tell them before they decline that no does not yet keep the
+     queue stopped: the tick restarts dispatch at the reset whoever is
+     watching, until the per-repo hold in proposal `P-20261116-4c12` lands.
+     Yes covers the session window only. A weekly or model-scoped limit,
+     whose reset is days away, still ends the run.
    - **Codex ceiling:** default whatever the host already resolves:
      `window_reserve.codex_admit_percent` (100 when unset) and the pace gate
      if it is on. YOLO sets no figure of its own.
