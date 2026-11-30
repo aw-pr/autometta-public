@@ -13,7 +13,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 5
-- **Recovery attempt:** 4
+- **Recovery attempt:** 5
 - **Depends on:** 198-verdict-failure-class
 - **Dispatch:** serial
 - **Pairing rationale:** `scripts/tick.sh` and `scripts/spawn-verifier.sh` are harness core, so the worker sits at the frontier-reasoning tier: Sonnet 5.5 workers landed one of seven harness cards in the 183 to 193 batch. Opus 5.5 at medium made both of 194's repairs correctly. GPT-6.2 Sol at high found real defects on the harness cards it verified in that batch (33 of 37 classified GPT-6.2 FAIL verdicts were implementation defects) and costs about a sixth of Astra for each verification. This departs from the default in `skills/autometta-weekly-review/SKILL.md` of a Claude verifier for harness cards, so the seat check under the Codex sandbox at card review decides it: if any acceptance command cannot run there, the pairing becomes a GPT-6.2 Sol worker under an Opus 5.5 verifier.
@@ -206,3 +206,9 @@ The rule is the amended line in the Recovery log entry before last; it governs o
 Run the frozen test and the eight regressions of criterion 2, each with a disposable `AUTOMETTA_HOME`, and cite each output in the envelope. Then run `bash state/uat/199-contract-check-fails-attempt/repair-4-fixture.sh` from the repo root, or the same four cases with a fixture of your own, and cite the results for A to D.
 
 The independent verifier reads `state/uat/199-contract-check-fails-attempt/attempt-4-index.md` first. It repeats the attempt 3 verdict's reproductions with fixtures of its own, judges the candidate by the amended line, spot-checks the criterion 3 fixtures that passed on attempts 1 to 3, and fails the stage if any change removes something the Objective asks for.
+
+## Recovery log
+
+Attempt 4 started at 14:37:30 UTC on 30 November 2026 from `a74c51e`. The Opus 5.5 worker applied the reviewed patch and reported pass at 14:54:46. The independent GPT-6.2 Sol verifier passed criteria 1 and 2, reproduced all four attempt 3 defects as fixed, and failed criterion 3 and one further entry at 15:00:53 on one new defect. The tick preserved `wip/199-contract-check-fails-attempt-attempt-4` at `cc661c0354a22afaa9313e9722a00e5268e207b1`. The card, envelope, verdict and both logs are checksummed in `state/uat/199-contract-check-fails-attempt/attempt-4/`. The pair used 3,732,394 cache-inclusive tokens (worker 1,298,183, verifier 2,434,211).
+
+Diagnosis: one implementation defect. The tick-written FAIL evidence read the Test file only in its bold form, while the checker accepts a plain declaration, so a plain card gave `Checked path: unknown` and broke Deliverable 2. Repair, attempt 5 of 5: one child commit on the preserved revision, `27783011eb40f72b1b41b701ad655cd5f5be5f87`, pinned at `refs/autometta/repair/199-contract-check-fails-attempt-5`. It makes the writer in `scripts/tick.sh` read the Contract test section as `scripts/check-contract-test-gate.sh` does, and drops eight compiled Python files that preservation had force-added to earlier attempts. The verifier's case before and after, the bold control, the frozen test and the eight regressions are in `state/uat/199-contract-check-fails-attempt/repair-5-evidence.txt`. The candidate goes to a fresh independent verifier through `reassess`, which reads `state/uat/199-contract-check-fails-attempt/reassess-5-index.md` first. The card stays at five attempts for this repair because `reassess` holds the limit it had at dispatch; the operator's ten applies from the next requeue.
