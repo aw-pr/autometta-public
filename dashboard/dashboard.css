@@ -369,6 +369,25 @@ pre.card-text {
 .stage-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-bottom: .75rem; }
 .stage-heading h2, .stage-heading #stage-order, .stage-heading #stage-unqueued { margin: 0; }
 
+#panel-stages { min-width: 0; }
+.attempts-cell, .attempt-totals, .attempt-role-totals { font-variant-numeric: tabular-nums; }
+.attempt-chip {
+  display: inline-block;
+  padding: .1rem .4rem;
+  border-radius: 4px;
+  background: rgba(88,166,255,.12);
+  color: var(--text);
+  white-space: nowrap;
+}
+.attempt-backfill, .attempt-fixer { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+.attempt-sequence { letter-spacing: .04em; }
+.attempt-totals, .attempt-role-totals { display: flex; flex-wrap: wrap; gap: .15rem .65rem; }
+.attempt-totals { color: var(--text); }
+.attempt-totals > span, .attempt-role-totals > li { white-space: nowrap; }
+.usage-total-cell .attempt-totals { margin-top: .25rem; font-size: .8rem; }
+.run-total .attempt-totals { flex-basis: 100%; }
+.attempt-role-totals { list-style: none; padding: 0; margin: .25rem 0 .75rem; }
+
 .usage-total-cell { min-width: 21rem; width: 20%; }
 .usage-total-cell .role-usage { flex-wrap: nowrap; }
 

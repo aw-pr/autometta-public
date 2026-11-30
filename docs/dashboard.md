@@ -62,12 +62,13 @@ to newest first. Sorts are remembered per table and survive polls and reloads.
 Sorting applies before paging, uses actual numbers rather than token estimates,
 and keeps unavailable figures last and totals rows pinned.
 
-Per stage has two orders, remembered per viewer. Matching queued cards always
-lead, including when a column sort is active. Without a column sort, the
-last-queued card leads each repo's queue, so newly added cards are visible before
-they have a start time. Queue membership comes from the actual dispatch queue;
-an undated terminal stage is not treated as queued. Column sorts apply within
-the queued and remaining sets separately.
+Per stage has two orders, remembered per viewer. Matching queued cards lead
+unless **Attempts** is the primary sort. With **Attempts** first, queued
+and remaining cards are sorted together. Other column sorts apply within
+the queued and remaining sets separately. Without a column sort, the
+last-queued card leads each repo's queue, so newly added cards are visible
+before they have a start time. Queue membership comes from the actual
+dispatch queue; an undated terminal stage is not treated as queued.
 
 The default, newest first, follows the queued cards with the fleet's dated
 stages by last movement (completed, else started), then terminal stages that
@@ -538,6 +539,23 @@ Each stage also carries two fields derived from its runtime records.
 with `stage_totals`. It reports the number of those `stages` and the sums of
 `attempts`, `fixer_rounds`, `tokens`, `cost_usd_est`, `unread_rows` and
 `unpriced_rows`. A stage or run with no priced dispatches has null cost.
+
+The stages table's **Attempts** column reads `attempts_ledger`. It shows
+worker attempts used against the recovery ceiling (`?` if the ceiling is
+unknown), up to the last twelve verdicts, and any fixer rounds. An ellipsis
+marks an earlier part of the verdict sequence. The column sorts numerically
+by `attempts_ledger.attempts`, using zero for a stage without a ledger. As
+the primary sort it orders all matching stages together, including queued
+stages. The `backfill` marker appears when `attempts_ledger.source` is
+`backfill` and its tooltip says the ledger was rebuilt from the cost log.
+
+Below the existing **Total tokens** figure, `stage_totals` supplies the
+cache-inclusive tokens, estimated cost in USD and worker attempts covered.
+Expanding a stage shows `stage_totals.by_role`, including the fixer when
+present. The run line adds tokens, estimated cost, attempts and any fixer
+rounds from `current_run.run_totals`. In both totals, `+` marks a lower bound
+on tokens if `unread_rows` is positive or on cost if `unpriced_rows` is
+positive. A null cost is omitted.
 
 A stage's `estimate` predicts each role in uncached tokens (input plus output,
 cache writes included) per dispatch: the median for that model in that role

@@ -12,6 +12,10 @@
   var FALLBACK_PAGE_SIZE = 10;
   var PAGE_SIZE_CHOICES = [10, 25, 50, 0]; // 0 means every row
 
+  // Keep the column IDs used by saved sorts and widths when inserting a column.
+  var STAGE_ATTEMPTS_COL = 8;
+  var STAGE_COLUMN_ORDER = [0, 1, 2, STAGE_ATTEMPTS_COL, 3, 4, 5, 6, 7];
+
   // Ranges slice the token charts by stage completion date. 0 means no cutoff.
   var RANGE_CHOICES = [
     { days: 1, label: "24h" },
@@ -413,13 +417,33 @@
     return html;
   }
 
+  function countLabel(count, label) {
+    return fmtInt(count) + " " + label + (count === 1 ? "" : "s");
+  }
+
+  function attemptTotalMarkup(totals, includeFixerRounds) {
+    var tokens = fmtInt(totals.tokens) + (totals.unread_rows > 0 ? "+" : "");
+    var fields = ['<span title="Cache-inclusive tokens across dispatches">' + tokens + ' tokens</span>'];
+    if (totals.cost_usd_est != null) {
+      var cost = '$' + Number(totals.cost_usd_est).toFixed(2) + (totals.unpriced_rows > 0 ? "+" : "");
+      fields.push('<span title="Estimated dispatch cost">' + cost + '</span>');
+    }
+    fields.push('<span>' + countLabel(totals.attempts, 'attempt') + '</span>');
+    if (includeFixerRounds && totals.fixer_rounds > 0) {
+      fields.push('<span>' + countLabel(totals.fixer_rounds, 'fixer round') + '</span>');
+    }
+    return '<div class="attempt-totals">' + fields.join(' ') + '</div>';
+  }
+
   function stageUsageTotal(repo, stage) {
     var w = roleTokenSplit(repo, stage, "worker"), v = roleTokenSplit(repo, stage, "verifier");
     var total = w.uncached == null || v.uncached == null ? null : w.uncached + v.uncached;
-    return {html: '<div class="role-usage">' + usageTokenMarkup({uncached: total,
+    var html = '<div class="role-usage">' + usageTokenMarkup({uncached: total,
       cached: w.cached == null || v.cached == null ? null : w.cached + v.cached,
       input: w.input == null || v.input == null ? null : w.input + v.input, live: w.live || v.live},
-      (stage.estimate || {}).total_uncached_tokens) + '</div>', sort: total, cls: 'usage-total-cell'};
+      (stage.estimate || {}).total_uncached_tokens) + '</div>';
+    if (stage.stage_totals) html += attemptTotalMarkup(stage.stage_totals, false);
+    return {html: html, sort: total, cls: 'usage-total-cell'};
   }
 
   function roleEffortLabel(stage, role) {
@@ -465,9 +489,15 @@
   }
 
   function stageUsageDetails(repo, stage) {
+    var byRole = (stage.stage_totals || {}).by_role || {};
+    var roles = Object.keys(byRole);
+    var roleTotals = roles.length ? '<div class="usage-details"><h3>Tokens by role</h3>' +
+      '<ul class="attempt-role-totals">' + roles.map(function (role) {
+        return '<li>' + esc(role) + ' ' + fmtInt(byRole[role]) + '</li>';
+      }).join(' ') + '</ul></div>' : '';
     var rows = ((repo.spend || {}).role_usage || []).filter(function (r) { return r.stage_id === stage.id; });
-    if (!rows.length) return '<p class="usage-muted">No settled dispatch breakdown recorded.</p>';
-    return '<div class="usage-details"><h3>Settled dispatches</h3><p class="usage-muted">Quota movement includes other chats and jobs on the account. Readings may lag; overlapping movements are not additive. pp = percentage points.</p>' +
+    if (!rows.length) return roleTotals + '<p class="usage-muted">No settled dispatch breakdown recorded.</p>';
+    return roleTotals + '<div class="usage-details"><h3>Settled dispatches</h3><p class="usage-muted">Quota movement includes other chats and jobs on the account. Readings may lag; overlapping movements are not additive. pp = percentage points.</p>' +
       rows.map(function (r) {
         var writes = r.cache_creation_input_tokens;
         var input = writes != null && r.input_tokens != null ? r.input_tokens - writes : r.input_tokens;
@@ -511,7 +541,8 @@
       '<span class="run-id">' + esc(run.id || "current run") + "</span>" +
       '<span>' + completed + " of " + stages.length + " stages done</span>" +
       '<span class="run-tokens">' + fmtInt(tokens) + " processed tokens</span>" +
-      '<span>$' + cost.toFixed(2) + " settled</span></div>";
+      '<span>$' + cost.toFixed(2) + " settled</span>" +
+      (run.run_totals ? attemptTotalMarkup(run.run_totals, true) : "") + "</div>";
   }
 
   function renderRunTotals(repos) {
@@ -725,8 +756,10 @@
 
   // --- tables --------------------------------------------------------------
 
-  function tableHtml(headers, rows, filters, sorts) {
-    var html = '<table class="stages"><thead><tr>' + headers.map(function (h, i) {
+  function tableHtml(headers, rows, filters, sorts, columnOrder) {
+    var columns = columnOrder || headers.map(function (_, i) { return i; });
+    var html = '<table class="stages"><thead><tr>' + columns.map(function (i) {
+      var h = headers[i];
       var label = h.label != null ? h.label : h;
       if (!sorts) return "<th>" + esc(label) + "</th>";
       var priority = sorts.findIndex(function (s) { return s.col === i; });
@@ -740,7 +773,7 @@
         (sort ? (sort.dir === "desc" ? "▼" : "▲") + (priority + 1) : "↕") + "</span></button></th>";
     }).join("") + "</tr>";
     if (filters) {
-      html += '<tr class="filter-row">' + headers.map(function (h, i) {
+      html += '<tr class="filter-row">' + columns.map(function (i) {
         return '<th><input type="search" data-filter-col="' + i + '" placeholder="filter" value="' +
           esc(filters[i] || "") + '" /></th>';
       }).join("") + "</tr>";
@@ -761,6 +794,7 @@
         rowCls = (rowCls + " clickable").trim();
         attrs = ' data-expand="' + esc(key) + '"';
       }
+      if (columnOrder) cells = columnOrder.map(function (i) { return cells[i]; });
       html += "<tr" + (rowCls ? ' class="' + esc(rowCls) + '"' : "") + attrs + ">" +
         cells.map(function (cell) {
           if (cell && typeof cell === "object" && cell.html != null) {
@@ -886,10 +920,10 @@
     return text;
   }
 
-  function sortRows(rows, sorts) {
+  function sortRows(rows, sorts, sortAcrossQueue) {
     if (!sorts.length && !rows.some(function (row) { return row.pinned; })) return rows;
     return rows.slice().sort(function (a, b) {
-      if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+      if (!sortAcrossQueue && !!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
       for (var i = 0; i < sorts.length; i++) {
         var s = sorts[i], av = sortValue(rowCells(a)[s.col]), bv = sortValue(rowCells(b)[s.col]);
         // Unknown figures stay last in either direction.
@@ -961,7 +995,7 @@
   // Paged sibling of renderSimpleTable. `key` names the table for the stored
   // page size; `footer` is a row pinned below every page (a totals line), which
   // must not be paginated away and is never filtered.
-  function bindStageSizing(wrap) {
+  function bindStageSizing(wrap, columnOrder) {
     if (!wrap.dataset.sizingReady) {
       wrap.dataset.sizingReady = "true";
       var height = Number(storeGet("autometta.stagesHeight"));
@@ -980,8 +1014,8 @@
     var saved;
     try { saved = JSON.parse(storeGet("autometta.stageColumnWidths")); } catch (e) { saved = null; }
     var widths = headers.map(function (header, i) {
-      return Array.isArray(saved) && isFinite(saved[i]) && saved[i] >= 60
-        ? Number(saved[i]) : Math.max(60, header.getBoundingClientRect().width);
+      var width = Array.isArray(saved) ? saved[columnOrder[i]] : null;
+      return isFinite(width) && width >= 60 ? Number(width) : Math.max(60, header.getBoundingClientRect().width);
     });
     var group = document.createElement("colgroup");
     widths.forEach(function () { group.appendChild(document.createElement("col")); });
@@ -1007,7 +1041,9 @@
         };
         handle.onpointerup = handle.onpointercancel = function () {
           handle.onpointermove = null;
-          storeSet("autometta.stageColumnWidths", JSON.stringify(widths));
+          var byColumn = [];
+          columnOrder.forEach(function (col, index) { byColumn[col] = widths[index]; });
+          storeSet("autometta.stageColumnWidths", JSON.stringify(byColumn));
         };
       };
       handle.onclick = function (event) { event.stopPropagation(); };
@@ -1024,7 +1060,9 @@
     }
     var filters = state.filters[key] || (state.filters[key] = Object.create(null));
     var sorts = sortsFor(key);
-    var rows = sortRows(filterRows(allRows, filters), sorts);
+    var columnOrder = key === "stages" ? STAGE_COLUMN_ORDER : null;
+    var sortAcrossQueue = columnOrder && sorts.length && sorts[0].col === STAGE_ATTEMPTS_COL;
+    var rows = sortRows(filterRows(allRows, filters), sorts, sortAcrossQueue);
     state.rowOrder[key] = rows.map(function (row) { return row && row.key; });
 
     // Redrawing replaces the inputs, so a poll landing mid-keystroke would
@@ -1065,9 +1103,9 @@
       '<button type="button" data-page="next"' + (page >= pages - 1 ? " disabled" : "") + ">next</button>" +
       "</div>";
 
-    var changed = setTableHtml(wrap, sortControls(headers, sorts) + tableHtml(headers, shown, filters, sorts) +
+    var changed = setTableHtml(wrap, sortControls(headers, sorts) + tableHtml(headers, shown, filters, sorts, columnOrder) +
       (rows.length ? "" : '<p class="empty">(no rows match the filters)</p>') + controls);
-    if (key === "stages") bindStageSizing(wrap);
+    if (columnOrder) bindStageSizing(wrap, columnOrder);
     bindSorters(wrap, key, function () { renderPagedTable(id, headers, allRows, key, footer); });
 
     wrap.querySelectorAll("input[data-filter-col]").forEach(function (input) {
@@ -1443,6 +1481,24 @@
     return { html: html, sort: activity ? activity.label : label };
   }
 
+  function stageAttemptsCell(ledger) {
+    if (!ledger) return { html: "", sort: 0, cls: "attempts-cell" };
+    var ceiling = ledger.ceiling == null ? "?" : fmtInt(ledger.ceiling);
+    var html = '<span class="attempt-chip">attempt ' + fmtInt(ledger.attempts) + '/' + ceiling + '</span>';
+    if (ledger.source === "backfill") {
+      html += ' <span class="attempt-backfill" title="Attempt ledger rebuilt from the cost log">backfill</span>';
+    }
+    var sequence = ledger.sequence || [];
+    if (sequence.length) {
+      html += ' <div class="attempt-sequence">' + (sequence.length > 12 ? '… ' : '') +
+        esc(sequence.slice(-12).join(' ')) + '</div>';
+    }
+    if (ledger.fixer_rounds > 0) {
+      html += ' <div class="attempt-fixer">' + countLabel(ledger.fixer_rounds, 'fixer round') + '</div>';
+    }
+    return { html: html, sort: ledger.attempts, cls: "attempts-cell" };
+  }
+
   function renderStagesTable(repos) {
     renderStageOrder();
     var rows = stageOrder() === "repo" ? stageRowsByRepo(repos) : stageRowsByRecency(repos);
@@ -1467,12 +1523,13 @@
         stageRoleCell(byName[row.repo] || {}, s, "verifier"),
         stageUsageTotal(byName[row.repo] || {}, s),
         s.started_at || "",
-        s.completed_at || ""
+        s.completed_at || "",
+        stageAttemptsCell(s.attempts_ledger)
       ] };
     });
     renderPagedTable("stages-table-wrap",
       ["Repo", "Stage", "Status", "Worker", "Verifier",
-       "Total tokens", "Started", "Completed"],
+       "Total tokens", "Started", "Completed", "Attempts"],
       cells, "stages", null);
   }
 

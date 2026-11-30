@@ -384,7 +384,7 @@ assert_contains "$ansi" $'\033[1;36msol' "active worker alias was not emphasised
 
 assert_contains "$frame119" 'GPT-5.6 Sol <gpt-5-6-sol@local>' "detail omitted worker identity"
 assert_contains "$frame119" 'Claude Fable 5 <claude-fable-5@local>' "detail omitted verifier identity"
-assert_contains "$frame119" 'attempt   2 of 3' "detail omitted attempt"
+assert_contains "$frame119" 'verifier runs 2 of 3' "detail omitted verifier runs"
 assert_contains "$frame119" 'budget    3m17s / 30m00s (10% used)' "detail omitted budget"
 # Thousands, comma-grouped, matching the panels and the history cards: one
 # unit across the surface. The old assertion pinned 'in 2.0M cached 300.0K

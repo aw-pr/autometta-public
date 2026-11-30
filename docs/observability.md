@@ -120,6 +120,20 @@ with `j`/`k`; `o` pages that card read-only in a tmux window, and `O` opens it i
 the desktop's default viewer, which can usually write to it. The escalations
 panel title carries the pending count from `scripts/escalations.sh list`.
 
+The pinned card shows worker attempts used against the recovery ceiling
+(`?` if unknown), the last twelve verdicts and any fixer rounds from
+`attempts_ledger`. An ellipsis marks earlier verdicts. It also shows
+cache-inclusive tokens, estimated cost in USD and the attempts covered by
+`stage_totals`. `verifier runs` counts verifier dispatches against the
+verifier cap (three by default). The attempt count above it tracks worker
+dispatches against the card's `Recovery attempts` ceiling.
+
+The **This run** panel shows cache-inclusive tokens, estimated cost, attempts
+and any fixer rounds from `current_run.run_totals`. In both totals, tokens
+are displayed in thousands. A `+` marks a lower bound for tokens when some
+dispatch usage was unread, or for cost when some rows could not be priced.
+A null cost is omitted.
+
 The `[3] Agents` panel shows live agents followed by the queued next stages.
 Queued rows come from the aggregate payload's `queue` field and are display-only;
 the cursor remains confined to live agents.
