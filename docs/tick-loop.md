@@ -315,12 +315,24 @@ Per [`decision-verifier-handoff-naming`](../memory/decision-verifier-handoff-nam
   "verifier_invocation": "codex exec --sandbox read-only ...",
   "ran_at": "2026-05-21T20:00:00Z",
   "criteria": [
-    { "id": 1, "name": "...", "verdict": "PASS|FAIL", "evidence": "..." }
+    {
+      "id": 1,
+      "name": "Recovery stays within the attempt limit",
+      "verdict": "FAIL",
+      "evidence": "The command retried after reaching the attempt limit.",
+      "failure_class": "implementation",
+      "defect_class": "Retries after the attempt limit",
+      "breaks": "Acceptance criterion 1"
+    }
   ],
   "additional_findings": "...",
-  "overall": "PASS|FAIL"
+  "overall": "FAIL"
 }
 ```
+
+For a single verifier or an individual panellist, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis derives `overall` from the vote and copies the first voting panellist's criteria.
+Each FAIL names its `failure_class` (`environment`, `card`, `oracle` or `implementation`, in repair order), describes the wider set of cases in `defect_class`, and cites what it breaks in `breaks`. Each breached constraint or failed required check gets its own FAIL entry after the card's numbered criteria. Quote the constraint or name the check in `breaks`. Findings outside the card's criteria, rules and constraints go in `additional_findings` and do not affect the verdict.
+The classification fields are optional in the schemas. Recovery plans and reports show `unclassified` for each absent field.
 
 `ran_at` is the reported time: the verifier model writes it, and it can precede
 the file by minutes. The observed time is `verifier_completed_at` in the stage

@@ -198,7 +198,9 @@ These reminders are part of the cached rubric block.
 - Evaluate the **dirty working tree** only, not a committed snapshot.
 - Ground every verdict in concrete file:line evidence.
 - Do not commit. Do not mutate any file outside the artefact path.
-- The `overall` field must be "PASS" only when every criterion is "PASS".
+- In your report, `overall` is FAIL exactly when at least one criteria entry is FAIL.
+- For each FAIL entry, set `failure_class` using the rubric's repair order, describe the wider set of cases in `defect_class`, and cite the criterion, rule or constraint in `breaks`.
+- Give each breached constraint and each failed required check its own FAIL entry after the card's numbered criteria, quoting the constraint or naming the check in `breaks`.
 - Return exactly one JSON object matching the artefact schema above.
   Do not wrap the JSON in prose or a markdown code block.
 - Per-criterion verdicts are independent; evaluate each in isolation.

@@ -28,6 +28,11 @@ def contents(path):
     return json.loads(path.read_bytes())
 
 
+def failure_details(criterion):
+    return {field: criterion.get(field, "unclassified")
+            for field in ("failure_class", "defect_class", "breaks")}
+
+
 def stage_state(repo, stage):
     state = json.loads(subprocess.check_output(["yq", "-o=json", ".", repo / "state/state.yaml"]))
     rows = [r for r in state["stages"] if r["id"] == stage]
@@ -276,7 +281,8 @@ def main():
             implementation_attempt=number(card.read_text(), "Recovery attempt", 1),
             implementation_cap=number(card.read_text(), "Recovery attempts", 3),
             verifier_report=str(report.relative_to(repo)) if report.is_file() else None,
-            failed_criteria=[{key: c.get(key) for key in ("id", "name", "verdict", "evidence")}
+            failed_criteria=[dict(id=c.get("id"), name=c.get("name"), verdict=c.get("verdict"),
+                                  evidence=c.get("evidence"), **failure_details(c))
                              for c in findings if c.get("verdict") != "PASS"]), indent=2))
         return
     require(row["status"] in ("verifier_failed", "stalled"), "stage is not awaiting failure recovery")

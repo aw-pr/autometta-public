@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from reassessment import stage_state
+from reassessment import failure_details, stage_state
 from lifecycle_events import home, RETENTION_SECONDS
 
 
@@ -37,10 +37,12 @@ def observe(repo, stage, report):
     if recovery:
         decision = json.loads((repo / recovery["archive"] / "decision.json").read_bytes())
         route = decision["route"]
+    failures = [c for c in verdict.get("criteria", []) if c.get("verdict") != "PASS"]
     item = dict(stage=stage, run=row.get("run_id"), worker_started=row.get("started_at"),
                 checked=row["verifier_completed_at"], dispatch=receipt["dispatch"], report_sha256=receipt["sha256"],
                 verdict=verdict["overall"], route=route, integrated=(row.get("integration") or {}).get("state"),
-                failed_criteria=[c["id"] for c in verdict.get("criteria", []) if c.get("verdict") != "PASS"])
+                failed_criteria=[c["id"] for c in failures],
+                failed_classes=[dict(id=c["id"], **failure_details(c)) for c in failures])
     cost_path = repo / "state/cost-log.jsonl"
     item["cost_rows"] = 0
     if cost_path.exists():
@@ -82,7 +84,12 @@ def report(repo, since, limit):
                 continue
             next_event = events[pos + 1] if pos + 1 < len(events) else None
             accepted = next((e for e in events[pos + 1:] if e["verdict"] == "PASS"), None)
+            failed_classes = failed.get("failed_classes")
+            if failed_classes is None:
+                failed_classes = [dict(id=criterion_id, **failure_details({}))
+                                  for criterion_id in failed["failed_criteria"]]
             entry = dict(stage=stage, run=run, failed_at=failed["checked"], failed_criteria=failed["failed_criteria"],
+                         failed_classes=failed_classes,
                          next_verdict=None, route=None, worker_dispatches=None, role_receipts=None, recorded_tokens=None,
                          unknown_usage=None, seconds_to_pass=None, acceptance_integration=None, newly_failing_criteria=None)
             if next_event:

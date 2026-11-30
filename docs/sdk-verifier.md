@@ -90,12 +90,15 @@ The output envelope intentionally matches the existing verifier artefact shape. 
     {
       "id": 1,
       "name": "scripts/auth-route.sh codex in a repo with no .autometta.local.yaml prints unset OPENAI_API_KEY",
-      "verdict": "PASS",
-      "evidence": "scripts/auth-route.sh:1 shows the resolver exists; command output confirmed unset OPENAI_API_KEY."
+      "verdict": "FAIL",
+      "evidence": "The command printed nothing with .autometta.local.yaml absent.",
+      "failure_class": "implementation",
+      "defect_class": "Missing fallback output when the local manifest is absent",
+      "breaks": "Acceptance criterion 1"
     }
   ],
   "additional_findings": "",
-  "overall": "PASS"
+  "overall": "FAIL"
 }
 ```
 
@@ -207,6 +210,10 @@ smokes, it runs offline.
 ## Rubric schema
 
 Verifier artefacts are validated against `schemas/verifier.json`, a JSON Schema 2020-12 contract for the top-level verifier envelope and each criterion verdict. The SDK route loads that schema for structured output and validates the returned JSON before writing the final artefact.
+
+The rubric asks for `failure_class` (`environment`, `card`, `oracle` or `implementation`, in repair order), `defect_class` (the wider set of cases) and `breaks` (the criterion, rule or constraint) on each FAIL entry. Each breached constraint and each failed required check gets a separate numbered FAIL entry after the card's criteria. Quote the constraint or name the check in `breaks`. Findings outside the card's criteria, rules and constraints go in `additional_findings` without affecting the verdict. In a single verifier report or an individual panellist artefact, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel vote. The schema keeps the fields optional and accepts historical verdicts without enforcing the rubric's verdict rule.
+
+If the required contract checker fails during SDK preflight, the entrypoint prints the receipt and stops before dispatching the verifier.
 
 Use the offline corpus validator before changing the schema or verifier output shape:
 

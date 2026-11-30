@@ -18,8 +18,12 @@ Verifier output should be criterion-by-criterion, with explicit evidence.
 
 - `Criterion N: PASS|FAIL`
 - Evidence with file and line references for each judgement.
-- Additional findings that are outside strict criteria but still relevant risk.
-- Overall verdict, pass only if all required criteria pass.
+- Each FAIL entry names its `failure_class` (`environment`, `card`, `oracle` or `implementation`, in repair order), describes the wider set of cases in `defect_class`, and cites the criterion, rule or constraint in `breaks`.
+- Each breached constraint and each failed required check gets a separate FAIL entry, numbered from the end of the card's criteria. Quote the constraint or name the check in `breaks`.
+- Findings outside the card's criteria, rules and constraints belong in `additional_findings` and change no verdict.
+- In a single verifier report or an individual panellist artefact, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel vote.
+
+The schemas keep the classification fields optional for compatibility. Recovery plans and reports show `unclassified` for each absent field.
 
 This report is an input to the orchestrator, it is not an autonomous decision artefact.
 
