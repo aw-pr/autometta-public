@@ -3540,7 +3540,8 @@ facts_recorder_identity='phat-controller <phat-controller@local>'
 
 facts_pending_path() { printf '%s\n' "$1/state/facts-pending.jsonl"; }
 
-# Verdict and repair facts are enabled by the repo's memory/ directory.
+# The ledger is opt-in per repo. A subscriber with no memory/ directory has
+# not adopted it, and a landing is no place to create one.
 facts_ledger_enabled() { [[ -d "$1/memory" ]]; }
 
 # Collapse a verifier's prose to one bounded line. Same scrub the wip commit
@@ -3927,7 +3928,7 @@ _process_verifier_artefact() {
     # to commit still takes the path it always took. Nothing here may fail
     # the landing: facts_record_landing swallows its own errors and the add
     # is best-effort.
-    if facts_ledger_enabled "$commit_dir" || [[ -n "$measurements" || -s "$(facts_pending_path "$repo_root")" ]]; then
+    if facts_ledger_enabled "$commit_dir"; then
       facts_record_landing "$commit_dir" "$repo_root" "$state_yaml" "$stage_id" \
         "$verifier_identity" "$artefact_rel" "$card_path" "$commit_subject" "$measurements" || true
       git add -- memory/facts.jsonl >/dev/null 2>&1 \
@@ -3973,7 +3974,7 @@ _process_verifier_artefact() {
   local commit_sha
   commit_sha="$(cd "$commit_dir" && git rev-parse HEAD 2>/dev/null || true)"
   if [[ -n "$commit_sha" ]]; then
-    if [[ "$made_commit" != committed && -n "$measurements" ]]; then
+    if [[ "$made_commit" != committed && -n "$measurements" ]] && facts_ledger_enabled "$commit_dir"; then
       facts_record_measurements "$(facts_pending_path "$repo_root")" "$stage_id" \
         "$(facts_stage_field "$state_yaml" "$stage_id" run_id)" "$measurements" || true
     fi
