@@ -5,7 +5,7 @@
 - **Authored:** 2026-11-30
 - **Orchestrator:** Claude Fable 5.2 <claude-fable-5-2@local>
 - **Worker:** Claude Opus 5.5 <claude-opus-5-5@local>
-- **Verifier:** GPT-6.2 Sol <gpt-6-2-sol@local>
+- **Verifier:** GPT-6.1 Sol <gpt-6-1-sol@local>
 - **Base branch:** dev
 - **Run branch:** autometta/199-contract-check-fails-attempt
 - **Proposal:** P-20261126-ea6f
@@ -272,3 +272,5 @@ Repair, attempt 9 of 10: one child commit on the preserved revision, `07e8b89ab2
 Apply the whole candidate as one patch onto the dispatch base: `git diff 7913e7d95dd1a2c7217896138f7a587f2961bdae 07e8b89ab266076fbb273a3d48b8098feed6dd8e -- . ':(exclude)*.pyc' | git apply`. Change nothing else, commit no `__pycache__` file, and if the patch does not apply cleanly stop and say so in the envelope with status `fail`. Run the frozen test and the eight regressions of criterion 2, each with a disposable `AUTOMETTA_HOME`, and cite each output.
 
 The independent verifier reads `state/uat/199-contract-check-fails-attempt/reassess-8-index.md` and `repair-9-evidence.txt` first, and judges criterion 3 as the closed list it now is.
+
+Verifier for attempt 9, changed by the operator on 30 November 2026: GPT-6.1 Sol at high replaces GPT-6.2 Sol, still the other family from the Claude worker. Since 22 November GPT-6.2 Sol returned 27 FAIL and 1 PASS on this repo's verifications, against GPT-6.1 Sol's 4 FAIL and 7 PASS, and the operator chose one verdict from another model before deciding anything else. The verifier applies this rule to criterion 3, which the verifier prompt will carry once this card lands: A criterion you judge with fixtures, probes or cases of your own fails only on a case the card names, or on evidence that a requirement the card states is unmet under inputs and conditions the card names or that normal use produces. A further case that needs a condition the card does not name and normal use does not produce, such as a shim that makes a system tool exit with a chosen status or an input far outside the card's stated range, does not fail the stage. Record it in `additional_findings` on a line of its own beginning `FOLLOW-UP:`, with its reproduction and the requirement it would test, so the orchestrator can card it.
