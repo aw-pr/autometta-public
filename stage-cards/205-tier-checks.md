@@ -5,7 +5,7 @@
 - **Authored:** 2026-11-30
 - **Orchestrator:** Claude Opus 5.5 <claude-opus-5-5@local>
 - **Worker:** GPT-6.2 Sol <gpt-6-2-sol@local>
-- **Verifier:** Claude Sonnet 5.5 <claude-sonnet-5-5@local>
+- **Verifier:** Claude Opus 5.5 <claude-opus-5-5@local>
 - **Base branch:** dev
 - **Run branch:** autometta/205-tier-checks
 - **Proposal:** P-20261130-b29c
@@ -16,7 +16,7 @@
 - **Recovery attempt:** 1
 - **Depends on:** 203-loop-policy-docs
 - **Dispatch:** serial
-- **Pairing rationale:** The lint rule and the panel script sit beside harness core and the card is its own subject, so the worker is GPT-6.2 Sol, which has the best worker record in this repo's cost log (8 PASS to 3 FAIL), at medium because every edit is small and named. The verifier is Sonnet 5.5 at high, the other family. Sonnet 5.5 rather than a GPT-6.2 seat because P-20261130-4abc records GPT-6.2 verdicts running 27 FAIL to 1 PASS, and the criteria here are a frozen test plus a closed list, which a Sonnet verifier can judge. The verifier-placement question (whether a verifier moves down a tier) waits for card 204 and is not decided here.
+- **Pairing rationale:** The lint rule and the panel script sit beside harness core and the card is its own subject, so the worker is GPT-6.2 Sol, which has the best worker record in this repo's cost log (8 PASS to 3 FAIL), at medium because every edit is small and named. The verifier is Sonnet 5.5 at high, the other family. Sonnet 5.5 rather than a GPT-6.2 seat because P-20261130-4abc records GPT-6.2 verdicts running 27 FAIL to 1 PASS, and the criteria here are a frozen test plus a closed list, which a Sonnet verifier can judge. The verifier-placement question (whether a verifier moves down a tier) waits for card 204 and is not decided here. Verifier changed from Claude Sonnet 5.5 to Claude Opus 5.5 by the operator on 30 November 2026 after card 204 found reproduced named-case misses in 3 of 6 Sonnet-verified stages and 0 of 6 Opus-verified (docs/experiments/2026-11-30-verifier-false-pass.md; P-20261130-756e).
 - **Open decisions:** none
 - **Cold read:** Codex GPT-6.1 Sol, read-only, 30 November 2026, cards 207, 207a, 203 and 205 together. Folded in: the models.sh constraint measured against the dispatch base (card 202 adds fixer_step_up_identity); the requeue test checks key terms and accepts stage or state record.
 
