@@ -289,10 +289,13 @@ A base moves in three places, and each honours the link:
 - the tick's fast-forward on PASS, alone or after a disjoint rebase. A held
   tail records `integration.state: awaiting` and its run branch stays
   standing;
-- `phat-controller.sh merge-awaiting`, named or for every awaiting stage,
+- `phat-controller.sh merge-awaiting`, named or scanning for awaiting stages,
   whether it fast-forwards, merges in a checked-out base or writes the merge
-  with `commit-tree` and a ref update. It judges the link under the repo lock,
-  against the run branch it is about to merge, and a held tail stays awaiting.
+  with `commit-tree` and a ref update. Only a stage that passed verification
+  can carry an awaiting integration record. Under the repo lock, the
+  controller checks that the stage is `completed` and its record is
+  `awaiting`, then judges the link against the run branch it is about to
+  merge. A held tail stays awaiting.
   Run for every stage, it lands a head whose conflict has cleared and then its
   tail in the same pass;
 - the deprecated PASS commit in the subscriber checkout, used when a run

@@ -319,7 +319,7 @@ def main():
     require(not state.get("current_stage") and not any(r["status"] == "in_progress" for r in state["stages"]),
             "repo already has active work")
     require(not state.get("pipeline_pair") and
-            (row.get("integration") or {}).get("state") not in ("awaiting", "merged"), "resolve the prior integration first")
+            (row.get("integration") or {}).get("state") != "merged", "resolve the prior integration first")
     if row.get("lands_after"):
         head = next((s for s in state["stages"] if s["id"] == row["lands_after"]), {})
         require(head.get("status") == "completed" and (head.get("integration") or {}).get("state") == "merged"

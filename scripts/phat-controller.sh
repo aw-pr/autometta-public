@@ -824,7 +824,7 @@ pc_reassessment() (
     (.stages[] | select(.id == $id)) |= (.status = "in_progress" | .stall_marker = null
       | .worker_pid = null | .verifier_pid = null | .verifier_started_at = null
       | .verifier_completed_at = null | .verifier_completed_receipt = null | .verifier_artefact = null
-      | .reassessment = $record) | .current_stage = $id' --arg id "$stage" --argjson record "$record" || return 1
+      | del(.integration) | .reassessment = $record) | .current_stage = $id' --arg id "$stage" --argjson record "$record" || return 1
   rm -f "$repo/state/repair-claims/$stage.json" || log "reassessment armed; obsolete claim file could not be removed"
   pc_journal_outcome "$repo" "$journal" acted "queued verifier reassessment at $candidate; $archive"
   log "reassessment armed at $candidate; the next eligible tick dispatches the verifier"
@@ -1168,19 +1168,27 @@ $(pc_controller_trailers)" "$run_branch" >/dev/null 2>&1
 }
 
 pc_merge_awaiting_candidate() {
-  local repo_root="$1" state_yaml="$2" candidate="$3"
-  local stage_id base_branch run_branch
-  stage_id="$(printf '%s' "$candidate" | jq -r '.id')"
-  base_branch="$(printf '%s' "$candidate" | jq -r '.integration.base_branch // ""')"
-  run_branch="$(printf '%s' "$candidate" | jq -r '.integration.run_branch // ""')"
-  if [[ -z "$base_branch" || -z "$run_branch" ]]; then
-    log "merge-awaiting: ${repo_root} ${stage_id} has no integration record to act on"
-    return 3
-  fi
+  local repo_root="$1" state_yaml="$2" stage_id="$3"
 
   if ! acquire_repo_lock "$repo_root"; then
     log "merge-awaiting: ${repo_root} is locked by a live tick; left alone"
     return 1
+  fi
+
+  local candidate status base_branch run_branch
+  candidate="$(state_json "$state_yaml" | jq -c --arg id "$stage_id" 'first(.stages[] | select(.id == $id)) // {}')" || candidate='{}'
+  status="$(jq -r '.status // "missing"' <<<"$candidate")"
+  if [[ "$status" != "completed" ]] || ! jq -e '.integration.state == "awaiting"' <<<"$candidate" >/dev/null; then
+    log "merge-awaiting: ${repo_root} ${stage_id} refused (status=${status}): requires a completed stage with awaiting integration"
+    release_repo_lock "$repo_root"
+    return 3
+  fi
+  base_branch="$(jq -r '.integration.base_branch // ""' <<<"$candidate")"
+  run_branch="$(jq -r '.integration.run_branch // ""' <<<"$candidate")"
+  if [[ -z "$base_branch" || -z "$run_branch" ]]; then
+    log "merge-awaiting: ${repo_root} ${stage_id} has no integration record to act on"
+    release_repo_lock "$repo_root"
+    return 3
   fi
 
   # The order link is judged under the lock, against the run branch this call
@@ -1275,22 +1283,20 @@ pc_merge_awaiting() {
   pc_progress_gc "$repo_root" "$state_yaml"
 
   local -a candidates=()
-  local candidate
+  local stage_id
   if [[ -n "$requested_stage_id" ]]; then
-    candidate="$(state_json "$state_yaml" | jq -c --arg id "$requested_stage_id" '[.stages[] | select(.id == $id)][0] // empty' 2>/dev/null || true)"
-    [[ -n "$candidate" && "$candidate" != "null" ]] || { log "merge-awaiting: ${repo_root} has no awaiting integration"; return 3; }
-    candidates=("$candidate")
+    candidates=("$requested_stage_id")
   else
-    while IFS= read -r candidate; do
-      [[ -n "$candidate" && "$candidate" != "null" ]] && candidates+=("$candidate")
-    done < <(state_json "$state_yaml" | jq -c '.stages[] | select(.integration.state == "awaiting")' 2>/dev/null || true)
+    while IFS= read -r stage_id; do
+      [[ -n "$stage_id" ]] && candidates+=("$stage_id")
+    done < <(state_json "$state_yaml" | jq -r '.stages[] | select(.integration.state == "awaiting") | .id // empty' 2>/dev/null || true)
     ((${#candidates[@]})) || { log "merge-awaiting: ${repo_root} has no awaiting integration"; return 3; }
   fi
 
   local candidate_rc=0 worst_rc=0 acted=false
-  for candidate in "${candidates[@]}"; do
+  for stage_id in "${candidates[@]}"; do
     candidate_rc=0
-    pc_merge_awaiting_candidate "$repo_root" "$state_yaml" "$candidate" || candidate_rc=$?
+    pc_merge_awaiting_candidate "$repo_root" "$state_yaml" "$stage_id" || candidate_rc=$?
     if (( candidate_rc == 0 )); then
       acted=true
     elif (( candidate_rc > worst_rc )); then

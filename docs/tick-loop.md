@@ -512,7 +512,7 @@ The same hooks deliver routine lifecycle notices after pending escalations:
 - Worker and verifier exits, recorded when heartbeat reaps the process. A fresh
   envelope or verifier artefact supplies the result; missing, malformed or old
   evidence remains unknown. An exit alone does not mean ready for verification.
-- Stage landing, awaiting integration, or completion without recorded integration.
+- Stage landing, awaiting integration after verifier PASS, or completion without recorded integration.
   A disjoint rebase reports the landed tip. Verifier PASS is not proof of landing.
 - Stages that need attention, run halts, and finished runs with nothing awaiting
   integration. Run membership uses `run_id`; historic failures in another run
@@ -752,9 +752,9 @@ integration:
 
 The tick pushes the run branch to `origin` only on a `git-push-check` `PUSH` verdict (`push_awaiting_run_branch`, the only push the tick makes). Any other verdict, a failed push or a missing helper records `pushed: false`, and the tick log line says `push held` with the reason, so a run branch whose `origin` is public or watched by a pipeline waits for a human.
 
-`autometta status` prints an `awaiting integration` line per outstanding stage under the repo's row. `phat-controller merge-awaiting` remains the route for a parked branch that can later be merged cleanly.
+`autometta status` prints an `awaiting integration` line per outstanding stage under the repo's row. Only a stage that passed verification can carry an awaiting integration record. `phat-controller merge-awaiting` checks under the repo lock that the stage is `completed` and its record is `awaiting` before attempting a merge.
 
-**Reaping.** `scripts/reap-worktrees.sh` runs after every tick as part of `sweep_repo_retention`, and by hand with `--dry-run`. It removes a run worktree whose stage is finished with it, through `requeue-stage.sh --worktree-only` so that removal has one implementation. It refuses to remove a worktree whose stage is `in_progress`, one holding uncommitted work that is not the known `state/` symlink artefact (a verifier FAIL leaves the worker's diff uncommitted by design, and that diff is what the operator inspects), one whose run branch holds commits that are not on base, and one whose stage it cannot find in `state.yaml`. Those it reports instead, on every tick until someone deals with them. When a person merges an `awaiting` branch by hand, the next sweep notices the containment, closes the record out to `merged`, and collects the worktree.
+**Reaping.** `scripts/reap-worktrees.sh` runs after every tick as part of `sweep_repo_retention`, and by hand with `--dry-run`. It removes eligible run worktrees through `requeue-stage.sh --worktree-only`. It keeps worktrees for active or unknown stages, worktrees with uncommitted changes beyond the known `state/` symlink artefact, and run branches with commits outside base unless a WIP pin preserves the run tip. It also keeps the reassessed candidate of a failed or stalled stage for further recovery. The reaper records `awaiting` only for completed stages. If a person merges an awaiting branch by hand, the next sweep closes the completed stage's record to `merged` and collects its worktree. For an inactive stage that has yet to complete, the reaper removes any stale `awaiting` record it finds while inspecting the worktree.
 
 ### Portable run summary
 
