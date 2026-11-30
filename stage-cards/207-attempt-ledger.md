@@ -12,7 +12,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Depends on:** 200a-fix-collect
 - **Dispatch:** serial
 - **Pairing rationale:** The record is written from six places on the harness's own path (agent registration, the verdict, the landing commit, the requeue, the reassessment and the fixer collection), and every one of them must be unable to change a stage decision, so the worker sits at the frontier-reasoning tier: GPT Sol workers under a Claude verifier have the best first-pass record in the fleet's cost logs. High effort because the landing commit's trailer block and the fact ledger are touched. Opus 5.5 at high because the verifier has to read the diff for any path where a ledger write can stall the tick, lose history or gate a landing, and has to drive the two verbs the frozen test does not reach.
@@ -168,3 +168,6 @@ Worker writes `state/envelopes/207-attempt-ledger.json`. Verifier writes `state/
 ## Family-specific notes
 
 The Codex worker runs under workspace-write, which cannot write git metadata: the frozen test builds its commits and worktrees in throwaway repos under its own temporary directory. The frozen test and the regressions export a temporary `AUTOMETTA_HOME` and `PHAT_CONTROLLER_HOME`, start no agent, and need no network and no GUI.
+
+## Recovery log
+- Attempt 1: worker dispatched 2026-11-30T19:34:40Z on base 72cbdce (GPT-6.2 Sol); verifier FAIL 20:04:30Z (Claude Opus 5.5), criterion 4 only, implementation class: the facts_ledger_enabled opt-in was dropped at landing. Preserved 57925c9. Repair by the orchestration chat, candidate 6f7c39c (one child, scripts/tick.sh, gate restored), evidence state/uat/207-attempt-ledger/repair-2-evidence.md; a dispatched fixer was refused by its quota gate (P-20261130-7a0f). Next: attempt 2 by reassess, repair route.
