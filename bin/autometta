@@ -39,7 +39,7 @@ Usage:
   autometta wake <enable|disable|status|acknowledge> [options]
   autometta phat-controller <verb> [args]   # picture | preserve |
                                             # rebrief | propose-amendment |
-                                            # requeue | repair-activity | recovery-plan | recovery-report | reassess | resume-to-verifier |
+                                            # requeue | repair-activity | recovery-plan | recovery-report | fix | fix-collect | reassess | resume-to-verifier |
                                             # stale-halt |
                                             # merge-awaiting | smokes | push |
                                             # queue-card | escalate | journal

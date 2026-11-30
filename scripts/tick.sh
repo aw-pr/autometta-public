@@ -3114,6 +3114,70 @@ operator_hooks_path() {
   git -C "$repo_root" rev-parse --path-format=absolute --git-path hooks 2>/dev/null
 }
 
+# Stage the non-state work and commit it. An optional pin command takes the
+# commit SHA as its last argument and returns 2 to roll back the commit.
+commit_stage_work() {
+  local repo_root="$1" stage_id="$2" work_dir="$3" card_path="$4"
+  local author="$5" message="$6" reason_label="$7"
+  shift 7
+  local index_path index_backup parent commit_sha commit_rc=0
+  index_path="$(git -C "$work_dir" rev-parse --git-path index 2>/dev/null || true)"
+  [[ -n "$index_path" ]] || { log "stage ${stage_id} ${reason_label}: cannot resolve git index; worktree left standing"; return 1; }
+  [[ "$index_path" = /* ]] || index_path="$work_dir/$index_path"
+  index_backup="$(mktemp)"
+  if [[ -f "$index_path" ]]; then
+    cp -p "$index_path" "$index_backup" || { rm -f "$index_backup"; return 1; }
+  else
+    : > "$index_backup"
+  fi
+  parent="$(git -C "$work_dir" rev-parse HEAD 2>/dev/null || true)"
+
+  (
+    cd "$work_dir" || exit 1
+    git reset -q HEAD -- state || exit 1
+    # A path git cannot read must not cost the readable work: stage what can
+    # be staged, and name what was left behind.
+    if ! git add --ignore-errors -- . ':(exclude)state'; then
+      local skipped
+      while IFS= read -r skipped; do
+        [[ -n "$skipped" ]] || continue
+        log "stage ${stage_id} ${reason_label}: could not stage ${skipped}; preserving the rest without it"
+      done < <(git ls-files --others --exclude-standard -- . ':(exclude)state' 2>/dev/null
+               git diff --name-only -- . ':(exclude)state' 2>/dev/null)
+    fi
+    force_add_card_deliverables "$repo_root" "$stage_id" "$reason_label" "$card_path"
+    git diff --cached --quiet && exit 3
+    git commit --author="$author" \
+      -m "$message" >/dev/null || exit 1
+  ) || commit_rc=$?
+  if (( commit_rc != 0 )); then
+    cp -p "$index_backup" "$index_path" 2>/dev/null || true
+    rm -f "$index_backup"
+    if (( commit_rc != 3 )); then
+      log "stage ${stage_id} ${reason_label}: git commit preservation failed (exit ${commit_rc}); worktree left standing"
+    fi
+    return "$commit_rc"
+  fi
+  commit_sha="$(git -C "$work_dir" rev-parse HEAD 2>/dev/null || true)"
+  local pin_rc=0
+  if (( $# )); then
+    "$@" "$commit_sha" || pin_rc=$?
+  fi
+  if (( pin_rc == 2 )); then
+    git -C "$work_dir" reset --mixed "$parent" >/dev/null 2>&1 || true
+    cp -p "$index_backup" "$index_path" 2>/dev/null || true
+    rm -f "$index_backup"
+    log "stage ${stage_id} ${reason_label}: could not pin the commit; preservation rolled back and worktree left standing"
+    return 1
+  fi
+  rm -f "$index_backup"
+  return "$pin_rc"
+}
+
+pin_preservation_commit() {
+  record_preservation_pin "$1" "$2" "$3" "$7" "$4" "$5" "$6"
+}
+
 # Preserve a verifier-FAILed attempt before the stage is released. The worker
 # diff is committed on the run branch and pinned on a per-attempt wip branch,
 # so requeue can remove the ephemeral run branch without orphaning useful work.
@@ -3195,62 +3259,16 @@ preserve_failed_work() {
   reason="$(printf '%s' "$reason" | tr '\r\n\t' '   ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | cut -c1-240)"
   [[ -n "$reason" ]] || reason="verifier reported FAIL"
 
-  local index_path index_backup parent commit_sha commit_rc=0
-  index_path="$(git -C "$work_dir" rev-parse --git-path index 2>/dev/null || true)"
-  [[ -n "$index_path" ]] || { log "stage ${stage_id} ${reason_label}: cannot resolve git index; worktree left standing"; return 1; }
-  [[ "$index_path" = /* ]] || index_path="$work_dir/$index_path"
-  index_backup="$(mktemp)"
-  if [[ -f "$index_path" ]]; then
-    cp -p "$index_path" "$index_backup"
-  else
-    : > "$index_backup"
+  local rc=0
+  commit_stage_work "$repo_root" "$stage_id" "$work_dir" "$card_path" "$worker_identity" \
+    "wip(${stage_id}): attempt ${attempt}, ${reason_label}: ${reason}" "$reason_label" \
+    pin_preservation_commit "$repo_root" "$state_yaml" "$stage_id" "$wip_branch" "$attempt" "$reason_label" || rc=$?
+  if (( rc == 3 )); then
+    pin_committed_run_tip "$repo_root" "$state_yaml" "$stage_id" "$work_dir" "$wip_branch" "$attempt" "$reason_label" \
+      "no new work to preserve"
+    return
   fi
-  parent="$(git -C "$work_dir" rev-parse HEAD 2>/dev/null || true)"
-
-  (
-    cd "$work_dir"
-    git reset -q HEAD -- state
-    # A path git cannot read must not cost the readable work: stage what can
-    # be staged, and name what was left behind.
-    if ! git add --ignore-errors -- . ':(exclude)state'; then
-      local skipped
-      while IFS= read -r skipped; do
-        [[ -n "$skipped" ]] || continue
-        log "stage ${stage_id} ${reason_label}: could not stage ${skipped}; preserving the rest without it"
-      done < <(git ls-files --others --exclude-standard -- . ':(exclude)state' 2>/dev/null
-               git diff --name-only -- . ':(exclude)state' 2>/dev/null)
-    fi
-    force_add_card_deliverables "$repo_root" "$stage_id" "$reason_label" "$card_path"
-    git diff --cached --quiet && exit 3
-    git commit --author="$worker_identity" \
-      -m "wip(${stage_id}): attempt ${attempt}, ${reason_label}: ${reason}" >/dev/null || exit 1
-  ) || commit_rc=$?
-  if (( commit_rc != 0 )); then
-    cp -p "$index_backup" "$index_path" 2>/dev/null || true
-    rm -f "$index_backup"
-    # A prior stall may already have committed every deliverable, including
-    # ignored ones that still make card_deliverables_exist return true.
-    if (( commit_rc == 3 )); then
-      pin_committed_run_tip "$repo_root" "$state_yaml" "$stage_id" "$work_dir" "$wip_branch" "$attempt" "$reason_label" \
-        "no new work to preserve"
-      return
-    fi
-    log "stage ${stage_id} ${reason_label}: git commit preservation failed (exit ${commit_rc}); worktree left standing"
-    return 1
-  fi
-
-  commit_sha="$(git -C "$work_dir" rev-parse HEAD 2>/dev/null || true)"
-  local pin_rc=0
-  record_preservation_pin "$repo_root" "$state_yaml" "$stage_id" "$commit_sha" "$wip_branch" "$attempt" "$reason_label" || pin_rc=$?
-  if (( pin_rc == 2 )); then
-    git -C "$work_dir" reset --mixed "$parent" >/dev/null 2>&1 || true
-    cp -p "$index_backup" "$index_path" 2>/dev/null || true
-    rm -f "$index_backup"
-    log "stage ${stage_id} ${reason_label}: could not create append-only ${wip_branch}; preservation rolled back and worktree left standing"
-    return 1
-  fi
-  rm -f "$index_backup"
-  return "$pin_rc"
+  return "$rc"
 }
 
 # record_preservation_pin <repo> <state-yaml> <stage> <sha> <wip-branch> <attempt> <label>

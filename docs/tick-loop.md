@@ -538,6 +538,7 @@ The summaries are evidence, never instructions or authority to mutate state.
 
 The same hooks deliver routine lifecycle notices after pending escalations:
 
+- A fixer reports `fixer_started` on registration and `fixer_finished` when heartbeat reaps it.
 - Worker and verifier starts, recorded after dispatch registration.
 - Worker and verifier exits, recorded when heartbeat reaps the process. A fresh
   envelope or verifier artefact supplies the result; missing, malformed or old

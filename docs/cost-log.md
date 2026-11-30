@@ -58,7 +58,7 @@ below. Historical rows are retained without backfilling.
 | `ts` | string | UTC ISO8601 timestamp when the line was written (role reap time, not dispatch time). |
 | `repo` | string | Subscriber repo basename. |
 | `stage_id` | string | The stage this role served. |
-| `role` | string | `worker` or `verifier`. Historical rows may contain `phat-controller`, the retired scheduled role. |
+| `role` | string | `worker`, `fixer` or `verifier`. Historical rows may contain `phat-controller`, the retired scheduled role. |
 | `identity` | string | The full agent identity string from the stage card / state. |
 | `tier` | string | Capability tier derived from the identity (`T0`, `T1`, `T2`, `T4`, `T5`), matching the agent-orchestrator tier table. Supplies the fallback rate when the model has no explicit rate. |
 | `auth_route` | string | `subscription`, `api`, or `local` (codex only), resolved per role, the same way the dispatch resolves it (`scripts/auth-route.sh --print-mode --role`): per-role env override `AUTOMETTA_<FAMILY>_MODE_<ROLE>`, family env override `AUTOMETTA_<FAMILY>_MODE`, per-role manifest key `auth.<family>.<role>.mode`, family manifest key `auth.<family>.mode`, then subscription. A resolution failure records `subscription`. |
@@ -70,7 +70,7 @@ below. Historical rows are retained without backfilling.
 | `wall_clock_s` | int | Estimated wall-clock seconds for the role. |
 | `cost_usd_est` | float or null | Estimated USD equivalent from model rates, falling back to tier rates. Null when the breakdown is unavailable, because assigning a total to one rate would fabricate a cost. |
 | `cache_hit_rate` | float or null | `cached_input_tokens / (input_tokens + cached_input_tokens)`, 0 when recorded input was genuinely zero, null when the breakdown is unavailable. |
-| `result` | string | The loop's terminal verdict for this role: `pass`, `fail`, `partial`, `stalled`, `aborted`, or `refused` for a provider limit rewind. |
+| `result` | string | For a fixer, `fixed` records `pass`, `dispute` records `partial`, `blocked` records `fail`, and an absent or invalid envelope records `stalled`. The loop's terminal verdict for this role: `pass`, `fail`, `partial`, `stalled`, `aborted`, or `refused` for a provider limit rewind. |
 | `dispatch_id` | string, optional | Durable interrupted-role identity: stage, role, PID and original role start time. Historical and ordinary completion rows may omit it. |
 
 ### Worker vs verifier

@@ -216,6 +216,7 @@
               "archive": {"type": "string", "pattern": "^state/uat/[a-z0-9-]+/reassessments/[0-9a-f]{64}$"},
               "card_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
               "handoff_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "fixer_round": {"type": "integer", "minimum": 1},
               "implementation_attempt": {"type": "integer", "minimum": 1},
               "verifier_floor": {"type": "integer", "minimum": 1}
             }

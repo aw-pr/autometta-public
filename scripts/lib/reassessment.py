@@ -100,7 +100,9 @@ def verifier_attempts_left(row, binding, cap):
     return max(0, int(cap) - used)
 
 
-def card_comparison(card, route):
+def card_comparison(card, route, fixer=False):
+    if fixer:
+        return re.sub(r"^- \*\*Recovery attempts:\*\*[^\n]*(?:\n|$)", "", card, flags=re.M).strip()
     text = re.sub(r"^- \*\*Recovery attempt:\*\* [0-9]+\s*$", "", card, flags=re.M)
     if route == "oracle":
         text = re.sub(r"^(- \*\*Assertions digest:\*\* )\x60?sha256:[0-9a-f]{64}\x60?$",
@@ -164,19 +166,30 @@ def validate_decision(repo, stage, card, row, decision, binding, archive):
     previous_card = (repo / previous["archive"] / "card.md").read_text() if previous else git(
         repo, "show", row["dispatch_base_tip"] + ":" + rel).decode()
     current = card.read_text()
-    before, after = card_comparison(previous_card, route), card_comparison(current, route)
+    fixer = "fixer_round" in decision
+    before = card_comparison(previous_card, route, fixer)
+    after = card_comparison(current, route, fixer)
     appendix = after[len(before):] if after.startswith(before) else ""
     log_heading = "\n\n## Recovery log\n"
     log_only = appendix.startswith(log_heading) and not re.search(
         r"^#{1,2} ", appendix[len(log_heading):], re.M)
     require(after == before or log_only,
             "card changed outside recovery metadata or an appended Recovery log")
-    limit = number(previous_card, "Recovery attempts", 3)
-    require(number(current, "Recovery attempts", 3) == limit, "attempt limit changed")
+    if fixer:
+        round_number = decision["fixer_round"]
+        require(route == "repair" and type(round_number) is int and
+                round_number == row.get("fixer_round") and
+                1 <= round_number <= number(current, "Recovery attempts", 10), "invalid fixer round")
+        require(log_only, "append the fixer's Recovery log")
+    else:
+        limit = number(previous_card, "Recovery attempts", 3)
+        require(number(current, "Recovery attempts", 3) == limit, "attempt limit changed")
     used = number(previous_card, "Recovery attempt", 1)
-    require(number(current, "Recovery attempt", 1) == used + int(route == "repair"),
+    implementation_attempt = used + int(route == "repair" and not fixer)
+    require(number(current, "Recovery attempt", 1) == implementation_attempt,
             "record the correct Recovery attempt on the primary card")
-    require(used + int(route == "repair") <= limit, "implementation attempt cap reached")
+    if not fixer:
+        require(implementation_attempt <= limit, "implementation attempt cap reached")
     checked_evidence(repo, stage, decision)
     if route != "evidence":
         require(git(repo, "show", "-s", "--format=%P", candidate).decode().strip() == preserved,
@@ -199,9 +212,11 @@ def validate_decision(repo, stage, card, row, decision, binding, archive):
                         "repair changes a frozen assertion block: " + path)
         if rel in paths:
             require(git(repo, "show", candidate + ":" + rel).decode() == current, "candidate card differs from primary card")
-    return dict(candidate=candidate, archive=str(archive.relative_to(repo)), card_sha256=sha(card.read_bytes()),
-                implementation_attempt=used + int(route == "repair"),
-                verifier_floor=binding["verifier_attempts"])
+    record = dict(candidate=candidate, archive=str(archive.relative_to(repo)), card_sha256=sha(card.read_bytes()),
+                  implementation_attempt=implementation_attempt, verifier_floor=binding["verifier_attempts"])
+    if fixer:
+        record["fixer_round"] = round_number
+    return record
 
 
 def checked_evidence(repo, stage, decision):
@@ -279,7 +294,48 @@ def verifier_context(work, stage):
             + decision["diagnosis"] + "\n" + (json.dumps(proof) + "\n" if proof else "") + (archive / "evidence.md").read_text() + "\n")
 
 
+def validate_fix_schema(data):
+    schema = Path(__file__).resolve().parents[2] / "schemas/fix-envelope.json"
+    try:
+        from jsonschema import Draft202012Validator
+    except ImportError:
+        # Packaged CLI installations can have their own Python environment.
+        cli = shutil.which("jsonschema")
+        if not cli:
+            sys.exit("fix-collect requires the Python jsonschema package or its CLI")
+        result = subprocess.run([cli, str(schema)], input=json.dumps(data), text=True, capture_output=True)
+        if result.returncode not in (0, 1):
+            sys.exit(result.stderr.strip() or "could not run jsonschema")
+        require(result.returncode == 0, result.stderr.strip())
+        return
+    error = next(Draft202012Validator(contents(schema)).iter_errors(data), None)
+    if error is not None:
+        raise ValueError(error.message)
+
+
+def inspect_fix_envelope(path, expected, plan, started):
+    data = None
+    try:
+        data = contents(path)
+        validate_fix_schema(data)
+        require(data["stage_id"] == plan["episode"]["stage"] and data["round"] == expected and
+                data["started_from"] == plan["episode"]["preserved"], "fix envelope belongs to another dispatch")
+        require(path.stat().st_mtime >= started, "fix envelope predates dispatch")
+        if data["status"] == "fixed":
+            covered = {entry["criterion"] for entry in data["criteria"]}
+            missing = [str(c["id"]) for c in plan["failed_criteria"] if str(c["id"]) not in covered]
+            require(not missing, "missing failed criteria " + ", ".join(missing))
+        return data
+    except (ValueError, FileNotFoundError) as error:
+        refused = isinstance(data, dict) and data.get("status") == "fixed"
+        return dict(status="refused" if refused else "missing", reason=str(error))
+
+
 def main():
+    if sys.argv[1] == "fix-envelope":
+        _, _, path, round_number, started = sys.argv
+        print(json.dumps(inspect_fix_envelope(Path(path), int(round_number), json.load(sys.stdin), int(started))))
+        return
     if sys.argv[1] == "integrity":
         _, _, root, stage, record, phase = sys.argv
         archive = checked_archive(Path(root), stage, json.loads(record))

@@ -20,9 +20,11 @@ another model-driven controller loop.
 - `state/budget.json`: spend caps, tick usage, failure counters, halt reason.
 - `state/logs/<stage-id>-worker.log`: worker process log.
 - `state/logs/<stage-id>-verifier.log`: verifier process log.
+- `state/logs/<stage-id>-fixer.log` records the current fixer dispatch. Collection copies it to `state/uat/<stage-id>/fix/<round>/fixer.log`.
+- `state/fixers/<stage-id>.json` records the fixer's result. The registry role is `fixer` and the lifecycle notices are `fixer_started` and `fixer_finished`.
 - `state/verifiers/<stage-id>.json`: structured verifier result.
 - `state/active-agents/<pid>.json`: per-agent liveness registry, one file
-  per dispatched worker or verifier currently in flight.
+  per dispatched worker, fixer or verifier currently in flight.
 - `state/recent-agents/<pid>-<stage-id>.json`: completed agent runs,
   moved here by the heartbeat watchdog when the process exits.
 - `state/heartbeat.json`: latest watchdog report (per-agent flags for
@@ -330,7 +332,7 @@ is published once as a fleet-wide notice (see
 
 ## Per-agent liveness registry
 
-Every worker or verifier dispatched through `spawn-worker.sh` or
+Every worker, fixer or verifier dispatched through `spawn-worker.sh` or
 `spawn-verifier.sh` registers itself into `state/active-agents/<pid>.json`
 at dispatch time. The registry entry records pid, role, family, identity,
 card path, log path, start time, and parsed budget. Manual orchestrator

@@ -8,7 +8,7 @@ The contract is family-agnostic. The same shape works for a Claude Code worker, 
 
 ## Contract version
 
-**Contract version: 3** (2026-09-06).
+**Contract version: 4** (2026-11-30).
 
 A change to the shape of the contract is a versioned decision, so the shape carries a number and a reason. Anything that alters what the roles owe each other, what a stage card must carry, or the set of states a stage can be in, bumps it. Wording, examples and typo fixes do not.
 
@@ -17,6 +17,7 @@ A change to the shape of the contract is a versioned decision, so the shape carr
 | 1 | up to 2026-08-23 | The seven steps, contract tests, the pass-2 stage lifecycle with `pending, in_progress, completed, failed, stalled, verifier_failed`. Unnumbered at the time; recorded here as the shape everything before card 43 was written against. |
 | 2 | 2026-08-24 | Adds the terminal `superseded` stage status: a card an operator has decided should not run, which is not a failure. See [Stage statuses](#stage-statuses). |
 | 3 | 2026-09-06 | Requires every new card to declare path claims or explicit serial dispatch, and replaces the repository-wide pairing failure latch with per-stage attributed failure history. See [Pipeline pairing](#pipeline-pairing). |
+| 4 | 2026-11-30 | Adds the fixer role and a separately counted round of repair on a preserved commit. |
 
 Version 2 is additive. A `state.yaml` written against version 1 validates and ticks identically under version 2; there is no migration step.
 
@@ -177,6 +178,14 @@ The orchestrator identity is read from the stage card's `Orchestrator` metadata 
 Neither path checks a branch out in the shared checkout at `repo_root`. See `docs/tick-loop.md` section (j).
 
 This concentrates the commit decision at the one point where the verifier verdict is known. A worker that self-committed before the verifier ran would land its diff with an unknown verifier identity (the cross-family co-author trailer would be missing on every commit) and would force a `git revert` whenever the verifier later said FAIL. See [[memory/decision-orchestrator-commits-on-verifier-pass]] for the full rationale and rejected alternatives.
+
+### Fixer after a verifier FAIL
+
+The chat holding the current repair claim in phase `fixing` can dispatch a fixer on the preserved commit. The fixer uses the worker's family, sandbox and auth route. It may edit the implementation within the card's deliverables. Git metadata, the card and frozen assertion blocks are outside its write authority.
+
+Each dispatch increments the stage's `fixer_round`. The current card's `Recovery attempts` sets the round limit, defaulting to 10. The card's implementation attempt stays at its previous value. The fixer records a reproduction, defect class, sweep and passing result for each failed criterion, or returns a dispute with evidence or a reason it is blocked.
+
+The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed`. The chat runs `reassess` with the printed decision to request independent verification within the remaining verifier allowance. A landed fixer commit retains the fixer's authorship.
 
 ## Contract tests: freezing acceptance as executable assertions
 

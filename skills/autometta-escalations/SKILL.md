@@ -96,6 +96,7 @@ If the plan is stale, read the new episode before acting on it.
 | --- | --- |
 | Evidence handoff, verifier environment or verifier exit without a report | Fix the handoff or reproduce the environment fault. Choose `evidence` with the identical preserved commit. A timeout alone does not establish a transient fault. Keep both observations. |
 | One reproducible implementation defect with a bounded fix | Reproduce it on the preserved commit, make one child commit, demonstrate the repaired behaviour, increment the primary card's `Recovery attempt` and record the repair. Choose `repair`. The repair consumes an implementation attempt even with no worker dispatch. |
+| Bounded implementation repair delegated to a fixer | Use `fix` under the current fixing claim, collect the round with `fix-collect` and request independent verification through `reassess` with the returned decision. |
 | Frozen test rejects a valid case | Use the disputed-test procedure in `autometta-oracle`. Choose `oracle` for an orchestrator-owned correction to the named test and its digest. |
 | Several defects, an uncertain repair scope, or missing implementation | Give a worker a diagnosed re-brief starting from the preserved work, using `autometta-requeue` and the existing attempt allowance. |
 | Requirement, threshold, permitted skips or required coverage must change, or the evidence is inconclusive | Park the disputed criterion with the smallest decision the operator must make. Record separately any genuine defects found alongside it. |
