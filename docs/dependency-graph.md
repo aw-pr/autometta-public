@@ -198,11 +198,10 @@ Use one metadata line with full stage IDs in the order they are declared:
 The referenced cards must already be in the queue. Queue admission constructs
 the prospective queue and asks the inspector to validate it before it writes
 anything, so missing IDs, self references, duplicates and cycles are rejected
-without changing the queue. A dependency card cannot also use `Gate`. It is
-serial unless it opts in to overlap with `- **Dispatch:** pipeline` and
-non-empty `Path claims` (see Ready siblings). `Path claims` without that
-explicit line, `Dispatch: pipeline` without claims, and `Dispatch: serial` with
-claims are all refused on a dependency card.
+without changing the queue. A dependency card chooses `Dispatch: serial`
+without claims, `Dispatch: pipeline` with claims (see Ready siblings), or
+`Dispatch: stacked` with optional claims. Admission requires `Depends on`
+for stacked dispatch and refuses `Gate` on any dependency card.
 
 At every tick the selector resolves the intended base using the normal
 base-branch policy, then asks the inspector again. It selects the first pending
@@ -252,23 +251,25 @@ turn:
 The pair is exactly two cards. A tail does not head the next pair.
 
 Admission (`add-stage.sh`) reads a Dispatch line as any line beginning
-`- **Dispatch`, anywhere in the card, fenced blocks included. For a dependency
-card it accepts two shapes only: `Dispatch: serial` with no `Path claims`, or
-`Dispatch: pipeline` with claims. It refuses claims with no Dispatch line,
-claims with `Dispatch: serial`, `Dispatch: pipeline` without claims, any value
-that is not exactly `serial` or `pipeline` (`Pipeline`, or a trailing space),
-and a `Gate` line of either form. A card with two or more Dispatch lines is
-refused whatever else it declares. Every refusal leaves the queue unchanged.
-State records the opt-in as `dispatch: pipeline`. A card with claims and no
-prerequisites is admitted claims-only, with or without `Dispatch: pipeline`,
-and already pairs.
+`- **Dispatch`, anywhere in the card, fenced blocks included. It checks the
+exact spelling and spacing of `serial`, `pipeline` or `stacked` on dependency
+cards, and refuses duplicate Dispatch lines. Every refusal leaves the queue
+unchanged. State records the sibling opt-in as `dispatch: pipeline`. A card
+with claims and no prerequisites can still pair, with or without
+`Dispatch: pipeline`.
 
 ### Head-first landing
 
-These rules apply to every pipeline pair, ready siblings and claims-only pairs
-alike.
+For stacked dispatch, the dependant's worker starts from an unverified
+snapshot of its head. Releasing it on a failed verdict would put the head's
+failed changes on the landing path. The tick pins the dependant's work and
+holds it for a fresh dispatch once its prerequisites land. A head awaiting
+integration also holds the dependant's verifier. After the head lands, the
+tick replays the dependant onto the landed base and only then verifies it.
+The [Stacked start rules S1 to S8](tick-loop.md#stacked-start) describe the
+`stacked` record, replay stalls and run-wide stop.
 
-When a pair forms, the tail's state row gains an order link,
+When a pipeline pair forms, the tail's state row gains an order link,
 `lands_after: <head>`, which outlives the pair record. While the link stands
 the tail is held whenever its head is pending, in progress, or completed
 without a merged integration. A head whose record was closed to `merged`

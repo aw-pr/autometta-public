@@ -21,7 +21,7 @@
     },
     "current_stage": {
       "type": ["string", "null"],
-      "description": "Ordered landing head, or null if no stage is active. During a pipeline pair the tail is also in_progress and is named by pipeline_pair.tail. Must match an entry in stages[].id when non-null."
+      "description": "Ordered landing head, or null if no stage is active. A second stage can be in_progress as a pipeline tail or stacked dependant. Must match an entry in stages[].id when non-null."
     },
     "pipeline_pair": {
       "type": "object",
@@ -58,6 +58,18 @@
     "pairing_disabled_reason": {
       "type": "string",
       "description": "Machine-readable reason pairing is latched off for this repo."
+    },
+    "stacked_disabled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "stage", "reason", "at"],
+      "properties": {
+        "run_id": {"type": "string", "pattern": "^run-[0-9]{8}-[0-9]{6}$"},
+        "stage": {"type": "string", "pattern": "^[0-9]{2,}[a-z]*-[a-z0-9-]+$"},
+        "reason": {"enum": ["rebase-stalled", "head-failed"]},
+        "at": {"type": "string", "format": "date-time", "pattern": "Z$"}
+      },
+      "description": "Run whose stacked starts stopped after a replay stall or a head failure."
     },
     "stages": {
       "type": "array",
@@ -126,8 +138,26 @@
           },
           "dispatch": {
             "type": "string",
-            "enum": ["serial", "pipeline"],
-            "description": "Explicit dispatch intent retained from the source card at queue time, independently of path_claims. serial: either member declaring it prevents a pipeline pair. pipeline: recorded only for a dependency card (depends_on) that opted in with non-empty path_claims; two such adjacent siblings with the same prerequisite set may pair once those prerequisites have landed on the base and the base still sits at the head's dispatch_base_tip. Historic rows without this field fall back to the source card declaration and keep their historical meaning."
+            "enum": ["serial", "pipeline", "stacked"],
+            "description": "Explicit dispatch intent retained at queue time. serial prevents pipeline pairing. pipeline opts a dependency card with claims into ready-sibling pairing. stacked opts a dependency card into starting on a snapshot of its sole unlanded prerequisite. Historic rows keep their pipeline behaviour and cannot opt into stacked starts."
+          },
+          "stack_snapshot": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$",
+            "description": "Snapshot of this head's work at worker reap, before verifier dispatch."
+          },
+          "stacked": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["head", "cut_commit", "cut_tree"],
+            "properties": {
+              "head": {"type": "string", "pattern": "^[0-9]{2,}[a-z]*-[a-z0-9-]+$"},
+              "cut_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+              "cut_tree": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+              "rebased_onto": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+              "result": {"enum": ["landed-as-cut", "rebased", "rebase-stalled", "head-failed"]}
+            },
+            "description": "Snapshot provenance and replay outcome. The stage is on its snapshot while dispatch_base_tip equals cut_commit."
           },
           "landing_action": {
             "type": "string",

@@ -225,6 +225,10 @@ main() {
     log_msg 'refusing card with more than one Dispatch line'
     exit 1
   fi
+  if [[ "$dispatch_line" == '- **Dispatch:** stacked' && "$(jq 'length' <<<"$depends_on_json")" == "0" ]]; then
+    log_msg 'refusing card with "- **Dispatch:** stacked" and no Depends on'
+    exit 1
+  fi
   if [[ "$(jq 'length' <<<"$depends_on_json")" != "0" ]]; then
     if [[ -n "$gate_type" ]]; then
       log_msg 'refusing dependency card with Gate metadata; Depends on replaces legacy gates'
@@ -235,12 +239,14 @@ main() {
         log_msg 'refusing dependency card with "- **Dispatch:** pipeline" and no Path claims'
         exit 1
       fi
-    elif [[ "$(jq 'length' <<<"$path_claims_json")" != "0" ]]; then
-      log_msg 'refusing dependency card with Path claims and no explicit "- **Dispatch:** pipeline"'
-      exit 1
-    elif [[ "$dispatch_line" != '- **Dispatch:** serial' ]]; then
-      log_msg 'refusing dependency card without "- **Dispatch:** serial" or "- **Dispatch:** pipeline"'
-      exit 1
+    elif [[ "$dispatch_line" != '- **Dispatch:** stacked' ]]; then
+      if [[ "$(jq 'length' <<<"$path_claims_json")" != "0" ]]; then
+        log_msg 'refusing dependency card with Path claims and no explicit pipeline or stacked dispatch'
+        exit 1
+      elif [[ "$dispatch_line" != '- **Dispatch:** serial' ]]; then
+        log_msg 'refusing dependency card without explicit serial, pipeline or stacked dispatch'
+        exit 1
+      fi
     fi
   elif [[ "$(jq 'length' <<<"$path_claims_json")" == "0" ]]; then
     if [[ "$dispatch_line" != '- **Dispatch:** serial' ]]; then
@@ -299,6 +305,7 @@ main() {
       + (strenv(PATH_CLAIMS_STATE_JSON) | from_json)
       + (if strenv(DISPATCH_LINE) == "- **Dispatch:** serial" then {"dispatch": "serial"} else {} end)
       + (if strenv(DISPATCH_LINE) == "- **Dispatch:** pipeline" and ((strenv(DEPENDS_ON_JSON) | from_json) | length) > 0 then {"dispatch": "pipeline"} else {} end)
+      + (if strenv(DISPATCH_LINE) == "- **Dispatch:** stacked" then {"dispatch": "stacked"} else {} end)
       + (if strenv(LANDING_ACTION) != "" then {"landing_action": "queue-successor"} else {} end)
       + ((strenv(DEPENDS_ON_JSON) | from_json) as $depends
          | if ($depends | length) > 0 then {"depends_on": $depends} else {} end))]' "$state_path"

@@ -780,6 +780,7 @@ halt_dispatch_configuration_fault() {
   # operator reads the cause rather than the category; halt_reasons keeps the
   # bare category so the space-split ledger stays a list of one token.
   pipeline_release_tails "$state_yaml" "$stage_id"
+  stacked_after_head_resolution "$state_yaml" "$stage_id"
   local halt_reason="dispatch-configuration-fault"
   [[ -z "$detail" ]] || halt_reason="dispatch-configuration-fault: $detail"
   budget_halt "$repo_root" "$halt_reason" "dispatch-configuration-fault"
@@ -1559,6 +1560,7 @@ pipeline_try_dispatch_tail() {
   [[ "$(state_json "$state_yaml" | jq -r '.pipeline_pair.tail // empty')" == "" ]] || return 1
   tail_stage="$(pipeline_adjacent_pending_stage "$state_yaml" "$head_stage")"
   [[ -n "$tail_stage" ]] || return 1
+  [[ -z "$(stacked_active_dependant "$state_yaml")" ]] || return 1
   base_branch="$(resolve_base_branch "$repo_root" "$manifest_path")"
   [[ -n "$base_branch" ]] || { log "pipeline pair ${head_stage} + ${tail_stage} refused: base branch unresolved"; return 1; }
   graph_report="$(dependency_graph_report "$repo_root" "$state_yaml" "$base_branch")" || graph_rc=$?
@@ -2027,6 +2029,333 @@ stage_run_worktree_changes() {
   fi
 }
 
+stacked_on_snapshot() {
+  state_json "$1" | jq -e --arg id "$2" '
+    any(.stages[]?; .id == $id and .stacked.cut_commit != null
+        and .dispatch_base_tip == .stacked.cut_commit)' >/dev/null
+}
+
+stacked_refuse_snapshot() {
+  local state_yaml="$1" stage_id="$2" action="$3"
+  if stacked_on_snapshot "$state_yaml" "$stage_id"; then
+    log "${action}: ${stage_id} is still on its stacked snapshot"
+    return 1
+  fi
+}
+
+stacked_active_dependant() {
+  local state_yaml="$1" head="${2:-}"
+  state_json "$state_yaml" | jq -r --arg head "$head" '
+    first(.stages[]? | select(.status == "in_progress" and .stacked.cut_commit != null
+      and .dispatch_base_tip == .stacked.cut_commit and ($head == "" or .stacked.head == $head)) | .id) // empty'
+}
+
+# Copy the index so staged paths remain known to add, even when ignored, but
+# take the content from the worktree just as the PASS commit does.
+stacked_worktree_tree() (
+  local work_dir="$1" scratch index
+  scratch="$(mktemp -d)" || return 1
+  trap 'rm -rf "$scratch"' EXIT
+  index="$(git -C "$work_dir" rev-parse --path-format=absolute --git-path index)" || return 1
+  export GIT_INDEX_FILE="$scratch/index"
+  if [[ -f "$index" ]]; then
+    cp "$index" "$GIT_INDEX_FILE" || return 1
+  else
+    git -C "$work_dir" read-tree HEAD || return 1
+  fi
+  git -C "$work_dir" reset -q HEAD -- state || return 1
+  # A literal exclude can still make add complain about an ignored state
+  # link when the index tracks paths below it. Match the same paths by glob.
+  git -C "$work_dir" add -A -- . ':(glob,exclude)[s]tate' ':(glob,exclude)[s]tate/**' || return 1
+  git -C "$work_dir" write-tree
+)
+
+stacked_snapshot_worker() {
+  local repo_root="$1" state_yaml="$2" head="$3" worker_status="$4"
+  local ref="refs/autometta/stacked/$head" rows eligible old work_dir parent tree cut
+  rows="$(state_json "$state_yaml")" || return 1
+  old="$(jq -r --arg head "$head" '.stages[] | select(.id == $head) | .stack_snapshot // empty' <<<"$rows")"
+  eligible="$(jq -r --arg head "$head" '
+    (.stages | map(.id) | index($head)) as $i
+    | if $i == null then false else
+        .stages[$i] as $h | .stages[$i + 1] as $t
+        | $h.dispatch != null and $h.reassessment == null
+          and $t.status == "pending" and $t.dispatch == "stacked"
+          and (($t.depends_on // []) | index($head)) != null
+      end' <<<"$rows")"
+  if [[ -n "$old" ]] || git -C "$repo_root" show-ref --verify --quiet "$ref"; then
+    state_apply_json "$state_yaml" 'del((.stages[] | select(.id == $head)).stack_snapshot)' --arg head "$head" || return 1
+    git -C "$repo_root" update-ref -d "$ref" || return 1
+  fi
+  [[ "$worker_status" == pass && "$eligible" == true ]] || return 0
+  work_dir="$(worktree_path_for_stage "$repo_root" "$head")"
+  if ! assert_run_worktree_state_link "$repo_root" "$head" ||
+     ! parent="$(git -C "$work_dir" rev-parse --verify HEAD)" ||
+     [[ "$parent" != "$(jq -r --arg head "$head" '.stages[] | select(.id == $head) | .dispatch_base_tip' <<<"$rows")" ]] ||
+     ! tree="$(stacked_worktree_tree "$work_dir")" ||
+     ! cut="$(git -C "$work_dir" commit-tree "$tree" -p "$parent" -m "Snapshot of ${head} at worker exit")" ||
+     ! git -C "$repo_root" update-ref "$ref" "$cut" ""; then
+    log "stacked snapshot for ${head} failed; dependant remains pending"
+    return 0
+  fi
+  if ! state_apply_json "$state_yaml" '(.stages[] | select(.id == $head)).stack_snapshot = $cut' \
+      --arg head "$head" --arg cut "$cut"; then
+    git -C "$repo_root" update-ref -d "$ref" "$cut" || true
+    log "stacked snapshot for ${head} could not be recorded; dependant remains pending"
+  fi
+}
+
+stacked_try_dispatch_tail() {
+  local repo_root="$1" state_yaml="$2" head="$3" manifest_path="$4"
+  local tail rows snapshot base graph p95 cap spent card_path work_dir tree now reason=""
+  rows="$(state_json "$state_yaml")" || return 1
+  tail="$(pipeline_adjacent_pending_stage "$state_yaml" "$head")"
+  [[ -n "$tail" ]] && jq -e --arg id "$tail" 'any(.stages[]; .id == $id and .dispatch == "stacked")' <<<"$rows" >/dev/null || return 1
+  snapshot="$(jq -r --arg id "$head" '.stages[] | select(.id == $id and .reassessment == null) | .stack_snapshot // empty' <<<"$rows")"
+  base="$(jq -r --arg id "$head" '.stages[] | select(.id == $id) | .base_branch // empty' <<<"$rows")"
+  if [[ -z "$snapshot" ]]; then
+    reason="head has no snapshot from this worker attempt"
+  elif [[ -z "$base" ]] || ! graph="$(dependency_graph_report "$repo_root" "$state_yaml" "$base")" ||
+       ! jq -e --arg head "$head" --arg tail "$tail" 'any(.stages[]; .id == $tail and [.blocked_by[].id] == [$head])' <<<"$graph" >/dev/null; then
+    reason="head is not the sole unlanded prerequisite"
+  elif jq -e --arg head "$head" --arg tail "$tail" '
+      .pipeline_pair != null
+      or any(.stages[]; .id == $head and .lands_after != null)
+      or any(.stages[]; .id == $tail and .stacked != null)' <<<"$rows" >/dev/null ||
+       [[ -n "$(stacked_active_dependant "$state_yaml")" ]]; then
+    reason="an existing overlap or prior stacked attempt requires ordinary dispatch"
+  elif jq -e --arg tail "$tail" '
+      .stacked_disabled.run_id as $disabled
+      | $disabled != null and any(.stages[]; .id == $tail and .run_id == $disabled)' <<<"$rows" >/dev/null; then
+    reason="stacked starts are disabled for this run"
+  elif ! p95="$(pipeline_p95_tokens "$repo_root")" || [[ ! "$p95" =~ ^[0-9]+$ ]]; then
+    reason="no repo p95 dispatch history"
+  elif ! cap="$(budget_effective_token_cap "$repo_root")" ||
+       ! spent="$(jq -r '.tokens_spent // 0' "$(budget_file "$repo_root")")" ||
+       (( cap - spent < p95 * 2 )); then
+    reason="budget headroom is below two p95 dispatches"
+  elif ! quota_gate_role_dispatch "$repo_root" "$state_yaml" "$tail" worker; then
+    reason="provider-window reserve held"
+  fi
+  if [[ -n "${reason:-}" ]]; then
+    log "stacked start ${head} + ${tail} refused: ${reason}"
+    return 1
+  fi
+
+  local exempt=false
+  case "$QUOTA_GATE_RESOLVED_WINDOW" in overnight|drain-ignore-reserve) exempt=true ;; esac
+  if ! budget_gate_dispatch "$repo_root" "worker dispatch for ${tail}"; then
+    reason="budget gate refused"
+  elif ! network_preflight_ok; then
+    reason="network preflight failed (${NETWORK_PREFLIGHT_REASON})"
+  elif ! validate_stage_id "$tail" || ! card_path="$(stage_card_for_id "$repo_root" "$tail" "$manifest_path")" || [[ -z "$card_path" ]]; then
+    reason="dependant card missing or invalid"
+  elif [[ ! "$snapshot" =~ ^[0-9a-f]{40}$ ]] ||
+       [[ "$(git -C "$repo_root" rev-parse -q --verify "refs/autometta/stacked/${head}")" != "$snapshot" ]] ||
+       ! tree="$(git -C "$repo_root" rev-parse --verify "${snapshot}^{tree}" 2>/dev/null)"; then
+    reason="head snapshot is unavailable"
+  elif ! work_dir="$(ensure_run_worktree "$repo_root" "$tail" "$base" "$card_path" stacked "$snapshot")"; then
+    reason="dependant run worktree cut failed"
+  fi
+  if [[ -n "${reason:-}" ]]; then
+    log "stacked start ${head} + ${tail} refused: ${reason}"
+    return 1
+  fi
+
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if ! state_apply_json "$state_yaml" '
+    (.stages[] | select(.id == $tail)) |= (
+      .status = "in_progress" | .started_at = $now | .base_branch = $base
+      | .dispatch_base_tip = $cut | .reserve_exempt = $exempt
+      | .stacked = {head:$head, cut_commit:$cut, cut_tree:$tree})' \
+    --arg tail "$tail" --arg head "$head" --arg now "$now" --arg base "$base" \
+    --arg cut "$snapshot" --arg tree "$tree" --argjson exempt "$exempt"; then
+    teardown_run_worktree "$repo_root" "$tail"
+    log "stacked start ${head} + ${tail} refused: could not record the cut"
+    return 1
+  fi
+  local spawn_rc=0
+  spawn_worker_for_stage "$card_path" "$repo_root" "$work_dir" || spawn_rc=$?
+  if (( spawn_rc != 0 )); then
+    halt_dispatch_configuration_fault "$repo_root" "$tail" worker
+    log "stacked dependant ${tail} worker dispatch failed (exit ${spawn_rc})"
+  fi
+  state_apply_json "$state_yaml" '.current_stage = $head' --arg head "$head" || return 1
+  (( spawn_rc == 0 )) || return 1
+  log "stacked start ${head} + ${tail}: worker dispatched on ${snapshot}"
+}
+
+stacked_after_head_resolution() {
+  local state_yaml="$1" head="$2" tail now
+  tail="$(stacked_active_dependant "$state_yaml" "$head")" || return 1
+  [[ -n "$tail" ]] || return 0
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  state_apply_json "$state_yaml" '
+    ([.stages[] | select(.id == $head)][0]) as $h
+    | ([.stages[] | select(.id == $tail)][0]) as $t
+    | .current_stage = (if $h.status == "in_progress" then $head else $tail end)
+    | if $h.status != "in_progress" and $h.status != "completed" and $t.run_id != null and
+         ([.stacked_disabled.run_id, .stacked_disabled.stage, .stacked_disabled.reason]
+          != [$t.run_id, $tail, "head-failed"]) then
+        .stacked_disabled = {run_id:$t.run_id, stage:$tail, reason:"head-failed", at:$now}
+      else . end' --arg head "$head" --arg tail "$tail" --arg now "$now"
+}
+
+stacked_stall() {
+  local repo_root="$1" state_yaml="$2" tail="$3" marker="$4" result="$5" now
+  if [[ "$result" == rebase-stalled ]]; then
+    preserve_failed_work "$repo_root" "$state_yaml" "$tail" "" "$marker" stalled || true
+  fi
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  state_apply_json "$state_yaml" '
+    (.stages[] | select(.id == $tail)) |= (
+      .status = "stalled" | .stall_marker = $marker | .stacked.result = $result | del(.integration))
+    | .current_stage = null
+    | ([.stages[] | select(.id == $tail)][0].run_id) as $run
+    | if $result == "rebase-stalled" and $run != null then
+        .stacked_disabled = {run_id:$run, stage:$tail, reason:$result, at:$now}
+      else . end' --arg tail "$tail" --arg marker "$marker" --arg result "$result" --arg now "$now" || return 1
+  log "stage ${tail} stalled: ${marker}"
+}
+
+stacked_hold_after_head_failure() {
+  local repo_root="$1" state_yaml="$2" tail="$3" cut="$4" work_dir head dirt
+  work_dir="$(worktree_path_for_stage "$repo_root" "$tail")"
+  if ! preserve_failed_work "$repo_root" "$state_yaml" "$tail" "" "head did not pass" "stacked hold" ||
+     ! head="$(git -C "$work_dir" rev-parse --verify HEAD)" ||
+     ! dirt="$(git -C "$work_dir" status --porcelain -- . ':(exclude)state')" || [[ -n "$dirt" ]]; then
+    stacked_stall "$repo_root" "$state_yaml" "$tail" stacked-hold-preserve-failed head-failed
+    return
+  fi
+  rm -f "$repo_root/state/envelopes/$tail.json" "$repo_root/state/handoffs/$tail.json" \
+        "$repo_root/state/verifiers/$tail.json" "$repo_root/state/logs/$tail-worker.log" \
+        "$repo_root/state/logs/$tail-verifier.log" || return 1
+  state_apply_json "$state_yaml" '
+    (.stages[] | select(.id == $tail)) |= (
+      .status = "pending" | .stacked.result = "head-failed" | .started_at = null
+      | .worker_pid = null | .worker_dispatch_id = null | .worker_envelope = null
+      | .verifier_pid = null | .verifier_attempts = 0 | .verifier_started_at = null
+      | .verifier_completed_at = null | .verifier_completed_receipt = null | .verifier_artefact = null
+      | del(.integration, .stall_marker)) | .current_stage = null' --arg tail "$tail" || return 1
+  # An empty attempt has no ref to make the synthetic run tip reaper-safe.
+  if [[ "$head" == "$cut" ]]; then
+    teardown_run_worktree "$repo_root" "$tail"
+  fi
+  log "stage ${tail} held after its stacked head did not pass"
+}
+
+# Apply only the base's disjoint changes to the checkout. Keep the dependant's
+# additions in the index so a new ignore rule on L cannot hide them at landing.
+stacked_replay_transition() (
+  local work_dir="$1" cut="$2" base="$3" tree="$4" state_yaml="$5" tail="$6" result="$7"
+  local scratch patch paths additions original
+  original="$(git -C "$work_dir" rev-parse --verify HEAD)" || return 1
+  scratch="$(mktemp -d)" || return 1
+  trap 'rm -rf "$scratch"' EXIT
+  patch="$scratch/base.patch"
+  paths="$scratch/base.paths"
+  additions="$scratch/worker-additions"
+  git -C "$work_dir" diff --binary --full-index --no-renames --no-ext-diff --no-textconv \
+    "$cut" "$base" -- . ':(exclude)state' >"$patch" || return 1
+  git -C "$work_dir" diff --no-renames --name-only --diff-filter=A -z \
+    "$cut" "$tree" -- . ':(exclude)state' >"$additions" || return 1
+  if [[ -s "$patch" ]]; then
+    git -C "$work_dir" diff --no-renames --name-only -z "$cut" "$base" -- . ':(exclude)state' >"$paths" || return 1
+    git -C "$work_dir" apply --check --whitespace=nowarn "$patch" || return 1
+  fi
+  if { [[ ! -s "$patch" ]] || git -C "$work_dir" apply --whitespace=nowarn "$patch"; } &&
+     git -C "$work_dir" reset --mixed --quiet "$base" &&
+     { [[ ! -s "$additions" ]] || git -C "$work_dir" --literal-pathspecs add -f \
+       --pathspec-from-file="$additions" --pathspec-file-nul; } &&
+     state_apply_json "$state_yaml" '
+    (.stages[] | select(.id == $tail)) |= (
+      .dispatch_base_tip = $base | .stacked.rebased_onto = $base | .stacked.result = $result
+      | .verifier_pid = null | .verifier_attempts = 0 | .verifier_started_at = null
+      | .verifier_completed_at = null | .verifier_completed_receipt = null | .verifier_artefact = null)' \
+    --arg tail "$tail" --arg base "$base" --arg result "$result"; then
+    return 0
+  fi
+  if [[ -s "$patch" ]]; then
+    # A path-type collision can leave a partially applied patch. The base
+    # index also makes files introduced by that patch eligible for removal.
+    if ! GIT_INDEX_FILE="$scratch/base.index" git -C "$work_dir" read-tree "$base" ||
+       ! GIT_INDEX_FILE="$scratch/base.index" git -C "$work_dir" --literal-pathspecs restore \
+         --source="$tree" --worktree --pathspec-from-file="$paths" --pathspec-file-nul; then
+      log "stacked replay could not restore affected paths in ${work_dir}"
+    fi
+  fi
+  if [[ "$(git -C "$work_dir" rev-parse --verify HEAD)" != "$original" ]]; then
+    git -C "$work_dir" reset --mixed --quiet "$original" ||
+      log "stacked replay could not restore HEAD to ${original} in ${work_dir}"
+  fi
+  return 1
+)
+
+stacked_replay() {
+  local repo_root="$1" state_yaml="$2" tail="$3" row="$4" head_row="$5"
+  local cut cut_tree base landed verified work_dir tree head_paths own_paths overlap changed result
+  cut="$(jq -r '.stacked.cut_commit' <<<"$row")"
+  cut_tree="$(jq -r '.stacked.cut_tree' <<<"$row")"
+  base="$(jq -r '.base_branch // empty' <<<"$row")"
+  landed="$(jq -r '.integration.rebased_tip // .commit // .integration.head // empty' <<<"$head_row")"
+  verified="$(jq -r '.integration.head // empty' <<<"$head_row")"
+  work_dir="$(worktree_path_for_stage "$repo_root" "$tail")"
+  local -a compare=( . )
+  if git -C "$repo_root" cat-file -e "${verified}:memory/facts.jsonl" 2>/dev/null; then
+    compare+=( ':(exclude)memory/facts.jsonl' )
+  fi
+  if [[ -z "$base" || -z "$landed" || -z "$verified" ]] ||
+     ! base="$(git -C "$repo_root" rev-parse --verify "refs/heads/${base}^{commit}" 2>/dev/null)" ||
+     [[ "$(git -C "$repo_root" rev-parse --verify "${cut}^{tree}" 2>/dev/null)" != "$cut_tree" ]] ||
+     ! git -C "$repo_root" merge-base --is-ancestor "$landed" "$base" 2>/dev/null ||
+     ! assert_run_worktree_state_link "$repo_root" "$tail" ||
+     [[ "$(git -C "$work_dir" symbolic-ref --quiet --short HEAD)" != "$(run_branch_for_stage "$tail")" ]] ||
+     ! tree="$(stacked_worktree_tree "$work_dir")" ||
+     ! head_paths="$(pipeline_changed_paths "$repo_root" "$cut" "$base")" ||
+     ! own_paths="$(git -C "$repo_root" diff --no-renames --name-only "$cut_tree" "$tree")" ||
+     ! changed="$(git -C "$repo_root" diff --no-renames --name-only "$cut_tree" "${verified}^{tree}" -- "${compare[@]}")"; then
+    stacked_stall "$repo_root" "$state_yaml" "$tail" stacked-rebase-input-missing rebase-stalled
+    return
+  fi
+  overlap="$(file_path_overlap "$head_paths" "$own_paths")"
+  if [[ -n "$overlap" ]]; then
+    stacked_stall "$repo_root" "$state_yaml" "$tail" "stacked-rebase-overlap:${overlap}" rebase-stalled
+    return
+  fi
+  result=landed-as-cut
+  [[ -z "$changed" ]] || result=rebased
+  # A verdict placed here before replay cannot belong to the replayed tree.
+  if ! rm -f "$repo_root/state/verifiers/$tail.json" ||
+     ! stacked_replay_transition "$work_dir" "$cut" "$base" "$tree" "$state_yaml" "$tail" "$result"; then
+    stacked_stall "$repo_root" "$state_yaml" "$tail" stacked-rebase-conflict rebase-stalled
+    return
+  fi
+
+  log "stage ${tail} replayed onto ${base} (${result})"
+}
+
+stacked_prepare_returned_worker() {
+  local repo_root="$1" state_yaml="$2" tail="$3" tail_row head_row status cut
+  tail_row="$(state_json "$state_yaml" | jq -c --arg id "$tail" 'first(.stages[] | select(.id == $id))')" || return 1
+  head_row="$(state_json "$state_yaml" | jq -c --argjson tail "$tail_row" \
+    'first(.stages[] | select(.id == $tail.stacked.head)) // {}')" || return 1
+  status="$(jq -r '.status // empty' <<<"$head_row")"
+  cut="$(jq -r '.stacked.cut_commit' <<<"$tail_row")"
+  if ! git -C "$repo_root" cat-file -e "${cut}^{commit}" 2>/dev/null; then
+    stacked_stall "$repo_root" "$state_yaml" "$tail" stacked-rebase-input-missing rebase-stalled
+  elif [[ "$status" == completed ]]; then
+    if [[ "$(jq -r '.integration.state // empty' <<<"$head_row")" == merged ]]; then
+      stacked_replay "$repo_root" "$state_yaml" "$tail" "$tail_row" "$head_row"
+    else
+      log "verifier dispatch: ${tail} is still on its stacked snapshot, waiting for its head to land"
+    fi
+  elif [[ "$status" == in_progress ]]; then
+    log "verifier dispatch: ${tail} is still on its stacked snapshot, waiting for its head's verdict"
+  else
+    stacked_hold_after_head_failure "$repo_root" "$state_yaml" "$tail" "$cut"
+  fi
+}
+
 pipeline_prepare_tail_rebase() {
   local repo_root="$1" state_yaml="$2" tail_stage="$3"
   local pair_tail required worker_pid head_stage old_base base_branch head_commit work_dir
@@ -2184,6 +2513,7 @@ pipeline_after_member_failure() {
   local state_yaml="$1" stage_id="$2"
   local pair_head pair_tail
   pipeline_release_tails "$state_yaml" "$stage_id"
+  stacked_after_head_resolution "$state_yaml" "$stage_id"
   pair_head="$(state_json "$state_yaml" | jq -r '.pipeline_pair.head // empty')"
   pair_tail="$(state_json "$state_yaml" | jq -r '.pipeline_pair.tail // empty')"
   if [[ "$pair_head" == "$stage_id" ]]; then
@@ -2543,6 +2873,7 @@ run_worktree_holds_unpinned_work() {
 ensure_run_worktree() {
   local repo_root="$1" stage_id="$2" base_branch="$3"
   local card_path="${4-}" dependency_mode='' dependency_source diagnostic run_branch work_dir
+  local mode="${5:-}" cut="${6:-$base_branch}"
   if (( $# < 4 )); then
     card_path="$(stage_card_for_id "$repo_root" "$stage_id")"
   fi
@@ -2558,7 +2889,7 @@ ensure_run_worktree() {
   fi
   run_branch="$(run_branch_for_stage "$stage_id")"
   work_dir="$(worktree_path_for_stage "$repo_root" "$stage_id")"
-  if [[ "${5:-}" == restore ]]; then
+  if [[ "$mode" == restore ]]; then
     [[ ! -e "$work_dir" && ! -L "$work_dir" ]] || return 1
     if git -C "$repo_root" show-ref --verify --quiet "refs/heads/$run_branch"; then
       [[ "$(git -C "$repo_root" rev-parse "refs/heads/$run_branch")" == "$base_branch" ]] || return 1
@@ -2575,10 +2906,18 @@ ensure_run_worktree() {
       return 2
     fi
     remove_run_worktree "$repo_root" "$stage_id"
+    if [[ "$mode" == stacked ]] && { [[ -e "$work_dir" || -L "$work_dir" ]] ||
+        git -C "$repo_root" show-ref --verify --quiet "refs/heads/$run_branch"; }; then
+      return 1
+    fi
     (
-      cd "$repo_root"
-      git worktree add "$work_dir" -b "$run_branch" "$base_branch" >/dev/null 2>&1
-    ) || { log "ensure_run_worktree: failed to cut ${work_dir} from ${base_branch} for ${stage_id}"; return 1; }
+      cd "$repo_root" || exit 1
+      git worktree add "$work_dir" -b "$run_branch" "$cut" >/dev/null 2>&1
+    ) || {
+      if [[ "$mode" == stacked ]]; then teardown_run_worktree "$repo_root" "$stage_id"; fi
+      log "ensure_run_worktree: failed to cut ${work_dir} from ${cut} for ${stage_id}"
+      return 1
+    }
   fi
   # Any path git tracks under state/ is a live threat to the symlink below.
   # `git worktree add` materialises those files, which makes state/ a real
@@ -2605,11 +2944,14 @@ ensure_run_worktree() {
 
   rm -rf "${work_dir:?}/state"
   ln -s "../$(basename "$repo_root")/state" "$work_dir/state"
-  if ! assert_run_worktree_state_link "$repo_root" "$stage_id"; then
+  if ! assert_run_worktree_state_link "$repo_root" "$stage_id" ||
+     { [[ "$mode" == stacked ]] && [[ "$(git -C "$work_dir" rev-parse --verify HEAD)" != "$cut" ]]; }; then
+    if [[ "$mode" == stacked ]]; then teardown_run_worktree "$repo_root" "$stage_id"; fi
     return 1
   fi
   if [[ "$dependency_mode" == "local-copy" ]]; then
     if ! diagnostic="$(provision_worktree_dependencies "$dependency_source" "$work_dir" 2>&1)"; then
+      if [[ "$mode" == stacked ]]; then teardown_run_worktree "$repo_root" "$stage_id"; fi
       log "dispatch deferred: worktree readiness for ${stage_id} (${diagnostic:-cannot provision node_modules; check the run worktree})"
       return 2
     fi
@@ -3457,6 +3799,7 @@ _process_verifier_artefact() {
   local artefact_rel="$4"
   local manifest_path="$5"
   local artefact_abs="$repo_root/$artefact_rel"
+  stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier landing" || return 1
 
   local overall
   overall="$(jq -r '.overall // empty' "$artefact_abs" 2>/dev/null || true)"
@@ -3698,6 +4041,7 @@ consume_verifier_artefact() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4" manifest_path="$5"
   local verifier_log_path verifier_work_dir_acct verifier_start_epoch
   local verifier_identity_acct verifier_family_acct verifier_overall verifier_result
+  stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier artefact" || return 1
 
   stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
 
@@ -3736,6 +4080,7 @@ consume_verifier_artefact() {
 # writes when the candidate fails the required contract check.
 settle_verifier_verdict() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4" manifest_path="$5" verifier_result="$6"
+  stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier verdict" || return 1
   "$script_dir/lesson-receipts.sh" consume "$repo_root" "$stage_id" "$artefact" >/dev/null 2>&1 || true
   _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path"
   if [[ "$verifier_result" != pass || -d "$repo_root/state/uat/$stage_id/verification-history" ]]; then
@@ -3746,6 +4091,7 @@ settle_verifier_verdict() {
         '[.stages[] | select(.id == $id)][0].status // empty')" != "completed" ]]; then
     pipeline_release_tails "$state_yaml" "$stage_id"
   fi
+  stacked_after_head_resolution "$state_yaml" "$stage_id"
 
   local pair_head pair_tail
   pair_head="$(state_json "$state_yaml" | jq -r '.pipeline_pair.head // empty')"
@@ -3845,6 +4191,7 @@ consume_orphaned_verifier_artefacts() {
 
   while IFS=$'\t' read -r stage_id artefact verifier_pid; do
     [[ -n "$stage_id" && -n "$artefact" ]] || continue
+    stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier artefact scan" || continue
     verifier_completion_ready "$repo_root/$artefact" "$verifier_pid" || continue
     log "stage ${stage_id} verifier artefact found by in-progress verdict scan; consuming"
     consume_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path"
@@ -3862,6 +4209,7 @@ dispatch_pending_stage_if_available() {
   local repo_root="$1" state_yaml="$2" manifest_path="$3"
   local next_stage base_branch
   PENDING_STAGE_FOUND=false
+  [[ -z "$(stacked_active_dependant "$state_yaml")" ]] || return 0
   # Selection steps over terminal stages and pending stages whose declared
   # gate is not met. Neither case is a state transition or a failure.
   base_branch="$(resolve_base_branch "$repo_root" "$manifest_path")"
@@ -3929,7 +4277,11 @@ dispatch_pending_stage_if_available() {
       fi
       now_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       state_apply_json "$state_yaml" \
-        '(.stages[] | select(.id == $id)).status = "in_progress" | (.stages[] | select(.id == $id)).started_at = $now | (.stages[] | select(.id == $id)).base_branch = $base | (.stages[] | select(.id == $id)).dispatch_base_tip = $dispatch_base_tip | (.stages[] | select(.id == $id)).reserve_exempt = $exempt | del((.stages[] | select(.id == $id)).lands_after) | (if (.pipeline_pair.tail // "") == $id then del(.pipeline_pair) else . end) | .current_stage = $id' \
+        '(.stages[] | select(.id == $id)) |= (
+           .status = "in_progress" | .started_at = $now | .base_branch = $base
+           | .dispatch_base_tip = $dispatch_base_tip | .reserve_exempt = $exempt
+           | del(.lands_after, .stacked, .stack_snapshot))
+         | (if (.pipeline_pair.tail // "") == $id then del(.pipeline_pair) else . end) | .current_stage = $id' \
         --arg id "$next_stage" --arg now "$now_iso" --arg base "$base_branch" --arg dispatch_base_tip "$dispatch_base_tip" \
         --argjson exempt "$next_stage_reserve_exempt"
       local worker_spawn_rc=0
@@ -4391,6 +4743,16 @@ _process_repo_locked() {
 
   local current_stage
   current_stage="$(state_json "$state_yaml" | jq -r '.current_stage')"
+  if [[ "$current_stage" == null || -z "$current_stage" ]]; then
+    local stacked_head
+    stacked_head="$(state_json "$state_yaml" | jq -r '
+      first(.stages[] | select(.status == "in_progress" and .stacked.cut_commit != null
+        and .dispatch_base_tip == .stacked.cut_commit) | .stacked.head) // empty')"
+    if [[ -n "$stacked_head" ]]; then
+      stacked_after_head_resolution "$state_yaml" "$stacked_head"
+      current_stage="$(state_json "$state_yaml" | jq -r '.current_stage')"
+    fi
+  fi
 
   # Keep the single current-stage path below unchanged when it is the only
   # in-progress stage. A second in-progress stage means current_stage is no
@@ -4431,6 +4793,7 @@ _process_repo_locked() {
       # carries on as the current stage. Its order link stays, because a
       # retirement is not a consumed failure.
       pipeline_after_head_resolution "$state_yaml" "$current_stage"
+      stacked_after_head_resolution "$state_yaml" "$current_stage"
       budget_increment_tick "$repo_root" work
       commit_state_branch "$repo_root"
       return 0
@@ -4454,14 +4817,22 @@ _process_repo_locked() {
     # past its declared wall-clock budget. Stalling a completed stage
     # corrupts the loop's accounting (false consecutive_failures bump)
     # and forces operator repair.
-    local artefact
+    local artefact on_snapshot=false
     artefact="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" '.stages[] | select(.id == $id) | .verifier_artefact // empty')"
+    if stacked_on_snapshot "$state_yaml" "$current_stage"; then
+      on_snapshot=true
+      if [[ -n "$artefact" && -f "$repo_root/$artefact" ]]; then
+        stacked_refuse_snapshot "$state_yaml" "$current_stage" "verifier artefact" || true
+      fi
+      artefact=""
+    fi
     if [[ -n "$artefact" && -f "$repo_root/$artefact" ]]; then
       # The artefact is output, not process completion. A verifier may write
       # it before finishing further checks, so never account, land or reap
       # until the recorded writer pid is gone (run-lessons entry 17).
       if ! verifier_completion_ready "$repo_root/$artefact" "$verifier_pid"; then
-        pipeline_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
+        stacked_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" ||
+          pipeline_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
         log "verifier ${verifier_pid} for ${current_stage} wrote its artefact but is still running; deferring consumption"
         budget_increment_tick "$repo_root" work
         commit_state_branch "$repo_root"
@@ -4610,6 +4981,7 @@ _process_repo_locked() {
         local worker_log_path="$repo_root/state/logs/${current_stage}-worker.log"
         local expected_worker_envelope
         expected_worker_envelope="$(worker_envelope_path "$repo_root" "$current_stage")"
+        stacked_snapshot_worker "$repo_root" "$state_yaml" "$current_stage" reap || true
 
         if handle_missing_completion_dispatch_fault \
              "$repo_root" "$current_stage" worker "$expected_worker_envelope"; then
@@ -4770,6 +5142,9 @@ _process_repo_locked() {
         local env_status_val
         env_status_val="$(jq -r '.status' "$envelope_path")"
         "$script_dir/lesson-receipts.sh" worker-applied "$repo_root" "$current_stage" "$envelope_path" >/dev/null 2>&1 || true
+        if [[ "$on_snapshot" != true && "$env_status_val" == pass ]]; then
+          stacked_snapshot_worker "$repo_root" "$state_yaml" "$current_stage" pass || true
+        fi
 
         # fail: the worker itself says the run did not succeed. Do not
         # dispatch a verifier over a run its own author disowns.
@@ -4803,6 +5178,19 @@ _process_repo_locked() {
         fi
 
         log "stage ${current_stage} worker envelope status=${env_status_val}, proceeding to verifier dispatch"
+      fi
+
+      if [[ "$on_snapshot" == true ]]; then
+        stacked_prepare_returned_worker "$repo_root" "$state_yaml" "$current_stage"
+        if stacked_on_snapshot "$state_yaml" "$current_stage"; then
+          budget_increment_tick "$repo_root" work
+          commit_state_branch "$repo_root"
+          return 0
+        fi
+        verifier_pid=""
+        if jq -e '.status == "pass"' "$completed_worker_envelope" >/dev/null 2>&1; then
+          stacked_snapshot_worker "$repo_root" "$state_yaml" "$current_stage" pass || true
+        fi
       fi
 
       if [[ -n "${verifier_pid:-}" ]] && kill -0 "$verifier_pid" 2>/dev/null; then
@@ -4854,7 +5242,8 @@ _process_repo_locked() {
             return 0
           fi
         fi
-        pipeline_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
+        stacked_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" ||
+          pipeline_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
         log "verifier ${verifier_pid} for ${current_stage} still running, skipping verifier dispatch"
         budget_increment_tick "$repo_root" work
         commit_state_branch "$repo_root"
@@ -4941,6 +5330,11 @@ _process_repo_locked() {
       fi
     card_path="$(stage_card_for_id "$repo_root" "$current_stage" "$manifest_path")"
     if [[ -n "$card_path" ]]; then
+      if ! stacked_refuse_snapshot "$state_yaml" "$current_stage" "verifier dispatch"; then
+        budget_increment_tick "$repo_root" work
+        commit_state_branch "$repo_root"
+        return 0
+      fi
       # Completion paths in both prompts are relative to the run worktree.
       # Assert their shared-state boundary immediately before every verifier
       # spawn, before reserving an attempt or spending any tokens.
@@ -5016,6 +5410,7 @@ _process_repo_locked() {
         '(.stages[] | select(.id == $id)).status = "stalled"' \
         --arg id "$current_stage"
       pipeline_release_tails "$state_yaml" "$current_stage"
+      stacked_after_head_resolution "$state_yaml" "$current_stage"
       budget_record_failure "$repo_root"
     fi
   else

@@ -289,6 +289,10 @@ def main():
     mode, root, stage, card_arg, envelope_arg, cap, *args = sys.argv[1:]
     repo, card, envelope = Path(root).resolve(), Path(card_arg).resolve(), Path(envelope_arg)
     state, row = stage_state(repo, stage)
+    cut = (row.get("stacked") or {}).get("cut_commit")
+    if mode != "plan":
+        require(not cut or row.get("dispatch_base_tip") != cut,
+                f"{stage} is still on its stacked snapshot")
     archive = receipt_path(repo, stage, row)
     binding = episode(repo, stage, row, archive)
     candidate = binding["preserved"]

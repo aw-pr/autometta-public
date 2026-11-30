@@ -140,9 +140,9 @@ dispatch, are unchanged: a second consecutive idle fire still increments
 
 ### Pipeline pairs
 
-Every new card must declare non-empty `path_claims` or opt out with
-`- **Dispatch:** serial`; `add-stage.sh` refuses an omitted choice. Existing
-queued records without claims remain serial and are not rewritten. Two adjacent
+Cards without `Depends on` declare non-empty `path_claims` or
+`- **Dispatch:** serial`. Dependency cards may also choose stacked start.
+Historical rows without claims keep their original dispatch behaviour. Two adjacent
 claimed stages become a pipeline pair only when the claimed paths are disjoint,
 their worker **dispatch targets** differ, and remaining token headroom covers
 twice the repo's p95 historical dispatch cost from `state/cost-log.jsonl`.
@@ -254,6 +254,36 @@ count and causes. The remaining queue proceeds serially where safe.
 Accepted risks: two dispatches may share a provider window when `pair_on` is
 `off`; budget headroom is checked at dispatch and tokens are accounted at reap,
 so a pair can overshoot the cap by up to two p95s.
+
+### Stacked start
+
+Stacked start overlaps verification of a head H with the worker of its
+immediately adjacent dependant T. The following rules apply to a card that
+opts in with `Dispatch: stacked` and declares `Depends on`.
+
+| Rule | Behaviour |
+| --- | --- |
+| S1 | H must be current with explicit dispatch metadata, a live verifier and a snapshot from a worker that returned `pass`. H must be T's sole unlanded prerequisite. A pipeline pair, an outstanding order link on H or another active stacked dependant prevents a start. The effective token cap must cover spend plus twice the repo's p95 dispatch, then the quota, budget and network gates must pass in that order. Claims are optional. If all prerequisites have landed, T starts ordinarily from the base. |
+| S2 | The tick captures H's work when it reaps H's worker and before it starts H's verifier. A later fire cuts T from that snapshot while H stays current. The snapshot includes tracked changes and non-ignored untracked files. A private index keeps H's checkout and index intact. |
+| S3 | When H's verdict is consumed, T becomes current for worker supervision. T waits while H is awaiting integration and receives its first verifier attempt only after replay onto a base containing H's landed commit. Every verifier and landing route refuses a stage on its snapshot. |
+| S4 | When H's verified tree matches the cut tree after omitting the automatic fact ledger entry, a disjoint replay records `landed-as-cut`. T's changes stay uncommitted on the landed base for verification. |
+| S5 | When H's verified tree differs, a disjoint replay records `rebased`. The check compares T's tracked and untracked changes with every path that moved between the cut and the base. Renames count under both names. Any overlap, replay conflict or missing input stalls T with its work preserved, without charging a failure or halting the repo. |
+| S6 | When H leaves verification without a PASS, a returned `pass` or `partial` from T is held. T's work is pinned to `wip/<T>-attempt-N` and T returns to `pending` with its attempt artefacts cleared. Only the diff from the cut to the pin belongs to T. An empty attempt needs no pin. T is eligible for an ordinary dispatch after its prerequisites land. |
+| S7 | A replay stall or a head failure with a started dependant stops further stacked starts in T's run. The `stacked_disabled` record names the `run_id`, `stage`, `reason` and UTC `at`. Later runs can stack. |
+| S8 | H lands first. Once replayed, T can be snapshotted before its verifier starts and can head the next stacked start while under verification. |
+
+H's `stack_snapshot` is kept on `refs/autometta/stacked/<H>` until its worktree
+is removed. T's `stacked` record stores `head`, `cut_commit` and `cut_tree`.
+It is on the snapshot while its `dispatch_base_tip` equals `cut_commit`.
+Replay sets `dispatch_base_tip` and `stacked.rebased_onto` to the current base
+tip. `stacked.result` records `landed-as-cut`, `rebased`, `rebase-stalled` or
+`head-failed`. A requeue clears the snapshot base, and an ordinary dispatch
+starts from the live base.
+
+Replay stalls report `stacked-rebase-overlap:<path>` using the first sorted
+shared path, `stacked-rebase-conflict`, or `stacked-rebase-input-missing`.
+If the head fails and the tick cannot pin T's work, it leaves the worktree
+standing with `stacked-hold-preserve-failed`.
 
 ## (b) The state file `state.yaml`
 

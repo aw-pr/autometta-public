@@ -100,6 +100,7 @@ remove_worktree_and_branch() {
   rm -rf "$work_dir"
   git -C "$repo_root" worktree prune >/dev/null 2>&1 || true
   git -C "$repo_root" branch -D "$run_branch" >/dev/null 2>&1 || true
+  git -C "$repo_root" update-ref -d "refs/autometta/stacked/${stage_id}" || return 1
   echo "requeue: removed run worktree ${work_dir} and branch ${run_branch} (if present)"
 }
 
@@ -229,6 +230,9 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
       | if .id == $id then
           .status = "pending"
           | .auto_retries = 0
+          | if .stacked != null and .dispatch_base_tip == .stacked.cut_commit
+            then del(.dispatch_base_tip) else . end
+          | del(.stack_snapshot)
           | del(.reassessment)
           | .verifier_attempts = 0
           | .completed_at = null

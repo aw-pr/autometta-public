@@ -758,6 +758,7 @@ pc_reassessment() (
   if [[ "$mode" == reassess ]]; then
     acquire_repo_lock "$repo" || { log "repo locked; retry after the tick"; return 3; }
     trap 'release_repo_lock "$repo"' EXIT
+    stacked_refuse_snapshot "$yaml" "$stage" reassess || return 3
   fi
   card="$(stage_card_for_id "$repo" "$stage")"
   [[ -f "$card" ]] || { log "missing stage card"; return 3; }
@@ -856,6 +857,7 @@ pc_resume_to_verifier() {
     log "resume-to-verifier: ${repo_root} ${stage_id} not found in state.yaml"
     return 3
   fi
+  stacked_refuse_snapshot "$state_yaml" "$stage_id" resume-to-verifier || return 3
 
   local envelope_path env_status
   envelope_path="$(worker_envelope_path "$repo_root" "$stage_id")"
@@ -907,6 +909,10 @@ pc_resume_to_verifier() {
   if ! acquire_repo_lock "$repo_root"; then
     log "resume-to-verifier: ${repo_root} is locked by a live tick; left alone"
     return 1
+  fi
+  if ! stacked_refuse_snapshot "$state_yaml" "$stage_id" resume-to-verifier; then
+    release_repo_lock "$repo_root"
+    return 3
   fi
 
   if [[ -e "$repo_root/state/verifiers/$stage_id.json" ]] || ! state_json "$state_yaml" |
@@ -1177,6 +1183,10 @@ pc_merge_awaiting_candidate() {
 
   local candidate status base_branch run_branch
   candidate="$(state_json "$state_yaml" | jq -c --arg id "$stage_id" 'first(.stages[] | select(.id == $id)) // {}')" || candidate='{}'
+  if ! stacked_refuse_snapshot "$state_yaml" "$stage_id" merge-awaiting; then
+    release_repo_lock "$repo_root"
+    return 3
+  fi
   status="$(jq -r '.status // "missing"' <<<"$candidate")"
   if [[ "$status" != "completed" ]] || ! jq -e '.integration.state == "awaiting"' <<<"$candidate" >/dev/null; then
     log "merge-awaiting: ${repo_root} ${stage_id} refused (status=${status}): requires a completed stage with awaiting integration"
