@@ -3540,8 +3540,7 @@ facts_recorder_identity='phat-controller <phat-controller@local>'
 
 facts_pending_path() { printf '%s\n' "$1/state/facts-pending.jsonl"; }
 
-# The ledger is opt-in per repo. A subscriber with no memory/ directory has
-# not adopted it, and a landing is no place to create one.
+# Verdict and repair facts are enabled by the repo's memory/ directory.
 facts_ledger_enabled() { [[ -d "$1/memory" ]]; }
 
 # Collapse a verifier's prose to one bounded line. Same scrub the wip commit
@@ -3714,8 +3713,17 @@ $(awk '/^## Objective/{found=1;next} /^## /{found=0} found' "$card_path" 2>/dev/
   printf ''
 }
 
+facts_record_measurements() {
+  local target="$1" stage_id="$2" run_id="$3" measurements="$4" object
+  while IFS= read -r object; do
+    [[ -n "$object" ]] || continue
+    facts_append "$target" \
+      "$(facts_line "$stage_id" measured "$object" state/cost-log.jsonl "$stage_id" "$run_id")" || true
+  done <<<"$measurements"
+}
+
 # facts_record_landing <commit-dir> <repo-root> <state-yaml> <stage-id>
-#                      <verifier-identity> <artefact-rel> <card-path> <commit-subject>
+#                      <verifier-identity> <artefact-rel> <card-path> <commit-subject> <measurements>
 #
 # Called from inside the landing commit's subshell, after the worker diff is
 # staged and before the commit, so everything written here is part of the same
@@ -3725,8 +3733,10 @@ $(awk '/^## Objective/{found=1;next} /^## /{found=0} found' "$card_path" 2>/dev/
 facts_record_landing() {
   local commit_dir="$1" repo_root="$2" state_yaml="$3" stage_id="$4"
   local verifier_identity="$5" artefact_rel="$6" card_path="$7" commit_subject="$8"
+  local measurements="${9:-}"
   local ledger="$commit_dir/memory/facts.jsonl"
-  local pending run_id source_rel written=0
+  local pending run_id source_rel written=0 verdict_facts=false
+  facts_ledger_enabled "$commit_dir" && verdict_facts=true
   pending="$(facts_pending_path "$repo_root")"
   run_id="$(facts_stage_field "$state_yaml" "$stage_id" run_id)"
   source_rel="$artefact_rel"
@@ -3741,6 +3751,9 @@ facts_record_landing() {
       fi
     done < "$pending"
   fi
+
+  facts_record_measurements "$ledger" "$stage_id" "$run_id" "$measurements"
+  [[ "$verdict_facts" == true ]] || return 0
 
   if [[ -n "$verifier_identity" ]]; then
     if facts_append "$ledger" \
@@ -3761,7 +3774,7 @@ facts_record_landing() {
     fi
   fi
 
-  log "stage ${stage_id} PASS: ${written} fact(s) written to memory/facts.jsonl"
+  log "stage ${stage_id} PASS: ${written} verification and pending fact(s) written to memory/facts.jsonl"
   return 0
 }
 
@@ -3878,8 +3891,20 @@ _process_verifier_artefact() {
     return 0
   fi
 
-  local commit_rc=0
-  (
+  local accounting='{}' spend_trailers="" measurements="" spend_totals=""
+  if accounting="$(python3 -B "$script_dir/lib/attempt_ledger.py" landing "$repo_root" "$stage_id")"; then
+    spend_trailers="$(jq -r '.trailers[]' <<<"$accounting")" ||
+      log "attempt ledger: could not prepare landing trailers for $stage_id" || true
+    measurements="$(jq -r '.measurements[]' <<<"$accounting")" ||
+      log "attempt ledger: could not prepare measured facts for $stage_id" || true
+    spend_totals="$(jq -c '.totals' <<<"$accounting")" ||
+      log "attempt ledger: could not prepare landing totals for $stage_id" || true
+  else
+    log "attempt ledger: could not read landing spend for $stage_id" || true
+  fi
+
+  local commit_rc=0 made_commit
+  made_commit="$(
     cd "$commit_dir"
     local non_state_changes
     non_state_changes="$(git status --porcelain -- . ':(exclude)state' || true)"
@@ -3902,9 +3927,9 @@ _process_verifier_artefact() {
     # to commit still takes the path it always took. Nothing here may fail
     # the landing: facts_record_landing swallows its own errors and the add
     # is best-effort.
-    if facts_ledger_enabled "$commit_dir"; then
+    if facts_ledger_enabled "$commit_dir" || [[ -n "$measurements" || -s "$(facts_pending_path "$repo_root")" ]]; then
       facts_record_landing "$commit_dir" "$repo_root" "$state_yaml" "$stage_id" \
-        "$verifier_identity" "$artefact_rel" "$card_path" "$commit_subject" || true
+        "$verifier_identity" "$artefact_rel" "$card_path" "$commit_subject" "$measurements" || true
       git add -- memory/facts.jsonl >/dev/null 2>&1 \
         || log "stage ${stage_id} PASS: memory/facts.jsonl could not be staged; landing continues without it"
     fi
@@ -3922,6 +3947,10 @@ _process_verifier_artefact() {
     [[ -n "$orchestrator_identity" ]] && trailer_lines+=( "Autometta-Orchestrator: $orchestrator_identity" )
     [[ -n "$worker_identity" ]]       && trailer_lines+=( "Autometta-Worker: $worker_identity" )
     [[ -n "$verifier_identity" ]]     && trailer_lines+=( "Autometta-Verifier: $verifier_identity" )
+    local spend_trailer
+    while IFS= read -r spend_trailer; do
+      [[ -n "$spend_trailer" ]] && trailer_lines+=( "$spend_trailer" )
+    done <<<"$spend_trailers"
     if (( ${#trailer_lines[@]} > 0 )); then
       commit_args+=( -m "$(printf '%s\n' "${trailer_lines[@]}")" )
     fi
@@ -3930,7 +3959,8 @@ _process_verifier_artefact() {
       exit 2
     fi
     facts_clear_pending "$repo_root" || true
-  ) || commit_rc=$?
+    printf '%s\n' committed
+  )" || commit_rc=$?
   if (( commit_rc != 0 )); then
     state_apply_json "$state_yaml" \
       '(.stages[] | select(.id == $id)).status = "verifier_failed" | .current_stage = null' \
@@ -3939,9 +3969,19 @@ _process_verifier_artefact() {
     return 0
   fi
 
-  # Record commit SHA back into state.yaml for the audit trail.
+  # Capture the verified commit before integration can rebase the run branch.
   local commit_sha
   commit_sha="$(cd "$commit_dir" && git rev-parse HEAD 2>/dev/null || true)"
+  if [[ -n "$commit_sha" ]]; then
+    if [[ "$made_commit" != committed && -n "$measurements" ]]; then
+      facts_record_measurements "$(facts_pending_path "$repo_root")" "$stage_id" \
+        "$(facts_stage_field "$state_yaml" "$stage_id" run_id)" "$measurements" || true
+    fi
+    if [[ -n "$spend_totals" ]]; then
+      python3 -B "$script_dir/lib/attempt_ledger.py" landed "$repo_root" "$stage_id" "$commit_sha" "$spend_totals" ||
+        log "attempt ledger: could not record landing of $stage_id at $commit_sha" || true
+    fi
+  fi
 
   # Integrate the run branch. An unchanged base fast-forwards immediately. If
   # it moved after dispatch, a file-disjoint verified branch rebases in its
@@ -4100,6 +4140,9 @@ settle_verifier_verdict() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4" manifest_path="$5" verifier_result="$6"
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier verdict" || return 1
   "$script_dir/lesson-receipts.sh" consume "$repo_root" "$stage_id" "$artefact" >/dev/null 2>&1 || true
+  python3 -B "$script_dir/lib/attempt_ledger.py" verdict "$repo_root" "$stage_id" "$repo_root/$artefact" \
+    "$(facts_stage_field "$state_yaml" "$stage_id" verifier)" ||
+    log "attempt ledger: could not record verdict for $stage_id" || true
   _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path"
   if [[ "$verifier_result" != pass || -d "$repo_root/state/uat/$stage_id/verification-history" ]]; then
     python3 "$script_dir/lib/recovery_report.py" observe "$repo_root" "$stage_id" "$repo_root/$artefact" ||

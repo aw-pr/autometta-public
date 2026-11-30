@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Autometta stage attempt event",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["v", "seq", "ts", "stage", "event", "attempt", "source", "key"],
+  "properties": {
+    "v": {"const": 1},
+    "seq": {"type": "integer", "minimum": 1},
+    "ts": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "stage": {"type": "string", "minLength": 1},
+    "event": {"type": "string", "minLength": 1},
+    "attempt": {"$ref": "#/$defs/count"},
+    "source": {"enum": ["live", "backfill"]},
+    "key": {"type": "string", "minLength": 1}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "nullable_string": {"type": ["string", "null"]},
+    "criterion": {
+      "type": "object",
+      "required": ["id", "failure_class", "defect_class", "breaks"],
+      "properties": {
+        "id": {"type": ["string", "integer", "null"]},
+        "failure_class": {"$ref": "#/$defs/nullable_string"},
+        "defect_class": {"$ref": "#/$defs/nullable_string"},
+        "breaks": {"$ref": "#/$defs/nullable_string"}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"event": {"enum": ["worker_started", "verifier_started"]}}},
+      "then": {
+        "required": ["identity", "family", "pid", "started_at"],
+        "properties": {
+          "identity": {"$ref": "#/$defs/nullable_string"},
+          "family": {"$ref": "#/$defs/nullable_string"},
+          "pid": {"type": ["integer", "null"], "minimum": 0},
+          "started_at": {"$ref": "#/$defs/nullable_string"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "verdict"}}},
+      "then": {
+        "required": ["verdict", "verifier", "failed", "report_sha256"],
+        "properties": {
+          "verdict": {"enum": ["PASS", "FAIL"]},
+          "verifier": {"$ref": "#/$defs/nullable_string"},
+          "failed": {"type": ["array", "null"], "items": {"$ref": "#/$defs/criterion"}},
+          "report_sha256": {"$ref": "#/$defs/nullable_string"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "requeued"}}},
+      "then": {
+        "required": ["by"],
+        "properties": {"by": {"type": "string"}}
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "reassessed"}}},
+      "then": {
+        "required": ["by", "route", "candidate", "fixer_round"],
+        "properties": {
+          "by": {"type": "string"},
+          "route": {"type": "string"},
+          "candidate": {"type": "string"},
+          "fixer_round": {"type": ["integer", "null"], "minimum": 1}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "fixer_round"}}},
+      "then": {
+        "required": ["round", "fixer", "started_at", "outcome", "result", "candidate", "accepted"],
+        "properties": {
+          "round": {"$ref": "#/$defs/count"},
+          "fixer": {"$ref": "#/$defs/nullable_string"},
+          "started_at": {"$ref": "#/$defs/nullable_string"},
+          "outcome": {"enum": ["fixed", "dispute", "blocked", "none", null]},
+          "result": {"$ref": "#/$defs/nullable_string"},
+          "candidate": {"$ref": "#/$defs/nullable_string"},
+          "accepted": {"type": ["boolean", "null"]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "landed"}}},
+      "then": {
+        "required": ["commit", "via", "total_tokens", "cost_usd_est", "attempts", "fixer_rounds", "by_role", "unread_rows", "unpriced_rows"],
+        "properties": {
+          "commit": {"$ref": "#/$defs/nullable_string"},
+          "via": {"enum": ["tick", "backfill"]},
+          "total_tokens": {"$ref": "#/$defs/count"},
+          "cost_usd_est": {"type": ["number", "null"], "minimum": 0},
+          "attempts": {"$ref": "#/$defs/count"},
+          "fixer_rounds": {"$ref": "#/$defs/count"},
+          "by_role": {"type": "object", "additionalProperties": {"$ref": "#/$defs/count"}},
+          "unread_rows": {"$ref": "#/$defs/count"},
+          "unpriced_rows": {"$ref": "#/$defs/count"}
+        }
+      }
+    }
+  ]
+}

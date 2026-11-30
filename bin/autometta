@@ -31,6 +31,8 @@ Usage:
   autometta add-stage <repo-path> <stage-card-path>
   autometta status
   autometta prep-usage --since ISO [--until ISO] --source ROLE FAMILY FILE ...
+  autometta attempts show <repo> <stage>
+  autometta attempts backfill <repo> [<stage>] [--write]
   autometta graph [--repo <repo-path>] [--json]   # read-only dependency readiness
   autometta attach [repo-path] [--dry-run]
   autometta tui [repo-path]
@@ -169,6 +171,9 @@ case "$command_name" in
     ;;
   prep-usage)
     exec python3 -B "$autometta_root/scripts/lib/prep-usage.py" "$@"
+    ;;
+  attempts)
+    run_script attempts.sh "$@"
     ;;
   graph)
     run_script graph.sh "$@"

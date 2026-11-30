@@ -88,6 +88,20 @@ current deterministic verbs dispatch no controller model and produce no
 controller-role cost line. The itemised cost log never replaces the budget
 ledger.
 
+### Stage totals
+
+The cost log records dispatch spend. The stage attempt record is
+`state/uat/<stage-id>/attempts.jsonl`. A stage total sums non-null
+`total_tokens` (including cached input) and `cost_usd_est` over all of the
+stage's cost rows, across requeues and fixer rounds. It includes token sums
+by role and counts worker rows as attempts and fixer rows as fixer rounds.
+`unread_rows` counts rows with null tokens. `unpriced_rows` counts rows with
+null cost, and an entirely unpriced total has null cost.
+
+The total excludes `autometta prep-usage` receipts, whose session spend
+has no stage attribution. Inspect a stage with
+`autometta attempts show <repo> <stage>`.
+
 ### Interrupted dispatch accounting
 
 A quota-refused worker is accounted before its PID and original `started_at`

@@ -164,6 +164,24 @@ The orchestrator identity is read from the stage card's `Orchestrator` metadata 
 
 **phat-controller verb commits carry the same shape.** The `scripts/phat-controller.sh` verbs write commits of their own (a card re-brief, a merge of an already-verified run branch), and they follow the rule the same way: the author is the model asserted for the call through `AUTOMETTA_CONTROLLER_IDENTITY` (or `AGENT_WHOAMI`), and the role travels in `Autometta-Controller` plus a plain `Co-Authored-By`. Attributing them to the role itself was the earlier behaviour and it was wrong in one specific way: the author field is `git shortlog`'s grouping key, so `Phat Controller <phat-controller@local>` appeared as a contributor that is neither a person nor a model, and the model that actually did the work went unrecorded in git. The journal is unaffected either way; its `actor` field has always been the role, which is correct there. Where `agent-whoami` cannot name the model the author falls back to the role, which is no worse than the behaviour it replaced, and the `Co-Authored-By` line is dropped so a commit is not co-authored with itself. Query it with `git log --format='%(trailers:key=Autometta-Controller,valueonly)'`.
 
+When the tick creates the landing commit and the stage has cost rows, it
+appends `Autometta-Tokens: <tokens> (<attempts> attempts)` after the role
+trailers. The token total includes cached input. The parentheses also show
+fixer rounds and unread rows when present. With unread rows, a `+` follows
+the token figure. With priced rows the tick adds
+`Autometta-Cost-Est: <cost to two decimals> USD`. With unpriced rows it adds a
+`+` to the cost figure and follows `USD` with `(<count> unpriced)`.
+
+```text
+Autometta-Tokens: 4200000+ (3 attempts, 1 fixer round, 1 unread)
+Autometta-Cost-Est: 3.00+ USD (2 unpriced)
+```
+
+Use `git log --format='%(trailers:key=Autometta-Tokens,valueonly)'` to query
+the token trailer. These trailers are exclusive to landing commits created
+by the tick. The total for an already-committed candidate is recorded in the
+stage attempt ledger.
+
 **The orchestrator commits, not the worker.** The worker leaves a dirty working tree as its deliverable; the verifier evaluates that dirty tree and writes its artefact; the orchestrator reads the artefact's `overall` field and acts:
 
 - `overall: PASS`: orchestrator stages the non-state working-tree changes and commits with `--author=<worker-identity>`, plain `Co-Authored-By` trailers for the orchestrator and verifier, and the `Autometta-Orchestrator` / `Autometta-Worker` / `Autometta-Verifier` role trailers (see the attribution note above). The commit subject is `<stage-id>: <headline>`, where the headline comes from the verifier artefact's `headline` field if present, otherwise from the stage card's title line. The stage moves to `completed`; the commit SHA is recorded in `state/state.yaml`.

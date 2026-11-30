@@ -23,6 +23,7 @@ another model-driven controller loop.
 - `state/logs/<stage-id>-fixer.log` records the current fixer dispatch. Collection copies it to `state/uat/<stage-id>/fix/<round>/fixer.log`.
 - `state/fixers/<stage-id>.json` records the fixer's result. The registry role is `fixer` and the lifecycle notices are `fixer_started` and `fixer_finished`.
 - `state/verifiers/<stage-id>.json`: structured verifier result.
+- `state/uat/<stage-id>/attempts.jsonl` records the ordered events for a stage across requeues.
 - `state/active-agents/<pid>.json`: per-agent liveness registry, one file
   per dispatched worker, fixer or verifier currently in flight.
 - `state/recent-agents/<pid>-<stage-id>.json`: completed agent runs,
@@ -66,6 +67,35 @@ list landed stages and the first-attempt clean rate. A stage is clean only when
 its history has no failed WIP attempt, no `## Re-brief` section in its card and
 no phat-controller re-brief commit. The command reads git history and cards
 only, so its rate also covers eras before `state/cost-log.jsonl`.
+
+### Stage attempt ledger
+
+`state/uat/<stage-id>/attempts.jsonl` is the append-only per-stage event log.
+Each line carries a schema version, sequence number, UTC write time, stage,
+event, attempt number, source and stable event key. A repeated `key` leaves
+the file unchanged. The attempt number counts worker starts and begins at
+zero. Fixer rounds have their own count.
+
+| Event | Writer and key |
+| --- | --- |
+| `worker_started` | `register-agent.sh` after worker registration. Keyed by PID and registry start time. |
+| `verifier_started` | `register-agent.sh` after each verifier registration, including the panel parent and each member. Keyed by PID and registry start time. |
+| `verdict` | `tick.sh` when it consumes the verifier artefact. Keyed by the report's SHA-256. |
+| `requeued` | `requeue-stage.sh` after the state reset. Keyed by UTC time and script PID. |
+| `reassessed` | `phat-controller reassess` after arming the stage. Keyed by the decision file's SHA-256. |
+| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. |
+| `landed` | `tick.sh` after the PASS commit is available, before integration. Keyed by commit SHA. |
+
+Readers skip lines that do not parse. Event summaries skip event types they
+do not yet know. A torn line stays on disk and is excluded from the sequence
+count. Requeue and retention preserve the ledger, and a write error is
+logged without changing the stage decision.
+
+`autometta attempts show <repo> <stage>` prints the events and the stage's
+dispatch total. `autometta attempts backfill <repo> [<stage>]` previews events
+derived from the cost log for stages missing a ledger. Add `--write` to save
+them. The source is `backfill` and fields the spend record cannot supply are
+null, including verdict failure classes.
 
 ### What an operator now has
 

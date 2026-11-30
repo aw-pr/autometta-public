@@ -186,10 +186,10 @@ but are not delivered to chats.
 stage that leaves the loop without a PASS counts once. Independent stages go
 on dispatching past a parked one, as they do today.
 
-**The record.** `state/uat/<stage>/fix-loop.jsonl`, one line per transition:
-verdict consumed, classes, fixer dispatched, candidate commit, referee
-decision and reason, stop. It is what the fixer and referee read in place of
-a conversation, and it is the decision log the operator reads at hand-back.
+**The record.** `state/uat/<stage-id>/attempts.jsonl` is the only per-stage
+event log. Cards 201 and 202 append their own transition events using its
+common fields and key rule. The fixer, referee and operator can read the
+decision history there.
 A landing whose frozen test was changed carries
 `Autometta-Contract-Amended: <old digest> <new digest>` in its trailer block
 and both digests on the card.

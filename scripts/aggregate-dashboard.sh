@@ -860,6 +860,15 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     fi
   fi
 
+  attempt_views='{}'
+  if [[ "$stages_known" == true ]]; then
+    if ! attempt_views="$(printf '%s\n' "$stages_json" |
+        python3 -B "$script_dir/lib/attempt_ledger.py" summarise "$repo_path" --stage-rows)"; then
+      attempt_views='{}'
+      append_state_error "attempt ledger summary unavailable"
+    fi
+  fi
+
   # The spend block arrives on stdin, not in argv. It carries a dispatch object
   # per cost-log row, so a subscriber with a few thousand rows pushes it past
   # ARG_MAX and jq dies with "Argument list too long" -- taking the whole row
@@ -867,7 +876,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
   # scripts/repo-light.sh reads its row in. The current run is built here too
   # rather than in a jq of its own: it needs the same spend block, and asking
   # for it twice meant parsing it twice.
-  repo_row="$(printf '%s' "$spend" | jq -nc \
+  repo_row="$(printf '%s\n' "$spend" "$attempt_views" | jq -nc \
     --argjson current_run_id "$current_run_id" \
     --argjson current_run_started_at "$current_run_started_at" \
     --argjson current_run_stages "$current_run_stages" \
@@ -894,7 +903,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     --argjson vendor_from "$vendor_from" --arg vendor_current "$autometta_current_sha" \
     --argjson vendor_files_current "$vendor_files_current" --argjson vendor_drifted "$vendor_drifted" \
     --argjson build_check "$build_check" '
-    input as $spend |
+    input as $spend | input as $attempt_views |
     # A stage estimate is the median uncached tokens (input plus output) the
     # named model has spent per dispatch in that role here, the same measure
     # the stage cells show. A model with no history here falls back to the
@@ -925,10 +934,11 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
       elif .live_total_tokens != null and .live_uncached_tokens > .live_total_tokens then null
       else .live_uncached_tokens end;
     ($stages | map(. as $stage |
+      ($attempt_views[$stage.id] // {attempts_ledger:null, stage_totals:null}) as $attempt_view |
       role_estimate($stage.worker; "worker") as $w |
       role_estimate($stage.verifier; "verifier") as $v |
       ({working: "worker", verifying: "verifier"}[$stage.phase // ""]) as $role |
-      . + {estimate: {worker: $w, verifier: $v,
+      . + $attempt_view + {estimate: {worker: $w, verifier: $v,
         total_uncached_tokens: (if $w == null or $v == null then null
           else $w.uncached_tokens + $v.uncached_tokens end)},
         live_share: (if $role == null then null else
@@ -956,10 +966,20 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     # The run carries the same stage objects as the board, estimate and live
     # share included, so the TUI run panel reads what the web table reads.
     (reduce $stages[] as $stage ({}; . + {($stage.id | tostring): $stage})) as $stage_by_id |
+    ([$current_run_stages[] | $attempt_views[.id].stage_totals | select(. != null)]) as $run_spend |
     (if $current_run_id == null then null else {
       id:$current_run_id,
       started_at:$current_run_started_at,
       stages:[$current_run_stages[] | $stage_by_id[.id | tostring] // .],
+      run_totals: {
+        stages: ($run_spend | length),
+        attempts: ([$run_spend[].attempts] | add // 0),
+        fixer_rounds: ([$run_spend[].fixer_rounds] | add // 0),
+        tokens: ([$run_spend[].tokens] | add // 0),
+        cost_usd_est: ([$run_spend[].cost_usd_est | select(. != null)] | add),
+        unread_rows: ([$run_spend[].unread_rows] | add // 0),
+        unpriced_rows: ([$run_spend[].unpriced_rows] | add // 0)
+      },
       tokens_total: ([$current_run_stages[] as $stage |
         ([$spend.by_stage[]? | select(.stage_id == $stage.id)][0].tokens // $stage.tokens // 0)] |
         add // 0),

@@ -257,6 +257,9 @@ fi
 mv "$tmp_yaml" "$state_yaml"
 rm -f "$tmp_json"
 
+python3 -B "$script_dir/lib/attempt_ledger.py" requeued "$repo_root" "$stage_id" "$$" "${AUTOMETTA_ACTOR:-unknown}" ||
+  printf 'requeue: could not record the reset of %s in the attempt ledger\n' "$stage_id" >&2
+
 # Clear this repo's halt so the next tick considers it. Re-queueing a stage
 # is exactly the operator saying "that failure is dealt with", so it clears
 # consecutive_failures with the halt.

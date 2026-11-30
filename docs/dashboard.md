@@ -523,6 +523,22 @@ The per-stage `tokens` / `worker_tokens` / `verifier_tokens` fields are
 **additive**: older `state.yaml` files without them parse to `0` /
 `null` and continue to render.
 
+Each stage also carries two fields derived from its runtime records.
+
+- `attempts_ledger` is null without a stage ledger. It reports the
+  `source` (live or backfill), worker starts as `attempts`, the card's
+  `ceiling` or null, `fixer_rounds`, the ordered verdict `sequence` as
+  `P` and `F`, and the latest `landed` commit and spend figures or null.
+- `stage_totals` is null without stage cost rows. It reports `tokens`
+  including cached input, `cost_usd_est`, `attempts` counted from worker
+  cost rows, `fixer_rounds`, tokens `by_role`, `unread_rows` and
+  `unpriced_rows`.
+
+`current_run.run_totals` aggregates dispatch spend over the run's stages
+with `stage_totals`. It reports the number of those `stages` and the sums of
+`attempts`, `fixer_rounds`, `tokens`, `cost_usd_est`, `unread_rows` and
+`unpriced_rows`. A stage or run with no priced dispatches has null cost.
+
 A stage's `estimate` predicts each role in uncached tokens (input plus output,
 cache writes included) per dispatch: the median for that model in that role
 in this repo's cost log, counting only dispatches with an uncached split, with

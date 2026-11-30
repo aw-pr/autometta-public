@@ -875,6 +875,19 @@ pc_record_fixed_round() {
   return 3
 }
 
+pc_record_fixer_collection() {
+  local code="$1" repo="$2" stage="$3" round="$4" started="$5" identity="$6"
+  local status="$7" result="$8" candidate="$9" accepted=false payload
+  case "$status" in fixed|dispute|blocked) ;; *) status=none ;; esac
+  [[ "$code" != 0 ]] || accepted=true
+  payload="$(jq -nc --argjson round "$round" --arg fixer "$identity" --arg started "$started" \
+    --arg outcome "$status" --arg result "$result" --arg candidate "$candidate" --argjson accepted "$accepted" '
+    {event:"fixer_round", key:"fixer_round:\($round):\($started)", round:$round, fixer:$fixer,
+     started_at:$started, outcome:$outcome, result:$result, accepted:$accepted,
+     candidate:(if $candidate == "" then null else $candidate end)}')" &&
+    python3 -B "$script_dir/lib/attempt_ledger.py" append "$repo" "$stage" "$payload"
+}
+
 pc_fix_collect() (
   local repo="$1" stage="$2" yaml="$1/state/state.yaml"
   validate_stage_id "$stage" || return 2
@@ -927,11 +940,15 @@ pc_fix_collect() (
   family="$(costlog_family_for_identity "$identity")"
   budget_account_tokens_from_dispatch "$repo" "$log_path" fixer "$work" "$start_epoch" "$family" || return 1
   costlog_append "$repo" "$stage" fixer "$identity" "$log_path" "$wall" "$result" "$work" "$start_epoch" || return 1
+  local candidate=""
+  trap 'rc=$?; pc_record_fixer_collection "$rc" "$repo" "$stage" "$round" "$started" "$identity" "$status" "$result" "$candidate" ||
+    log "attempt ledger: could not record fixer round $round for $stage" || true
+    rm -rf "$scratch"; release_repo_lock "$repo"; exit "$rc"' EXIT
   tokens="$(tail -n 1 "$repo/state/cost-log.jsonl" | jq -r '.total_tokens // 0')" || return 1
   state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fixer_tokens = $tokens' \
     --arg id "$stage" --argjson tokens "$tokens" || return 1
 
-  local outcome=refused code=3 note candidate="" reference=refused
+  local outcome=refused code=3 note reference=refused
   local hooks common expected
   hooks="$(operator_hooks_path "$repo")" || return 1
   local config_index="${GIT_CONFIG_COUNT:-0}"
@@ -1060,6 +1077,8 @@ pc_reassessment() (
       | .worker_pid = null | .verifier_pid = null | .verifier_started_at = null
       | .verifier_completed_at = null | .verifier_completed_receipt = null | .verifier_artefact = null
       | del(.integration) | .reassessment = $record) | .current_stage = $id' --arg id "$stage" --argjson record "$record" || return 1
+  python3 -B "$script_dir/lib/attempt_ledger.py" reassessed "$repo" "$stage" "$decision" "${AUTOMETTA_ACTOR:-unknown}" ||
+    log "attempt ledger: could not record reassessment for $stage" || true
   rm -f "$repo/state/repair-claims/$stage.json" || log "reassessment armed; obsolete claim file could not be removed"
   pc_journal_outcome "$repo" "$journal" acted "queued verifier reassessment at $candidate; $archive"
   log "reassessment armed at $candidate; the next eligible tick dispatches the verifier"
@@ -1613,6 +1632,7 @@ exactly what it is asked for.
                                         append and commit a PROPOSED-AMENDMENT;
                                         requeues nothing
   requeue <repo> <stage-id>             run requeue-stage.sh
+  attempts <show|backfill> ...          read or rebuild the stage attempt ledger
   recovery-report <repo> --since DATE   report the first ten recorded failures since DATE
   repair-activity <repo> <stage> <claim|takeover|investigating|fixing|release> <plan.json> [owner]
                                         record who is working a failure
@@ -1668,6 +1688,7 @@ main() {
       pc_fix "$fix_repo" "$@"
       ;;
     fix-collect) [[ $# -eq 2 ]] || return 2; pc_fix_collect "$(cd "$1" && pwd -P)" "$2" ;;
+    attempts) "$script_dir/attempts.sh" "$@" ;;
     recovery-plan) [[ $# -eq 2 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" ;;
     reassess) [[ $# -eq 3 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" "$3" ;;
     resume-to-verifier)

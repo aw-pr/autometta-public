@@ -68,7 +68,7 @@ agent_id="${pid}-$(date +%s)"
 
 tmp="$(mktemp "$active_dir/.register.XXXXXX")"
 trap 'rm -f -- "$tmp"' EXIT
-python3 - "$tmp" "$pid" "$role" "$family" "$identity" "$card_path" "$log_path" \
+python3 -B - "$tmp" "$pid" "$role" "$family" "$identity" "$card_path" "$log_path" \
   "$budget_seconds" "$started_at" "$agent_id" "$working_dir" "$log_streams" "$quota_start" "$script_dir" "$repo_root" "$active_dir/${pid}.json" <<'PY'
 import json
 import os
@@ -111,18 +111,27 @@ with open(out, "w", encoding="utf-8") as fh:
     json.dump(doc, fh, indent=2, sort_keys=True)
     fh.write("\n")
 os.replace(out, entry)
+stage = os.path.splitext(os.path.basename(card_path))[0]
+sys.path.insert(0, script_dir + "/lib")
+if role in ("worker", "verifier"):
+    try:
+        from attempt_ledger import append
+        event = role + "_started"
+        append(repo_root, stage, dict(event=event, key=f"{event}:{doc['pid']}:{started_at}",
+                                     identity=identity, family=family, pid=doc["pid"], started_at=started_at))
+    except Exception as exc:
+        print(f"attempt ledger: could not record {role} start for {stage}: {exc}", file=sys.stderr)
 if role == "verifier" and sys.platform == "darwin" and os.environ.get("AUTOMETTA_PANEL_MEMBER") != "1":
     try:
         subprocess.Popen(
             [sys.executable, script_dir + "/lib/verifier_exit_wake.py", repo_root, entry, doc["registration_id"],
-             pid, os.path.splitext(os.path.basename(card_path))[0], budget_seconds],
+             pid, stage, budget_seconds],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             close_fds=True, start_new_session=True,
         )
     except OSError:
         pass
 try:
-    sys.path.insert(0, script_dir + "/lib")
     from lifecycle_events import agent_event
     agent_event(repo_root, doc)
 except Exception:
