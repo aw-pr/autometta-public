@@ -12,8 +12,8 @@
 - **Worker effort:** medium
 - **Verifier effort:** high
 - **Verifier panel:** false
-- **Recovery attempts:** 3
-- **Recovery attempt:** 3
+- **Recovery attempts:** 5
+- **Recovery attempt:** 4
 - **Depends on:** 198-verdict-failure-class
 - **Dispatch:** serial
 - **Pairing rationale:** `scripts/tick.sh` and `scripts/spawn-verifier.sh` are harness core, so the worker sits at the frontier-reasoning tier: Sonnet 5.5 workers landed one of seven harness cards in the 183 to 193 batch. Opus 5.5 at medium made both of 194's repairs correctly. GPT-6.2 Sol at high found real defects on the harness cards it verified in that batch (33 of 37 classified GPT-6.2 FAIL verdicts were implementation defects) and costs about a sixth of Astra for each verification. This departs from the default in `skills/autometta-weekly-review/SKILL.md` of a Claude verifier for harness cards, so the seat check under the Codex sandbox at card review decides it: if any acceptance command cannot run there, the pairing becomes a GPT-6.2 Sol worker under an Opus 5.5 verifier.
@@ -186,3 +186,23 @@ Run the frozen test and the eight regressions of criterion 2, and `bash scripts/
 
 The independent verifier reads `state/uat/199-contract-check-fails-attempt/reassess-3-index.md` first: it says what the attempt 2 verdict found, what the amendment changed and what was reproduced. It judges the candidate by the amended line, repeats the reproductions with fixtures of its own, drives a checker ended by a signal and a base run that passes with stray standard-error output (both are faults under the amended line), spot-checks the fixtures of criterion 3 that passed on attempts 1 and 2, and fails the stage if the amendment removes something the Objective asks for.
 
+
+## Recovery log
+
+Attempt 3 started at 13:45:06 UTC on 30 November 2026 from `0e3b30f`. The Opus 5.5 worker applied the reviewed patch and reported pass at 13:56:32. The independent GPT-6.2 Sol verifier passed criteria 1 and 2 and failed criterion 3 at 14:02:34, with three further entries (4 to 6). The tick preserved `wip/199-contract-check-fails-attempt-attempt-3` at `aa81172f17a42b1652f31d071eb4160e33fcebe1`. The card, envelope, verdict and both logs are checksummed in `state/uat/199-contract-check-fails-attempt/attempt-3/`. The pair used 3,927,110 cache-inclusive tokens (worker 1,407,913, verifier 2,519,197).
+
+Diagnosis: four implementation defects, each reproduced by the verifier, and none in the card. (A) A candidate checker that exits 0 beside a standard-error line that is not its own dispatched a verifier; the amended line makes that a configuration fault in either tree. (B) Whitespace-only standard-error lines were dropped, so a base run that wrote one was taken as clean. (C) Preservation: an unreadable untracked file made the broad `git add` fail and the refused work was never pinned, which Deliverable 2 forbids. (D) The tick-written FAIL evidence lacked the checked test path when the checker's own message did not name it.
+
+Attempt ceiling, 30 November 2026: the operator, present in the orchestration chat, raised this run's attempts past three ("keep amending the card to get a fix past the max fails"); the orchestrator set five. Nothing else in the card changes.
+
+Repair, attempt 4 of 5: one child commit on the preserved revision, `873f61dbdce9971eed9919ab7321c0358b7045cb`, pinned at `refs/autometta/repair/199-contract-check-fails-attempt-4`. It replaces the two predicates in `scripts/verify-sdk.py` with one classifier applied to both trees at every exit status, counts blank and whitespace-only lines as foreign, stages with `--ignore-errors` in `preserve_failed_work` and logs what it could not stage, writes `Checked path:` into the FAIL evidence, and corrects `docs/tick-loop.md` and `docs/dispatch-contract.md`. A caller that passes no base tip keeps today's behaviour, as Deliverable 3 says. Before and after for A to D, the controls, the frozen test and the eight regressions are in `state/uat/199-contract-check-fails-attempt/repair-4-evidence.txt`. `reassess` cannot carry it, because it holds the attempt limit at the value the card had at dispatch, so a worker applies it as a patch.
+
+## Re-brief for attempt 4
+
+Apply the whole candidate as one patch onto the dispatch base, leaving out the compiled files earlier preservation committed: `git diff 0e3b30fb5a1183728a6dee1cd11abf017f2720a5 873f61dbdce9971eed9919ab7321c0358b7045cb -- . ':(exclude)*.pyc' | git apply`. Change nothing else: no further clean-up, no new probe, no edit to the checker, this card or the frozen test. If the patch does not apply cleanly, stop and say so in the envelope with status `fail`. Do not commit any `__pycache__` file.
+
+The rule is the amended line in the Recovery log entry before last; it governs over criterion 3(d), Deliverable 1 and defect 1 of the attempt 2 re-brief wherever they differ.
+
+Run the frozen test and the eight regressions of criterion 2, each with a disposable `AUTOMETTA_HOME`, and cite each output in the envelope. Then run `bash state/uat/199-contract-check-fails-attempt/repair-4-fixture.sh` from the repo root, or the same four cases with a fixture of your own, and cite the results for A to D.
+
+The independent verifier reads `state/uat/199-contract-check-fails-attempt/attempt-4-index.md` first. It repeats the attempt 3 verdict's reproductions with fixtures of its own, judges the candidate by the amended line, spot-checks the criterion 3 fixtures that passed on attempts 1 to 3, and fails the stage if any change removes something the Objective asks for.
