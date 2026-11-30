@@ -50,7 +50,7 @@ This is the only time you may ask anything. Do all of it in one go.
 3. **Ask the start questions, once, with the defaults filled in.**
    - **Which repos are in the run, and which chat attends each.** A repo with
      queued work and no chat is yours from the start.
-   - **Attempts per stage:** default three. A higher figure is the operator's
+   - **Attempts per stage:** default ten. A higher figure is the operator's
      ceiling for this run and never exceeds the card's `Recovery attempts`.
    - **Halt clears:** default one `failure-cap` clear per repo per UTC day.
    - **Empty queues:** default report only. With a named ready list per repo

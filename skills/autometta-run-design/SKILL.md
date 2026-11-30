@@ -196,10 +196,10 @@ The report leaves the cap and recorded spend untouched.
 
 ## Recovery planning
 
-Default to three total worker attempts per stage, recorded as
-`Recovery attempts: 3`; honour explicit operator overrides. Estimate one
+Default to ten total worker attempts per stage, recorded as
+`Recovery attempts: 10`; honour explicit operator overrides. Estimate one
 attempt separately from retry headroom: the allowance is not a promise that
-all three fit, and existing budgets remain binding. The escalation chat
+all ten fit, and existing budgets remain binding. The escalation chat
 diagnoses and repairs each failure through the standard recovery policy;
 no automatic blind rerun or new model polling loop is created.
 

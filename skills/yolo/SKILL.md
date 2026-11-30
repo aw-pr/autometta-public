@@ -6,7 +6,7 @@ description: >-
   prompt before they leave, then work every failure, stall,
   halt and awaiting integration on the queued run under a written standing
   authority, park whatever needs the operator, stop any stage at its agreed
-  attempt ceiling (three unless the operator set more), and hand back a
+  attempt ceiling (ten unless the operator set otherwise), and hand back a
   decision log with the lessons recorded for the weekly review. Use ONLY when the operator says "yolo", "YOLO this run",
   "attend the run without me", "run it overnight", "mind it while I'm away",
   or "spend the window down before it resets". Needs an Autometta subscriber
@@ -59,7 +59,7 @@ This is the only time you may ask anything. Do all of it in one go.
      if it is on. YOLO sets no figure of its own.
    - **Repo token cap:** the resting cap and the headroom left in this UTC
      day. Offer a drain only if the queued cards' spend basis exceeds it.
-   - **Attempts per stage:** default three. In force: each card's `Recovery
+   - **Attempts per stage:** default ten. In force: each card's `Recovery
      attempts`. A higher figure applies only to the cards that carry it, and
      only for this run.
    - **Stop time:** default the end of the declared overnight window, else
@@ -136,7 +136,7 @@ family or changes auth route. YOLO adds three things:
   current state, and re-check the episode before any mutation: the tick or
   another chat may have moved it.
 - **Classify as the escalations skill does.** If the evidence does not settle
-  the class, park. A guess costs a dispatch and one of three attempts.
+  the class, park. A guess costs a dispatch and one of its attempts.
 - **Prefer what git can undo.** A re-brief, a preserved branch and a requeue
   are all revertible. Whatever changes what was asked for, or whether it was
   met, is not yours.
@@ -251,7 +251,7 @@ and a plain `requeue-stage.sh` (no `--keep-budget`) on the affected stage.
 ## Hard stops
 
 **The last agreed attempt ends a stage.** Count every worker dispatch as the
-escalations skill does. The ceiling is three, or the figure the operator
+escalations skill does. The ceiling is ten, or the figure the operator
 agreed at the start prompt where the card's `Recovery attempts` allows it.
 When a stage's attempt at the ceiling fails there is no further attempt: not
 when the diagnosis is certain, not through a new pairing, a new card, a new

@@ -40,7 +40,7 @@ specific ways:
 
 ## Recovery allowance and evidence
 
-The standard orchestration policy allows three total implementation attempts per stage,
+The standard orchestration policy allows ten total implementation attempts per stage,
 including the initial worker and any orchestrator repair; a recorded operator limit wins. Follow
 `autometta-escalations` to diagnose and record the actual attempt number before
 requeue. This script resets per-attempt counters, not the recovery allowance.

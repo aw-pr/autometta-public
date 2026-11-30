@@ -85,8 +85,8 @@ incomplete usage or missing prices alongside the known subtotal. See
 
 ## Recovery limit
 
-Record `Recovery attempts: 3` for a normal stage: initial attempt plus at most
-two diagnosed repairs, subject to existing spend/quota gates. A stricter
+Record `Recovery attempts: 10` for a normal stage: initial attempt plus at most
+nine diagnosed repairs, subject to existing spend/quota gates. A stricter
 operator limit overrides it. This is the orchestration-chat policy, not an
 automatic retry counter in the tick. The card's Recovery log preserves actual
 worker starts across requeues; missing evidence still prevents acceptance.
