@@ -72,6 +72,34 @@ def number(card, key, default):
     return int(value)
 
 
+def waiting_reassessment(row, binding):
+    return bool(row.get("reassessment") and
+                row.get("stall_marker") == "reassessment-held-before-dispatch" and
+                binding["verifier_attempts"] == row["reassessment"]["verifier_floor"])
+
+
+def verifier_attempts_left(row, binding, cap):
+    """Verifier attempts a reassessment may still use; the plan and the guard share it.
+
+    A stage normally reaches recovery having consumed a verifier attempt. A
+    verdict the tick wrote before any verifier ran (the candidate failed the
+    required contract check) returns its attempt, so a verifier_failed stage
+    with no consumed attempt qualifies when its completion receipt names
+    attempt 0 and matches the FAIL, as does a held reassessment whose floor
+    is 0.
+    """
+    used = binding["verifier_attempts"] or 0
+    if not used:
+        receipt = row.get("verifier_completed_receipt") or {}
+        settled_without_verifier = (
+            binding["status"] == "verifier_failed" and binding["report_sha256"] is not None and
+            binding["verifier_started"] and receipt.get("sha256") == binding["report_sha256"] and
+            receipt.get("dispatch") == f"0:{binding['verifier_started']}")
+        if not (settled_without_verifier or waiting_reassessment(row, binding)):
+            return 0
+    return max(0, int(cap) - used)
+
+
 def card_comparison(card, route):
     text = re.sub(r"^- \*\*Recovery attempt:\*\* [0-9]+\s*$", "", card, flags=re.M)
     if route == "oracle":
@@ -268,8 +296,10 @@ def main():
         from repair_activity import current_view
         report = repo / "state/verifiers" / (stage + ".json")
         findings = contents(report).get("criteria", []) if report.is_file() else []
-        attempts_left = max(0, int(cap) - (binding["verifier_attempts"] or 0))
-        if not attempts_left:
+        attempts_left = verifier_attempts_left(row, binding, cap)
+        if not attempts_left and not binding["verifier_attempts"]:
+            review = "No verifier attempt was used and no tick verdict binds this episode; requeue rather than reassess."
+        elif not attempts_left:
             review = "Park until the operator reviews the exhausted verifier allowance."
         elif not binding["report_sha256"]:
             review = "Diagnose the missing verdict and test the environment before evidence-only reassessment."
@@ -295,11 +325,8 @@ def main():
         require(head.get("status") == "completed" and (head.get("integration") or {}).get("state") == "merged"
                 and head.get("commit"), "predecessor has not landed")
         git(repo, "merge-base", "--is-ancestor", head["commit"], binding["preserved"])
-    require(binding["verifier_attempts"] and binding["verifier_attempts"] < int(cap), "verifier attempt cap reached")
-    waiting_reassessment = (row.get("reassessment") and
-                            row.get("stall_marker") == "reassessment-held-before-dispatch" and
-                            binding["verifier_attempts"] == row["reassessment"]["verifier_floor"])
-    require(binding["worker_started"] and (binding["verifier_started"] or waiting_reassessment),
+    require(verifier_attempts_left(row, binding, cap), "verifier attempt cap reached")
+    require(binding["worker_started"] and (binding["verifier_started"] or waiting_reassessment(row, binding)),
             "missing dispatch identity")
     for role in ("verifier_pid", "worker_pid"):
         if row.get(role):
@@ -318,7 +345,7 @@ def main():
         receipt = row.get("verifier_completed_receipt")
         if receipt:
             require(receipt["sha256"] == binding["report_sha256"] and
-                    receipt["dispatch"] == f"{binding['verifier_attempts']}:{binding['verifier_started']}",
+                    receipt["dispatch"] == f"{binding['verifier_attempts'] or 0}:{binding['verifier_started']}",
                     "FAIL differs from recorded dispatch receipt")
     else:
         require(binding["report_sha256"] is None, "stalled stage has a verdict; reconcile it first")

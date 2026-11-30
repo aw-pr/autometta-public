@@ -1462,6 +1462,11 @@ guard_reassessment() {
   return 1
 }
 
+# The status spawn-verifier.sh (and spawn-verifier-panel.sh) exit with when
+# the candidate tree fails the required contract check and a detached copy of
+# the stage's dispatch_base_tip passes it. The attempt fails; the repo goes on.
+CONTRACT_CHECK_REFUSED_STATUS=65
+
 spawn_verifier_for_stage() {
   local card_path="$1" repo_root="$2" work_dir="$3"
   if [[ -d "$work_dir" ]]; then
@@ -2827,8 +2832,9 @@ preserve_failed_work() {
   local non_state_changes
   non_state_changes="$(git -C "$work_dir" status --porcelain -- . ':(exclude)state' 2>/dev/null || true)"
   if [[ -z "$non_state_changes" ]] && ! card_deliverables_exist "$work_dir" "$card_path"; then
-    log "stage ${stage_id} ${reason_label}: clean worktree, nothing to preserve"
-    return 0
+    pin_committed_run_tip "$repo_root" "$state_yaml" "$stage_id" "$work_dir" "$wip_branch" "$attempt" "$reason_label" \
+      "clean worktree, nothing to preserve"
+    return
   fi
   if [[ -z "$worker_identity" ]]; then
     log "stage ${stage_id} ${reason_label}: worker identity missing; preservation skipped and worktree left standing"
@@ -2862,7 +2868,16 @@ preserve_failed_work() {
   (
     cd "$work_dir"
     git reset -q HEAD -- state
-    git add -- . ':(exclude)state'
+    # A path git cannot read must not cost the readable work: stage what can
+    # be staged, and name what was left behind.
+    if ! git add --ignore-errors -- . ':(exclude)state'; then
+      local skipped
+      while IFS= read -r skipped; do
+        [[ -n "$skipped" ]] || continue
+        log "stage ${stage_id} ${reason_label}: could not stage ${skipped}; preserving the rest without it"
+      done < <(git ls-files --others --exclude-standard -- . ':(exclude)state' 2>/dev/null
+               git diff --name-only -- . ':(exclude)state' 2>/dev/null)
+    fi
     force_add_card_deliverables "$repo_root" "$stage_id" "$reason_label" "$card_path"
     git diff --cached --quiet && exit 3
     git commit --author="$worker_identity" \
@@ -2874,16 +2889,18 @@ preserve_failed_work() {
     # A prior stall may already have committed every deliverable, including
     # ignored ones that still make card_deliverables_exist return true.
     if (( commit_rc == 3 )); then
-      log "stage ${stage_id} ${reason_label}: no new work to preserve"
-      return 0
+      pin_committed_run_tip "$repo_root" "$state_yaml" "$stage_id" "$work_dir" "$wip_branch" "$attempt" "$reason_label" \
+        "no new work to preserve"
+      return
     fi
     log "stage ${stage_id} ${reason_label}: git commit preservation failed (exit ${commit_rc}); worktree left standing"
     return 1
   fi
 
   commit_sha="$(git -C "$work_dir" rev-parse HEAD 2>/dev/null || true)"
-  if [[ -z "$commit_sha" ]] \
-     || ! git -C "$repo_root" update-ref "refs/heads/${wip_branch}" "$commit_sha" "" 2>/dev/null; then
+  local pin_rc=0
+  record_preservation_pin "$repo_root" "$state_yaml" "$stage_id" "$commit_sha" "$wip_branch" "$attempt" "$reason_label" || pin_rc=$?
+  if (( pin_rc == 2 )); then
     git -C "$work_dir" reset --mixed "$parent" >/dev/null 2>&1 || true
     cp -p "$index_backup" "$index_path" 2>/dev/null || true
     rm -f "$index_backup"
@@ -2891,7 +2908,19 @@ preserve_failed_work() {
     return 1
   fi
   rm -f "$index_backup"
+  return "$pin_rc"
+}
 
+# record_preservation_pin <repo> <state-yaml> <stage> <sha> <wip-branch> <attempt> <label>
+# Create the append-only wip ref at sha and record it on the stage. Returns 2
+# when the ref could not be created (the caller rolls back), 1 when the ref
+# exists but state recording failed.
+record_preservation_pin() {
+  local repo_root="$1" state_yaml="$2" stage_id="$3" commit_sha="$4" wip_branch="$5" attempt="$6" reason_label="$7"
+  if [[ -z "$commit_sha" ]] \
+     || ! git -C "$repo_root" update-ref "refs/heads/${wip_branch}" "$commit_sha" "" 2>/dev/null; then
+    return 2
+  fi
   if ! state_apply_json "$state_yaml" \
       '(.stages[] | select(.id == $id)) |= (.wip_commit = $sha | .wip_worker_started_at = .started_at)
        | (.stages[] | select(.id == $id)).wip_branch = $branch' \
@@ -2901,6 +2930,36 @@ preserve_failed_work() {
   fi
   log "stage ${stage_id} ${reason_label}: preserved attempt ${attempt} as ${commit_sha} on ${wip_branch}"
   return 0
+}
+
+# pin_committed_run_tip <repo> <state-yaml> <stage> <work-dir> <wip-branch> <attempt> <label> <nothing-message>
+# A clean run worktree can still hold work: commits on the run branch, which
+# requeue deletes. Pin the run tip when it is ahead of the stage's dispatch
+# base and no wip ref of the stage already contains it.
+pin_committed_run_tip() {
+  local repo_root="$1" state_yaml="$2" stage_id="$3" work_dir="$4" wip_branch="$5" attempt="$6" reason_label="$7" nothing="$8"
+  local tip base pinned pin_rc=0
+  tip="$(git -C "$work_dir" rev-parse --verify -q HEAD 2>/dev/null || true)"
+  base="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
+    '[.stages[] | select(.id == $id)][0] | .dispatch_base_tip // (if (.base_branch // "") != "" then "refs/heads/" + .base_branch else "" end)')"
+  base="$(git -C "$repo_root" rev-parse --verify -q "${base:-HEAD}^{commit}" 2>/dev/null || true)"
+  if [[ -z "$tip" || -z "$base" ]] || git -C "$repo_root" merge-base --is-ancestor "$tip" "$base" 2>/dev/null; then
+    log "stage ${stage_id} ${reason_label}: ${nothing}"
+    return 0
+  fi
+  while IFS= read -r pinned; do
+    [[ -n "$pinned" ]] || continue
+    if git -C "$repo_root" merge-base --is-ancestor "$tip" "$pinned" 2>/dev/null; then
+      log "stage ${stage_id} ${reason_label}: ${nothing}; committed run tip ${tip} is already pinned"
+      return 0
+    fi
+  done < <(git -C "$repo_root" for-each-ref --format='%(objectname)' "refs/heads/wip/${stage_id}-attempt-*" 2>/dev/null || true)
+  record_preservation_pin "$repo_root" "$state_yaml" "$stage_id" "$tip" "$wip_branch" "$attempt" "$reason_label" || pin_rc=$?
+  if (( pin_rc == 2 )); then
+    log "stage ${stage_id} ${reason_label}: could not create append-only ${wip_branch} for committed run tip ${tip}; worktree left standing"
+    return 1
+  fi
+  return "$pin_rc"
 }
 
 # Card metadata survives requeue, unlike the per-attempt auto_retries field.
@@ -3667,6 +3726,16 @@ consume_verifier_artefact() {
     return 0
   fi
   costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct"
+  settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result"
+}
+
+# settle_verifier_verdict <repo> <state-yaml> <stage> <artefact-rel> <manifest> <pass|fail>
+# The steps after a verdict is accounted for: record the lesson outcome,
+# land or fail the stage, record the recovery observation, and resolve its
+# pipeline pair. Shared by a verifier's own artefact and the verdict the tick
+# writes when the candidate fails the required contract check.
+settle_verifier_verdict() {
+  local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4" manifest_path="$5" verifier_result="$6"
   "$script_dir/lesson-receipts.sh" consume "$repo_root" "$stage_id" "$artefact" >/dev/null 2>&1 || true
   _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path"
   if [[ "$verifier_result" != pass || -d "$repo_root/state/uat/$stage_id/verification-history" ]]; then
@@ -3686,6 +3755,83 @@ consume_verifier_artefact() {
   elif [[ "$pair_tail" == "$stage_id" ]]; then
     pipeline_after_tail_resolution "$state_yaml" "$stage_id"
   fi
+}
+
+# write_contract_check_verdict <repo> <stage> <card> <preflight-output>
+# The candidate tree failed the required contract check before any verifier
+# started. Write the verdict a verifier would have had to reach: one FAIL
+# entry, numbered after the card's last acceptance criterion, whose evidence
+# is the checker's command, exit and output from the spawn's receipt.
+write_contract_check_verdict() {
+  local repo_root="$1" stage_id="$2" card_path="$3" preflight="$4"
+  local artefact="state/verifiers/${stage_id}.json" receipt command checker_exit checker_output base_note
+  local last_criterion test_file evidence tmp_artefact
+  receipt="$(awk '/^## Required contract check/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }' "$preflight" 2>/dev/null || true)"
+  command="$(printf '%s\n' "$receipt" | sed -n 's/^- Command: `\(.*\)`$/\1/p' | head -n 1)"
+  checker_exit="$(printf '%s\n' "$receipt" | sed -n 's/^- Checker exit: //p' | head -n 1)"
+  checker_output="$(printf '%s\n' "$receipt" | awk '/^```text$/ { on = 1; next } on && /^```$/ { exit } on { print }')"
+  base_note="$(printf '%s\n' "$receipt" | grep -E '^(Dispatch base tree|- Base command:|The dispatch base tree passes)' || true)"
+  last_criterion="$(awk '/^## / { in_section = ($0 ~ /^## Acceptance criteria/) } in_section && /^[0-9]+\. / { n = $1 + 0; if (n > max) max = n } END { print max + 0 }' "$card_path" 2>/dev/null || printf '0')"
+  [[ "$last_criterion" =~ ^[0-9]+$ ]] || last_criterion=0
+  # The checker's own expressions, verbatim, so the path reported is the path
+  # check-contract-test-gate.sh checked, in every form it accepts.
+  local declared_test_py
+  IFS= read -r -d '' declared_test_py <<'PY' || true
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+sections = re.findall(r"^## Contract tests?[ \t]*\r?$(.*?)(?=^## |\Z)", text,
+                      re.MULTILINE | re.DOTALL | re.IGNORECASE)
+if len(sections) == 1:
+    values = re.findall(r"^\s*-?\s*" + "Test file" + r":\s*(.*?)\s*$",
+                        sections[0].replace("*", "").replace("`", ""), re.MULTILINE)
+    if len(values) == 1:
+        print(re.sub(r"\s+\([^)]*\)\s*$", "", values[0]))
+PY
+  test_file="$(python3 -c "$declared_test_py" "$card_path" 2>/dev/null)"
+  printf -v evidence 'The required contract check refused the candidate tree before any verifier started.\nCommand: %s\nChecker exit: %s\nChecked path: %s\nChecked tree: %s\nChecker output:\n%s\n%s' \
+    "${command:-unknown}" "${checker_exit:-unknown}" "${test_file:-unknown (the card declares no Test file)}" \
+    "$(worktree_path_for_stage "$repo_root" "$stage_id")" \
+    "${checker_output:-(no checker output captured)}" "$base_note"
+  [[ -n "$test_file" ]] || test_file="the card's frozen test"
+  tmp_artefact="$repo_root/state/verifiers/.${stage_id}.json.tmp.$$"
+  mkdir -p "$repo_root/state/verifiers"
+  if ! jq -n \
+      --arg stage "$stage_id" \
+      --arg invocation "scripts/tick.sh required contract check before verifier dispatch: ${command:-unknown}" \
+      --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      --argjson id "$((last_criterion + 1))" \
+      --arg evidence "$evidence" \
+      --arg breaks "Contract test: the frozen block of ${test_file} and its Assertions digest on the card" \
+      '{stage_id: $stage,
+        verifier_identity: "Autometta tick contract gate (scripts/check-contract-test-gate.sh)",
+        verifier_invocation: $invocation,
+        ran_at: $now,
+        criteria: [{id: $id, name: "Required contract check", verdict: "FAIL", evidence: $evidence,
+                    failure_class: "implementation",
+                    defect_class: "A candidate tree that changes, duplicates or adds a frozen contract block the card does not account for",
+                    breaks: $breaks}],
+        additional_findings: "No verifier agent was started: the candidate failed the required contract check and the dispatch base tree passed it.",
+        overall: "FAIL"}' >"$tmp_artefact" || ! mv -f "$tmp_artefact" "$repo_root/$artefact"; then
+    rm -f "$tmp_artefact"
+    return 1
+  fi
+}
+
+# fail_attempt_on_contract_check <repo> <state-yaml> <stage> <manifest>
+# Settle the verdict write_contract_check_verdict wrote as any FAIL, with the
+# reserved attempt returned. No tokens are booked and the verifier log is
+# never read: no verifier ran.
+fail_attempt_on_contract_check() {
+  local repo_root="$1" state_yaml="$2" stage_id="$3" manifest_path="$4"
+  local artefact="state/verifiers/${stage_id}.json"
+  state_apply_json "$state_yaml" \
+    '(.stages[] | select(.id == $id)).verifier_attempts =
+       ([((.stages[] | select(.id == $id) | .verifier_attempts // 0) - 1), 0] | max)
+     | (.stages[] | select(.id == $id)).verifier_pid = null
+     | (.stages[] | select(.id == $id)).verifier_artefact = $artefact' \
+    --arg id "$stage_id" --arg artefact "$artefact"
+  stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
+  settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" fail
 }
 
 # The displayed current stage is the normal fast path. When a pipeline pair,
@@ -4840,9 +4986,25 @@ _process_repo_locked() {
         --arg id "$current_stage" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       local verifier_work_dir
       verifier_work_dir="$(worktree_path_for_stage "$repo_root" "$current_stage")"
-      local verifier_spawn_rc=0
-      spawn_verifier_for_stage "$card_path" "$repo_root" "$verifier_work_dir" || verifier_spawn_rc=$?
-      if (( verifier_spawn_rc != 0 )); then
+      local verifier_spawn_rc=0 verifier_preflight="$repo_root/state/logs/${current_stage}-verifier-preflight.out"
+      spawn_verifier_for_stage "$card_path" "$repo_root" "$verifier_work_dir" >"$verifier_preflight" || verifier_spawn_rc=$?
+      cat "$verifier_preflight" 2>/dev/null || true
+      local contract_verdict_written=false
+      # A reassessed candidate already passed this check, so its refusal halts.
+      # The status alone is not the verdict: any command in the spawn can exit
+      # 65, so a refusal also needs the classifier's own receipt line.
+      if (( verifier_spawn_rc == CONTRACT_CHECK_REFUSED_STATUS )) &&
+         grep -qF "The dispatch base tree passes, so the refusal is the candidate's." "$verifier_preflight" 2>/dev/null &&
+         [[ "$(state_json "$state_yaml" | jq -r --arg id "$current_stage" \
+              '[.stages[] | select(.id == $id)][0].reassessment // null | type')" == null ]] &&
+         write_contract_check_verdict "$repo_root" "$current_stage" "$card_path" "$verifier_preflight"; then
+        contract_verdict_written=true
+      fi
+      rm -f "$verifier_preflight"
+      if [[ "$contract_verdict_written" == true ]]; then
+        fail_attempt_on_contract_check "$repo_root" "$state_yaml" "$current_stage" "$manifest_path"
+        log "stage ${current_stage} failed its attempt: the candidate failed the required contract check before a verifier started (exit ${verifier_spawn_rc}); verdict written to state/verifiers/${current_stage}.json, reserved attempt returned"
+      elif (( verifier_spawn_rc != 0 )); then
         halt_dispatch_configuration_fault "$repo_root" "$current_stage" verifier
         pipeline_after_member_failure "$state_yaml" "$current_stage"
         log "stage ${current_stage} halted: verifier dispatch command failed before an agent started (dispatch-configuration-fault, exit ${verifier_spawn_rc}); reserved attempt returned"
