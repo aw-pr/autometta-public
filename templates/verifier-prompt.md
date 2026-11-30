@@ -21,6 +21,7 @@ You are a verifier dispatched into the dispatch-contract loop. Your verifier ide
     - Use `card` if the card's requirements or evidence instructions must be clarified or corrected before the finding can be judged.
     - Use `oracle` if the frozen test must be corrected because it measures a different condition from the one the card specifies.
     - Use `implementation` if the candidate fails the card as written and repairing the candidate suffices to resolve the finding.
+11. A criterion you judge with fixtures, probes or cases of your own fails only on a case the card names, or on evidence that a requirement the card states is unmet under inputs and conditions the card names or that normal use produces. A further case that needs a condition the card does not name and normal use does not produce, such as a shim that makes a system tool exit with a chosen status or an input far outside the card's stated range, does not fail the stage. Record it in `additional_findings` on a line of its own beginning `FOLLOW-UP:`, with its reproduction and the requirement it would test, so the orchestrator can card it.
 
 You evaluate the **dirty working tree** the worker left behind, not a committed snapshot. The worker does not commit its own output; the orchestrator commits on PASS. Read changed files in place (`git diff`, `git status -s`, direct file reads) and check the acceptance criteria against that state.
 
