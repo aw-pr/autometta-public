@@ -62,6 +62,14 @@ gets there sooner. `card-lint` prints a `frontier-tier` NOTE (never an
 error) for either pin; answer it in the pairing rationale by saying why the
 role needs the tier.
 
+**Prefer GPT-6.1 Sol to GPT-6.2 Sol as verifier.** From 22 November, GPT-6.2 Sol
+verdicts in this repo ran 27 FAIL to 1 PASS, against 4 to 7 for GPT-6.1 Sol.
+Card 199 failed eight times under it, then passed on its first GPT-6.1 Sol
+verdict. As a worker GPT-6.2 Sol has the best record here (8 PASS to 3 FAIL),
+so keep it there. Open-ended criteria in the same period confound the figure,
+so this holds until the weekly review decides P-20261130-4abc. `card-lint`
+prints a `verifier-model` NOTE for a GPT-6.2 Sol verifier.
+
 ## 3. Gates
 
 Draw the dependency DAG before ordering the list. Any stage that reads what

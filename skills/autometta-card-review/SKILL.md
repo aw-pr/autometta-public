@@ -117,6 +117,8 @@ enough that its diff fits one sentence:
    worktree, command, exit status and observed result with the card evidence.
    Record an unavailable capability as an environment gap and preserve the
    cause separately from the result of any product assertion that ran.
+   For a Codex verifier seat choose GPT-6.1 Sol, not GPT-6.2 Sol
+   (autometta-run-design section 2; P-20261130-4abc).
 3. **Baseline.** Record red or green for each acceptance command, reusing
    evidence on unchanged source/environment. Run missing or invalidated checks.
    An unintended baseline failure (card 116), or
