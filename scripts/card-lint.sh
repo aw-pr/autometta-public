@@ -256,6 +256,16 @@ def lint_card(argument):
                           "cross-family model usually gets there sooner, unless judging this card needs the frontier tier")
             notes.setdefault(argument, []).append(("frontier-tier", advice))
 
+    # Advisory only, until the weekly review decides P-20261130-4abc: GPT-6.2 Sol
+    # verdicts ran 27 FAIL to 1 PASS here after it was routed in as a verifier.
+    verifier_identity = metadata_value(lines, "Verifier") or ""
+    if re.search(r"gpt-6[.-]2[ -]sol", verifier_identity, flags=re.IGNORECASE):
+        notes.setdefault(argument, []).append((
+            "verifier-model",
+            f"{verifier_identity} is the Verifier; prefer GPT-6.1 Sol until the weekly review "
+            "decides P-20261130-4abc, or say in the pairing rationale why this card needs it",
+        ))
+
     if metadata_value(lines, "Worker wall-clock") is None:
         findings.append(("budget", "add a '- **Worker wall-clock:** <duration>' line under Budget"))
     elif metadata_value(lines, "Verifier wall-clock") is None:
