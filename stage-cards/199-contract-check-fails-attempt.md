@@ -13,7 +13,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 7
+- **Recovery attempt:** 8
 - **Depends on:** 198-verdict-failure-class
 - **Dispatch:** serial
 - **Pairing rationale:** `scripts/tick.sh` and `scripts/spawn-verifier.sh` are harness core, so the worker sits at the frontier-reasoning tier: Sonnet 5.5 workers landed one of seven harness cards in the 183 to 193 batch. Opus 5.5 at medium made both of 194's repairs correctly. GPT-6.2 Sol at high found real defects on the harness cards it verified in that batch (33 of 37 classified GPT-6.2 FAIL verdicts were implementation defects) and costs about a sixth of Astra for each verification. This departs from the default in `skills/autometta-weekly-review/SKILL.md` of a Claude verifier for harness cards, so the seat check under the Codex sandbox at card review decides it: if any acceptance command cannot run there, the pairing becomes a GPT-6.2 Sol worker under an Opus 5.5 verifier.
@@ -246,3 +246,17 @@ Apply the whole candidate as one patch onto the dispatch base: `git diff 0a78cba
 The rules are the amended lines in the Recovery log: the refusal line in the entry after the attempt 2 record, and criterion 3(e) as amended in the last entry. Run the frozen test and the eight regressions of criterion 2, each with a disposable `AUTOMETTA_HOME`, and cite each output.
 
 The independent verifier reads `state/uat/199-contract-check-fails-attempt/reassess-7-index.md` and `repair-7-evidence.txt` first, repeats the attempt 6 reproductions with fixtures of its own, judges the candidate by the amended lines, and fails the stage if any change removes something the Objective asks for.
+
+## Recovery log
+
+Attempt 7 started at 15:56:47 UTC on 30 November 2026 from `1286987`. The worker applied the reviewed patch and reported pass at 16:02:29. The independent GPT-6.2 Sol verifier passed criteria 1 and 2 and failed criterion 3 and entries 4 and 5 at 16:07:42. The tick now treats a stray 65 as a configuration fault, but the spawn script itself still exited 65 for it, which Deliverable 1 forbids, and `docs/tick-loop.md` and `docs/dispatch-contract.md` still described the attempt 6 behaviour. Both are leftovers of the attempt 7 repair, not new classes. The tick preserved `wip/199-contract-check-fails-attempt-attempt-7` at `186e57668e6cfe49f790fe25646a81c5d76f33d8`; the verdict, envelope, logs and card are in `state/uat/199-contract-check-fails-attempt/attempt-7/`.
+
+Amendment, 30 November 2026, approved by the operator in the orchestration chat after seven attempts ("Close criterion 3, then send"). Old, criterion 3: "The frozen test does not reach the following, so the verifier drives each and fails the stage on any of them", with the verifier also asked by the attempt 2 re-brief to try "at least two further members of the class". New: criterion 3 is a closed list. The verifier drives (a) to (h) as amended and the eight cases listed in `state/uat/199-contract-check-fails-attempt/reassess-8-index.md`, which earlier verdicts found and later repairs fixed, and fails the stage on any of them or on a regression of criteria 1 and 2. A further member of a class that none of them covers is recorded in `additional_findings` as a proposed follow-up with its reproduction and does not fail the stage. Reason: each of the seven verdicts confirmed the previous fixes and then found a new, narrower case, so the open search had no end; the cases it found stay binding.
+
+Repair, attempt 8 of 10: one child commit on the preserved revision, `d193e6ad5c01d5ed0ec45a0974ea30f33fc159b1`, pinned at `refs/autometta/repair/199-contract-check-fails-attempt-8`. An EXIT trap in each spawn script turns a 65 from any command other than the classified refusal into 1, and the two doc paragraphs now match the code. Before and after for the stray 65, the genuine-refusal controls, the frozen test and the eight regressions are in `state/uat/199-contract-check-fails-attempt/repair-8-evidence.txt`. `reassess` still refuses on the stale `integration.state: merged` record (card 199a's defect), so a worker applies the patch.
+
+## Re-brief for attempt 8
+
+Apply the whole candidate as one patch onto the dispatch base: `git diff 12869872511392240e0745f57c91eb20b587baa1 d193e6ad5c01d5ed0ec45a0974ea30f33fc159b1 -- . ':(exclude)*.pyc' | git apply`. Change nothing else: no further clean-up, no edit to the checker, this card or the frozen test, and no `__pycache__` file committed. If the patch does not apply cleanly, stop and say so in the envelope with status `fail`. Run the frozen test and the eight regressions of criterion 2, each with a disposable `AUTOMETTA_HOME`, and cite each output.
+
+The independent verifier reads `state/uat/199-contract-check-fails-attempt/reassess-8-index.md` first and judges criterion 3 as the last Recovery log entry amends it: a closed list, with anything new recorded as a follow-up, not a failure.
