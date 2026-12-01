@@ -1,5 +1,6 @@
 """Inspect a failed verification episode and bind its reassessment to the evidence."""
 import datetime as dt
+from decimal import Decimal, localcontext
 import hashlib
 import json
 import os
@@ -70,6 +71,51 @@ def number(card, key, default):
     value = field(card, key) or str(default)
     require(re.fullmatch(r"[1-9]\d{0,5}", value), "invalid " + key)
     return int(value)
+
+
+def loop_field(card, name):
+    values = re.findall(r"^- \*\*" + re.escape(name) + r":\*\*[ \t]*(.*)$", card, re.M)
+    require(len(values) <= 1, "duplicate " + name)
+    if not values:
+        return None
+    value = values[0].strip()
+    return value[1:-1] if value.startswith("`") and value.endswith("`") else value
+
+
+def fixer_round_limit(card):
+    value = loop_field(card, "Fix rounds")
+    if value is None:
+        return number(card, "Recovery attempts", 10)
+    require(re.fullmatch(r"[0-9]+", value) and 1 <= int(value) <= 100, "invalid Fix rounds")
+    return int(value)
+
+
+def token_figure(value, label):
+    require(re.fullmatch(r"[0-9]+(?:\.[0-9]+M|M)?", value), f"invalid {label}")
+    if not value.endswith("M"):
+        return int(value)
+    with localcontext() as context:
+        context.prec = max(context.prec, len(value) + 6)
+        tokens = Decimal(value[:-1]) * 1_000_000
+        require(tokens == tokens.to_integral_value(), f"invalid {label}: fractional token")
+    return int(tokens)
+
+
+def fix_loop_settings(card):
+    limit = fixer_round_limit(card)
+    allowance = loop_field(card, "Loop allowance")
+    basis = loop_field(card, "Spend basis")
+    if basis is not None:
+        figure = (basis.split(maxsplit=1) or [""])[0]
+        if figure.startswith("`") and figure.endswith("`"):
+            figure = figure[1:-1]
+        basis = token_figure(figure, "Spend basis")
+    if allowance is not None:
+        allowance = token_figure(allowance, "Loop allowance")
+    else:
+        require(basis is not None, "missing Loop allowance and Spend basis")
+        allowance = 3 * basis
+    return {"rounds_limit": limit, "allowance_tokens": allowance}
 
 
 def waiting_reassessment(row, binding):
@@ -179,7 +225,7 @@ def validate_decision(repo, stage, card, row, decision, binding, archive):
         round_number = decision["fixer_round"]
         require(route == "repair" and type(round_number) is int and
                 round_number == row.get("fixer_round") and
-                1 <= round_number <= number(current, "Recovery attempts", 10), "invalid fixer round")
+                1 <= round_number <= fixer_round_limit(current), "invalid fixer round")
         require(log_only, "append the fixer's Recovery log")
     else:
         limit = number(previous_card, "Recovery attempts", 3)
@@ -332,6 +378,9 @@ def inspect_fix_envelope(path, expected, plan, started):
 
 
 def main():
+    if sys.argv[1] == "fix-loop-settings":
+        print(json.dumps(fix_loop_settings(Path(sys.argv[2]).read_text())))
+        return
     if sys.argv[1] == "fix-envelope":
         _, _, path, round_number, started = sys.argv
         print(json.dumps(inspect_fix_envelope(Path(path), int(round_number), json.load(sys.stdin), int(started))))
@@ -376,8 +425,16 @@ def main():
                              for c in findings if c.get("verdict") != "PASS"]), indent=2))
         return
     require(row["status"] in ("verifier_failed", "stalled"), "stage is not awaiting failure recovery")
-    require(not state.get("current_stage") and not any(r["status"] == "in_progress" for r in state["stages"]),
-            "repo already has active work")
+    loop_open = (row.get("fix_loop") or {}).get("state") == "open"
+    active = [r for r in state["stages"] if r["status"] == "in_progress"]
+    if loop_open:
+        def on_head_snapshot(other):
+            stacked = other.get("stacked") or {}
+            return (stacked.get("head") == stage and stacked.get("cut_commit") and
+                    stacked["cut_commit"] == other.get("dispatch_base_tip"))
+
+        active = [r for r in active if not on_head_snapshot(r)]
+    require(not active and not state.get("current_stage"), "repo already has active work")
     require(not state.get("pipeline_pair") and
             (row.get("integration") or {}).get("state") != "merged", "resolve the prior integration first")
     if row.get("lands_after"):
@@ -427,7 +484,7 @@ def main():
                 raise ValueError("live registered agent for " + stage)
         card_text = card.read_text()
         round_number = row.get("fixer_round", 0) + 1
-        require(1 <= round_number <= number(card_text, "Recovery attempts", 10), "fixer round limit reached")
+        require(1 <= round_number <= fixer_round_limit(card_text), "fixer round limit reached")
         verdict = report if report.exists() else archive / "verifier.json"
         print(json.dumps(dict(episode=binding, round=round_number, verdict=str(verdict.relative_to(repo)),
                               identity=field(card_text, "Fixer") or field(card_text, "Worker"))))

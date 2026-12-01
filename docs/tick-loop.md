@@ -714,6 +714,68 @@ working them: list, read the evidence, classify, propose a decision, act
 through `autometta-oracle`, `autometta-requeue` and `autometta-card-review`,
 then ack. It replaces the phat-controller skill's autonomous role.
 
+## Fix loop
+
+A verifier FAIL opens a loop when every failed criterion is classed
+`implementation` and the card supplies a valid allowance. This includes the
+implementation verdict the tick writes for a failed required contract check
+on the candidate. Each round uses the existing fixer, collection and
+reassessment checks. A fresh verifier PASS goes through ordinary landing.
+
+`Fix rounds` is a whole number from 1 to 100. When absent, the tick uses the
+card's `Recovery attempts`, or 10 if that is absent. The ceiling applies to
+the stage's cumulative `fixer_round`. The tick adds the rounds remaining to
+the verifier attempt cap, preserving the existing slack for missing reports.
+
+`Loop allowance` is a whole number of cache-inclusive tokens or a figure
+ending in `M` for millions. When absent, the allowance is three times the
+leading figure in `Spend basis`, in the same format. For example, `0.0005M`
+as the spend basis gives an allowance of 1,500 tokens. A malformed setting
+or missing allowance and spend basis leaves the FAIL on the ordinary path.
+The tick checks the allowance before each fixer and verifier dispatch. Spend
+sums recorded `total_tokens` for the stage's `fixer`, `verifier` and
+`referee` rows written since the loop opened. A dispatch in flight may
+finish past the allowance.
+
+The opening FAIL and rounds inside the loop leave the consecutive failure
+count and escalations alone. An unsuccessful stop leaves the stage
+`verifier_failed`, preserves its work and counts and escalates once. A PASS
+closes the loop as `passed` and resets the count. An open loop holds queue
+dispatch. Current repair ownership by a chat, or a refusal by an existing
+dispatch gate, holds the round. The tick claims each round as
+`autometta-tick` and releases it when collection finishes or the loop stops.
+
+Unsuccessful stop reasons are evaluated in this order:
+
+1. `allowance` when recorded spend has reached the allowance.
+2. `rounds-spent` when the cumulative ceiling bars the next round. An
+   accepted final round can still reach verification within the allowance.
+3. `no-progress` when the same criterion fails in three consecutive verdicts,
+   including the opening verdict.
+4. `class` when a verdict includes a failed criterion outside implementation.
+5. `dispute` when the fixer disputes a criterion.
+6. `blocked` when the fixer reports a blocker.
+7. `no-envelope` when the fixer exits without a valid envelope, or verification
+   exhausts its retries without a report.
+8. `fixer-timeout` when the fixer is still alive beyond the worker wall-clock
+   plus 30 minutes. The tick ends the process and collects outcome `none`.
+9. `fix-refused` when the repair operation refuses for a reason outside the
+   dispatch gates, such as a dirty run worktree.
+
+A candidate refused by collection uses the round and leaves the next one
+to start from the preserved commit if the bounds permit. The tick calls
+`fix_loop_referee_handoff` for `class`, `dispute`, `no-progress` and
+`rounds-spent`. The hand-off parks those cases. An opening verdict parked on
+`class` takes the ordinary failure path.
+
+The stage's attempt ledger records `fix_loop_opened`, `fix_collected` and
+`fix_loop_closed` alongside the existing `fixer_round` and `verdict`
+events. A stacked dependant still on the head's snapshot can wait alongside
+the loop and is excluded from the check for other active work. The
+head-failed hold and `stacked_disabled` apply once the head's loop stops
+without a PASS. If the head lands after a repair, the usual stacked replay
+rules apply to the changed landing.
+
 ## (h) Interaction with the pass-1 dispatch contract
 
 The tick loop does not replace the dispatch contract; it *instantiates* the dispatch contract once per dispatched worker. Every tick that spawns a worker:

@@ -30,6 +30,44 @@
   },
   "allOf": [
     {
+      "if": {"properties": {"event": {"const": "fix_loop_opened"}}},
+      "then": {
+        "required": ["rounds_limit", "allowance_tokens"],
+        "properties": {
+          "source": {"const": "live"},
+          "rounds_limit": {"type": "integer", "minimum": 1},
+          "allowance_tokens": {"$ref": "#/$defs/count"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "fix_collected"}}},
+      "then": {
+        "required": ["round", "outcome", "candidate"],
+        "properties": {
+          "source": {"const": "live"},
+          "round": {"type": "integer", "minimum": 1},
+          "outcome": {"enum": ["fixed", "refused", "dispute", "blocked", "none"]},
+          "candidate": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "fix_loop_closed"}}},
+      "then": {
+        "required": ["reason", "rounds", "spend_tokens"],
+        "properties": {
+          "source": {"const": "live"},
+          "reason": {
+            "enum": ["passed", "rounds-spent", "allowance", "no-progress", "class", "dispute",
+                     "blocked", "no-envelope", "fix-refused", "fixer-timeout"]
+          },
+          "rounds": {"$ref": "#/$defs/count"},
+          "spend_tokens": {"$ref": "#/$defs/count"}
+        }
+      }
+    },
+    {
       "if": {"properties": {"event": {"enum": ["worker_started", "verifier_started"]}}},
       "then": {
         "required": ["identity", "family", "pid", "started_at"],

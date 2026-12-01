@@ -88,7 +88,8 @@ escalations_scan() (
   if [[ -f "$repo/state/state.yaml" ]]; then
     stages="$(yq -o=json '.' "$repo/state/state.yaml" | jq -c \
       --argjson alerts "$(alert_stage_statuses_json)" '
-      [.stages[]? | select(.status as $status | $alerts | index($status))
+      [.stages[]? | select(.fix_loop.state != "open")
+       | select(.status as $status | $alerts | index($status))
        | {stage:.id, kind:.status, summary:("Stage " + .id + " entered " + .status),
           episode:[.id, .status, .started_at, .verifier_attempts, .stall_marker]}]')" \
       || { stages='[]'; result=1; }

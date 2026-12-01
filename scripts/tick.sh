@@ -752,8 +752,10 @@ halt_dispatch_configuration_fault() {
   local return_reserved_attempt="${4:-true}"
   local detail="${5:-}"
   local state_yaml="$repo_root/state/state.yaml"
+  local loop_verifier=false
 
   if [[ "$role" == "verifier" ]]; then
+    [[ "$(fix_loop_stage "$state_yaml")" != "$stage_id" ]] || loop_verifier=true
     # Attempts are reserved immediately before spawn. Return this one because
     # verification never began. A pre-spawn assertion passes false because no
     # attempt has been reserved yet.
@@ -764,10 +766,13 @@ halt_dispatch_configuration_fault() {
           else ((.stages[] | select(.id == $id) | .verifier_attempts // 0))
           end)
        | (.stages[] | select(.id == $id)).verifier_pid = null
-       | (.stages[] | select(.id == $id)).status = "stalled"
-       | (.stages[] | select(.id == $id)).stall_marker = ("dispatch_configuration_fault:" + $role)
-       | .current_stage = null' \
-      --arg id "$stage_id" --arg role "$role" --argjson return_attempt "$return_reserved_attempt"
+       | if $loop then . else
+           (.stages[] | select(.id == $id)).status = "stalled"
+           | (.stages[] | select(.id == $id)).stall_marker = ("dispatch_configuration_fault:" + $role)
+           | .current_stage = null
+         end' \
+      --arg id "$stage_id" --arg role "$role" --argjson return_attempt "$return_reserved_attempt" \
+      --argjson loop "$loop_verifier"
   else
     state_apply_json "$state_yaml" \
       '(.stages[] | select(.id == $id)).worker_pid = null
@@ -779,8 +784,10 @@ halt_dispatch_configuration_fault() {
   # halt_reason carries the offending log line when one is known, so the
   # operator reads the cause rather than the category; halt_reasons keeps the
   # bare category so the space-split ledger stays a list of one token.
-  pipeline_release_tails "$state_yaml" "$stage_id"
-  stacked_after_head_resolution "$state_yaml" "$stage_id"
+  if [[ "$loop_verifier" != true ]]; then
+    pipeline_release_tails "$state_yaml" "$stage_id"
+    stacked_after_head_resolution "$state_yaml" "$stage_id"
+  fi
   local halt_reason="dispatch-configuration-fault"
   [[ -z "$detail" ]] || halt_reason="dispatch-configuration-fault: $detail"
   budget_halt "$repo_root" "$halt_reason" "dispatch-configuration-fault"
@@ -880,8 +887,15 @@ if not isinstance(after, dict) or not isinstance(after.get("stages"), list):
     sys.exit(1)
 with open(sys.argv[2]) as source:
     before = json.load(source)
-def lifecycle(doc):
-    return [{key: stage.get(key) for key in ("id", "status", "integration", "run_id")}
+def lifecycle(doc, mask_fix_loops=False):
+    def field(stage, key):
+        value = stage.get(key)
+        if (mask_fix_loops and key == "status" and (stage.get("fix_loop") or {}).get("state") == "open"
+                and value in ("stalled", "verifier_failed", "failed")):
+            return "in_progress"
+        return value
+
+    return [{key: field(stage, key) for key in ("id", "status", "integration", "run_id")}
             if isinstance(stage, dict) else stage for stage in doc.get("stages", [])]
 if lifecycle(before) != lifecycle(after):
     previous = {row.get("id"): row.get("status") for row in before.get("stages", []) if isinstance(row, dict)}
@@ -896,6 +910,7 @@ if lifecycle(before) != lifecycle(after):
             row["blocked_at"] = stamp
         with open(sys.argv[1], "w") as target:
             json.dump(after, target)
+if lifecycle(before, True) != lifecycle(after, True):
     print("changed")
 PY
 )"; then
@@ -923,8 +938,13 @@ PY
     return 1
   fi
   if [[ "$lifecycle_changed" == changed ]]; then
+    # A blocked state belongs to the tick while the loop is open. Show the
+    # lifecycle producer the blocked transition only when the loop parks it.
+    local lifecycle_view='(.stages[]?
+      | select(.fix_loop.state == "open" and (.status | IN("stalled", "verifier_failed", "failed"))))
+      .status = "in_progress"'
     python3 "$script_dir/lib/lifecycle_events.py" state "$(dirname "$(dirname "$state_yaml")")" \
-      "$cur_json" "$tmp_json" 2>/dev/null || true
+      <(jq "$lifecycle_view" "$cur_json") <(jq "$lifecycle_view" "$tmp_json") 2>/dev/null || true
   fi
   rm -f "$cur_json" "$tmp_json"
 }
@@ -935,7 +955,9 @@ verifier_attempt_cap_for_stage() {
     | if length != 1 then error("stage not unique") else .[0] end
     | if has("verifier_attempt_cap") then
         .verifier_attempt_cap as $cap
-        | if ($cap | type) == "number" and $cap >= 1 and $cap <= 1000
+        | (if .verifier_attempt_cap_reason == "bounded fix loop" and .fix_loop != null
+           then 1000 + .fix_loop.rounds_limit else 1000 end) as $maximum
+        | if ($cap | type) == "number" and $cap >= 1 and $cap <= $maximum
              and ($cap | floor) == $cap
              and ((.verifier_attempt_cap_reason // "") | type) == "string"
              and ((.verifier_attempt_cap_reason // "") | test("\\S"))
@@ -1557,6 +1579,7 @@ pipeline_try_dispatch_tail() {
   local head_worker tail_worker head_family tail_family
   local base_branch graph_report='' graph_rc=0 head_graph_member tail_graph_member sibling_pair=false
 
+  [[ -z "$(fix_loop_stage "$state_yaml")" ]] || return 1
   [[ "$(state_json "$state_yaml" | jq -r '.pipeline_pair.tail // empty')" == "" ]] || return 1
   tail_stage="$(pipeline_adjacent_pending_stage "$state_yaml" "$head_stage")"
   [[ -n "$tail_stage" ]] || return 1
@@ -1890,7 +1913,8 @@ pipeline_release_tails_of_failed_heads() {
     [[ -n "$head_stage" ]] || continue
     pipeline_release_tails "$state_yaml" "$head_stage"
   done < <(state_json "$state_yaml" | jq -r --argjson failure_statuses "$(alert_stage_statuses_json)" '
-    [.stages[] | select(.status as $status | $failure_statuses | index($status) != null) | .id] as $failed
+    [.stages[] | select(.fix_loop.state != "open")
+      | select(.status as $status | $failure_statuses | index($status) != null) | .id] as $failed
     | [.stages[] | (.lands_after // empty) | select(. as $head | $failed | index($head) != null)]
     | unique | .[]' 2>/dev/null || true)
 }
@@ -2109,6 +2133,7 @@ stacked_try_dispatch_tail() {
   local repo_root="$1" state_yaml="$2" head="$3" manifest_path="$4"
   local tail rows snapshot base graph p95 cap spent card_path work_dir tree now reason=""
   rows="$(state_json "$state_yaml")" || return 1
+  [[ -z "$(fix_loop_stage "$state_yaml")" ]] || return 1
   tail="$(pipeline_adjacent_pending_stage "$state_yaml" "$head")"
   [[ -n "$tail" ]] && jq -e --arg id "$tail" 'any(.stages[]; .id == $id and .dispatch == "stacked")' <<<"$rows" >/dev/null || return 1
   snapshot="$(jq -r --arg id "$head" '.stages[] | select(.id == $id and .reassessment == null) | .stack_snapshot // empty' <<<"$rows")"
@@ -2193,12 +2218,13 @@ stacked_after_head_resolution() {
   state_apply_json "$state_yaml" '
     ([.stages[] | select(.id == $head)][0]) as $h
     | ([.stages[] | select(.id == $tail)][0]) as $t
-    | .current_stage = (if $h.status == "in_progress" then $head else $tail end)
+    | if $h.fix_loop.state == "open" then . else
+      .current_stage = (if $h.status == "in_progress" then $head else $tail end)
     | if $h.status != "in_progress" and $h.status != "completed" and $t.run_id != null and
          ([.stacked_disabled.run_id, .stacked_disabled.stage, .stacked_disabled.reason]
           != [$t.run_id, $tail, "head-failed"]) then
         .stacked_disabled = {run_id:$t.run_id, stage:$tail, reason:"head-failed", at:$now}
-      else . end' --arg head "$head" --arg tail "$tail" --arg now "$now"
+      else . end end' --arg head "$head" --arg tail "$tail" --arg now "$now"
 }
 
 stacked_stall() {
@@ -2511,6 +2537,7 @@ pipeline_after_tail_resolution() {
 
 pipeline_after_member_failure() {
   local state_yaml="$1" stage_id="$2"
+  [[ "$(fix_loop_stage "$state_yaml")" != "$stage_id" ]] || return 0
   local pair_head pair_tail
   pipeline_release_tails "$state_yaml" "$stage_id"
   stacked_after_head_resolution "$state_yaml" "$stage_id"
@@ -3814,6 +3841,259 @@ facts_queue_failed_criterion() {
   return 1
 }
 
+fix_loop_stage() {
+  state_json "$1" | jq -r 'first(.stages[]? | select(.fix_loop.state == "open") | .id) // empty'
+}
+
+fix_loop_row() {
+  state_json "$1" | jq -ce --arg id "$2" '.stages[] | select(.id == $id)'
+}
+
+fix_loop_event() {
+  local repo="$1" stage="$2" opened="$3" event="$4" fields="$5" suffix="${6:-}"
+  local payload
+  if payload="$(jq -c --arg e "$event" --arg k "$event:$opened$suffix" '. + {event:$e,key:$k}' <<<"$fields")"; then
+    python3 -B "$script_dir/lib/attempt_ledger.py" append "$repo" "$stage" "$payload" && return 0
+  fi
+  log "attempt ledger: could not record $event for $stage" || true
+}
+
+# The opening verdict's charge is already in the log. The byte position makes
+# the boundary exact even if another charge is written in the same second.
+fix_loop_open() {
+  local repo="$1" yaml="$2" stage="$3" settings="$4" failures="$5" cap
+  cap="$(verifier_attempt_cap_for_stage "$yaml" "$stage")" || return 1
+  local opened offset=0 clock_remaining
+  opened="$(python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')" || return 1
+  if [[ -f "$repo/state/cost-log.jsonl" ]]; then
+    offset="$(wc -c <"$repo/state/cost-log.jsonl" | tr -d '[:space:]')" || return 1
+  fi
+  # Some subscriber states lack the schema's clock cache. Its authority is
+  # still budget.json, so seed it from the live budget when it is absent.
+  clock_remaining="$(jq -er '[(.clock_tick_cap // 0) - (.clock_ticks_used // 0), 0] | max' \
+    "$(budget_file "$repo")")" || return 1
+  state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |= (
+    . as $row | ($settings.rounds_limit - (.fixer_round // 0) | if . > 0 then . else 0 end) as $left
+    | .fix_loop = ($settings + {state:"open", opened_at:$opened, cost_offset:$offset, spend_tokens:0,
+        reason:null, failure_streaks:$failures, prior_verifier_cap:($row |
+          {cap:.verifier_attempt_cap, reason:.verifier_attempt_cap_reason})})
+    | .verifier_attempt_cap = ($cap + $left)
+    | .verifier_attempt_cap_reason = "bounded fix loop"
+    | .status = "verifier_failed") | .current_stage = null
+    | .clock_tick_budget_remaining //= $clock_remaining' \
+    --arg id "$stage" --arg opened "$opened" --argjson offset "$offset" --argjson cap "$cap" \
+    --argjson settings "$settings" --argjson failures "$failures" \
+    --argjson clock_remaining "$clock_remaining" || return 1
+  fix_loop_event "$repo" "$stage" "$opened" fix_loop_opened "$settings"
+  log "stage $stage opened a bounded fix loop"
+}
+
+fix_loop_spend() {
+  local repo="$1" yaml="$2" stage="$3" row="$4" spent offset
+  offset="$(jq -er '.fix_loop.cost_offset' <<<"$row")" || return 1
+  spent="$(python3 -B "$script_dir/lib/attempt_ledger.py" fix-loop-spend "$repo" "$stage" "$offset")" || return 1
+  if [[ "$spent" != "$(jq -r '.fix_loop.spend_tokens' <<<"$row")" ]]; then
+    state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fix_loop.spend_tokens = $spent' \
+      --arg id "$stage" --argjson spent "$spent" || return 1
+  fi
+  printf '%s\n' "$spent"
+}
+
+# Opening classification and decisions inside an open loop share this
+# referee hand-off.
+fix_loop_referee_handoff() {
+  printf '%s\n' park
+}
+
+fix_loop_close() {
+  local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5" row opened rounds
+  row="$(fix_loop_row "$yaml" "$stage")" || return 1
+  opened="$(jq -r '.fix_loop | select(.state == "open") | .opened_at' <<<"$row")" || return 1
+  [[ -n "$opened" ]] || return 0
+  rounds="$(jq -r '.fixer_round // 0' <<<"$row")" || return 1
+  state_apply_json "$yaml" '
+    (.stages[] | select(.id == $id)) |= (
+      .fix_loop |= (.state = "closed" | .reason = $reason | .spend_tokens = $spent
+        | del(.collection, .fixer_timed_out, .failure_streaks))
+      | if $reason == "passed" then . else .status = "verifier_failed" end)
+    | if .current_stage == $id and $reason != "passed" then .current_stage = null else . end' \
+    --arg id "$stage" --arg reason "$reason" --argjson spent "$spent" || return 1
+  python3 -B "$script_dir/lib/repair_activity.py" tick-release "$repo" "$stage" ||
+    log "fix loop: could not release the tick's claim on $stage" || true
+  if [[ "$reason" != passed ]]; then
+    budget_record_failure "$repo" || return 1
+  fi
+  fix_loop_event "$repo" "$stage" "$opened" fix_loop_closed \
+    "$(jq -nc --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" \
+      '{reason:$reason, rounds:$rounds, spend_tokens:$spend}')"
+  log "stage $stage closed its fix loop: $reason ($rounds rounds, $spent tokens)"
+}
+
+# Rounds spent bars another fixer. A fixed final round still needs its
+# verifier, so callers checking a candidate pass false for the round bound.
+fix_loop_stop_reason() {
+  local row="$1" spent="$2" check_rounds="$3" outcome="${4:-}"
+  jq -r --argjson spent "$spent" --argjson rounds "$check_rounds" --arg outcome "$outcome" '
+    if $spent >= .fix_loop.allowance_tokens then "allowance"
+    elif $rounds and (.fixer_round // 0) >= .fix_loop.rounds_limit then "rounds-spent"
+    elif any(.fix_loop.failure_streaks[]?; . >= 3) then "no-progress"
+    elif $outcome == "class" or $outcome == "dispute" or $outcome == "blocked" then $outcome
+    elif $outcome == "none" then
+      if .fix_loop.collection.timed_out then "fixer-timeout" else "no-envelope" end
+    else $outcome | select(. != "fixed" and . != "refused")
+    end' <<<"$row"
+}
+
+fix_loop_stop() {
+  local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5"
+  case "$reason" in
+    class|dispute|no-progress|rounds-spent)
+      [[ "$(fix_loop_referee_handoff "$repo" "$stage" "$reason")" == park ]] || return 0
+      ;;
+  esac
+  fix_loop_close "$repo" "$yaml" "$stage" "$reason" "$spent"
+}
+
+# Returns 1 only when the ordinary FAIL path should count the verdict.
+fix_loop_on_fail() {
+  local repo="$1" yaml="$2" stage="$3" artefact="$4" manifest="$5"
+  local row phase findings implementation failures card settings spent reason fallback=""
+  row="$(fix_loop_row "$yaml" "$stage")" || return 2
+  phase="$(jq -r '.fix_loop.state // ""' <<<"$row")" || return 2
+  [[ "$phase" != closed ]] || return 1
+  findings="$(jq -ce '
+    select(.overall == "FAIL") | [.criteria[]? | select(.verdict != "PASS")] |
+    {implementation:(length > 0 and all(.[]; .verdict == "FAIL" and .failure_class == "implementation")),
+     ids:([.[].id | select(. != null) | tostring] | unique)}' "$artefact" 2>/dev/null)" ||
+    findings='{"implementation":false,"ids":[]}'
+  implementation="$(jq -r .implementation <<<"$findings")"
+  failures="$(jq -nc --argjson row "$row" --argjson findings "$findings" '
+    reduce $findings.ids[] as $id ({}; .[$id] = (($row.fix_loop.failure_streaks[$id] // 0) + 1))')" || return 2
+  if [[ "$phase" != open ]]; then
+    if [[ "$implementation" != true ]]; then
+      [[ "$(fix_loop_referee_handoff "$repo" "$stage" class)" != park ]]
+      return $?
+    fi
+    card="$(stage_card_for_id "$repo" "$stage" "$manifest")"
+    if [[ ! -f "$card" ]]; then
+      log "fix loop for $stage: missing stage card"
+      return 1
+    fi
+    if ! settings="$(python3 -B "$script_dir/lib/reassessment.py" fix-loop-settings "$card" 2>&1)"; then
+      log "fix loop for $stage: $settings"
+      return 1
+    fi
+    fix_loop_open "$repo" "$yaml" "$stage" "$settings" "$failures" || return 2
+  else
+    state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |= (
+      .fix_loop.failure_streaks = $failures | .status = "verifier_failed") | .current_stage = null' \
+      --arg id "$stage" --argjson failures "$failures" || return 2
+    [[ "$implementation" == true ]] || fallback=class
+  fi
+  row="$(fix_loop_row "$yaml" "$stage")" || return 2
+  spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 2
+  reason="$(fix_loop_stop_reason "$row" "$spent" true "$fallback")" || return 2
+  if [[ -n "$reason" ]]; then
+    fix_loop_stop "$repo" "$yaml" "$stage" "$reason" "$spent" || return 2
+  fi
+  return 0
+}
+
+fix_loop_stop_between_verdicts() {
+  local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5"
+  fix_loop_stop "$repo" "$yaml" "$stage" "$reason" "$spent" || return 1
+  resolve_verdict_order "$yaml" "$stage"
+}
+
+fix_loop_verifier_stopped() {
+  local repo="$1" yaml="$2" stage="$3" fallback="$4" row spent reason check_rounds=false
+  row="$(fix_loop_row "$yaml" "$stage")" || return 1
+  [[ "$(jq -r '.fix_loop.state // ""' <<<"$row")" == open ]] || return 0
+  spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 1
+  [[ "$fallback" != none ]] || check_rounds=true
+  reason="$(fix_loop_stop_reason "$row" "$spent" "$check_rounds" "$fallback")" || return 1
+  fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" "$reason" "$spent"
+}
+
+fix_loop_drive() {
+  local repo="$1" yaml="$2" stage="$3" row="$4" manifest="$5"
+  local claim="$script_dir/lib/repair_activity.py" pid round opened spent reason outcome rc=0
+  local timed_out started card seconds
+  local pc_tick_repair=true
+  local -x AUTOMETTA_REPAIR_SESSION=autometta-tick AUTOMETTA_ACTOR=autometta-tick
+  # Load the shared cores without re-sourcing tick.sh or resetting its quota
+  # read. The repo lock already belongs to this fire.
+  if ! declare -F pc_fix_locked >/dev/null; then
+    source "$script_dir/phat-controller.sh" --tick-repair-library
+  fi
+  pid="$(jq -r '.fixer_pid // empty' <<<"$row")"
+  if [[ -z "$pid" ]]; then
+    python3 -B "$claim" tick-claim "$repo" "$stage" probe || return 0
+  fi
+  if [[ -n "$pid" ]]; then
+    python3 -B "$claim" tick-claim "$repo" "$stage" collect || return 0
+    timed_out="$(jq -r '.fix_loop.fixer_timed_out // false' <<<"$row")"
+    if kill -0 "$pid" 2>/dev/null; then
+      card="$(stage_card_for_id "$repo" "$stage" "$manifest")"
+      seconds="$(worker_budget_seconds_from_card "$card")" || return 1
+      started="$(stage_started_epoch "$(jq -r '.fixer_started_at' <<<"$row")")" || return 1
+      if (( $(date +%s) <= started + seconds + 30 * 60 )); then
+        return 0
+      fi
+      state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fix_loop.fixer_timed_out = true' --arg id "$stage" || return 1
+      timed_out=true
+      terminate_process_tree "$pid"
+      if kill -0 "$pid" 2>/dev/null; then
+        return 0
+      fi
+    fi
+    pc_fix_collect_locked "$repo" "$stage" "$timed_out" || return 1
+    row="$(fix_loop_row "$yaml" "$stage")" || return 1
+  fi
+
+  outcome="$(jq -r '.fix_loop.collection.outcome // ""' <<<"$row")"
+  if [[ -n "$outcome" ]]; then
+    round="$(jq -er '.fixer_round' <<<"$row")" || return 1
+    opened="$(jq -er '.fix_loop.opened_at' <<<"$row")" || return 1
+    python3 -B "$claim" tick-release "$repo" "$stage" || return 1
+    fix_loop_event "$repo" "$stage" "$opened" fix_collected \
+      "$(jq -c '{round:.fixer_round} + (.fix_loop.collection | {outcome,candidate})' <<<"$row")" ":$round"
+  fi
+  spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 1
+  if [[ -n "$outcome" ]]; then
+    local check_rounds=true
+    [[ "$outcome" != fixed ]] || check_rounds=false
+    reason="$(fix_loop_stop_reason "$row" "$spent" "$check_rounds" "$outcome")" || return 1
+    if [[ -n "$reason" ]]; then
+      fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" "$reason" "$spent"
+    elif [[ "$outcome" == fixed ]]; then
+      # Check for chat ownership before arming a candidate held across fires.
+      python3 -B "$claim" tick-claim "$repo" "$stage" || return 0
+      pc_reassessment_locked reassess "$repo" "$stage" "$repo/state/uat/$stage/fix/$round/decision.json" || rc=$?
+      python3 -B "$claim" tick-release "$repo" "$stage" || return 1
+      if (( rc != 0 && rc != 75 )); then
+        fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" fix-refused "$spent"
+      fi
+    else
+      state_apply_json "$yaml" 'del((.stages[] | select(.id == $id)).fix_loop.collection)' --arg id "$stage"
+    fi
+    return
+  fi
+
+  reason="$(fix_loop_stop_reason "$row" "$spent" true)" || return 1
+  if [[ -n "$reason" ]]; then
+    fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" "$reason" "$spent"
+    return
+  fi
+  pc_fixer_dispatch_gate "$repo" "$yaml" "$stage" || return 0
+  python3 -B "$claim" tick-claim "$repo" "$stage" || return 0
+  pc_fix_locked "$repo" "$stage" >/dev/null || rc=$?
+  if (( rc != 0 )); then
+    python3 -B "$claim" tick-release "$repo" "$stage" || return 1
+    fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" fix-refused "$spent"
+  fi
+}
+
 # Decide what to do with a verifier artefact: commit-on-PASS or
 # mark-verifier_failed-on-FAIL. Treats a missing / malformed 'overall'
 # field as FAIL (fail-safe). The working tree on the operator branch
@@ -3841,14 +4121,30 @@ _process_verifier_artefact() {
   fi
 
   if [[ "$overall" == "FAIL" ]]; then
+    local loop_rc=0
     preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" || true
     facts_queue_failed_criterion "$repo_root" "$state_yaml" "$stage_id" "$artefact_rel" "$artefact_abs" || true
-    state_apply_json "$state_yaml" \
-      '(.stages[] | select(.id == $id)).status = "verifier_failed" | .current_stage = null' \
-      --arg id "$stage_id"
-    budget_record_failure "$repo_root"
+    fix_loop_on_fail "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" "$manifest_path" || loop_rc=$?
+    case "$loop_rc" in
+      1)
+        state_apply_json "$state_yaml" \
+          '(.stages[] | select(.id == $id)).status = "verifier_failed" | .current_stage = null' \
+          --arg id "$stage_id" || return 1
+        budget_record_failure "$repo_root"
+        ;;
+      0) ;;
+      *) return 1 ;;
+    esac
     log "stage ${stage_id} verifier reported FAIL; preserved work is pinned when available and the run worktree remains for review (status=verifier_failed)"
     return 0
+  fi
+
+  local loop_row loop_spent
+  loop_row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
+  if [[ "$(jq -r '.fix_loop.state // ""' <<<"$loop_row")" == open ]]; then
+    loop_spent="$(fix_loop_spend "$repo_root" "$state_yaml" "$stage_id" "$loop_row")" ||
+      loop_spent="$(jq -r '.fix_loop.spend_tokens' <<<"$loop_row")"
+    fix_loop_close "$repo_root" "$state_yaml" "$stage_id" passed "$loop_spent" || return 1
   fi
 
   # PASS path. Stage non-state changes and commit them on the stage's run
@@ -4126,6 +4422,7 @@ consume_verifier_artefact() {
   esac
   if ! guard_reassessment "$repo_root" "$state_yaml" "$stage_id" "" consume; then
     costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" fail "$verifier_work_dir_acct"
+    fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$stage_id" fix-refused
     return 0
   fi
   costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct"
@@ -4149,6 +4446,12 @@ settle_verifier_verdict() {
     python3 "$script_dir/lib/recovery_report.py" observe "$repo_root" "$stage_id" "$repo_root/$artefact" ||
       log "recovery report could not record $stage_id; verdict and costs remain available"
   fi
+  resolve_verdict_order "$state_yaml" "$stage_id"
+}
+
+resolve_verdict_order() {
+  local state_yaml="$1" stage_id="$2"
+  [[ "$(fix_loop_stage "$state_yaml")" != "$stage_id" ]] || return 0
   if [[ "$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
         '[.stages[] | select(.id == $id)][0].status // empty')" != "completed" ]]; then
     pipeline_release_tails "$state_yaml" "$stage_id"
@@ -4271,6 +4574,7 @@ dispatch_pending_stage_if_available() {
   local repo_root="$1" state_yaml="$2" manifest_path="$3"
   local next_stage base_branch
   PENDING_STAGE_FOUND=false
+  [[ -z "$(fix_loop_stage "$state_yaml")" ]] || return 0
   [[ -z "$(stacked_active_dependant "$state_yaml")" ]] || return 0
   # Selection steps over terminal stages and pending stages whose declared
   # gate is not met. Neither case is a state transition or a failure.
@@ -4790,6 +5094,18 @@ _process_repo_locked() {
       ;;
   esac
 
+  local loop_stage loop_row
+  loop_stage="$(fix_loop_stage "$state_yaml")"
+  if [[ -n "$loop_stage" ]]; then
+    loop_row="$(fix_loop_row "$state_yaml" "$loop_stage")"
+    if [[ "$(jq -r .status <<<"$loop_row")" == verifier_failed ]]; then
+      fix_loop_drive "$repo_root" "$state_yaml" "$loop_stage" "$loop_row" "$manifest_path"
+      budget_increment_tick "$repo_root" work
+      commit_state_branch "$repo_root"
+      return 0
+    fi
+  fi
+
   pipeline_release_tails_of_failed_heads "$state_yaml"
   auto_retry_dead_workers "$repo_root" "$state_yaml"
 
@@ -5263,6 +5579,13 @@ _process_repo_locked() {
         fi
         if [[ -n "$verifier_silence_seconds" ]] && (( verifier_silence_seconds > verifier_silence_limit )); then
           terminate_process_tree "$verifier_pid"
+          if [[ "$current_stage" == "$loop_stage" ]]; then
+            account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" verifier aborted
+            fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$current_stage" none
+            budget_increment_tick "$repo_root" work
+            commit_state_branch "$repo_root"
+            return 0
+          fi
           state_apply_json "$state_yaml" \
             '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
             --arg id "$current_stage"
@@ -5289,6 +5612,13 @@ _process_repo_locked() {
           )
           if (( verifier_elapsed > verifier_threshold )); then
             terminate_process_tree "$verifier_pid"
+            if [[ "$current_stage" == "$loop_stage" ]]; then
+              account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" verifier aborted
+              fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$current_stage" none
+              budget_increment_tick "$repo_root" work
+              commit_state_branch "$repo_root"
+              return 0
+            fi
             state_apply_json "$state_yaml" \
               '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
               --arg id "$current_stage"
@@ -5378,6 +5708,12 @@ _process_repo_locked() {
       fi
       verifier_attempts="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" '.stages[] | select(.id == $id) | .verifier_attempts // 0')"
       if (( verifier_attempts >= verifier_attempt_cap )); then
+        if [[ "$current_stage" == "$loop_stage" ]]; then
+          fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$current_stage" none
+          budget_increment_tick "$repo_root" work
+          commit_state_branch "$repo_root"
+          return 0
+        fi
         log "verifier attempt cap (${verifier_attempt_cap}) reached for ${current_stage} without artefact, marking stalled"
         state_apply_json "$state_yaml" \
           '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
@@ -5392,6 +5728,16 @@ _process_repo_locked() {
       fi
     card_path="$(stage_card_for_id "$repo_root" "$current_stage" "$manifest_path")"
     if [[ -n "$card_path" ]]; then
+      if [[ "$current_stage" == "$loop_stage" ]]; then
+        local verifier_loop_spend
+        verifier_loop_spend="$(fix_loop_spend "$repo_root" "$state_yaml" "$current_stage" "$loop_row")"
+        if [[ "$(fix_loop_stop_reason "$loop_row" "$verifier_loop_spend" false)" == allowance ]]; then
+          fix_loop_stop_between_verdicts "$repo_root" "$state_yaml" "$current_stage" allowance "$verifier_loop_spend"
+          budget_increment_tick "$repo_root" work
+          commit_state_branch "$repo_root"
+          return 0
+        fi
+      fi
       if ! stacked_refuse_snapshot "$state_yaml" "$current_stage" "verifier dispatch"; then
         budget_increment_tick "$repo_root" work
         commit_state_branch "$repo_root"
@@ -5429,6 +5775,7 @@ _process_repo_locked() {
         return 0
       fi
       if ! guard_reassessment "$repo_root" "$state_yaml" "$current_stage" "$card_path" dispatch; then
+        fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$current_stage" fix-refused
         commit_state_branch "$repo_root"
         return 0
       fi
@@ -5468,6 +5815,12 @@ _process_repo_locked() {
         return 0
       fi
     else
+      if [[ "$current_stage" == "$loop_stage" ]]; then
+        fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$current_stage" fix-refused
+        budget_increment_tick "$repo_root" work
+        commit_state_branch "$repo_root"
+        return 0
+      fi
       state_apply_json "$state_yaml" \
         '(.stages[] | select(.id == $id)).status = "stalled"' \
         --arg id "$current_stage"

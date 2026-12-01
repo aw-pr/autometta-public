@@ -145,6 +145,18 @@ def total(repo, stage):
     return sum_cost_rows(row for row in cost_rows(repo) if row.get("stage_id") == stage)
 
 
+def fix_loop_spend(repo, stage, offset):
+    try:
+        stream = (repo / "state" / "cost-log.jsonl").open("rb")
+    except FileNotFoundError:
+        return 0
+    with stream:
+        stream.seek(offset)
+        return sum(row["total_tokens"] for row in json_objects(stream)
+                   if row.get("stage_id") == stage and row.get("role") in ("fixer", "verifier", "referee")
+                   and type(row.get("total_tokens")) is int and row["total_tokens"] >= 0)
+
+
 def landing_figures(totals):
     if not totals["by_role"]:
         return {}
@@ -364,7 +376,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest="command", required=True)
     for name in ("append", "read", "total", "trailers", "backfill", "summarise",
-                 "verdict", "requeued", "reassessed", "landing", "landed"):
+                 "verdict", "requeued", "reassessed", "landing", "landed", "fix-loop-spend"):
         command = subcommands.add_parser(name)
         command.add_argument("repo", type=Path)
         if name == "summarise":
@@ -374,6 +386,8 @@ def main():
             command.add_argument("stage", **({"nargs": "?"} if name == "backfill" else {}))
         if name == "append":
             command.add_argument("event_json", type=json.loads)
+        if name == "fix-loop-spend":
+            command.add_argument("offset", type=int)
         if name == "backfill":
             command.add_argument("--write", action="store_true")
         if name == "verdict":
@@ -402,6 +416,8 @@ def main():
     stage = args.stage
     if args.command == "append":
         append(repo, stage, args.event_json)
+    elif args.command == "fix-loop-spend":
+        print(fix_loop_spend(repo, stage, args.offset))
     elif args.command == "read":
         for line in read(repo, stage):
             print(json.dumps(line))

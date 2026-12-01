@@ -233,7 +233,12 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
           | if .stacked != null and .dispatch_base_tip == .stacked.cut_commit
             then del(.dispatch_base_tip) else . end
           | del(.stack_snapshot)
-          | del(.reassessment, .fixer_pid, .fixer_identity, .fixer_started_at, .fixer_round, .fixer_tokens)
+          | if .verifier_attempt_cap_reason == "bounded fix loop" and .fix_loop.prior_verifier_cap != null
+            then .fix_loop.prior_verifier_cap as $prior
+              | if $prior.cap == null then del(.verifier_attempt_cap, .verifier_attempt_cap_reason)
+                else .verifier_attempt_cap = $prior.cap | .verifier_attempt_cap_reason = $prior.reason end
+            else . end
+          | del(.reassessment, .fixer_pid, .fixer_identity, .fixer_started_at, .fixer_round, .fixer_tokens, .fix_loop)
           | .verifier_attempts = 0
           | .completed_at = null
           | .verifier_started_at = null

@@ -13,6 +13,7 @@ from reassessment import episode, receipt_path, require, stage_state
 
 
 LEASE_SECONDS = 30 * 60
+TICK_SESSION = "autometta-tick"
 BLOCKED = ("failed", "stalled", "verifier_failed")
 LABELS = {
     "investigating": "Investigating",
@@ -128,6 +129,35 @@ def save_claim(path, claim):
         Path(stream.name).unlink(missing_ok=True)
 
 
+def tick_claim(repo, stage, mode, args):
+    path = claim_file(repo, stage)
+    session = hashlib.sha256(TICK_SESSION.encode()).hexdigest()
+    if mode == "tick-release":
+        if path.exists() and json.loads(path.read_bytes())["session"] == session:
+            path.unlink()
+        return
+
+    now = int(time.time())
+    _, row = stage_state(repo, stage)
+    require(row["status"] == "verifier_failed" and (row.get("fix_loop") or {}).get("state") == "open",
+            "no open fix loop awaiting a round")
+    claim = current_claim(repo, row)
+    tick_owned = claim is not None and claim["session"] == session
+    if args == ["collect"]:
+        require(tick_owned, "the tick does not own this fixer round")
+        if now < claim["expires_at"]:
+            return
+    else:
+        require(not claim or tick_owned or now >= claim["expires_at"],
+                "another session owns this repair episode")
+        if args == ["probe"]:
+            return
+        claim = dict(episode=receipt_path(repo, stage, row).name, status=row["status"],
+                     session=session, owner=TICK_SESSION, phase="fixing", started_at=now)
+    claim.update(updated_at=now, expires_at=now + LEASE_SECONDS)
+    save_claim(path, claim)
+
+
 def main():
     mode, repo_arg, *args = sys.argv[1:]
     repo = Path(repo_arg).resolve()
@@ -151,6 +181,9 @@ def main():
     fd = os.open(repo, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
+        if mode in ("tick-claim", "tick-release"):
+            tick_claim(repo, stage, mode, args)
+            return
         if mode == "mutate":
             mutate(repo, stage, args, int(time.time()))
             return

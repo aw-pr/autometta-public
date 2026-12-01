@@ -242,6 +242,44 @@
           "fixer_started_at": {"type": ["string", "null"], "format": "date-time"},
           "fixer_round": {"type": "integer", "minimum": 1},
           "fixer_tokens": {"type": "integer", "minimum": 0},
+          "fix_loop": {
+            "type": "object",
+            "required": ["state", "opened_at", "rounds_limit", "allowance_tokens", "spend_tokens", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "state": {"enum": ["open", "closed"]},
+              "opened_at": {"type": "string", "format": "date-time"},
+              "rounds_limit": {"type": "integer", "minimum": 1},
+              "allowance_tokens": {"type": "integer", "minimum": 0},
+              "spend_tokens": {"type": "integer", "minimum": 0},
+              "reason": {
+                "enum": [null, "passed", "rounds-spent", "allowance", "no-progress", "class", "dispute",
+                         "blocked", "no-envelope", "fix-refused", "fixer-timeout"]
+              },
+              "cost_offset": {"type": "integer", "minimum": 0},
+              "failure_streaks": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
+              "prior_verifier_cap": {
+                "type": "object",
+                "required": ["cap", "reason"],
+                "additionalProperties": false,
+                "properties": {
+                  "cap": {"type": ["integer", "null"], "minimum": 1, "maximum": 1000},
+                  "reason": {"type": ["string", "null"]}
+                }
+              },
+              "fixer_timed_out": {"type": "boolean"},
+              "collection": {
+                "type": "object",
+                "required": ["outcome", "candidate", "timed_out"],
+                "additionalProperties": false,
+                "properties": {
+                  "outcome": {"enum": ["fixed", "refused", "dispute", "blocked", "none"]},
+                  "candidate": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$"},
+                  "timed_out": {"type": "boolean"}
+                }
+              }
+            }
+          },
           "worker_pid": {
             "type": ["integer", "null"],
             "description": "OS pid of the dispatched worker process, if applicable. Null for sub-agent dispatches that run in-harness."
@@ -264,6 +302,8 @@
             "default": 0,
             "description": "Count of verifier dispatches reserved or completed without producing an artefact. Tick.sh increments before each dispatch and returns the reservation if the process exits instantly with a classified dispatch-configuration fault. A genuine verifier failure keeps the attempt, and the stage moves to stalled when the count hits the cap (currently 3)."
           },
+          "verifier_attempt_cap": {"type": "integer", "minimum": 1},
+          "verifier_attempt_cap_reason": {"type": "string", "minLength": 1},
           "stall_marker": {
             "type": ["string", "null"],
             "description": "Free-text marker written by tick.sh when stalling a stage; carries the stall reason and pid. `card_missing` means `tick.sh --repair` found no resolvable stage card and refused to requeue."
