@@ -80,7 +80,7 @@ Historical attribution of the core.bare write, changing production registry admi
 
 - **Worker wall-clock:** 60 minutes
 - **Verifier wall-clock:** 45 minutes
-- **Spend basis:** Estimate 4M worker and 2M verifier cache-inclusive tokens for one attempt, covering fixture inventory, targeted repairs and independent regression replay. Preparation checkpoint 0.6M on the same basis. Preparation usage unmetered here.
+- **Spend basis:** 6M cache-inclusive tokens for one attempt, 4M worker and 2M verifier, covering fixture inventory, targeted repairs and independent regression replay. Preparation checkpoint 0.6M on the same basis. Preparation usage unmetered here.
 
 ## Dispatch envelope
 
