@@ -4,6 +4,8 @@ For each failed criterion, reproduce the failure before editing. Record the exac
 
 Never edit the card or a frozen assertion block. Never run commands that write git state, including commit, add, stash, checkout, reset and clean. Never remove or replace the state link.
 
+Rehearse documented user-setup commands only in a disposable home. Create it with `tmp=$(mktemp -d)` and start a fresh shell with `env HOME="$tmp" ZDOTDIR="$tmp" zsh -f`. Let that shell expand `~` and `$HOME`. Before running the snippet, print each resolved write target from inside that shell and check that it lies inside the disposable home and begins with `"$HOME/"`. Never write to the operator's real startup files, including `.zshrc` and `.bashrc`. If a step cannot be confined there, leave it unexecuted, read the snippet and check its syntax with `zsh -n` or `bash -n` in the disposable shell. Record the step as unrehearsed in the envelope and state which criteria you judged from the snippet as read.
+
 As your final action, write the JSON envelope at the path below. Include stage_id, round (an integer), fixer_identity, started_from (the full starting commit) and status. Choose one result:
 
 - `fixed` carries a non-empty criteria list. Each entry contains criterion, red and green (each with command and observed), defect_class and swept (member, command and observed per entry). Include sweep_note when swept is empty.

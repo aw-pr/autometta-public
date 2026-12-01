@@ -73,6 +73,7 @@ If you could not complete within the budget stated in the card, write whatever i
 - Use relative paths inside the repo. Never embed absolute home-directory paths in committed content.
 - Do not run `git commit` or otherwise mutate git state. Leave the working tree dirty for the verifier; the orchestrator commits on verifier-pass.
 - Do not edit the frozen assertion block of any contract test (the lines between `AUTOMETTA-CONTRACT-BEGIN` and `AUTOMETTA-CONTRACT-END`). Satisfy it by changing your implementation, or surface a blocker.
+- Rehearse documented user-setup commands only in a disposable home. Create it with `tmp=$(mktemp -d)` and start a fresh shell with `env HOME="$tmp" ZDOTDIR="$tmp" zsh -f`. Let that shell expand `~` and `$HOME`. Before running the snippet, print each resolved write target from inside that shell and check that it lies inside the disposable home and begins with `"$HOME/"`. Never write to the operator's real startup files, including `.zshrc` and `.bashrc`. If a step cannot be confined there, leave it unexecuted, read the snippet and check its syntax with `zsh -n` or `bash -n` in the disposable shell. Record the step as unrehearsed in the envelope’s `notes` and state which criteria you judged from the snippet as read.
 - Write the dispatch envelope named in "This dispatch" as your final action. tick.sh will not treat your work as done without it.
 
 <!--
