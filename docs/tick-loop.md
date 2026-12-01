@@ -24,7 +24,7 @@ A tick is a single non-interactive invocation of `autometta tick`, which delegat
 
 1. Reads the current `state/state.yaml` of the repo it is operating on.
 2. Reads the current `state/budget.json` of the same repo.
-3. Checks the budget. If any of `token_cap_total`, `wall_clock_cap_seconds`, `clock_tick_cap`, or `consecutive_failure_cap` is exhausted, the tick latches the halt in `state/budget.json` (`halted: true`, `halt_reason`) and exits without dispatching.
+3. Checks the budget. If the repo has reached its resolved token cap, `clock_tick_cap`, optional `idle_tick_cap` or `consecutive_failure_cap`, the tick latches the halt in `state/budget.json` (`halted: true`, `halt_reason`) and exits without dispatching.
 4. Selects one queue transition per stage to make. Normally this is serial:
    advance the `current_stage`, or claim the next `pending` stage when none is
    in flight. When a verifier lands stage N, that stage is terminal and the
@@ -306,29 +306,26 @@ the field existed are not backfilled.
 
 **Schema.** `schemas/budget.json` (JSON Schema draft 2020-12).
 
-**Failure budget model.** Per [`decision-failure-budget-clock-tick`](../memory/decision-failure-budget-clock-tick.md), the budget is enforced via a clock-tick count, in addition to the pre-existing token and wall-clock caps. Concretely:
+**The budget window.** Each repo counts `tokens_spent`, `clock_ticks_used` and `idle_ticks_used` for one UTC calendar day, named by `window_started_at`. Dispatch tokens count on the day the tick reaps and charges the dispatch. On the first tick of a new day every repo resets all three counters. A halted or at-cap repo also records its closing breach, clears its halt and resets `consecutive_failures`. A healthy repo keeps its failure count. Caps, lifetime token spend, breach history, dispatch receipts and provider pauses survive the reset. If recorded tokens or work ticks reach the binding cap while the repo is unhalted, `autometta status` and the controller picture show the spend and cap. The tick logs the overrun before checking for a pause and reports again if the exhausted caps or their values change. The token report names the cap source. The next budget check enforces the halt.
 
-- `token_cap_total` / `tokens_spent`: token spend for the current run window across all workers and verifiers dispatched by this controller for this repo. Hard stop when `tokens_spent >= token_cap_total`. Despite the field name this is a per-window figure, not a lifetime one: `budget_ensure_window` zeroes it at a UTC day boundary. `lifetime_tokens_spent` is the lifetime figure and nothing resets it.
-- `wall_clock_cap_seconds` / `wall_clock_elapsed_seconds`: cumulative wall-clock time spent inside dispatched processes. Hard stop when elapsed exceeds cap.
-- `clock_tick_cap` / `clock_ticks_used`: number of **work** ticks the controller is allowed to consume for this repo. Hard stop when `clock_ticks_used >= clock_tick_cap`. This is the primary safety; it bounds wall-clock independent of how expensive individual workers were. A work tick is one that supervised a stage in flight, reaped or killed an agent, transitioned a stage, or dispatched a queued one.
-- `idle_tick_cap` / `idle_ticks_used`: ticks that found nothing to do. Absent by default, and an absent cap never binds. It is an odometer for "how much of this window went on polling an empty queue", not a safety.
-- `consecutive_failure_cap` / `consecutive_failures`: number of back-to-back verifier-FAIL signals tolerated before the loop halts for the repo. Resets on a verifier PASS, and on a re-queue of a failed stage.
-
-Any cap exhaustion writes a stall marker and exits the tick cleanly; the loop does not silently retry. This is the "budget files, not retries" belief from `docs/philosophy.md`.
+- `tokens_spent` halts the repo when it reaches the effective token cap. An active drain overrides the repo cap, followed in priority by the host default and the floor.
+- `clock_ticks_used` counts work ticks and halts the repo at `clock_tick_cap`. A work tick supervises a stage, reaps or kills an agent, transitions a stage or dispatches one.
+- `idle_ticks_used` counts ticks with nothing to do. It halts the repo at `idle_tick_cap` when the operator sets one.
+- `consecutive_failures` halts the repo at `consecutive_failure_cap`. A verifier PASS resets the count.
 
 **Work is not polling.** The tick counter used to advance on the unconditional fall-through at the end of the per-repo tick as well as on the early returns above it, so it advanced whether or not an agent was dispatched. A repo with an empty queue therefore reached its cap on a fixed schedule regardless of what it did. On 2026-08-23 five of six enabled subscribers were halted on `tick-cap` having spent zero tokens and zero wall-clock seconds; `aegis-guardrails` holds one stage, that stage is `completed`, and it burned 400 ticks establishing there was nothing to dispatch. The window then reset at midnight, the fleet spent the day's allowance through the small hours, and every subscriber was halted before the evening window opened. A cap whose only reachable effect is to halt an idle repo is worse than no cap: it converts "nothing to do" into "cannot work when there is". Idle polling is now counted separately in `idle_ticks_used` and bounded only if an operator sets `idle_tick_cap`.
 
-**Clearing a halt.** `tick.sh --reset-halt` clears the halt flag *and* the counters that produce a halt: `clock_ticks_used`, `idle_ticks_used`, `consecutive_failures`. It leaves `tokens_spent` and `wall_clock_elapsed_seconds` alone unless `--reset-tokens` is passed as well, because a polling artefact can be zeroed freely but real spend against a real cap is a decision to make explicitly. While a spend cap is still over it clears the counters but keeps the halt latched, re-stamped to whichever cap is actually still breached, and says so: unlatching a live spend breach is manufacturing budget, not recovery, which is the same line `requeue-stage.sh` draws. It writes a `breaches[]` record before clearing, for the same reason the window reset does. Before 2026-08-23 it cleared only `halted`, `halt_reason` and `halted_at`, so a tick-capped repo re-halted on the very next tick: all seven subscribers were reported reset and all seven were back to `halted: true, halt_reason: tick-cap` within one tick interval, still reading 400/400. A recovery command that leaves the machine in the state it was rescued from is worse than none, because it reports success.
+**Clearing a halt.** `tick.sh --reset-halt` records any current breach, then clears both tick counters and the consecutive failure count. If token spend still reaches the effective cap, the halt stays latched on `token-cap`. Adding `--reset-tokens` also clears the window's token spend.
 
-**Where the caps are enforced.** Two places, and the distinction is load-bearing. `budget_check_caps` runs once at the top of each tick and decides whether the tick does anything at all. `budget_gate_dispatch` runs immediately before *every* worker and verifier spawn and decides whether that spawn happens. Only the second one binds: a tick reaps finished agents and charges their tokens partway through its own run, so the top-of-tick read is stale by one dispatch by the time a spawn is reached. Enforcing only at the top of the tick is what let `emergence-lab-gpu` spend 149,752,682 tokens against a 1,000,000 cap on 2026-08-15 (gotcha 13 in [`lessons.md`](./lessons.md)). Any new dispatch path must call `budget_gate_dispatch` or it is outside the only safety in the design.
+**Where the caps are enforced.** After the window and pause checks, `budget_check_caps` halts the repo if a cap has been reached. The tick may then reap an agent and charge its tokens during the same turn. `budget_gate_dispatch` checks the updated counters immediately before a worker, verifier, fixer or referee dispatch. Every dispatch path must pass this gate.
 
 A `state/budget.json` that is missing, empty or not a JSON object refuses that repo's dispatch on every fire: the tick never dispatches against a budget it cannot read. The file is left as found, not repaired or recreated, and the tick logs `budget-integrity: <path> is missing, empty or not a JSON object; dispatch refused (manual recovery required)`. It is a per-fire refusal, not a latched halt: nothing is written to `halted` or `halt_reason`, and the repo resumes once the file is restored. A failure in one repo's fire is logged and the fleet fire continues with the next subscriber.
 
 Each dispatch is charged once. `budget_record_dispatch_charge` writes a per-dispatch receipt under `dispatch_charges` in `budget.json` in the same replacement that adds the tokens, and skips the charge if the receipt already exists, so a replayed or interrupted dispatch cannot be charged twice. The window reset does not touch the receipts.
 
-**What a cap can and cannot promise.** Token and wall-clock spend are measured after the fact, per dispatched process, so the guarantee is "stops within one dispatch's spend of the cap", never "stops at the cap". On the incident repo the mean dispatch cost 4,830,731 tokens and the largest 19,019,631, so a 1,000,000-token cap could only ever stop at roughly 5.7x itself. Set a cap you can afford to exceed by one worker or one verifier, whichever is dearer. The clock-tick cap has no such slack, which is why it is the primary safety.
+**What a cap can and cannot promise.** The tick charges tokens when it reaps a dispatch. Work already in flight can therefore take spend above the cap. The next budget check stops further dispatch. Lowering the cap or ending a drain can also leave previously charged spend above the new limit.
 
-**Breach retention.** `budget_ensure_window` deliberately resets a halted-or-at-cap budget at a UTC day boundary so a new day can resume a repo that halted for a real reason. Because that reset zeroes exactly the counters that evidence a breach, `budget_record_breach` writes an append-only `breaches[]` entry (counters, caps and reasons as they stood) before the reset touches anything, and again whenever a cap halts the loop. `halt_reasons` records every cap that was over, not just the first one tested. Without these a 149x overrun reads as a healthy repo the next morning.
+**Breach retention.** A cap halt records the counters, binding caps and reasons in `breaches[]`. When a halted or at-cap repo crosses a UTC day boundary, the reset appends its closing record before zeroing the counters in the same write. The most recent 50 entries are retained by default. `halt_reasons` lists every cap reached at the check.
 
 **Per-repo, filesystem state.** Budget is per-repo, kept in the repo's own `state/budget.json`. The controller does not aggregate budgets across repos; one runaway repo cannot exhaust another's.
 
@@ -927,13 +924,14 @@ that chat, and the tick, call; it is not a role and nothing schedules it.
 is copied by `scripts/init-host.sh` to
 `$AUTOMETTA_HOME/phat-controller-mandate.yaml` (gitignored, operator-owned).
 The tick reads its provider-window reserve and curfew fields
-(`quota_gate_family_dispatch`); the verbs read the attempt cap, the
+(`quota_gate_family_dispatch`). The verbs read the
 repeat-without-progress cap and which repos `picture --all` covers (empty
 means every enabled subscriber). The operator edits every field by hand;
 nothing renders it. Every field is optional. The fields that configured
 controller passes (cadence, dispatch identity, reporting voice, transcript
 retention) are gone, and a mandate that still carries them is read as before
-with those keys ignored. Budget figures are never restated here: they live in
+with those keys ignored. The former `escalation.attempt_cap` is also ignored.
+Budget figures live in
 each repo's `state/budget.json` and the controller's host defaults (card 47).
 The per-repo `budget.json` caps and a drain are the hard spend stops.
 The `AUTOMETTA_WARDEN_MANDATE` env var and a `warden-mandate.yaml` already in

@@ -166,7 +166,7 @@ Find the reason in `state/budget.json` and the tick log first.
 | --- | --- |
 | A stale halt or an elapsed pause | `scripts/phat-controller.sh stale-halt <repo>`. It clears only what it can prove stale. |
 | `failure-cap` | Read the consecutive failures together. Unrelated, already-diagnosed repairs or one cause since removed: requeue the first failed stage plainly so the halt clears, the rest with `--keep-budget`, within the agreed clears. No diagnosis: park the repo. |
-| `token-cap`, `tick-cap`, `wall-clock-cap`, `idle-tick-cap` | Never clear, never drain. Report the figure. The counters reset at the next UTC day once halted. |
+| `token-cap`, `tick-cap`, `idle-tick-cap` | Never clear, never drain. Report the figure. Token and tick counters reset every UTC day. |
 | `dispatch-configuration-fault` | A credential or network fault that has passed: requeue the stage plainly, once. A standing fault: park the repo. |
 | `state-corrupt`, `yq-missing`, `invalid-stage-id`, `controller-escalation`, `operator` | Park the repo and tell the operator. Never hand-edit state. |
 

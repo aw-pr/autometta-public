@@ -242,7 +242,7 @@ and a plain `requeue-stage.sh` (no `--keep-budget`) on the affected stage.
 | Halt reason | Alone, you |
 | --- | --- |
 | A stale halt or an elapsed pause | `stale-halt <repo>`. It clears only what it can prove stale. |
-| `token-cap`, `wall-clock-cap` | Never clear, never drain. The budget window resets at the UTC day boundary and dispatch resumes by itself; if that falls after the stop time, end the run. |
+| `token-cap` | Never clear, never drain. Token and tick counters reset every UTC day. If the next reset falls after the stop time, end the run. |
 | `tick-cap`, `idle-tick-cap` | The same wait. Clearing it sooner needs the fleet-wide reset. |
 | `failure-cap` | Diagnose the consecutive failures together. One shared cause, removed by a repair the policy already allows: requeue the failed stages, the first plainly so the halt clears and the rest with `--keep-budget`, once per run. Unrelated causes, no diagnosis, or a second `failure-cap` halt: end the run. |
 | `dispatch-configuration-fault` | Read the fault line. A credential or network fault that has passed (`scripts/preflight-network.sh` succeeds, `autometta auth check <family>` passes): requeue the stage plainly, once. A standing fault (unknown option, missing executable, auth route): end the run. Never change a route, a mode or a pairing to get past it. |

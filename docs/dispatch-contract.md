@@ -460,8 +460,7 @@ field carries one of the following canonical strings. The set is
 closed: every call to `budget_halt` in the loop writes one of these,
 and nothing else overwrites a pre-existing reason on subsequent ticks:
 
-- `token-cap`: `tokens_spent >= token_cap_total`.
-- `wall-clock-cap`: `wall_clock_elapsed_seconds >= wall_clock_cap_seconds`.
+- `token-cap`: `tokens_spent` reaches the resolved token cap.
 - `tick-cap`: `clock_ticks_used >= clock_tick_cap`. Work ticks only: a
   tick that found nothing to do charges `idle_ticks_used` instead.
 - `idle-tick-cap`: `idle_ticks_used >= idle_tick_cap`. Only reachable
@@ -493,7 +492,7 @@ clears it at the start of the next run window regardless of reason (see
 "Budget window auto-reset" below), so it is not sticky.
 
 `budget_check_caps` distinguishes "real cap hit this tick" (return code
-1; one of the first five strings is selected via the
+1; one of the first four strings is selected via the
 `BUDGET_CHECK_LAST_HIT` side channel) from "already halted on a previous
 tick" (return code 2; caller must preserve the recorded reason rather
 than overwrite it).
@@ -612,17 +611,14 @@ escalate and carry on with other work, `HOLD` stop and report.
 
 ### Budget window auto-reset
 
-`budget_ensure_window` (in `scripts/budget.sh`) runs at the start of
-`_process_repo_locked`, before `budget_check_caps`. It compares
-`state/budget.json`'s `window_started_at` (a UTC calendar date) to today;
-on a mismatch, a *halted or at-cap* budget has every counter, including
-`consecutive_failures`, zeroed, `halted`/`halt_reason`/`halted_at`
-cleared, and caps left untouched, with a log line recording the reset. A
-healthy budget crossing the same boundary is only re-stamped, not zeroed,
-so an in-progress run spanning midnight UTC is unaffected. Within a
-window this is a no-op: a halt or cap hit (including `failure-cap`) still
-holds, and `consecutive_failures` keeps accumulating and can still halt
-the loop mid-window.
+`budget_ensure_window` runs before the pause and budget checks. On the first
+tick with a missing or outdated `window_started_at`, every repo starts a new
+UTC calendar day with zero tokens, work ticks and idle ticks. A dispatch is
+charged on the day it is reaped. A healthy repo keeps its consecutive failure
+count. A halted or at-cap repo records a closing breach, clears its halt and
+resets its failures in the same write. Caps, lifetime spend, breach history,
+dispatch receipts and pause fields survive. Within the day the window check
+leaves the budget untouched.
 
 ### Which token cap binds: host default, repo override, drain
 
@@ -732,7 +728,7 @@ halt reason rather than a decorative field.
   non-numeric capture is **non-fatal**: the parser logs a warning to
   stderr and returns without mutating `tokens_spent`. The phase is
   treated as having spent zero, which is a known undercount; the
-  `wall-clock-cap` and `tick-cap` paths still provide a backstop.
+  `tick-cap` path still provides a backstop.
 - **Cap enforcement is automatic.** The next `budget_check_caps` after
   the increment will surface the `token-cap` halt reason if
   `tokens_spent >= budget_effective_token_cap`. No new gate is added.

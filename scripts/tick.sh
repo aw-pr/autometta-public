@@ -542,8 +542,7 @@ repair_mode() {
 # reset_halts_mode: the documented recovery path. Clears the halt flag *and*
 # the counters that produce a halt, because clearing the flag alone put every
 # subscriber straight back into halted/tick-cap on the following tick (card
-# 37, defect C). tokens_spent and wall_clock_elapsed_seconds are real spend
-# rather than a polling artefact, so they move only under --reset-tokens.
+# 37, defect C). only --reset-tokens clears the recorded token spend.
 reset_halts_mode() {
   local reset_tokens="${1:-false}"
   local subscriber_file
@@ -5156,10 +5155,12 @@ _process_repo_locked() {
   # cross this seam.
   quota_state_due=true
 
-  # Budget window auto-reset: a halted-or-at-cap budget from a prior run
-  # window (UTC calendar day) is not terminal for this window. See
-  # budget_ensure_window in budget.sh.
   budget_ensure_window "$repo_root"
+
+  local overrun
+  if overrun="$(budget_overrun "$repo_root" --changes)" && [[ -n "$overrun" ]]; then
+    log "budget overrun: ${repo_root}: ${overrun}. The repo halts at its next budget check and counters reset at the next UTC day."
+  fi
 
   # Provider limit pause: the window was exhausted, not a cap. Dispatching
   # into it costs a stage and a failure for work that was never attempted, so

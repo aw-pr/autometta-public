@@ -428,6 +428,7 @@ pc_picture_for_repo() {
     --arg repo "$repo_root" \
     --arg generated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson stages "$stages" \
+    --arg overrun "$(budget_overrun "$repo_root" --read-only)" \
     --argjson budget "$budget" \
     --argjson worktrees "$worktrees" \
     --argjson counters "$counters" \
@@ -454,6 +455,9 @@ pc_picture_for_repo() {
         + (if ($budget.halted // false) then
              [{stage_id: null, signal: "repo_halted",
                detail: (($budget.halt_reason // "unknown") + " window_started_at=" + ($budget.window_started_at // "unknown"))}]
+           else [] end)
+        + (if $overrun != "" then
+             [{stage_id: null, signal: "budget_overrun", detail: $overrun}]
            else [] end)
         + (if (($budget.paused_until // null) != null) then
              [{stage_id: null, signal: "repo_paused",

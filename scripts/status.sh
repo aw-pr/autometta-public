@@ -3,8 +3,8 @@ set -euo pipefail
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=resolve-root.sh
-. "$script_dir/resolve-root.sh"
+# shellcheck source=budget.sh
+. "$script_dir/budget.sh"
 controller_home="$(autometta_controller_home)"
 subscribers_dir="$controller_home/subscribers"
 controller_log_dir="$controller_home/log"
@@ -173,6 +173,10 @@ print_repo() {
   tick_count="$(state_value "$state_file" '.tick_count // 0')"
   failures="-"
   if [[ -f "$budget_file" ]]; then
+    if jq -e '.halted == true' "$budget_file" >/dev/null 2>&1; then
+      halted=true
+      halt_reason="$(jq -r '.halt_reason // "unknown"' "$budget_file")"
+    fi
     failures="$(jq -r '.consecutive_failures // 0' "$budget_file" 2>/dev/null || printf '-')"
   fi
 
@@ -212,6 +216,10 @@ print_repo() {
     print_compact_repo "$repo_name" on "$current_stage" "$status" "tick:${tick_count}/fail:${failures}" "$pid_summary"
   else
     printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "on" "$current_stage" "$status" "ticks:${tick_count}/fail:${failures}" "$pid_summary $log_path"
+  fi
+  local overrun
+  if overrun="$(budget_overrun "$repo_root" --read-only)" && [[ -n "$overrun" ]]; then
+    printf '  budget overrun: %s\n' "$overrun"
   fi
   [[ -z "$repair_lines" ]] || printf '%s\n' "$repair_lines"
   if [[ -r "$repo_root/state/quota-window.json" ]]; then
