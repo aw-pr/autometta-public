@@ -3,6 +3,8 @@
 
 import fcntl
 import hashlib
+import importlib
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -138,10 +140,17 @@ def deliver(payload, family):
                 if entry not in delivered:
                     delivered.append(entry)
             state["delivered_lessons"] = delivered
-        if lines:
-            print(json.dumps({"hookSpecificOutput": {
-                "hookEventName": event, "additionalContext": "\n".join(lines),
-            }}), flush=True)
+        try:
+            meter = importlib.import_module("prep-meter").delivery(
+                cwd, family, session, payload.get("transcript_path"))
+        except ImportError:
+            meter = nullcontext([])
+        with meter as notices:
+            lines.extend(notices)
+            if lines:
+                print(json.dumps({"hookSpecificOutput": {
+                    "hookEventName": event, "additionalContext": "\n".join(lines),
+                }}), flush=True)
         state.update(checked_at=now, seen=seen, history_version=1)
         fd, temporary = tempfile.mkstemp(dir=cache, prefix=".delivery-")
         try:

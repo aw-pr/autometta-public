@@ -65,6 +65,25 @@ attempt; it must not become a second implementation before the worker starts.
 
 ### Snapshot preparation usage
 
+In the target repo, start the meter with a positive cache-inclusive token
+checkpoint. Use 10% of the estimated tokens for one worker and verifier
+attempt when a comparable estimate exists.
+
+```sh
+autometta prep-start "$card" --checkpoint "$checkpoint_tokens" \
+  --source cold-read claude "$review_transcript"
+```
+
+The eligible parent hook supplies its transcript and includes Claude's
+matching subagent files. Repeat `--source ROLE FAMILY FILE` for additional
+authoring, child or cold-read files, including independently located Codex
+children. Use the roles `preparation` and `cold-read`. Each chat sees a line
+at 50% and 100%, with both lines together if usage jumps across both.
+An incomplete reading defers delivery until usage is available. A missing
+price still permits a token notice. The operator decides how to proceed at
+the checkpoint. Budget and admission rules continue to apply. Successful
+insertion of this card ends the meter, or run `autometta prep-stop` in the repo.
+
 Record the UTC start and explicit transcript paths against the card or run
 when authoring starts. At the preparation checkpoint and again at admission,
 use the same start and include all authoring and cold-read sessions for that

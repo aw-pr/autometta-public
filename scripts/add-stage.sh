@@ -309,6 +309,7 @@ main() {
       + (if strenv(LANDING_ACTION) != "" then {"landing_action": "queue-successor"} else {} end)
       + ((strenv(DEPENDS_ON_JSON) | from_json) as $depends
          | if ($depends | length) > 0 then {"depends_on": $depends} else {} end))]' "$state_path"
+  python3 -B "$script_dir/lib/prep-meter.py" complete "$repo_root" "$stage_id" || log_msg "could not close preparation meter"
   log_msg "added: ${stage_id}"
   if [[ "$locked_by_controller" == false ]]; then
     release_repo_lock "$repo_root"
