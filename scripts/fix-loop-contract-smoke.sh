@@ -327,7 +327,35 @@ case_d_no_progress() {
   stopped "(d)" no-progress 2
 }
 
-case_e_class() { verdicts 'I1 O2' P; fixture; drive 4; todays_path "(e) an oracle-class criterion"; }
+case_e_class() (
+  verdicts 'I1 O2' P
+  fixture
+  mkdir "$case_dir/referee-bin"
+  cat > "$case_dir/referee-bin/op-fetch" <<'STUB'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == claude ]]; then
+    printf 'called\n' >> "$FIX_CASE_DIR/referee-calls"
+    printf 'Total tokens: 2000\n'
+    exit 0
+  fi
+done
+exec "$FIX_SCRATCH/bin/op-fetch" "$@"
+STUB
+  chmod +x "$case_dir/referee-bin/op-fetch"
+  export PATH="$case_dir/referee-bin:$PATH" AUTOMETTA_CLAUDE_LIVE_READ=0 AUTOMETTA_CODEX_LIVE_READ=0
+  fire
+  ev_is referee_dispatched 'length == 1 and .[0].trigger == "class"' || die "(e) opening oracle FAIL did not dispatch one class referee"
+  [[ "$(loop_phase)" == open && "$(failures)" == 0 && "$(escalations)" == 0 ]] || trace_fail "(e) opening FAIL was counted before the ruling"
+  local p
+  p="$(field '.referee_pid // empty')"
+  [[ "$p" =~ ^[0-9]+$ ]] || die "(e) no referee PID recorded"
+  for _ in $(seq 1 100); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+  drive 6
+  quiet_while_open "(e)"
+  stopped "(e) referee exited without a ruling" class 0
+  [[ "$(wc -l < "$case_dir/referee-calls" | tr -d ' ')" == 1 && ! -e "$case_dir/fixer-calls" ]] || die "(e) expected one referee and zero fixers"
+)
 case_e_unclassified() { verdicts U1 P; fixture; drive 4; todays_path "(e-unclassified) an unclassified criterion"; }
 case_e_class_inside() {
   verdicts I1 E2 P; fixture; drive 20
