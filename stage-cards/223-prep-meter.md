@@ -15,7 +15,6 @@
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
 - **Depends on:** 209-orchestration-lessons
-- **Path claims:** bin/autometta, scripts/lib/prep-meter.py, scripts/hooks/escalation-context.py, scripts/add-stage.sh, skills/autometta-card-review/SKILL.md, docs/cost-log.md, scripts/prep-meter-contract-smoke.sh
 - **Dispatch:** serial
 - **Pairing rationale:** Operator decision, 1 December 2026: this batch runs on the OpenAI subscription in a separate clone of the repo while the Claude session is short, so this is a same-family pairing. GPT-6.2 Astra is the frontier coding worker that card 205's tier check asks for on harness-core work. GPT-6.1 Sol verifies, because GPT-6.2 Sol verdicts ran 27 FAIL to 1 PASS in this repo (P-20261130-4abc). The cost is a verifier that shares the worker's blind spots; the compensating control is one Claude Opus review of the whole batch diff before the clone's dev is merged into the main checkout.
 - **Open decisions:** none
