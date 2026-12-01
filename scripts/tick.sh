@@ -1183,7 +1183,7 @@ costlog_emit_verifier() {
     start_epoch=0
   fi
   costlog_append "$repo_root" "$stage_id" verifier "$verifier_identity" "$verifier_log" "$wall" "$result" \
-    "$transcript_dir" "$start_epoch" || true
+    "$transcript_dir" "$start_epoch" "${6:-}" || { [[ -z "${6:-}" ]] || return 1; }
 }
 
 # Receipts use the original state values, before a rewind or PID clear. They
@@ -1454,17 +1454,93 @@ spawn_worker_for_stage() {
   AUTOMETTA_RESERVE_GATED=1 "$script_dir/spawn-worker.sh" "$card_path" "$repo_root" "$work_dir"
 }
 
-reassessment_tree_matches() {
-  local repo="$1" stage="$2" candidate="$3" work dirty common expected
+reassessment_checkout_matches() {
+  local repo="$1" stage="$2" candidate="$3" work common expected
   work="$(worktree_path_for_stage "$repo" "$stage")"
   [[ -d "$work" && ! -L "$work" ]] || return 1
   common="$(git -C "$work" rev-parse --path-format=absolute --git-common-dir)" || return 1
   expected="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)" || return 1
   [[ "$(git -C "$work" rev-parse --show-toplevel)" -ef "$work" && "$common" -ef "$expected" && "$(git -C "$work" symbolic-ref -q --short HEAD)" == "$(run_branch_for_stage "$stage")" &&
      "$(git -C "$work" rev-parse HEAD)" == "$candidate" ]] || return 1
-  assert_run_worktree_state_link "$repo" "$stage" || return 1
+  assert_run_worktree_state_link "$repo" "$stage"
+}
+
+reassessment_tree_matches() {
+  local repo="$1" stage="$2" candidate="$3" work dirty
+  reassessment_checkout_matches "$repo" "$stage" "$candidate" || return 1
+  work="$(worktree_path_for_stage "$repo" "$stage")"
   dirty="$(git -C "$work" status --porcelain --untracked-files=all -- . ':(exclude)state')" || return 1
   [[ -z "$dirty" ]]
+}
+
+# Kept in this run's private Git directory, so a later run cannot inherit it.
+reassessment_episode_receipt() {
+  local repo="$1" yaml="$2" stage="$3" row work key
+  row="$(fix_loop_row "$yaml" "$stage")" || return 1
+  [[ "$(jq -r '.reassessment.candidate // empty' <<<"$row")" != "" ]] || return 0
+  work="$(worktree_path_for_stage "$repo" "$stage")"
+  [[ -d "$work" ]] || return 0
+  key="$(jq -c '[.run_id,.reassessment.archive,.reassessment.candidate,.verifier_attempts,.verifier_started_at]' <<<"$row" | git hash-object --stdin)" || return 1
+  git -C "$work" rev-parse --path-format=absolute --git-path "landing-$key"
+}
+
+# Git's index records only the executable bit. Keep the actual permissions
+# too, both to preserve a private ledger and to recognise a subsequent chmod.
+reassessment_file_mode() {
+  python3 - "$1" <<'PYMODE'
+import os, stat, sys
+try:
+    mode = os.lstat(sys.argv[1]).st_mode
+except FileNotFoundError:
+    print("absent")
+else:
+    if not stat.S_ISREG(mode) or mode & 0o7000:
+        sys.exit(1)
+    print(format(stat.S_IMODE(mode), "03o"))
+PYMODE
+}
+
+# Match a complete stage-zero index entry (including its mode and flags).
+# Unmerged stages, assume-unchanged and skip-worktree entries are distinct.
+reassessment_index_entry() {
+  local work="$1" tip="$2" entry
+  entry="$(git -C "$work" ls-tree "$tip" -- memory/facts.jsonl)" || return 1
+  [[ -n "$entry" ]] || return 0
+  printf '%s\n' "$entry" | awk '{print "H " $1 " " $3 " 0\t" $4}'
+}
+
+recover_reassessment_checkout() {
+  local repo="$1" stage="$2" candidate="$3" receipt="$4" work prepared mode
+  local path=memory/facts.jsonl indexed expected_index disk expected_disk dirty
+  work="$(worktree_path_for_stage "$repo" "$stage")"
+  [[ -f "$receipt" ]] && read -r prepared < "$receipt" && read -r mode < "$receipt.mode" || return 1
+  [[ ! -L "$work/memory" ]] || return 1
+  local tip onto expected_tree
+  tip="$(git -C "$work" rev-parse HEAD)" || return 1
+  reassessment_checkout_matches "$repo" "$stage" "$tip" || return 1
+  if [[ "$tip" != "$candidate" && "$tip" != "$prepared" ]]; then
+    read -r onto < "$receipt.onto" || return 1
+    [[ "$(git -C "$work" show -s --format=%P "$tip")" == "$onto" ]] || return 1
+    expected_tree="$(git -C "$work" merge-tree --write-tree "$onto" "$prepared")" || return 1
+    [[ "$(git -C "$work" rev-parse "$tip^{tree}")" == "$expected_tree" &&
+       "$(git -C "$work" show -s --format='%an %ae %aI %B' "$prepared")" == "$(git -C "$work" show -s --format='%an %ae %aI %B' "$tip")" ]] || return 1
+  fi
+  dirty="$(git -C "$work" status --porcelain --untracked-files=all -- . ':(exclude)state' ":(exclude)$path")" || return 1
+  [[ -z "$dirty" ]] || return 1
+  expected_index="$(reassessment_index_entry "$work" "$prepared")" || return 1
+  indexed="$(git -C "$work" ls-files -v --stage -- "$path")" || return 1
+  [[ "$indexed" == "$expected_index" && "$(reassessment_file_mode "$work/$path")" == "$mode" ]] || return 1
+  if [[ -n "$expected_index" ]]; then
+    disk="$(git -C "$work" hash-object "$path")" && expected_disk="$(git -C "$work" rev-parse "$prepared:$path")" &&
+      [[ "$disk" == "$expected_disk" ]] || return 1
+  fi
+  # Both checkout and index are already the committed tree. Finishing its
+  # conditional ref update cannot discard any intervening worktree edit.
+  if [[ "$(git -C "$work" rev-parse HEAD)" == "$candidate" ]]; then
+    git -C "$work" update-ref HEAD "$prepared" "$candidate" || return 1
+    tip="$prepared"
+  fi
+  reassessment_tree_matches "$repo" "$stage" "$tip"
 }
 
 guard_reassessment() {
@@ -1472,9 +1548,17 @@ guard_reassessment() {
   record="$(state_json "$yaml" | jq -ce --arg id "$stage" '.stages[] | select(.id == $id) | .reassessment // {}')" || return 1
   [[ "$record" != '{}' ]] || return 0
   [[ -n "$card" ]] || card="$(stage_card_for_id "$repo" "$stage")"
-  if reassessment_tree_matches "$repo" "$stage" "$(jq -r '.candidate' <<<"$record")" &&
+  local candidate verdict_digest="" recorded_digest=""
+  if [[ "$phase" == consume ]]; then
+    verdict_digest="$(shasum -a 256 < "$repo/state/verifiers/$stage.json")" || return 1
+    recorded_digest="$(state_json "$yaml" | jq -r --arg id "$stage" '.stages[] | select(.id == $id) | .verifier_completed_receipt.sha256 // empty')" || return 1
+  fi
+  candidate="$(jq -er '.candidate' <<<"$record")" || return 1
+  if [[ -z "$recorded_digest" || "${verdict_digest%% *}" == "$recorded_digest" ]] &&
      digest="$(shasum -a 256 < "$card")" && [[ "${digest%% *}" == "$(jq -r '.card_sha256' <<<"$record")" ]] &&
-     python3 "$script_dir/lib/reassessment.py" integrity "$repo" "$stage" "$record" "$phase"; then
+     python3 "$script_dir/lib/reassessment.py" integrity "$repo" "$stage" "$record" "$phase" &&
+     { reassessment_tree_matches "$repo" "$stage" "$candidate" ||
+       { [[ "$phase" == consume ]] && recover_reassessment_checkout "$repo" "$stage" "$candidate" "$(reassessment_episode_receipt "$repo" "$yaml" "$stage")"; }; }; then
     if [[ "$phase" == dispatch ]]; then return 0; fi
     floor="$(jq -r '.verifier_floor' <<<"$record")"
     attempts="$(state_json "$yaml" | jq -r --arg id "$stage" '.stages[] | select(.id == $id) | .verifier_attempts')"
@@ -2032,6 +2116,9 @@ rebase_disjoint_run_branch() {
     return 0
   fi
 
+  if [[ -n "${6:-}" ]]; then
+    printf '%s\n' "$base_tip" > "$6.onto.tmp" && mv "$6.onto.tmp" "$6.onto" || return 1
+  fi
   git -C "$work_dir" rebase "$base_tip" >/dev/null 2>&1 || rebase_rc=$?
   if (( rebase_rc != 0 )); then
     git -C "$work_dir" rebase --abort >/dev/null 2>&1 || true
@@ -3453,7 +3540,7 @@ record_stage_integration() {
   [[ -n "$record_json" ]] || return 0
   state_apply_json "$state_yaml" \
     '(.stages[] | select(.id == $id)).integration = ($rec | fromjson)' \
-    --arg id "$stage_id" --arg rec "$record_json" || true
+    --arg id "$stage_id" --arg rec "$record_json"
 }
 
 # finalize_run_worktree: on PASS, fast-forward the base branch to the run
@@ -3862,6 +3949,9 @@ facts_clear_pending() {
   local pending
   pending="$(facts_pending_path "$1")"
   [[ -f "$pending" ]] || return 0
+  if [[ -n "${2:-}" ]]; then
+    [[ -f "$2.pending" && "$(git hash-object "$pending")" == "$(cat "$2.pending")" ]] || return 0
+  fi
   if ! : > "$pending" 2>/dev/null; then
     log "facts: could not clear ${pending}; queued facts may be recorded twice"
     return 1
@@ -4388,7 +4478,7 @@ _process_verifier_artefact() {
   local commit_rc=0 made_commit
   made_commit="$(
     cd "$commit_dir" || exit 2
-    local candidate dispatch_base non_state_changes
+    local candidate dispatch_base non_state_changes scratch receipt prepared expected_tree
     candidate="$(jq -r '.reassessment.candidate // empty' <<<"$loop_row")" || exit 2
     non_state_changes="$(git status --porcelain -- . ':(exclude)state' || true)"
     if [[ -z "$candidate" && -z "$non_state_changes" ]]; then
@@ -4401,9 +4491,33 @@ _process_verifier_artefact() {
     fi
     if [[ -n "$candidate" ]]; then
       dispatch_base="$(jq -er '.dispatch_base_tip' <<<"$loop_row")" || exit 2
-      [[ "$commit_dir" == "$work_dir" ]] && reassessment_tree_matches "$repo_root" "$stage_id" "$candidate" &&
+      [[ "$commit_dir" == "$work_dir" ]] || exit 2
+      receipt="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || exit 2
+      [[ -n "$receipt" ]] || exit 2
+      scratch="$receipt-work"
+      if [[ -e "$scratch" ]]; then
+        git worktree remove --force "$scratch" || exit 2
+      fi
+      if [[ -f "$receipt" ]]; then
+        read -r prepared < "$receipt" || exit 2
+        if recover_reassessment_checkout "$repo_root" "$stage_id" "$candidate" "$receipt"; then
+          facts_clear_pending "$repo_root" "${receipt:-}" || true
+          printf '%s\n' committed
+          exit 0
+        fi
+      fi
+      reassessment_tree_matches "$repo_root" "$stage_id" "$candidate" &&
         git merge-base --is-ancestor "$dispatch_base" "$candidate" || exit 2
-      git read-tree "$candidate" || exit 2
+      git worktree add --quiet --detach --no-checkout "$scratch" "$dispatch_base" || exit 2
+      trap 'git -C "$work_dir" worktree remove --force "$scratch" >&2 || true' EXIT
+      cd "$scratch" && git read-tree --reset -u "$candidate" || exit 2
+      [[ ! -L memory && ! -L memory/facts.jsonl ]] || exit 2
+      local pending
+      pending="$(facts_pending_path "$repo_root")"
+      if [[ -f "$pending" ]]; then
+        git hash-object "$pending" > "$receipt.pending" || exit 2
+      fi
+      commit_dir="$scratch"
     else
       git add -- . ':(exclude)state' >/dev/null 2>&1 || true
       if git diff --cached --quiet; then
@@ -4414,14 +4528,14 @@ _process_verifier_artefact() {
     # The ledger is written after the worker diff is staged and before the
     # commit, so the facts about this landing are part of it. It runs after
     # the two guards above rather than before them, so a stage with nothing
-    # to commit still takes the path it always took. Nothing here may fail
-    # the landing: facts_record_landing swallows its own errors and the add
-    # is best-effort.
+    # to commit still takes the path it always took.
     if facts_ledger_enabled "$commit_dir"; then
       facts_record_landing "$commit_dir" "$repo_root" "$state_yaml" "$stage_id" \
         "$verifier_identity" "$artefact_rel" "$card_path" "$commit_subject" "$measurements" || true
-      git add -- memory/facts.jsonl >/dev/null 2>&1 \
-        || log "stage ${stage_id} PASS: memory/facts.jsonl could not be staged; landing continues without it"
+      if ! git add -- memory/facts.jsonl; then
+        [[ -z "$candidate" ]] || exit 2
+        log "stage ${stage_id} PASS: memory/facts.jsonl could not be staged; landing continues without it"
+      fi
     fi
     # Author is the worker (the coder). Trailers carry the full role record:
     # plain Co-Authored-By lines for the orchestrator and verifier (git-native
@@ -4447,21 +4561,69 @@ _process_verifier_artefact() {
       commit_args+=( -m "$trailers" )
     fi
     if [[ -n "$candidate" ]]; then
-      git reset --soft "$dispatch_base" || exit 2
+      expected_tree="$(git write-tree)" || exit 2
       commit_args+=( --allow-empty )
     fi
-    if ! git commit "${commit_args[@]}" >/dev/null 2>&1; then
-      [[ -z "$candidate" ]] || git reset --soft "$candidate" || exit 2
+    if ! git commit "${commit_args[@]}" >/dev/null; then
       log "stage ${stage_id} PASS: git commit failed; leaving working tree intact"
       exit 2
     fi
-    facts_clear_pending "$repo_root" || true
+    if [[ -n "$candidate" ]]; then
+      prepared="$(git rev-parse HEAD)" || exit 2
+      [[ "$(git rev-parse HEAD^{tree})" == "$expected_tree" && "$(git show -s --format=%P HEAD)" == "$dispatch_base" ]] || exit 2
+      cd "$work_dir" && reassessment_tree_matches "$repo_root" "$stage_id" "$candidate" || exit 2
+      local path=memory/facts.jsonl indexed old_entry mode original_mode
+      old_entry="$(reassessment_index_entry "$work_dir" "$candidate")" &&
+        indexed="$(git ls-files -v --stage -- "$path")" && [[ "$indexed" == "$old_entry" ]] || exit 2
+      original_mode="$(reassessment_file_mode "$work_dir/$path")" || exit 2
+      mode="$original_mode"
+      if [[ -z "$old_entry" ]]; then
+        [[ "$original_mode" == absent ]] || exit 2
+        mode="$(reassessment_file_mode "$scratch/$path")" || exit 2
+      else
+        # An executable override hidden by core.fileMode is an operator edit.
+        if [[ "$old_entry" == 'H 100644 '* ]]; then
+          (( (8#$original_mode & 0111) == 0 )) || exit 2
+        fi
+        [[ "$(git hash-object "$path")" == "$(git rev-parse "$candidate:$path")" ]] || exit 2
+      fi
+      printf '%s\n' "$mode" > "$receipt.mode" &&
+        printf '%s\n' "$prepared" > "$receipt.tmp" && mv "$receipt.tmp" "$receipt" || exit 2
+      # read-tree creates replacement files under the process umask.
+      local mask
+      mask="$(umask)"
+      if [[ "$mode" != absent ]]; then
+        printf -v mask '%03o' "$((0777 & ~8#$mode))"
+      fi
+      ( umask "$mask"; git read-tree -m -u "$candidate" "$prepared" ) || exit 2
+      [[ "$(reassessment_file_mode "$work_dir/$path")" == "$mode" ]] || exit 2
+      if ! git update-ref HEAD "$prepared" "$candidate"; then
+        # A reference-transaction hook can refuse the CAS. Reverse only this
+        # checkout transition while its exact index, mode and bytes survive.
+        if [[ "$(git rev-parse HEAD)" == "$candidate" &&
+              "$(git ls-files -v --stage -- "$path")" == "$(reassessment_index_entry "$work_dir" "$prepared")" &&
+              "$(reassessment_file_mode "$work_dir/$path")" == "$mode" ]] &&
+           git diff-files --quiet -- "$path"; then
+          ( umask "$mask"; git read-tree -m -u "$prepared" "$candidate" ) || exit 2
+        fi
+        exit 2
+      fi
+    fi
+    facts_clear_pending "$repo_root" "${receipt:-}" || true
     printf '%s\n' committed
   )" || commit_rc=$?
   if (( commit_rc != 0 )); then
+    local archive
+    archive="$(jq -r '.reassessment.archive // empty' <<<"$loop_row")" || return 1
+    if [[ -n "$archive" ]]; then
+      # Requeue retires the live verifier envelope. Preserve the independently
+      # produced PASS alongside the original archived reassessment evidence.
+      cp "$artefact_abs" "$repo_root/$archive/landing-pass.json.tmp" &&
+        mv "$repo_root/$archive/landing-pass.json.tmp" "$repo_root/$archive/landing-pass.json" || return 1
+    fi
     state_apply_json "$state_yaml" \
       '(.stages[] | select(.id == $id)).status = "verifier_failed" | .current_stage = null' \
-      --arg id "$stage_id"
+      --arg id "$stage_id" || return 1
     budget_record_failure "$repo_root"
     return 0
   fi
@@ -4469,6 +4631,12 @@ _process_verifier_artefact() {
   # Capture the verified commit before integration can rebase the run branch.
   local commit_sha
   commit_sha="$(cd "$commit_dir" && git rev-parse HEAD 2>/dev/null || true)"
+  local publication="" original_tip=""
+  if jq -e '.reassessment.candidate' <<<"$loop_row" >/dev/null; then
+    publication="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || return 1
+    read -r original_tip < "$publication" || return 1
+    commit_sha="$original_tip"
+  fi
   if [[ -n "$commit_sha" ]]; then
     if [[ "$made_commit" != committed && -n "$measurements" ]] && facts_ledger_enabled "$commit_dir"; then
       facts_record_measurements "$(facts_pending_path "$repo_root")" "$stage_id" \
@@ -4486,7 +4654,7 @@ _process_verifier_artefact() {
   # it for phat-controller. The verifier's verdict is never re-run after a
   # mechanical disjoint rebase. No-op on the deprecated repo_root-commit path
   # (base_branch empty / no worktree).
-  local tail_hold_reason=""
+  local tail_hold_reason="" defer_teardown=false
   if [[ -n "$base_branch" && -d "$work_dir" ]]; then
     tail_hold_reason="$(pipeline_tail_landing_hold_reason "$repo_root" "$state_yaml" "$stage_id" \
       "$base_branch" "$(run_branch_for_stage "$stage_id")" || true)"
@@ -4496,7 +4664,7 @@ _process_verifier_artefact() {
     held_run_branch="$(run_branch_for_stage "$stage_id")"
     held_run_tip="$(cd "$repo_root" && git rev-parse -q --verify "refs/heads/${held_run_branch}" 2>/dev/null || true)"
     record_stage_integration "$state_yaml" "$stage_id" \
-      "$(integration_record awaiting "$base_branch" "$held_run_branch" "$held_run_tip" "")"
+      "$(integration_record awaiting "$base_branch" "$held_run_branch" "$held_run_tip" "")" || return 1
     log "stage ${stage_id} PASS: ${tail_hold_reason}; ${held_run_branch} left standing and not landed"
   elif [[ -n "$base_branch" && -d "$work_dir" ]]; then
     local merge_result run_branch run_tip dispatch_base_tip rebase_result rebased_tip="" current_base_tip
@@ -4504,26 +4672,31 @@ _process_verifier_artefact() {
     run_tip="$(cd "$repo_root" && git rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
     merge_result="$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")"
     if [[ "$merge_result" == "merged" ]]; then
-      teardown_run_worktree "$repo_root" "$stage_id"
-      record_stage_integration "$state_yaml" "$stage_id" \
-        "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "")"
-      log "stage ${stage_id} PASS: fast-forwarded ${base_branch} to ${run_branch} and removed the run worktree"
+      defer_teardown=true
+      if [[ -n "$original_tip" && "$run_tip" != "$original_tip" ]]; then
+        record_stage_integration "$state_yaml" "$stage_id" \
+          "$(integration_record merged "$base_branch" "$run_branch" "$original_tip" "" true "$run_tip")" || return 1
+      else
+        record_stage_integration "$state_yaml" "$stage_id" \
+          "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "")" || return 1
+      fi
+      log "stage ${stage_id} PASS: fast-forwarded ${base_branch} to ${run_branch}"
     else
       dispatch_base_tip="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
         '.stages[] | select(.id == $id) | .dispatch_base_tip // empty')"
       current_base_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${base_branch}" 2>/dev/null || true)"
       rebase_result="unavailable"
       if [[ -n "$dispatch_base_tip" && -n "$current_base_tip" && "$dispatch_base_tip" != "$current_base_tip" ]]; then
-        rebase_result="$(rebase_disjoint_run_branch "$repo_root" "$work_dir" "$dispatch_base_tip" "$base_branch" "$run_branch")"
+        rebase_result="$(rebase_disjoint_run_branch "$repo_root" "$work_dir" "$dispatch_base_tip" "$base_branch" "$run_branch" "$publication")" || return 1
       fi
       if [[ "$rebase_result" == rebased:* ]]; then
         rebased_tip="${rebase_result#rebased:}"
         pipeline_drop_link_after_rebase "$repo_root" "$state_yaml" "$stage_id" "$rebased_tip"
         merge_result="$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")"
         if [[ "$merge_result" == "merged" ]]; then
-          teardown_run_worktree "$repo_root" "$stage_id"
+          defer_teardown=true
           record_stage_integration "$state_yaml" "$stage_id" \
-            "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "" true "$rebased_tip")"
+            "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "" true "$rebased_tip")" || return 1
           log "stage ${stage_id} PASS: rebased disjoint ${run_branch} onto ${base_branch}, fast-forwarded, and removed the run worktree"
           rebase_result="landed"
         fi
@@ -4545,7 +4718,7 @@ _process_verifier_artefact() {
           push_note="${push_note}; push held (${push_result#held: }), integrate locally"
         fi
         record_stage_integration "$state_yaml" "$stage_id" \
-          "$(integration_record awaiting "$base_branch" "$run_branch" "$run_tip" "$pushed" "${rebased_tip:+true}" "$rebased_tip")"
+          "$(integration_record awaiting "$base_branch" "$run_branch" "$run_tip" "$pushed" "${rebased_tip:+true}" "$rebased_tip")" || return 1
         log "stage ${stage_id} PASS: ${push_note}"
       fi
     fi
@@ -4554,11 +4727,14 @@ _process_verifier_artefact() {
   if [[ -n "$commit_sha" ]]; then
     state_apply_json "$state_yaml" \
       '(.stages[] | select(.id == $id)).commit = $sha | (.stages[] | select(.id == $id)).status = "completed" | (.stages[] | select(.id == $id)).completed_at = $now | .current_stage = null' \
-      --arg id "$stage_id" --arg sha "$commit_sha" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      --arg id "$stage_id" --arg sha "$commit_sha" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   else
     state_apply_json "$state_yaml" \
       '(.stages[] | select(.id == $id)).status = "completed" | (.stages[] | select(.id == $id)).completed_at = $now | .current_stage = null' \
-      --arg id "$stage_id" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      --arg id "$stage_id" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
+  fi
+  if [[ "$defer_teardown" == true ]]; then
+    teardown_run_worktree "$repo_root" "$stage_id"
   fi
   pipeline_pairing_disabled_refresh "$state_yaml" || true
   budget_reset_failures "$repo_root"
@@ -4598,6 +4774,11 @@ consume_verifier_artefact() {
   local verifier_identity_acct verifier_family_acct verifier_overall verifier_result
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier artefact" || return 1
 
+  local landing_receipt dispatch_charge=""
+  landing_receipt="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || return 1
+  if [[ -n "$landing_receipt" ]]; then
+    dispatch_charge="$stage_id:verifier:${landing_receipt##*/}"
+  fi
   stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
 
   verifier_log_path="$repo_root/state/logs/${stage_id}-verifier.log"
@@ -4611,8 +4792,10 @@ consume_verifier_artefact() {
   if jq -e 'has("panellists")' "$repo_root/$artefact" >/dev/null 2>&1; then
     verifier_work_dir_acct=""
   fi
-  budget_account_tokens_from_dispatch "$repo_root" "$verifier_log_path" "verifier" \
-    "$verifier_work_dir_acct" "$verifier_start_epoch" "$verifier_family_acct" || true
+  if [[ -z "$dispatch_charge" ]]; then
+    budget_account_tokens_from_dispatch "$repo_root" "$verifier_log_path" "verifier" \
+      "$verifier_work_dir_acct" "$verifier_start_epoch" "$verifier_family_acct" || true
+  fi
   stage_snapshot_tokens "$repo_root" "$state_yaml" "$stage_id" "$verifier_log_path" "verifier" \
     "$verifier_work_dir_acct" "$verifier_start_epoch" "$verifier_family_acct"
   verifier_overall="$(jq -r '.overall // empty' "$repo_root/$artefact" 2>/dev/null || true)"
@@ -4621,11 +4804,11 @@ consume_verifier_artefact() {
     *)    verifier_result="fail" ;;
   esac
   if ! guard_reassessment "$repo_root" "$state_yaml" "$stage_id" "" consume; then
-    costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" fail "$verifier_work_dir_acct"
+    costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" fail "$verifier_work_dir_acct" "$dispatch_charge" || return 1
     fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$stage_id" fix-refused
     return 0
   fi
-  costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct"
+  costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
   settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result"
 }
 
@@ -4642,6 +4825,8 @@ settle_verifier_verdict() {
     "$(facts_stage_field "$state_yaml" "$stage_id" verifier)" ||
     log "attempt ledger: could not record verdict for $stage_id" || true
   _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path"
+  local landing_rc=$?
+  (( landing_rc == 0 )) || return "$landing_rc"
   if [[ "$verifier_result" != pass || -d "$repo_root/state/uat/$stage_id/verification-history" ]]; then
     python3 "$script_dir/lib/recovery_report.py" observe "$repo_root" "$stage_id" "$repo_root/$artefact" ||
       log "recovery report could not record $stage_id; verdict and costs remain available"
