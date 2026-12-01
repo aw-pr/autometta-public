@@ -17,7 +17,7 @@
 - **Dispatch:** serial
 - **Pairing rationale:** Operator decision, 1 December 2026: this batch runs on the OpenAI subscription in a separate clone of the repo while the Claude session is short, so this is a same-family pairing. GPT-6.2 Astra is the frontier coding worker that card 205's tier check asks for on harness-core work. GPT-6.1 Sol verifies, because GPT-6.2 Sol verdicts ran 27 FAIL to 1 PASS in this repo (P-20261130-4abc). The cost is a verifier that shares the worker's blind spots; the compensating control is one Claude Opus review of the whole batch diff before the clone's dev is merged into the main checkout.
 - **Open decisions:** none
-- **Cold read:** pending
+- **Cold read:** GPT-6.1 Sol, independent read-only session on 1 December 2026. No material findings.
 
 ## Surfacing concern
 
