@@ -178,6 +178,10 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False):
                         raise ReplayError(f"invalid frozen shell test: {detail}")
                     argv = ["bash", str(path)]
                 elif path.suffix == ".py":
+                    try:
+                        compile(path.read_bytes(), str(path), "exec")
+                    except (SyntaxError, ValueError) as exc:
+                        raise ReplayError(f"invalid frozen Python test: {exc}") from exc
                     argv = ["python3", str(path)]
                 else:
                     argv = [str(path)]
