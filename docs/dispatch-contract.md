@@ -1023,7 +1023,7 @@ separate, later card.
 
 ## Referee rulings
 
-A chat or the tick calls `phat-controller referee REPO STAGE [TRIGGER [VERDICT]]` on a preserved failure. The referee runs in the other family from the fixer. It reads the failure history and writes its ruling and proof artefacts under `state/uat/<stage>/referee/<round>/`. The controller checks the dispatch snapshot and commits permitted changes. A fresh verifier judges every proposed landing against the Objective.
+A chat or the tick calls `phat-controller referee REPO STAGE [TRIGGER [VERDICT]]` on a preserved failure. An open fix loop refuses the `chat` trigger. The referee runs in the other family from the fixer. It reads the failure history and writes its ruling and proof artefacts under `state/uat/<stage>/referee/<round>/`. The controller checks the dispatch snapshot and commits permitted changes. A fresh verifier judges every proposed landing against the Objective.
 
 The dispatch record at `state/uat/<stage>/referee/<round>.dispatch.json`, its SHA-256 on the stage and the authority in the committed card make changes to the recorded inputs tamper-evident against an unsandboxed referee.
 

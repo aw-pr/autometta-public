@@ -797,6 +797,13 @@ pc_referee_event() {
     python3 -B "$script_dir/lib/attempt_ledger.py" append "$repo" "$stage" "$payload"
 }
 
+pc_repair_quota_gate() {
+  if [[ "${pc_tick_repair:-false}" != true && -z "${AUTOMETTA_QUOTA_TICK_JSON:-}" ]]; then
+    quota_refresh_tick || true
+  fi
+  quota_gate_role_dispatch "$@"
+}
+
 pc_referee_dispatch() (
   local repo="$1" stage="$2" trigger="$3" verdict="$4" card="$5" work="$6"
   local yaml="$repo/state/state.yaml" record prepared candidate round identity fixer family pid started dest
@@ -832,7 +839,7 @@ pc_referee_dispatch() (
   trap 'rm -f "$view"' EXIT
   state_json "$yaml" | jq --arg stage "$stage" --arg who "$identity" \
     '(.stages[] | select(.id == $stage)) |= (.worker = $who | .verifier = $who)' >"$view" || return 1
-  quota_gate_role_dispatch "$repo" "$view" "$stage" worker >&2 || return 3
+  pc_repair_quota_gate "$repo" "$view" "$stage" worker >&2 || return 3
   budget_gate_dispatch "$repo" "referee dispatch for $stage" >&2 || return 3
   network_preflight_ok >&2 || return 3
 
@@ -885,7 +892,10 @@ pc_referee_collect() (
   local result="" reason="" status=refused plan fixer step hooks config_index diagnostics
   diagnostics="$(mktemp -d)" || return 1
   trap 'rm -rf "$diagnostics"' EXIT
-  if ! reassessment_tree_matches "$repo" "$stage" "$candidate"; then
+  if [[ ! -e "$repo/$ruling" && ! -L "$repo/$ruling" ]]; then
+    status=failed
+    reason="referee exited without $ruling"
+  elif ! reassessment_tree_matches "$repo" "$stage" "$candidate"; then
     reason="run worktree differs from the referee's preserved commit"
   else
     fixer="$(jq -r '.fixer_step_up.to // empty' <<<"$row")"
@@ -945,6 +955,10 @@ pc_referee_locked() (
     jq -nc --arg stage "$stage" '{status:"refused",stage_id:$stage,next:"park",reason:"stage absent from state"}'
     return 3
   fi
+  if [[ "$trigger" == chat || "${pc_tick_repair:-false}" != true ]] && jq -e '.fix_loop.state == "open"' <<<"$row" >/dev/null; then
+    jq -nc --arg stage "$stage" '{status:"refused",stage_id:$stage,next:"park",reason:"fix loop is open"}'
+    return 3
+  fi
   pid="$(jq -r '.referee_pid // empty' <<<"$row")"
   if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
     jq -nc --arg id "$stage" --argjson row "$row" '{status:"running",stage_id:$id,round:$row.referee_round,pid:$row.referee_pid}'
@@ -977,7 +991,7 @@ pc_fixer_dispatch_gate() {
     log "repo paused"
     return 3
   fi
-  quota_gate_role_dispatch "$repo" "$yaml" "$stage" worker &&
+  pc_repair_quota_gate "$repo" "$yaml" "$stage" worker &&
     budget_gate_dispatch "$repo" "fixer dispatch for $stage" &&
     network_preflight_ok
 }

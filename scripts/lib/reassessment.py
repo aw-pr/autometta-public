@@ -156,6 +156,24 @@ def card_comparison(card, route, fixer=False):
     return text.strip()
 
 
+def declared_contract_tests(repo, revision):
+    layouts = ("stage-cards", "docs/stages", "examples/self-host")
+    result = subprocess.run(
+        ["git", "-C", repo, "grep", "-h", "-E", r"^[[:space:]]*-[[:space:]]+\*\*Test file:\*\*",
+         revision, "--", *[f":(glob){layout}/*.md" for layout in layouts]],
+        stdout=subprocess.PIPE, text=True)
+    if result.returncode != 1:
+        result.check_returncode()
+    paths = set()
+    for line in result.stdout.splitlines():
+        declarations = line.split("Test file:", 1)[1].translate(str.maketrans("", "", "*`"))
+        for entry in declarations.split(","):
+            path = re.sub(r"\s*\([^)]*\)\s*$", "", entry).strip()
+            if path and path not in {"None", "<<fill at dispatch>>", "<<contract-test-path-or-None>>"}:
+                paths.add(path)
+    return paths
+
+
 def frozen_blocks(repo, revision, path):
     obj = revision + ":" + path
     if subprocess.run(["git", "-C", repo, "cat-file", "-e", obj], stderr=subprocess.DEVNULL).returncode:
@@ -166,14 +184,16 @@ def frozen_blocks(repo, revision, path):
     current = None
     for line in blob.splitlines(keepends=True):
         if begin in line:
-            require(current is None, "ambiguous frozen block: " + path)
+            require(current is None and not blocks and line.count(begin) == 1, "ambiguous frozen block: " + obj)
             current = []
+        if end in line:
+            require(current is not None and line.count(end) == 1 and begin not in line, "ambiguous frozen block: " + obj)
         if current is not None:
             current.append(line)
             if end in line:
                 blocks.append(b"".join(current))
                 current = None
-    require(current is None, "unterminated frozen block: " + path)
+    require(current is None, "unterminated frozen block: " + obj)
     return blocks
 
 
@@ -301,7 +321,10 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
             require(rel not in paths and oracle not in paths, "repair changes the card or its oracle")
             # The dispatch checker inspects working changes. A committed repair
             # also needs comparison against the preserved tree for other oracles.
+            declared = declared_contract_tests(repo, preserved) | declared_contract_tests(repo, candidate)
             for path in paths:
+                if path not in declared and not re.fullmatch(r"scripts/[^/]*-smoke\.sh", path):
+                    continue
                 require(frozen_blocks(repo, preserved, path) == frozen_blocks(repo, candidate, path),
                         "repair changes a frozen assertion block: " + path)
         if rel in paths:

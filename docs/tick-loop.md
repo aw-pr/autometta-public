@@ -754,8 +754,8 @@ Unsuccessful stop reasons are evaluated in this order:
 4. `class` when a verdict includes a failed criterion outside implementation.
 5. `dispute` when the fixer disputes a criterion.
 6. `blocked` when the fixer reports a blocker.
-7. `no-envelope` when the fixer exits without a valid envelope, or verification
-   exhausts its retries without a report.
+7. `no-envelope` when the fixer exits without a valid envelope, or the verifier stops for
+   silence, exceeds its wall clock, or reaches its attempt cap without a report.
 8. `fixer-timeout` when the fixer is still alive beyond the worker wall-clock
    plus 30 minutes. The tick ends the process and collects outcome `none`.
 9. `fix-refused` when the repair operation refuses for a reason outside the
@@ -770,13 +770,17 @@ nothing else is dispatched for the stage. A ruling whose next step is
 `reassess` arms the reassessment through the loop; one whose next step is
 `fix` starts the next fixer round with the referee's brief, within the loop's
 bounds. A `park` ruling, a refused ruling and a referee that writes no ruling
-stop the loop with the trigger as its reason. An opening verdict parked on
-`class` takes the ordinary failure path.
+stop the loop with the trigger as its reason. On an opening FAIL, if every failed criterion is classified and at
+least one is classed as oracle, card or environment, the tick dispatches the
+referee with trigger `class`. Successful dispatch opens the loop. A dispatch
+refusal takes the ordinary failure path. A chat cannot call the referee while
+the loop is open.
 
 The stage's attempt ledger records `fix_loop_opened`, `fix_collected` and
 `fix_loop_closed` alongside the existing `fixer_round` and `verdict`
 events. A stacked dependant still on the head's snapshot can wait alongside
-the loop and is excluded from the check for other active work. The
+the loop and is excluded from the check for other active work. Each fire that
+drives the loop enforces the live dependant worker's wall clock and silence limit. The
 head-failed hold and `stacked_disabled` apply once the head's loop stops
 without a PASS. If the head lands after a repair, the usual stacked replay
 rules apply to the changed landing.

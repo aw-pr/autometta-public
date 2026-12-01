@@ -3991,6 +3991,10 @@ fix_loop_referee_handoff() {
 
 fix_loop_close() {
   local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5" row opened rounds
+  case "$reason" in
+    passed|allowance|rounds-spent|no-progress|class|dispute|blocked|no-envelope|fixer-timeout|fix-refused) ;;
+    *) log "invalid fix loop stop reason for $stage: $reason"; return 1 ;;
+  esac
   row="$(fix_loop_row "$yaml" "$stage")" || return 1
   opened="$(jq -r '.fix_loop | select(.state == "open") | .opened_at' <<<"$row")" || return 1
   [[ -n "$opened" ]] || return 0
@@ -4055,16 +4059,15 @@ fix_loop_on_fail() {
   findings="$(jq -ce '
     select(.overall == "FAIL") | [.criteria[]? | select(.verdict != "PASS")] |
     {implementation:(length > 0 and all(.[]; .verdict == "FAIL" and .failure_class == "implementation")),
+     classed:(all(.[]; .verdict == "FAIL" and (.failure_class | IN("implementation","oracle","card","environment")))
+       and any(.[]; .failure_class | IN("oracle","card","environment"))),
      ids:([.[].id | select(. != null) | tostring] | unique)}' "$artefact" 2>/dev/null)" ||
     findings='{"implementation":false,"ids":[]}'
   implementation="$(jq -r .implementation <<<"$findings")"
   failures="$(jq -nc --argjson row "$row" --argjson findings "$findings" '
     reduce $findings.ids[] as $id ({}; .[$id] = (($row.fix_loop.failure_streaks[$id] // 0) + 1))')" || return 2
   if [[ "$phase" != open ]]; then
-    if [[ "$implementation" != true ]]; then
-      [[ "$(fix_loop_referee_handoff "$repo" "$stage" class)" != park ]]
-      return $?
-    fi
+    [[ "$implementation" == true ]] || jq -e '.classed' <<<"$findings" >/dev/null || return 1
     card="$(stage_card_for_id "$repo" "$stage" "$manifest")"
     if [[ ! -f "$card" ]]; then
       log "fix loop for $stage: missing stage card"
@@ -4073,6 +4076,15 @@ fix_loop_on_fail() {
     if ! settings="$(python3 -B "$script_dir/lib/reassessment.py" fix-loop-settings "$card" 2>&1)"; then
       log "fix loop for $stage: $settings"
       return 1
+    fi
+    if [[ "$implementation" != true ]]; then
+      # Admission needs the preserved FAIL. Publish the loop and raise the
+      # cap only once the referee starts, before a later fire can collect it.
+      state_apply_json "$yaml" '(.stages[] | select(.id == $id)).status = "verifier_failed"' \
+        --arg id "$stage" || return 2
+      [[ "$(fix_loop_referee_handoff "$repo" "$stage" class)" == open ]] || return 1
+      fix_loop_open "$repo" "$yaml" "$stage" "$settings" "$failures" || return 2
+      return 0
     fi
     fix_loop_open "$repo" "$yaml" "$stage" "$settings" "$failures" || return 2
   else
@@ -4104,6 +4116,70 @@ fix_loop_verifier_stopped() {
   [[ "$fallback" != none ]] || check_rounds=true
   reason="$(fix_loop_stop_reason "$row" "$spent" "$check_rounds" "$fallback")" || return 1
   fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" "$reason" "$spent"
+}
+
+supervise_worker_clock() {
+  local repo_root="$1" state_yaml="$2" current_stage="$3" manifest_path="$4" worker_pid="$5" started_at="$6"
+  local silence_limit silence_seconds=""
+  silence_limit="$(dispatch_silence_limit_seconds)"
+  if (( silence_limit > 0 )) \
+     && [[ -n "${worker_pid:-}" ]] && kill -0 "$worker_pid" 2>/dev/null; then
+    silence_seconds="$(dispatch_silence_seconds "$repo_root" "$worker_pid")"
+  fi
+  if [[ -n "$silence_seconds" ]] && (( silence_seconds > silence_limit )); then
+    terminate_process_tree "$worker_pid"
+    state_apply_json "$state_yaml" \
+      '(.stages[] | select(.id == $id)).status = "stalled" | if .current_stage == $id then .current_stage = null else . end' \
+      --arg id "$current_stage"
+    preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
+      "worker silent for ${silence_seconds}s (limit ${silence_limit}s)" "stalled" || true
+    pipeline_after_member_failure "$state_yaml" "$current_stage"
+    budget_record_failure "$repo_root"
+    log "stage ${current_stage} stalled: worker ${worker_pid} silent for ${silence_seconds}s, no log or transcript write (limit ${silence_limit}s)"
+    worker_clock_stalled=true
+    return 0
+  fi
+
+  if [[ -n "$started_at" ]]; then
+    local card_path budget_seconds grace_seconds stall_threshold started_epoch now_epoch elapsed wall_elapsed paused_elapsed
+    card_path="$(stage_card_for_id "$repo_root" "$current_stage" "$manifest_path")"
+    if [[ -n "$card_path" ]]; then
+      budget_seconds="$(worker_budget_seconds_from_card "$card_path")"
+    else
+      log "warning: stage card missing for ${current_stage}, defaulting worker wall-clock budget to 600 seconds"
+      budget_seconds=600
+    fi
+    grace_seconds=$((budget_seconds / 2))
+    stall_threshold=$((budget_seconds + grace_seconds))
+    if started_epoch="$(stage_started_epoch "$started_at" 2>/dev/null)"; then
+      now_epoch="$(date -u +%s)"
+      wall_elapsed=$((now_epoch - started_epoch))
+      IFS=$'\t' read -r elapsed paused_elapsed < <(
+        stage_stall_elapsed_seconds "$repo_root" "$started_epoch" "$now_epoch"
+      )
+      if (( elapsed > stall_threshold )); then
+        if [[ -n "${worker_pid:-}" ]]; then
+          terminate_process_tree "$worker_pid"
+        fi
+        state_apply_json "$state_yaml" \
+          '(.stages[] | select(.id == $id)).status = "stalled" | if .current_stage == $id then .current_stage = null else . end' \
+          --arg id "$current_stage"
+        preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
+          "wall-clock stall after ${elapsed}s (budget ${budget_seconds}s + 50% grace)" "stalled" || true
+        pipeline_after_member_failure "$state_yaml" "$current_stage"
+        budget_record_failure "$repo_root"
+        if (( paused_elapsed > 0 )); then
+          log "stage ${current_stage} stalled after ${elapsed}s active (${wall_elapsed}s wall, ${paused_elapsed}s paused; budget ${budget_seconds}s + 50% grace), marked stalled"
+        else
+          log "stage ${current_stage} stalled after ${elapsed}s (budget ${budget_seconds}s + 50% grace), marked stalled"
+        fi
+        worker_clock_stalled=true
+        return 0
+      fi
+    else
+      log "warning: invalid started_at for ${current_stage}, skipping stall check"
+    fi
+  fi
 }
 
 fix_loop_drive() {
@@ -5215,6 +5291,16 @@ _process_repo_locked() {
   if [[ -n "$loop_stage" ]]; then
     loop_row="$(fix_loop_row "$state_yaml" "$loop_stage")"
     if [[ "$(jq -r .status <<<"$loop_row")" == verifier_failed ]]; then
+      local dependant dep_row dep_pid worker_clock_stalled=false
+      dependant="$(stacked_active_dependant "$state_yaml" "$loop_stage")"
+      if [[ -n "$dependant" ]]; then
+        dep_row="$(fix_loop_row "$state_yaml" "$dependant")"
+        dep_pid="$(jq -r '.worker_pid // empty' <<<"$dep_row")"
+        if [[ -n "$dep_pid" ]] && kill -0 "$dep_pid" 2>/dev/null; then
+          supervise_worker_clock "$repo_root" "$state_yaml" "$dependant" "$manifest_path" "$dep_pid" \
+            "$(jq -r '.started_at // empty' <<<"$dep_row")"
+        fi
+      fi
       fix_loop_drive "$repo_root" "$state_yaml" "$loop_stage" "$loop_row" "$manifest_path"
       budget_increment_tick "$repo_root" work
       commit_state_branch "$repo_root"
@@ -5388,66 +5474,13 @@ _process_repo_locked() {
       return 0
     fi
 
-    local silence_limit silence_seconds=""
-    silence_limit="$(dispatch_silence_limit_seconds)"
-    if [[ "$worker_returned" != "true" ]] && (( silence_limit > 0 )) \
-       && [[ -n "${worker_pid:-}" ]] && kill -0 "$worker_pid" 2>/dev/null; then
-      silence_seconds="$(dispatch_silence_seconds "$repo_root" "$worker_pid")"
-    fi
-    if [[ -n "$silence_seconds" ]] && (( silence_seconds > silence_limit )); then
-      terminate_process_tree "$worker_pid"
-      state_apply_json "$state_yaml" \
-        '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
-        --arg id "$current_stage"
-      preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
-        "worker silent for ${silence_seconds}s (limit ${silence_limit}s)" "stalled" || true
-      pipeline_after_member_failure "$state_yaml" "$current_stage"
-      budget_record_failure "$repo_root"
-      log "stage ${current_stage} stalled: worker ${worker_pid} silent for ${silence_seconds}s, no log or transcript write (limit ${silence_limit}s)"
-      budget_increment_tick "$repo_root" work
-      commit_state_branch "$repo_root"
-      return 0
-    fi
-
-    if [[ -n "$started_at" && "$worker_returned" != "true" ]]; then
-      local card_path budget_seconds grace_seconds stall_threshold started_epoch now_epoch elapsed wall_elapsed
-      card_path="$(stage_card_for_id "$repo_root" "$current_stage" "$manifest_path")"
-      if [[ -n "$card_path" ]]; then
-        budget_seconds="$(worker_budget_seconds_from_card "$card_path")"
-      else
-        log "warning: stage card missing for ${current_stage}, defaulting worker wall-clock budget to 600 seconds"
-        budget_seconds=600
-      fi
-      grace_seconds=$((budget_seconds / 2))
-      stall_threshold=$((budget_seconds + grace_seconds))
-      if started_epoch="$(stage_started_epoch "$started_at" 2>/dev/null)"; then
-        now_epoch="$(date -u +%s)"
-        wall_elapsed=$((now_epoch - started_epoch))
-        IFS=$'\t' read -r elapsed paused_elapsed < <(
-          stage_stall_elapsed_seconds "$repo_root" "$started_epoch" "$now_epoch"
-        )
-        if (( elapsed > stall_threshold )); then
-          if [[ -n "${worker_pid:-}" ]]; then
-            terminate_process_tree "$worker_pid"
-          fi
-          state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
-            --arg id "$current_stage"
-          preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
-            "wall-clock stall after ${elapsed}s (budget ${budget_seconds}s + 50% grace)" "stalled" || true
-          pipeline_after_member_failure "$state_yaml" "$current_stage"
-          budget_record_failure "$repo_root"
-          if (( paused_elapsed > 0 )); then
-            log "stage ${current_stage} stalled after ${elapsed}s active (${wall_elapsed}s wall, ${paused_elapsed}s paused; budget ${budget_seconds}s + 50% grace), marked stalled"
-          else
-            log "stage ${current_stage} stalled after ${elapsed}s (budget ${budget_seconds}s + 50% grace), marked stalled"
-          fi
-          budget_increment_tick "$repo_root" work
-          commit_state_branch "$repo_root"
-          return 0
-        fi
-      else
-        log "warning: invalid started_at for ${current_stage}, skipping stall check"
+    if [[ "$worker_returned" != true ]]; then
+      local worker_clock_stalled=false
+      supervise_worker_clock "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" "$worker_pid" "$started_at"
+      if [[ "$worker_clock_stalled" == true ]]; then
+        budget_increment_tick "$repo_root" work
+        commit_state_branch "$repo_root"
+        return 0
       fi
     fi
 
