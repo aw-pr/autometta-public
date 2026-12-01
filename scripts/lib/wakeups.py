@@ -129,10 +129,10 @@ def save(state):
 
 
 @contextmanager
-def locked():
+def locked(blocking=False):
     directory().mkdir(parents=True, exist_ok=True, mode=0o700)
     with (directory() / "state.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield load()
 
 
@@ -209,7 +209,7 @@ def scheduled_checkin(payload):
             and isinstance(prompt, str) and prompt.startswith(CHECKIN_PREFIX))
 
 
-def observe(payload, family):
+def observe(payload, family, blocking=False):
     if not (directory() / "state.json").exists() or os.environ.get("AUTOMETTA_WAKEUPS") == "0":
         return
     if scheduled_checkin(payload) or not interactive(payload):
@@ -221,7 +221,7 @@ def observe(payload, family):
     synthetic = isinstance(prompt, str) and prompt.startswith(PREFIX)
     human_prompt = event == "UserPromptSubmit" and not synthetic
     transport = codex_socket() if family == "codex" and human_prompt else None
-    with locked() as state:
+    with locked(blocking=blocking) as state:
         if not state["enabled"]:
             return
         owned = [owner for owner in state["owners"].values()
@@ -360,19 +360,19 @@ def chat_key(owner):
     return owner["family"], owner["session"]
 
 
-def dispatch(state, events, now):
+def dispatch(state, events, now, ready=lambda owner: True):
     """Reserve up to per_flush wakes, each for a different chat."""
     limit, jobs = limits(), []
     for reserved in range(limit["per_flush"]):
         before = len(state["attempts"])
-        found = reserve_next(state, events, now, limit, in_flush=reserved > 0)
+        found = reserve_next(state, events, now, limit, in_flush=reserved > 0, ready=ready)
         if len(state["attempts"]) <= before:
             break
         jobs += found
     return jobs
 
 
-def reserve_next(state, events, now, limit, in_flush):
+def reserve_next(state, events, now, limit, in_flush, ready):
     if not state["enabled"]:
         return []
     attempts = [a for a in state["attempts"] if now - a["at"] < DAY]
@@ -396,7 +396,7 @@ def reserve_next(state, events, now, limit, in_flush):
     last_sent = {chat: max(o["last_sent"] for o in members) for chat, members in chats.items()}
     ordered = sorted(owners.items(), key=lambda item: last_sent[chat_key(item[1])])
     available = {scope: owner for scope, owner in ordered
-                 if now - last_sent[chat_key(owner)] >= limit["cooldown_seconds"]
+                 if ready(owner) and now - last_sent[chat_key(owner)] >= limit["cooldown_seconds"]
                  and not any(o.get("pending") or o.get("error") for o in chats[chat_key(owner)])}
     if not available:
         return []
@@ -435,6 +435,9 @@ def reserve(state, owner, scope, reservation_class, selected, same_chat, now):
     attempt = {"at": now, "scope": scope, "session": owner["session"], "batch": batch_id,
                "class": reservation_class, "cards": sorted({card_key(event) for event in represented})}
     if reservation_class == "action":
+        if owner["family"] == "claude":
+            owner["pending"]["action_keys"] = [key for event in represented
+                                                for key in (event["wake_episode"], event["id"])]
         attempt["event_ids"] = [event["id"] for event in represented]
         for event in represented:
             state["seen_actions"][event["wake_episode"]] = now
@@ -450,7 +453,25 @@ def reserve(state, owner, scope, reservation_class, selected, same_chat, now):
     return [dict(owner, scope=scope, batch_id=batch_id, text=text)] if owner["family"] == "codex" else []
 
 
-def flush():
+def waiter_lock(session):
+    key = hashlib.sha256(session.encode()).hexdigest()
+    return directory() / (key + ".waiter.lock")
+
+
+def transport_ready(owner):
+    if owner["family"] != "claude":
+        return True
+    try:
+        with waiter_lock(owner["session"]).open("r") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except FileNotFoundError:
+        pass
+    return False
+
+
+def flush(ready=lambda owner: True):
     if not (directory() / "state.json").exists() or os.environ.get("AUTOMETTA_WAKEUPS") == "0":
         return
     snapshot = load()
@@ -458,7 +479,7 @@ def flush():
         return
     eligible = records(repos())
     with locked() as state:
-        jobs = dispatch(state, eligible, time.time())
+        jobs = dispatch(state, eligible, time.time(), ready)
         save(state)
     for job in jobs:
         try:
@@ -482,8 +503,17 @@ def take_claude(state, session, now, armed_boundary=None):
         pending = owner.get("pending")
         if pending and pending["status"] == "ready":
             if now - pending["created_at"] > MAX_AGE:
-                owner["error"] = "expired_undelivered_wake"
-                pending["status"] = "expired"
+                # Ready is written before the native side effect. A returning
+                # listener can release it and let the broker recheck live events.
+                # Keep attempt history and never replay a delivered batch.
+                if pending.get("class") == "action" and "action_keys" not in pending:
+                    owner["error"] = "expired_undelivered_wake"
+                    pending["status"] = "expired"
+                    return None
+                for key in pending.get("action_keys", []):
+                    if state["seen_actions"].get(key) == pending["created_at"]:
+                        del state["seen_actions"][key]
+                owner["pending"] = None
                 return None
             pending["status"] = "delivered"
             pending["armed_boundary"] = armed_boundary
@@ -500,11 +530,12 @@ def waiter_seconds(state, session, now):
 def wait(payload):
     if scheduled_checkin(payload) or not (directory() / "state.json").exists() or not interactive(payload):
         return 0
-    observe(payload, "claude")
+    observe(payload, "claude", blocking=True)
     session = payload["session_id"]
-    key = hashlib.sha256(session.encode()).hexdigest()
-    with (directory() / (key + ".waiter.lock")).open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with waiter_lock(session).open("a") as lock:
+        # Serialise acquisition with the broker's brief shared-lock probe.
+        with locked(blocking=True):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         while True:
             if os.environ.get("AUTOMETTA_WAKEUPS") == "0":
                 return 0
@@ -609,7 +640,7 @@ def main():
         return 0
     if args.command == "flush":
         try:
-            flush()
+            flush(transport_ready)
         except Exception:
             pass
         return 0

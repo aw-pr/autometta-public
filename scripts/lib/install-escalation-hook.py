@@ -12,6 +12,8 @@ import shutil
 import sys
 import tempfile
 
+from wakeups import LEASE_MAX
+
 
 MARKER = "hooks/session-start-escalations.sh"
 WAKE_MARKER = "scripts/wakeups.sh"
@@ -47,7 +49,7 @@ def expected_settings(current, script, family):
         for event in ("SessionStart", "UserPromptSubmit", "Stop"):
             hooks.setdefault(event, []).append({"hooks": [{
                 "type": "command", "command": f"{wake_command} wait claude",
-                "asyncRewake": True, "timeout": 43200,
+                "asyncRewake": True, "timeout": LEASE_MAX + 60,
             }]})
     result["hooks"] = dict(sorted(hooks.items()))
     return result

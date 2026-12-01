@@ -634,8 +634,10 @@ unmarked landings and quota-clear broadcasts use routine capacity.
 - **Claude Code:** native
   [`asyncRewake`](https://code.claude.com/docs/en/hooks#command-hook-fields)
   hooks arm one bounded waiter at SessionStart, UserPromptSubmit and Stop. The
-  session owns the process; a file lock excludes duplicate waiters. The broker
-  reserves one reminder, the waiter claims it durably and exits 2 with the
+  session owns the process. The broker checks the waiter’s lock before
+  reserving a reminder. If a waiter exits during an extended lease, delivery
+  resumes when the next waiter arms. After a hook upgrade, each running
+  waiter keeps its original timeout. A waiter claims its reminder and exits 2 with the
   reminder on stderr. Claude resumes without needing a prompt. Stop arms the
   next waiter. The same Stop boundary cannot acknowledge its own new reminder.
   This uses no preview channel, additional MCP server or daemon. Ordinary async
