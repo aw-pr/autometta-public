@@ -348,7 +348,7 @@ STUB
   ev_is referee_dispatched 'length == 1 and .[0].trigger == "class"' || die "(e) opening oracle FAIL did not dispatch one class referee"
   [[ "$(loop_phase)" == open && "$(failures)" == 0 && "$(escalations)" == 0 ]] || trace_fail "(e) opening FAIL was counted before the ruling"
   local p
-  p="$(field '.referee_pid // empty')"
+  p="$(field '.referee_pid // ""')"
   [[ "$p" =~ ^[0-9]+$ ]] || die "(e) no referee PID recorded"
   for _ in $(seq 1 100); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
   drive 6

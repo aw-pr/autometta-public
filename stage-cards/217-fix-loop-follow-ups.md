@@ -14,7 +14,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
 - **Pairing rationale:** Operator decision, 1 December 2026: this batch runs on the OpenAI subscription in a separate clone of the repo while the Claude session is short, so this is a same-family pairing. GPT-6.2 Astra is the frontier coding worker that card 205's tier check asks for on harness-core work. GPT-6.1 Sol verifies, because GPT-6.2 Sol verdicts ran 27 FAIL to 1 PASS in this repo (P-20261130-4abc). The cost is a verifier that shares the worker's blind spots; the compensating control is one Claude Opus review of the whole batch diff before the clone's dev is merged into the main checkout.
 - **Open decisions:** none
@@ -128,3 +128,9 @@ Worker writes `state/envelopes/217-fix-loop-follow-ups.json`. Verifier writes `s
 ## Family-specific notes
 
 Astra works at medium effort. Sol verifies independently at high effort. Both Codex seats use workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`). The oracle uses temporary Git repositories and controller homes, stub agents and offline quota data. It needs no GUI or particular parent process.
+
+## Recovery log
+
+Attempt 1 is pinned at `df254452adebdfe7344ed088f83d8b502d1b843b`. Its independent verifier passed the 217 suite and implementation review. The sole failing regression was the parser expression in card 201's amended referee PID check. The orchestrator corrected that expression and refreshed the digest on the batch base. The acceptance criteria and model pairing still apply.
+
+For attempt 2, start from the implementation delta of the preserved attempt. The worker can apply `state/uat/217-fix-loop-follow-ups/attempt-1/preserved-work.patch` from the worktree root after `git apply --check` on that patch. If context has moved, reconcile its individual hunks with the current dispatch base. Preserve later stages' edits and the corrected 201 test. Run the prescribed acceptance commands on the combined tree and report their results for a fresh independent verdict.
