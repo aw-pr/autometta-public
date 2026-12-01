@@ -1,32 +1,30 @@
 #!/usr/bin/env bash
-# state-schema-smoke.sh — proves schemas/state.yaml.json both accepts and
-# rejects.
-#
-# The defect this guards (card 102): state/state.yaml failed
-# schemas/state.yaml.json with 69 errors, every one "additional properties
-# not allowed" for fields tick.sh has always written (tokens, worker_tokens,
-# verifier_tokens, verifier_started_at, notes, integrated_at, note). A
-# validator that always fails on the healthy file cannot be run in anger, so
-# nothing ran it, so a genuine corruption would have looked identical to the
-# 69 pre-existing errors. This script is the thing that would have caught
-# that: it asserts both directions, not just that the real files pass.
-#
-#   1. This repo's live state/state.yaml validates with zero errors.
-#   2. emergence-lab's state/state.yaml validates with zero errors, if that
-#      checkout is present on this machine (subscriber shape must fit too).
-#   3. A misspelled field (verifer_tokens) is rejected.
-#   4. A wrong-typed field (tokens: "many") is rejected.
-#   5. A stage missing its id is rejected.
-#   6. additionalProperties: false still holds at the top level, the stage
-#      level, and inside integration.
-#
-# Exit 0 on all-pass, 1 on any assertion failure.
+# Validate temporary repo and subscriber ledgers against schemas/state.yaml.json.
+# Cover pending, merged and awaiting integration records, then reject malformed
+# fields, missing identifiers and unknown properties at each nesting level.
 set -euo pipefail
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo_root="$(cd "$script_dir/.." && pwd)"
-schema_path="${1:-$repo_root/schemas/state.yaml.json}"
+schema_path="${1:-$script_dir/../schemas/state.yaml.json}"
+
+py=""
+for candidate in python3 "$(brew --prefix jupyterlab 2>/dev/null || true)/libexec/bin/python3"; do
+  if "$candidate" -c 'import jsonschema, yaml' >/dev/null 2>&1; then
+    py="$candidate"
+    break
+  fi
+done
+if [[ -z "$py" ]]; then
+  printf 'FAIL: environment: state-schema-smoke requires Python with jsonschema and yaml\n' >&2
+  exit 1
+fi
+
+fixture="$(mktemp -d)"
+trap 'rm -rf "$fixture"' EXIT
+repo_root="$fixture/repo"
+export HOME="$fixture/home"
+mkdir -p "$repo_root/state" "$HOME/repos/emergence-lab/state"
 
 fail=0
 
@@ -46,7 +44,7 @@ check() {
 validate_file() {
   local schema="$1"
   local state_file="$2"
-  python3 - "$schema" "$state_file" <<'PY'
+  "$py" - "$schema" "$state_file" <<'PY'
 import sys, json
 import yaml
 import jsonschema
@@ -72,7 +70,7 @@ PY
 validate_doc() {
   local schema="$1"
   local tmp_fixture
-  tmp_fixture="$(mktemp)"
+  tmp_fixture="$(mktemp "$fixture/doc.XXXXXX")"
   cat > "$tmp_fixture"
   local rc=0
   validate_file "$schema" "$tmp_fixture" >/dev/null 2>&1 || rc=1
@@ -87,6 +85,40 @@ current_stage: null
 stages:
 YAML
 }
+
+write_ledger() {
+  {
+    base_doc
+    cat
+    printf '%s\n' 'last_tick_at: "2026-12-01T09:00:00Z"' 'tick_count: 1' 'clock_tick_budget_remaining: 100'
+  } > "$1"
+}
+
+write_ledger "$repo_root/state/state.yaml" <<'YAML'
+  - id: 01-first-stage
+    status: completed
+    worker: Codex
+    verifier: Claude
+    notes: Verified and landed
+    integration: {state: merged, base_branch: dev, head: 0123abc}
+  - id: 02-next-stage
+    status: pending
+    worker: Claude
+    verifier: Codex
+YAML
+
+write_ledger "$HOME/repos/emergence-lab/state/state.yaml" <<'YAML'
+  - id: 01-awaiting-merge
+    status: completed
+    worker: Claude
+    verifier: Codex
+    integration: {state: awaiting, run_branch: autometta/01-awaiting-merge, pushed: false}
+  - id: 02-in-progress
+    status: in_progress
+    worker: Codex
+    verifier: Claude
+    integration: null
+YAML
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/102-the-state-schema-describes-the-state.md
 # 1. This repo's own state file.

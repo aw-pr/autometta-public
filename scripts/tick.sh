@@ -4758,6 +4758,8 @@ process_repo() {
     set -e
     local quota_state_due=false quota_data_holds='[]'
     _process_repo_locked "$repo_root" "$manifest_path"
+    rc=$?
+    (( rc == 0 )) || exit "$rc"
     if [[ "$quota_state_due" == true ]]; then
       quota_write_repo_state "$repo_root" "$quota_data_holds"
     fi
