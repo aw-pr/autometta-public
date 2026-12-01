@@ -1515,9 +1515,14 @@ pc_stale_halt() {
 
 # --- Verb: smokes ------------------------------------------------------------
 
-pc_run_offline_smokes() {
+pc_run_offline_smokes() (
   local repo_root="$1" log_path="$2"
-  local smoke rc=0
+  unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+  local smoke scratch common config controller rc=0
+  common="$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)" || return 1
+  config="$common/config"
+  scratch="$(mktemp -d)" || return 1
+  trap 'rm -rf "$scratch"' EXIT
   for smoke in "$repo_root"/scripts/*-smoke.sh; do
     [[ -x "$smoke" ]] || continue
     # sdk-cache-smoke.sh makes a live Anthropic API call. It is a useful
@@ -1525,12 +1530,22 @@ pc_run_offline_smokes() {
     # turn a deterministic verb into metered spend.
     [[ "$(basename "$smoke")" == "sdk-cache-smoke.sh" ]] && continue
     printf '\n-- %s --\n' "$smoke" >> "$log_path"
-    if ! ( cd "$repo_root" && "$smoke" ) >> "$log_path" 2>&1; then
+    cp "$config" "$scratch/config.before" || return 1
+    controller="$(mktemp -d "$scratch/controller.XXXXXXXX")" || return 1
+    if ! (
+      cd "$repo_root" || exit 1
+      export AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller"
+      "./scripts/${smoke##*/}"
+    ) >> "$log_path" 2>&1; then
       rc=1
+    fi
+    if ! cmp -s "$scratch/config.before" "$config"; then
+      printf '%s changed caller Git config %s\n' "$smoke" "$config" >> "$log_path"
+      return 1
     fi
   done
   return "$rc"
-}
+)
 
 pc_smokes() {
   local repo_root="$1"

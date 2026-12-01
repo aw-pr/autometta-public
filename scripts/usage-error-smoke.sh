@@ -6,7 +6,7 @@ IFS=$'\n\t'
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
-export PHAT_CONTROLLER_HOME="$tmp_dir/controller"
+export AUTOMETTA_HOME="$tmp_dir/controller" PHAT_CONTROLLER_HOME="$tmp_dir/controller"
 mkdir -p "$PHAT_CONTROLLER_HOME/log"
 # shellcheck source=./tick.sh
 source "$script_dir/tick.sh"

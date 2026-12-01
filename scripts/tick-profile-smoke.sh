@@ -85,6 +85,7 @@ state_branch_commits() {
 harness="$fixture_root/harness"
 copy_harness "$harness"
 controller="$(make_fleet main)"
+export AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller"
 repo_one="$fixture_root/main-repos/repo-1"
 
 # The assertions below are the frozen acceptance spec for stage card 114,

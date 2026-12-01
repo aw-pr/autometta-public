@@ -16,8 +16,17 @@ source_root="$(cd "$script_dir/.." && pwd)"
 tmp_root="$(mktemp -d)"
 trap 'rm -rf "$tmp_root"' EXIT
 
-export PHAT_CONTROLLER_HOME="$tmp_root/controller"
+export AUTOMETTA_HOME="$tmp_root/controller" PHAT_CONTROLLER_HOME="$tmp_root/controller"
 mkdir -p "$PHAT_CONTROLLER_HOME/subscribers" "$PHAT_CONTROLLER_HOME/log"
+
+export AI_QUOTA_DIR="$tmp_root/quota" AUTOMETTA_CODEX_SESSIONS="$tmp_root/sessions"
+export AUTOMETTA_CLAUDE_LIVE_READ=0 AUTOMETTA_CODEX_LIVE_READ=0
+mkdir -p "$AI_QUOTA_DIR" "$AUTOMETTA_CODEX_SESSIONS"
+for family in claude codex; do
+  jq -n --arg family "$family" --argjson now "$(date +%s)" \
+    '{source:$family,fetched_at:$now,windows:[{key:"weekly",label:"weekly",utilization:0,resets_at:($now+604800)}]}' \
+    > "$AI_QUOTA_DIR/$family.json"
+done
 
 fail=0
 check() {
@@ -36,18 +45,10 @@ yes_no() { [[ "$1" == "yes" ]] && printf 'ok\n' || printf '%s\n' "$2"; }
 OP_FETCH_LINE='op-fetch: error: failed to resolve CLAUDE_CODE_OAUTH_TOKEN (op exit 1)'
 
 # --- stubs -----------------------------------------------------------------
-# Two resolver stubs and one dispatch stub. `op-fetch` stands in for the whole
-# provider CLI chain and records that a dispatch was attempted, which is how
-# "starts no process" is asserted.
 stub_bin="$tmp_root/stub"
 mkdir -p "$stub_bin"
 printf '#!/bin/sh\nexit 0\n' > "$stub_bin/tmux"
-cat > "$stub_bin/op-fetch" <<'SH'
-#!/bin/sh
-printf 'dispatched\n' >> "$SMOKE_DISPATCH_LEDGER"
-exit 0
-SH
-chmod +x "$stub_bin/tmux" "$stub_bin/op-fetch"
+chmod +x "$stub_bin/tmux"
 
 answering_resolver="$tmp_root/resolver-up"
 mkdir -p "$answering_resolver"
@@ -57,6 +58,11 @@ echo 160.79.104.10
 SH
 chmod +x "$answering_resolver/dig"
 
+refusing_resolver="$tmp_root/resolver-down"
+mkdir -p "$refusing_resolver"
+printf '#!/bin/sh\nexit 1\n' > "$refusing_resolver/dig"
+chmod +x "$refusing_resolver/dig"
+
 # --- harnesses -------------------------------------------------------------
 # A harness is a copy of the shipped scripts, so a tick under test is the real
 # tick found by its own script_dir rather than a model of one.
@@ -64,19 +70,11 @@ copy_harness() {
   local destination="$1"
   mkdir -p "$destination"
   cp -R "$source_root/scripts" "$source_root/templates" "$source_root/bin" "$destination/"
-}
-
-# The candidate with its preflight replaced by a stub that always refuses,
-# which is criterion 1's construction: the dead network is simulated at the
-# preflight boundary, not inside the tick.
-dead_root="$tmp_root/harness-dead-preflight"
-copy_harness "$dead_root"
-cat > "$dead_root/scripts/preflight-network.sh" <<'SH'
+  cat > "$destination/scripts/spawn-worker.sh" <<'SH'
 #!/bin/sh
-echo 'api.anthropic.com did not resolve: dig exited 1' >&2
-exit 1
+printf 'dispatched\n' >> "$SMOKE_DISPATCH_LEDGER"
 SH
-chmod +x "$dead_root/scripts/preflight-network.sh"
+}
 
 # The candidate as shipped. Its preflight is real, and the resolver stub on
 # PATH is what it measures.
@@ -237,7 +235,7 @@ YAML
 printf '== a. a refusing preflight defers the dispatch ==\n' >&2
 
 deferred_repo="$(make_repo deferred 108-fixture-pending "$(pending_state)")"
-run_tick "$dead_root" "$deferred_repo" "$answering_resolver" deferred
+run_tick "$live_root" "$deferred_repo" "$refusing_resolver" deferred
 
 a_log="$(tick_output deferred)"
 a_deferral_logged=no
@@ -257,7 +255,7 @@ a_worktree=no
 # The same fixture, the same harness, through the pre-change tick: no gate, so
 # it spends the dispatch the dead network was never going to serve.
 prechange_a_repo="$(make_repo prechange-deferred 108-fixture-pending "$(pending_state)")"
-run_tick "$prechange_root" "$prechange_a_repo" "$answering_resolver" prechange-deferred
+run_tick "$prechange_root" "$prechange_a_repo" "$refusing_resolver" prechange-deferred
 a_prechange_dispatched="$(dispatched "$prechange_a_repo")"
 a_prechange_status="$(stage_field "$prechange_a_repo" '.stages[0].status')"
 

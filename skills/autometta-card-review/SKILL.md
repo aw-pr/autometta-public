@@ -120,7 +120,11 @@ enough that its diff fits one sentence:
    For a Codex verifier seat choose GPT-6.1 Sol, not GPT-6.2 Sol
    (autometta-run-design section 2; P-20261130-4abc).
 3. **Baseline.** Record red or green for each acceptance command, reusing
-   evidence on unchanged source/environment. Run missing or invalidated checks.
+   evidence on unchanged source/environment. Baseline every regression command in
+   each distinct declared seat, including offline Codex workspace-write. Probe
+   required socket operations, including localhost bind. Specify a bind-capable
+   seat when transport itself is under test, or name the offline fixture that
+   exercises the assertion. Record a denied bind as a capability gap.
    An unintended baseline failure (card 116), or
    one that forbids what a tool does by design (card 122), is a card
    defect. An environment gap (a missing Python module) is recorded on the

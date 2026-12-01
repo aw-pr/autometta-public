@@ -7,7 +7,7 @@ IFS=$'\n\t'
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
-export PHAT_CONTROLLER_HOME="$fixture/controller"
+export AUTOMETTA_HOME="$fixture/controller" PHAT_CONTROLLER_HOME="$fixture/controller"
 mkdir -p "$PHAT_CONTROLLER_HOME/log"
 # tick.sh resolves its controller paths while it is sourced.
 # shellcheck source=./tick.sh

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # AUTOMETTA-CONTRACT-NONE reason=regression for the opt-in checkout-independent run history ref
 set -euo pipefail
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
