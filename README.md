@@ -2,7 +2,7 @@
 
 **Token-maxing is the gateway drug to AI psychosis. Autometta is a lightweight YOLO pattern library for headless agent orchestration on a single machine without constant human oversight. Worker agents code against requirement cards, verified by cross-family agents: Codex verifies Claude, and vice versa.**
 
-![Runtime](https://img.shields.io/badge/runtime-bash%203.2%2B%20%7C%20python%203-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-91%20of%20101%20passing%20on%202026--11--15-yellow) ![Status](https://img.shields.io/badge/status-single--operator%20daily%20use-orange)
+![Runtime](https://img.shields.io/badge/runtime-bash%203.2%2B%20%7C%20python%203-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-119%20of%20151%20passing%20on%202026--12--01-yellow) ![Status](https://img.shields.io/badge/status-single--operator%20daily%20use-orange)
 
 Autometta turns requirement cards into implemented, independently checked commits. It runs Claude Code and Codex CLI as worker and verifier pairs on one laptop. A cron-driven tick handles dispatch, budgets and recovery. The human writes the cards and takes the decisions the contract cannot.
 
@@ -139,8 +139,9 @@ The release history records how the contract grew:
 | 2026-08 | v0.2.0: TUI, pipeline pairs, stale-build warning and verifier bake-off |
 | 2026-09 | v1.0.0: typed fact ledger, guarded SDK verifier route, frozen card assertions and network preflight |
 | 2026-10 | v1.1.0: model-scoped reserve, live agent progress, stage dependency graph and Codex admission below full usage |
+| 2026-12 | v1.2.0: bounded fix loop with a fixer and a referee, attempt ledger, stacked starts, seat checks and a learning loop for the harness itself |
 
-Since the tag:
+Since v1.1.0, in v1.2.0:
 
 - **Controller retired.** The scheduled controller agent is gone. Lifecycle notices and bounded native wake-ups replace it.
 - **Card quality.** Card lint, a first-attempt rate, and the card-review and oracle skills.
@@ -169,7 +170,7 @@ The [lessons](docs/lessons.md) file records twenty-three headless gotchas, each 
 
 ## Evidence and limits
 
-One operator runs this daily across several repositories. The latest tag is v1.1.0, dated 2026-10-09. The tag means the contract, loop and operator surfaces are stable. It does not mean teams or production.
+One operator runs this daily across several repositories. The latest tag is v1.2.0, dated 2026-12-01. The tag means the contract, loop and operator surfaces are stable. It does not mean teams or production.
 
 | Evidence | What it shows |
 | --- | --- |
