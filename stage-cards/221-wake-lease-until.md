@@ -17,7 +17,7 @@
 - **Dispatch:** serial
 - **Pairing rationale:** Operator decision, 1 December 2026: this batch runs on the OpenAI subscription in a separate clone of the repo while the Claude session is short, so this is a same-family pairing. GPT-6.2 Astra is the frontier coding worker that card 205's tier check asks for on harness-core work. GPT-6.1 Sol verifies, because GPT-6.2 Sol verdicts ran 27 FAIL to 1 PASS in this repo (P-20261130-4abc). The cost is a verifier that shares the worker's blind spots; the compensating control is one Claude Opus review of the whole batch diff before the clone's dev is merged into the main checkout.
 - **Open decisions:** none
-- **Cold read:** pending
+- **Cold read:** GPT-6.1 Sol, independent read-only session on 1 December 2026. The waiter case now exercises the real wait loop with a fake clock for a ten-minute and a three-day lease.
 
 ## Surfacing concern
 
@@ -92,7 +92,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/wake-lease-until-contract-smoke.sh`
-- **Assertions digest:** `sha256:4d653325e497899fcacba5fddf81eb303df334852e49162c1cb836f87e79418d`
+- **Assertions digest:** `sha256:ad8ef274a00bc9320b1d61a9f66eccc20ab585296a4b68c258127a5027ec35ff`
 - **Oracle proof:** Nine cases, each runnable alone with `bash scripts/wake-lease-until-contract-smoke.sh <case>`. Red on 1 December 2026 at d1a8545: the six cases that call `enable --lease-until` or `renew` fail on `unrecognized arguments` or `invalid choice`, `scheduled-prompt-no-renew` fails because the base renews a live lease on a check-in prompt, `waiter-follows-lease` fails on the missing `waiter_seconds`, and `docs-and-skill` fails on the absent strings. Every case ends with a positive control (a command that must succeed), so a refusal case cannot pass on the base by an argument-parsing error alone. Risk named: the fixtures chain several steps (seeded owners, a hook wrapper, a lapsed lease) and only a green run proves they reach the code, so a throwaway reference of about sixty lines was applied to a temporary copy of `scripts/` and `bin/` only; all eight code cases passed against it, as did `scripts/wakeups-smoke.sh` (39 tests), and the copy was deleted, so nothing from it is in the tree. `docs-and-skill` has no reference and is checked by grep only. The whole test runs in well under a second per case.
 
 ## Out of scope

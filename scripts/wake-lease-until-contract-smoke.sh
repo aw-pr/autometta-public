@@ -246,6 +246,29 @@ assert 12 * 3600 - 60 <= seconds(state, "std", now) <= 12 * 3600 - 30 + 1, secon
 assert 3 * 86400 - 60 <= seconds(state, "long", now) <= 3 * 86400 - 30 + 1, seconds(state, "long", now)
 assert seconds(state, "shut", now) == 0
 assert seconds(state, "nobody", now) == 0
+
+from unittest.mock import patch
+import session_context
+
+for duration in (600, 3 * 86400):
+    state = wakeups.initial()
+    state["enabled"] = True
+    owner = wakeups.register(state, "scope", "claude", "waiter", now)
+    owner["lease_until"] = owner["expires_at"] = now + duration
+    wakeups.directory().mkdir(parents=True, exist_ok=True)
+    wakeups.save(state)
+    elapsed = [0]
+    steps = iter([duration - 65, duration - 20])
+    def advance(_):
+        elapsed[0] = next(steps)
+    payload = {"session_id": "waiter", "hook_event_name": "Stop"}
+    with patch.object(session_context, "headless_ancestor", return_value=False), \
+         patch.object(time, "time", lambda: now + elapsed[0]), \
+         patch.object(time, "monotonic", lambda: elapsed[0]), \
+         patch.object(time, "sleep", advance):
+        assert wakeups.wait(payload) == 0
+    assert elapsed[0] == duration - 20, (duration, elapsed[0])
+
 PY
   printf 'PASS waiter-follows-lease\n'
 fi
