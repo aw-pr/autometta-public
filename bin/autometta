@@ -29,6 +29,7 @@ Usage:
   autometta refresh-repo <repo-path> [--dry-run] [--adopt]
   autometta refresh-all-repos [--dry-run]
   autometta add-stage <repo-path> <stage-card-path>
+  autometta card-test REPO CARD [--timeout SECS]
   autometta status
   autometta hold REPO [--at UTC | --on-next-pause]
   autometta release REPO
@@ -165,6 +166,9 @@ case "$command_name" in
     ;;
   refresh-all-repos)
     run_script refresh-all-repos.sh "$@"
+    ;;
+  card-test)
+    run_script card-test.sh "$@"
     ;;
   add-stage)
     if [[ $# -ne 2 ]]; then

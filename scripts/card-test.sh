@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+set -eu
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+exec python3 -I - "$script_dir" "$@" <<'PY'
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+
+scripts = Path(sys.argv[1])
+parser = argparse.ArgumentParser(prog="autometta card-test", allow_abbrev=False)
+parser.add_argument("repo", type=Path)
+parser.add_argument("card", type=Path)
+parser.add_argument("--timeout", default=600, type=int, metavar="SECS")
+args = parser.parse_args(sys.argv[2:])
+if args.timeout <= 0:
+    parser.error("--timeout requires a positive integer")
+
+# Git redirection and shell startup files can silently move a command back
+# into the caller's checkout, even with cwd set to the disposable clone.
+env = {k: v for k, v in os.environ.items()
+       if not k.startswith(("GIT_", "BASH_FUNC_", "XDG_", "AUTOMETTA_", "PHAT_CONTROLLER_"))
+       and k not in ("BASH_ENV", "ENV", "CDPATH", "OLDPWD", "PWD", "REPO_ROOT",
+                     "CODEX_HOME", "ZDOTDIR", "PYTHONPATH", "VIRTUAL_ENV")}
+env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+codex = os.environ.get("AUTOMETTA_CODEX_BIN", "codex")
+
+
+def git(directory, *argv, git_env=env):
+    return subprocess.run(["git", *argv], cwd=directory, env=git_env,
+                          stdin=subprocess.DEVNULL, capture_output=True)
+
+
+repo = args.repo.resolve()
+if not repo.is_dir():
+    parser.error("REPO must be a Git working tree")
+root = git(repo, "rev-parse", "--show-toplevel")
+if root.returncode or Path(os.fsdecode(root.stdout.rstrip(b"\n"))).resolve() != repo:
+    parser.error("REPO must be the root of a Git working tree")
+repo_argument = Path(os.path.abspath(args.repo))
+card = repo_argument / args.card
+if not card.is_file() and args.card.is_file():
+    card = args.card.absolute()
+card = Path(os.path.abspath(card))
+if card.is_relative_to(repo_argument):
+    card = repo / card.relative_to(repo_argument)
+elif not card.is_relative_to(repo):
+    card = card.parent.resolve() / card.name
+if not card.is_file() or not card.is_relative_to(repo) or not card.resolve().is_relative_to(repo):
+    parser.error("CARD must be a file inside REPO")
+relative = card.relative_to(repo).as_posix()
+stage = card.name.removesuffix(".md")
+if not re.fullmatch(r"[0-9]{2,}[a-z]*-[a-z0-9-]+", stage):
+    parser.error("invalid stage id in card filename")
+try:
+    card_bytes = card.read_bytes()
+except OSError as exc:
+    parser.error(str(exc))
+
+base = git(repo, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
+results = []
+
+
+def record(status, check, reason):
+    reason = " ".join(reason.splitlines()).strip()
+    results.append(dict(check=check, status=status, reason=reason))
+    print(f"{status} {check} {reason}", flush=True)
+
+
+class ReplayError(Exception):
+    pass
+
+
+class SandboxUnavailable(Exception):
+    pass
+
+
+@contextmanager
+def checkout():
+    # A caller may keep TMPDIR inside the subscriber or its controller home.
+    protected = [repo] + [Path(os.environ[k]).resolve() for k in ("AUTOMETTA_HOME", "PHAT_CONTROLLER_HOME")
+                         if os.environ.get(k)]
+    tmp_root = Path(tempfile.gettempdir()).resolve()
+    if any(tmp_root.is_relative_to(path) for path in protected):
+        tmp_root = Path("/tmp").resolve()
+    if any(tmp_root.is_relative_to(path) for path in protected):
+        raise ReplayError("no temporary directory outside the repository and controller homes")
+    with tempfile.TemporaryDirectory(prefix="autometta-card-test-", dir=tmp_root) as tmp:
+        work = Path(tmp).resolve()
+        clone = work / "repo"
+        home = work / "home"
+        controller = home / "controller"
+        controller.mkdir(parents=True)
+        local_env = dict(env, HOME=str(home), AUTOMETTA_HOME=str(controller),
+                         PHAT_CONTROLLER_HOME=str(controller), PWD=str(clone),
+                         TMPDIR=str(work), XDG_CONFIG_HOME=str(home / "config"),
+                         GIT_CONFIG_GLOBAL=str(home / ".gitconfig"))
+        # A transport clone has its own object database, even when the
+        # subscriber uses linked worktrees or alternates.
+        for where, argv in (
+            (work, ["clone", "--quiet", "--no-local", "--no-checkout", "--template=", "--", str(repo), str(clone)]),
+            (clone, ["checkout", "--quiet", "--detach", base]),
+            (clone, ["remote", "remove", "origin"]),
+        ):
+            proc = git(where, *argv, git_env=local_env)
+            if proc.returncode:
+                raise ReplayError(proc.stderr.decode(errors="replace").strip() or "clone setup failed")
+        yield clone, local_env
+
+
+def run(argv, clone, local_env, capture=False, start_marker=None):
+    with tempfile.TemporaryFile() as log:
+        proc = subprocess.Popen(argv, cwd=clone, env=local_env, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            rc = proc.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            raise ReplayError(f"timed out after {args.timeout} seconds")
+        finally:
+            # The foreground process may leave a sleeping descendant behind.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+        if start_marker:
+            log.seek(0)
+            if not any(line == start_marker for line in iter(lambda: log.readline(65536), b"")):
+                log.seek(0)
+                raise SandboxUnavailable(log.read(1000).decode(errors="replace").strip()
+                                         or f"sandbox exited {rc} before command start")
+        end = log.seek(0, os.SEEK_END)
+        log.seek(0 if capture else max(0, end - 1000))
+        return rc, log.read().decode(errors="replace").strip()
+
+
+def tool_result(check, argv, *, lint=False):
+    try:
+        with checkout() as (clone, local_env):
+            rc, output = run(argv, clone, local_env, capture=True)
+        if lint:
+            plan = json.loads(output)
+            reasons = [f"{key}: {message}" for key, message in plan["findings"]]
+            reasons.extend(f"NOTE {key}: {message}" for key, message in plan["notes"])
+            reason = " | ".join(reasons)
+        else:
+            plan = None
+            reason = output
+        record("FAIL" if rc else "PASS", check, reason or "strict lint passed")
+        return plan
+    except (ReplayError, OSError, ValueError) as exc:
+        record("FAIL", check, f"could not complete check: {exc}")
+        return None
+
+
+def replay(check, colour, command=None, *, test_file=None, sandbox=False):
+    try:
+        with checkout() as (clone, local_env):
+            if test_file is not None:
+                path = (clone / test_file).resolve()
+                if Path(test_file).is_absolute() or not path.is_relative_to(clone) or not path.is_file():
+                    raise ReplayError(f"invalid frozen test path: {test_file}")
+                if path.suffix == ".sh":
+                    syntax, detail = run(["bash", "-n", str(path)], clone, local_env)
+                    if syntax:
+                        raise ReplayError(f"invalid frozen shell test: {detail}")
+                    argv = ["bash", str(path)]
+                elif path.suffix == ".py":
+                    argv = ["python3", str(path)]
+                else:
+                    argv = [str(path)]
+            else:
+                argv = ["bash", "-c", command]
+                syntax, detail = run(["bash", "-n", "-c", command], clone, local_env)
+                if syntax:
+                    raise ReplayError(f"invalid shell command: {detail}")
+            if sandbox:
+                # A launcher refusal and a failing assertion can have the same
+                # exit code. Only the child inside the seat can attest it ran.
+                marker = "card-test-started-" + os.urandom(16).hex()
+                wrapper = 'echo "$1"; shift; exec "$@"'
+                seat = [codex, "sandbox", "-P", ":workspace", "-C", str(clone), "--",
+                        "bash", "-c", wrapper, "card-test", marker, *argv]
+                try:
+                    rc, detail = run(seat, clone, local_env, start_marker=(marker + "\n").encode())
+                except (FileNotFoundError, PermissionError) as exc:
+                    raise SandboxUnavailable(str(exc))
+            else:
+                rc, detail = run(argv, clone, local_env)
+        if rc in (126, 127) or rc < 0:
+            raise ReplayError(f"could not complete command (exit {rc}): {detail}")
+        matched = (rc == 0) == (colour == "green")
+        reason = f"expected {colour}, exit {rc}"
+        if not matched and detail:
+            reason += f": {detail}"
+        record("PASS" if matched else "FAIL", check, reason)
+    except (ReplayError, OSError) as exc:
+        record("FAIL", check, str(exc))
+
+
+def codex_seat(plan):
+    families = subprocess.run(
+        ["bash", "-c", 'source "$1"; agent_family_for_identity "$2"; agent_family_for_identity "$3"',
+         "card-test", str(scripts / "models.sh"), plan["worker"] or "", plan["verifier"] or ""],
+        check=True, capture_output=True, text=True, env=env)
+    return "codex" in families.stdout.splitlines()
+
+
+def check_inputs(rows):
+    identifier = r"`[a-zA-Z_]\w*`"
+    row = re.compile(r"- `([^`]+)` \((" + identifier + r"(?:,\s*" + identifier + r")*)\)")
+    missing = False
+    with checkout() as (clone, _):
+        for line in rows:
+            match = row.fullmatch(line)
+            if not match:
+                continue
+            name, symbols = match.groups()
+            path = (clone / name).resolve()
+            if Path(name).is_absolute() or not path.is_relative_to(clone) or not path.is_file():
+                record("WARN", "inputs", f"{name}: file unavailable")
+                missing = True
+                continue
+            try:
+                content = path.read_text(errors="replace")
+            except OSError as exc:
+                record("WARN", "inputs", f"{name}: {exc.strerror}")
+                missing = True
+                continue
+            for symbol in re.findall(identifier, symbols):
+                if not re.search(r"\b" + re.escape(symbol[1:-1]) + r"\b", content):
+                    record("WARN", "inputs", f"{name}: missing {symbol}")
+                    missing = True
+    if not missing:
+        record("PASS", "inputs", "declared input symbols checked")
+
+
+def check_card():
+    blob = git(repo, "cat-file", "blob", f"{base}:{relative}") if base else None
+    if not blob or blob.returncode or blob.stdout != card_bytes:
+        record("FAIL", "card", "current card bytes are absent at HEAD")
+        return
+    record("PASS", "card", f"{relative} matches {base}")
+    plan = tool_result("lint", [scripts / "card-lint.sh", "--strict", "--json", relative], lint=True)
+    tool_result("contract-gate", [scripts / "check-contract-test-gate.sh", "--verify-card", relative, "--base", base])
+    if plan is None:
+        return
+    test_file = re.sub(r"\s+\([^)]*\)\s*$", "", plan["test_file"] or "").strip("` ")
+    if test_file and not re.fullmatch(r"None\b.*", test_file, flags=re.I):
+        replay("frozen-test", "red", test_file=test_file)
+    else:
+        record("WARN", "frozen-test", "no frozen test named")
+    for number, (colour, command) in enumerate(plan["checks"], 1):
+        replay(f"check-{number}", colour, command)
+    if plan["checks"] and codex_seat(plan):
+        try:
+            for number, (colour, command) in enumerate(plan["checks"], 1):
+                replay(f"sandbox-check-{number}", colour, command, sandbox=True)
+        except SandboxUnavailable as exc:
+            record("WARN", "sandbox", str(exc))
+    check_inputs(plan["inputs"])
+
+
+try:
+    check_card()
+except (OSError, ReplayError, subprocess.CalledProcessError) as exc:
+    record("FAIL", "replay", str(exc))
+
+receipt = dict(stage_id=stage, card=relative, card_sha256=hashlib.sha256(card_bytes).hexdigest(),
+               base_commit=base, checked_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               results=results)
+directory = repo / "state" / "card-tests"
+directory.mkdir(parents=True, exist_ok=True)
+with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as stream:
+    temporary = Path(stream.name)
+    try:
+        json.dump(receipt, stream, indent=2)
+        stream.write("\n")
+        stream.close()
+        os.replace(temporary, directory / f"{stage}.json")
+    finally:
+        temporary.unlink(missing_ok=True)
+sys.exit(int(any(result["status"] == "FAIL" for result in results)))
+PY

@@ -2,10 +2,8 @@
 name: autometta-card-review
 description: >-
   Interview the operator and review one Autometta stage card before it is
-  queued, with proportionate preparation: a short frontier interview
-  with a recommended answer per question, a seat check and a baseline run
-  for every acceptance command, a claims-closure grep, a cold read by the
-  other model family, and card-lint under --strict. Use when the operator
+  queued. Check the judging seat, review the frozen cases, run strict lint
+  and card-test, and obtain one independent cold read. Use when the operator
   says "write a card for X", "card it up", "card up", "is this card ready",
   "review the card", "grill the card", "check the queued cards", or when
   autometta-run-design hands over one card from a batch. Not for planning
@@ -28,6 +26,12 @@ uncertainty or an explicitly assigned evidence task is not an undecided product
 choice; record it as a risk or deliverable, not as an endless readiness blocker.
 
 ## Preparation must earn its cost
+
+The default is strict lint, one frozen case per criterion and testable
+constraint, a recorded base red and digest, and one independent cross-family
+cold read. Honour an authorised pairing exception and record it on the card.
+A larger test, reference implementation, code map or conventions survey
+needs a named risk on the card first.
 
 Optimise total cost to a verified result, not a perfect first-attempt rate.
 Preparation is useful when it prevents an ambiguous, impossible or unsafe
@@ -138,9 +142,9 @@ enough that its diff fits one sentence:
    cause separately from the result of any product assertion that ran.
    For a Codex verifier seat choose GPT-6.1 Sol, not GPT-6.2 Sol
    (autometta-run-design section 2; P-20261130-4abc).
-3. **Baseline.** Record red or green for each acceptance command, reusing
-   evidence on unchanged source/environment. Baseline every regression command in
-   each distinct declared seat, including offline Codex workspace-write. Probe
+3. **Baseline.** Fill in `## Checks` with each literal command and the red
+   or green result expected on the base. Use the card-test replay below for
+   host and Codex evidence. For a seat-specific requirement, probe
    required socket operations, including localhost bind. Specify a bind-capable
    seat when transport itself is under test, or name the offline fixture that
    exercises the assertion. Record a denied bind as a capability gap.
@@ -247,8 +251,10 @@ digest, and xhigh or max effort with no `Effort approved` line (lower it
 per autometta-run-design section 2 unless the operator asked). A `frontier-tier` NOTE does not block: confirm the
 pairing rationale says why the role needs Fable or Astra (high complexity
 or UI work as worker; a judgement-heavy verification as verifier). Keep the
-pin when it does; do not trade it down by default. Then
-`scripts/add-stage.sh <<repo>> <<card>>`.
+pin when it does; do not trade it down by default. Commit the card and oracle
+on the base and run `autometta card-test REPO CARD`. Review mismatches and
+any WARN about unavailable sandbox evidence. Queue insertion reads the
+receipt and warns if it is absent, unreadable, stale or contains a FAIL.
 
 A check this review needed that lint does not make, a lint pass that
 `add-stage.sh` then refused, or a template heading that misled the author
@@ -262,4 +268,4 @@ is a harness lesson: record it with `autometta-learning-log`.
 - Claims closure done; its findings are in Deliverables and Path claims.
 - The cold read has no unassigned material findings, and the card says which
   family read it. Known evidence tasks have a judging seat and a fail-closed verdict.
-- `card-lint.sh --strict` exits 0.
+- Strict lint passes and the preparer has reviewed the card-test results.

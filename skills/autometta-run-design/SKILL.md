@@ -22,6 +22,14 @@ Before writing a criterion, name the seat that will judge it and the command
 that produces its evidence (lessons gotcha 16). Never let a smoke supply the
 value it is testing.
 
+Plan one frozen case per criterion and testable constraint. Record the base
+red and digest, fill in `## Checks` with the expected outcome of each command,
+and run strict lint. Commit the card and oracle, then run
+`autometta card-test REPO CARD`. Review its advisory receipt before queueing.
+Allow for one independent cross-family cold read by default and record any
+authorised pairing exception. A larger test, reference implementation, code
+map or conventions survey needs a named risk on the card first.
+
 **Instrumentation and alarm cards dispatch first.** The 2026-08-25 run
 queued the outlier alarm behind the heavy refactor it should have been
 watching, and a 76.5M-token dispatch ran unremarked (run-lessons entry 18).

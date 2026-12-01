@@ -3,9 +3,14 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 strict=false
+json=false
 
 if [[ "${1:-}" == "--strict" ]]; then
   strict=true
+  shift
+fi
+if [[ "${1:-}" == "--json" ]]; then
+  json=true
   shift
 fi
 
@@ -14,7 +19,8 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
-python3 -I - "$strict" "$script_dir/check-contract-test-gate.sh" "$@" <<'PY'
+python3 -I - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$@" <<'PY'
+import json
 import os
 import re
 import subprocess
@@ -22,8 +28,9 @@ import sys
 
 
 strict = sys.argv[1] == "true"
-gate = sys.argv[2]
-card_arguments = sys.argv[3:]
+json_output = sys.argv[2] == "true"
+gate = sys.argv[3]
+card_arguments = sys.argv[4:]
 started_from = os.path.realpath(os.getcwd())
 
 for argument in card_arguments:
@@ -47,20 +54,46 @@ def repository_root(card_path):
 def sections_from(lines):
     sections = {}
     current = None
+    fence = ""
+    comment = False
     for line in lines:
-        if line.startswith("## "):
+        if not fence and not comment and line.startswith("# "):
+            current = None
+        elif not fence and not comment and line.startswith("## "):
             current = line[3:].strip()
-            sections.setdefault(current, [])
+            sections.setdefault(current, []).append([])
         elif current is not None:
-            sections[current].append(line)
+            sections[current][-1].append(line)
+        if fence:
+            if re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line):
+                fence = ""
+        elif not comment and (marker := re.match(r" {0,3}(`{3,}|~{3,})", line)):
+            fence = marker[1]
+        elif "<!--" in line or "-->" in line:
+            comment = line.rfind("<!--") > line.rfind("-->")
     return sections
 
 
 def section_with_prefix(sections, prefix):
-    for heading, body in sections.items():
+    for heading, bodies in sections.items():
         if heading.startswith(prefix):
-            return body
+            return [line for body in bodies for line in body]
     return None
+
+
+def declared_checks(sections):
+    bodies = sections.get("Checks", [])
+    if len(bodies) > 1:
+        return [], "combine duplicate Checks sections"
+    checks = []
+    for line in bodies[0] if bodies else []:
+        if not line.strip():
+            continue
+        row = re.fullmatch(r"- (red|green): (.+)", line)
+        if not row or not row[2].strip() or re.fullmatch(r"`+.*`+", row[2].strip()):
+            return [], f"expected '- red: COMMAND' or '- green: COMMAND', found {line!r}"
+        checks.append((row[1], row[2]))
+    return checks, None
 
 
 def outside_fences(lines):
@@ -213,6 +246,11 @@ def lint_card(argument):
 
     sections = sections_from(lines)
     findings = []
+    checks, checks_error = declared_checks(sections)
+    if checks_error:
+        findings.append(("checks", checks_error))
+    elif not checks:
+        notes.setdefault(argument, []).append(("checks", "no checks declared"))
     optional_field = re.compile(r"^- \*\*(Fixer|Referee|Referee effort|Fixer effort|Amendment authority):\*\*.*<<.*>>")
     role_lines = lines.copy()
     in_metadata = False
@@ -368,15 +406,29 @@ def lint_card(argument):
     if contract_finding is not None:
         findings.append(("contract-test", contract_finding))
 
-    return findings
+    metadata = outside_fences(section_with_prefix(sections, "Metadata") or [])
+    contract = outside_fences(section_with_prefix(sections, "Contract test") or [])
+    return findings, {
+        "checks": checks,
+        "worker": metadata_value(metadata, "Worker"),
+        "verifier": metadata_value(metadata, "Verifier"),
+        "test_file": metadata_value(contract, "Test file"),
+        "inputs": outside_fences(inputs or []),
+    }
 
 
 any_findings = False
 level = "ERROR" if strict else "WARN"
 for card_argument in card_arguments:
-    card_findings = lint_card(card_argument)
+    card_findings, plan = lint_card(card_argument)
+    if json_output:
+        print(json.dumps(dict(plan, findings=card_findings, notes=notes.get(card_argument, []))))
+        any_findings |= bool(card_findings)
+        continue
     for check, message in notes.get(card_argument, []):
-        print(f"card-lint: NOTE {card_argument}: {check}: {message}")
+        # Keep the established stdout used by consumers of model advice.
+        stream = sys.stderr if check == "checks" else sys.stdout
+        print(f"card-lint: NOTE {card_argument}: {check}: {message}", file=stream)
     if not card_findings:
         print(f"card-lint: OK {card_argument}")
         continue

@@ -217,7 +217,7 @@ This closes the gap a requirements document leaves open. A prose doc and the cod
 
 Three roles touch the contract test, and no role both writes the assertions and satisfies them:
 
-- **Orchestrator authors and records the assertions (step 1).** They are written from the card's intent before any implementation exists, and their digest is recorded on the card before it is queued. `scripts/add-stage.sh` refuses a card that names a test file without a `sha256:` assertions digest. A card with no contract test remains valid. This queue-time check would have caught cards 113, 114 and 124 in the 108-124 batch; card 124 landed with a worker-authored test. The worker does not author its own oracle, so the test cannot be tautological: it asserts what the card intended, not what the code happens to do. Before queueing, the orchestrator also proves the block red on the base and green against a throwaway reference, and records that on the card's `Oracle proof` line.
+- **Orchestrator authors and records the assertions (step 1).** Freeze one case per criterion and testable constraint. Record the first failing assertion on the base and its cause under `Oracle proof`, and record the digest. `scripts/add-stage.sh` refuses a card that names a test file without a `sha256:` assertions digest. A larger test, reference implementation, code map or conventions survey needs a named risk on the card first.
 - **Worker satisfies the assertions (step 3), without editing them.** The worker may add fixtures, imports, and scaffolding around the frozen block, but the assertion lines between the markers are read-only to it. A worker that believes an assertion is wrong surfaces a blocker (worker prompt step 6) rather than editing the assertion to suit its implementation.
 - **Verifier runs the assertions and guards the freeze (steps 4-5).** The acceptance command is the contract test. The verifier also checks that the frozen block was not weakened: it recomputes the block digest and compares it to the digest the card declares. A changed assertion whose new digest is not recorded in the card is an automatic FAIL, independent of whether the other criteria pass. Under the tick the verifier never sees that case: the required contract check refuses the candidate before the verifier starts, and the tick records the FAIL verdict with the checker's output (see The gate).
 
@@ -300,7 +300,30 @@ missing budgets or required headings, missing inputs, unclaimed deliverables,
 absolute home-directory paths, and invalid contract-test declarations. Its
 default mode warns and exits successfully; `--strict` refuses any card with a
 finding. Run a new card through `scripts/card-lint.sh --strict <card>` before
-passing it to `scripts/add-stage.sh`.
+queueing. Obtain one independent cross-family cold read by default and record
+any authorised pairing exception on the card.
+
+### Test the card before dispatch
+
+Under one top-level `## Checks` heading, put one unindented `- red: COMMAND`
+or `- green: COMMAND` per line. Use literal shell commands from the repository
+root. Keep explanations with the criteria. Green expects exit zero. Red
+expects the command to run and fail for the reason given in the criterion.
+An empty or absent section earns a lint NOTE.
+
+Commit the card and test on the intended dispatch base, then run
+`autometta card-test REPO CARD`. It checks the committed bytes against HEAD,
+runs strict lint and the named contract gate, and expects the frozen test to
+fail on that base. It runs each declared command in a fresh local clone with
+a disposable home. Checks run as trusted host shell commands. When either
+seat is Codex, the command also runs under the workspace sandbox. An
+unavailable sandbox earns a WARN. Each check has a 600-second timeout,
+adjustable with `--timeout SECS`.
+
+Read the results in order. A FAIL gives exit 1. The receipt at
+`state/card-tests/<stage-id>.json` records the card hash and base commit.
+Queue insertion warns when the receipt is missing, unreadable, stale or
+contains a FAIL. A fresh receipt containing only PASS and WARN is quiet.
 
 ### When a contract test is not warranted
 

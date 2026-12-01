@@ -137,6 +137,14 @@ All files listed here must be created or modified. Paths are relative to repo ro
 its acceptance value, operator-approved range and units, and the regression
 command that must still pass. See “Tuning after landing” in docs/dispatch-contract.md. -->
 
+<!-- Replace the examples below with literal commands and the exit expected on the dispatch base.
+Keep explanations with the criteria. A red check must run and fail for the intended reason. -->
+
+## Checks
+
+- red: bash scripts/example-contract-smoke.sh
+- green: bash scripts/example-regression-smoke.sh
+
 ## Acceptance criteria
 
 The verifier will check each of these. Failure of any one is a failure of the stage.
@@ -154,8 +162,8 @@ Required for any stage with executable acceptance (see the autometta-oracle skil
 - **Test file:** <<contract-test-path-or-None>>
 - **Assertions digest:** <<sha256-of-frozen-block-or-None>>
 <!--
-Oracle proof: which assertion fails today on the base and why, and that a throwaway reference passed every assertion, or why that step was skipped. -->
-- **Oracle proof:** <<fails-today-at-and-reference-result>>
+Oracle proof records the assertion that fails on the base and why. Add positive proof if a named risk on the card calls for it. -->
+- **Oracle proof:** <<base-assertion-and-observed-failure>>
 
 ## Out of scope
 

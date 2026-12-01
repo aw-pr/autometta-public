@@ -2,10 +2,9 @@
 name: autometta-oracle
 description: >-
   Author the frozen contract test (the oracle) for an Autometta stage card
-  before the card is queued: one assertion per criterion and per
-  constraint, proven red on the base branch and green against a throwaway
-  reference, digested with check-contract-test-gate.sh and recorded on the
-  card. Use whenever a card's Contract test section is about to be filled,
+  before the card is queued. Freeze one case per criterion and testable
+  constraint, prove red on the base, and record the digest and failing
+  assertion on the card. Use whenever a card's Contract test section is about to be filled,
   or the operator says "write the contract test", "freeze the oracle",
   "digest for card NN", "assertions for this card", or asks why a card has
   no digest. Orchestrator seat only: the worker never authors or edits the
@@ -32,10 +31,9 @@ Surfacing concern. Decide this first.
 ## Keep proof proportional
 
 Use the shared preparation allowance in `autometta-card-review`; this skill
-gets no separate budget. A reference checks whether the oracle can distinguish
-correct from incorrect behaviour. It is not a second production implementation.
-Prefer a minimal fixture, a local seam or an already valid implementation path.
-Do not require full end-to-end reference green for every card regardless of cost.
+gets no separate budget. A larger test, reference implementation, code map
+or conventions survey needs a named risk on the card first. Describe which
+wrong result the extra preparation could catch.
 If proving the test requires doing most of the worker's job, stop and use a
 bounded implementation attempt with explicit evidence obligations, or split the
 card. Apply an already authorised exception without asking again.
@@ -93,7 +91,7 @@ exemption for a card with executable acceptance.
    - Every assertion tests a non-empty value (card 132's vacuous check).
    - Every "do not change X" constraint gets a regression assertion (card
      148 had none and failed on it).
-   - Every surface the card names gets its own assertion.
+   - Each case exercises the surface named by its criterion or constraint.
    - For a checker (a lint, a gate), assert precision as well as recall:
      each bad fixture trips exactly one check, and a good fixture trips
      none.
@@ -109,14 +107,10 @@ exemption for a card with executable acceptance.
    a baseline finding: record it on the card as unchanged-from-base, do
    not make it a criterion.
 
-6. **Bound the positive proof.** Exercise a minimal passing fixture or a
-   narrowly scoped throwaway reference when it cheaply catches an impossible or
-   toothless assertion. Pair it with the intended base failure; check that bad
-   fixtures fail for the correct reason. For a small, clear change, red plus a
-   careful assertion review can suffice; record the limitation. A full reference
-   is justified only when the risk it resolves warrants the additional cost
-   within the shared preparation allowance. Do not iterate a reference until it
-   becomes the implementation. If the operator accepts a bounded attempt before
+6. **Scale positive proof to the recorded risk.** Base red and assertion review
+   are the default proof. When the card names a risk that needs a positive
+   control, use the smallest passing fixture that addresses it and record its
+   result. If the operator accepts a bounded attempt before
    complete proof, record the exact coverage exception and remaining evidence
    gate. Preserve useful scratch results; never discard the only evidence or
    imply that a reference passed when it did not. Keep reference behaviour out
@@ -126,12 +120,15 @@ exemption for a card with executable acceptance.
 7. **Digest and record.** `scripts/check-contract-test-gate.sh print
    <<test-file>>` prints the digest. The card's Contract test section
    carries `Test file`, `Assertions digest` and an `Oracle proof` line:
-   which assertion fails today and why, and that a reference passed (or why
-   that step was skipped). Commit the test and the card together.
+   which assertion fails today and why. Fill in `## Checks` with the literal
+   commands and their expected base outcomes. Commit the test and card together.
 
 8. **Lint and queue.** `scripts/card-lint.sh --strict <<card>>` must exit 0;
    it checks that the block names this card, carries no NONE marker and
-   matches the recorded digest. Then `scripts/add-stage.sh <<repo>> <<card>>`.
+   matches the recorded digest. Run `autometta card-test REPO CARD` on the
+   committed base and review its receipt. Obtain one independent cross-family
+   cold read by default, respecting any authorised pairing exception recorded
+   on the card. The receipt is advisory when the card is queued.
 
 An oracle or harness defect found while freezing or re-freezing (a gate that
 misreads the test, a fixture the seat cannot reach) is recorded with
@@ -162,8 +159,7 @@ also has implementation defects, account for each before independent acceptance.
 
 - Every criterion and constraint maps to a frozen assertion or an explicitly
   authorised supplemental evidence gate with a seat and command.
-- The test fails on the base at a named assertion for the card's reason,
-  and passed the reference, or the card says why that step was skipped.
+- The test fails on the base at a named assertion for the card's reason.
 - Test, digest and Oracle proof are on the card, in one commit with the
   test.
 - Scratch work is clearly labelled and separated from the dispatch baseline;
