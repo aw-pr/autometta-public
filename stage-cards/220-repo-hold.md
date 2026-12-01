@@ -15,7 +15,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Dispatch:** serial
 - **Pairing rationale:** Operator decision, 1 December 2026: this batch runs on the OpenAI subscription in a separate clone of the repo while the Claude session is short, so this is a same-family pairing. GPT-6.2 Astra is the frontier coding worker that card 205's tier check asks for on harness-core work. GPT-6.1 Sol verifies, because GPT-6.2 Sol verdicts ran 27 FAIL to 1 PASS in this repo (P-20261130-4abc). The cost is a verifier that shares the worker's blind spots; the compensating control is one Claude Opus review of the whole batch diff before the clone's dev is merged into the main checkout.
 - **Open decisions:** none
@@ -128,3 +128,9 @@ Worker writes `state/envelopes/220-repo-hold.json`. Verifier writes `state/verif
 ## Family-specific notes
 
 The Astra worker and Sol verifier use Codex workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`). The frozen test runs offline without a GUI: it uses temporary directories and fixture Git repositories, stands in for every agent spawn, sets `AUTOMETTA_CLAUDE_LIVE_READ=0` and `AUTOMETTA_CODEX_LIVE_READ=0`, and makes no assumption about a `claude -p` or `codex exec` ancestor.
+
+## Recovery log
+
+Attempt 1 is pinned at `8c9354299cc5909bbd23c2e8dc49c45f1f29459f`. All ten repo-hold cases and the implementation review passed. The required opening referee regression failed identically on the candidate and dispatch base. Stage 217 supplies that behaviour. Attempt 2 runs after 217 has landed in the batch clone.
+
+Restore the implementation delta from `state/uat/220-repo-hold/attempt-1/preserved-work.patch`. Check applicability against the current dispatch base. Reconcile any overlapping hunks, especially in tick.sh and phat-controller.sh, preserving 217 and subsequent work. Keep the approved criteria, frozen tests and role pairing. Provide fresh worker and verifier evidence on the combined tree, including the full fix-loop regression.
