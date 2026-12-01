@@ -130,10 +130,15 @@ from the verifier JSON:
    in which case the full criterion runs. A same-family pairing is
    acceptable for a repair when the previous cross-family verifier already
    passed the judgement-heavy criteria; say so in the Pairing rationale.
-4. **Change the stage record's pairing too.** The tick dispatches the
-   `worker` and `verifier` recorded in `state/state.yaml`, not the card's
-   Metadata. Under `state/.tick.lock`, set both with `yq` before running
-   `requeue-stage.sh` (the one sanctioned hand edit of that file).
+4. **Update the pairing in the card and stage record.** The card's `Worker`
+   and `Verifier` lines select the models the spawn scripts run. The tick
+   uses the stage record's `worker` and `verifier` in `state/state.yaml` for
+   quota and pace gating, commit attribution and the cost tier. Under
+   `state/.tick.lock`, edit the card lines and set both record fields to the
+   matching identities with `yq` before running `requeue-stage.sh` (the one
+   sanctioned hand edit of that file). Editing the record alone leaves the
+   old models running. Editing the card alone runs the new models with the
+   old identities still used for gating, attribution and cost.
 5. **Apply the recorded recovery policy.** Shared-code repair within the agreed
    outcome is allowed while attempts and headroom remain, with verification
    widened to its blast radius. Ask for changed requirements, weaker acceptance,

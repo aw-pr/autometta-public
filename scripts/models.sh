@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# models.sh — single source of truth for the model IDs autometta dispatches to.
-# This is the ONE place to bump on a model release; every spawn script sources
-# this file rather than hard-coding model strings of its own.
+# Spawn scripts source the default model ids from this file.
+# The tier ids mirror the `claude` and `openai` tiers in mcp-hub's
+# `config/models.json`, where newer tier defaults must be set first.
 #
 # Sourced by spawn-worker.sh, spawn-verifier.sh, and spawn-verifier-panel.sh.
 

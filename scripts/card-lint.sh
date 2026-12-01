@@ -225,7 +225,8 @@ def lint_card(argument):
     elif not re.fullmatch(r"none\.?", decisions, flags=re.IGNORECASE):
         findings.append(("open-decisions", "resolve the listed questions and change Open decisions to none"))
 
-    worker_family = family(metadata_value(lines, "Worker"))
+    worker_identity = metadata_value(lines, "Worker")
+    worker_family = family(worker_identity)
     fixer = metadata_value(lines, "Fixer")
     if fixer and family(fixer) != worker_family:
         findings.append(("pairing", "choose a Fixer in the Worker family"))
@@ -306,16 +307,35 @@ def lint_card(argument):
 
     claims_value = metadata_value(lines, "Path claims")
     deliverables = section_with_prefix(sections, "Deliverables") or []
+    deliverable_paths = []
+    for line in outside_fences(deliverables):
+        match = re.match(r"^\s*\d+\.\s+`([^`]+)`", line)
+        if match is not None:
+            path = path_token(match.group(1))
+            if path is not None:
+                deliverable_paths.append(path)
+
+    claims = (claims_value or "").split(",")
+    tier_paths = claims if claims_value is not None else deliverable_paths
+    harness_core = any(
+        re.fullmatch(r"scripts/(?:tick\.sh|phat-controller\.sh|lib/reassessment\.py|spawn-[^/]*\.sh)", path.strip())
+        for path in tier_paths
+    )
+    if harness_core and worker_identity and not re.search(
+        r"\b(?:claude[ -](?:opus[ -]5[.-]5|fable[ -]5[.-]\d+)|gpt-6(?:[.-]2[ -](?:sol|astra)|[ -]astra))\b",
+        worker_identity,
+        flags=re.IGNORECASE,
+    ):
+        notes.setdefault(argument, []).append((
+            "worker-tier",
+            f"{worker_identity} is the Worker on this harness-core card. "
+            "See the premium pairing guidance in skills/autometta-weekly-review/SKILL.md.",
+        ))
+
     if claims_value is not None:
-        claims = [claim.strip().rstrip("/") for claim in claims_value.split(",") if claim.strip()]
+        claims = [claim.strip().rstrip("/") for claim in claims if claim.strip()]
         unclaimed = None
-        for line in outside_fences(deliverables):
-            match = re.match(r"^\s*\d+\.\s+`([^`]+)`", line)
-            if match is None:
-                continue
-            deliverable = path_token(match.group(1))
-            if deliverable is None:
-                continue
+        for deliverable in deliverable_paths:
             deliverable = deliverable.rstrip("/")
             if deliverable == card_relative or deliverable == "state" or deliverable.startswith("state/"):
                 continue

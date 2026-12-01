@@ -39,8 +39,8 @@ If the card declares `Verifier effort`, the panel applies it to every member. Th
 
 | Panellist | Route | Identity recorded |
 |---|---|---|
-| 0 | Claude Opus via SDK, `--model $AUTOMETTA_MODEL_OPUS` (currently `claude-opus-5-5`) | `Claude Opus 5 <claude-opus-5@local>` (a fixed label in `spawn-verifier-panel.sh`) |
-| 1 | Claude Sonnet via SDK, `--model $AUTOMETTA_MODEL_SONNET` (currently `claude-sonnet-5-5`) | `Claude Sonnet 5.5 <claude-sonnet-5-5@local>` |
+| 0 | Claude Opus via SDK, `--model $AUTOMETTA_MODEL_OPUS` (currently `claude-opus-5-5`) | `agent-whoami --model` for that model, currently `Claude Opus 5.5 <claude-opus-5-5@local>` |
+| 1 | Claude Sonnet via SDK, `--model $AUTOMETTA_MODEL_SONNET` (currently `claude-sonnet-5-5`) | `agent-whoami --model` for that model, currently `Claude Sonnet 5.5 <claude-sonnet-5-5@local>` |
 | 2 | Codex via `codex exec --model $AUTOMETTA_MODEL_CODEX` (currently `gpt-6.1-sol`) | `agent-whoami --model` for that model, currently `GPT-6.1 Sol <gpt-6-1-sol@local>` |
 
 The model ids come from `scripts/models.sh`, so a model bump there moves the panel with it.
