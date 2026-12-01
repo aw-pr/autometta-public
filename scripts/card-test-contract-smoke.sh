@@ -219,20 +219,39 @@ fi
 if run_case replay-mismatch; then
   setup replay-mismatch
   card 10-mismatch "$claude_worker" "$gemini_verifier" none \
-    $'- green: test -f missing-file\n- red: test -f README.md\n- red: no-such-command-for-card-test\n- green: sleep 30\n- red: false'
+    $'- green: test -f missing-file\n- red: test -f README.md\n- red: no-such-command-for-card-test\n- green: bash scripts/timeout-fixture\n- red: false'
   TIMEOUT_PIDFILE="$scratch/timeout-pids"
   printf 'pidfile=%q\n' "$TIMEOUT_PIDFILE" > "$repo/scripts/timeout-fixture"
   cat >> "$repo/scripts/timeout-fixture" <<'CHILD'
-sleep 30 &
-child=$!
-printf '%s %s\n' "$$" "$child" > "$pidfile"
-wait "$child"
+exec python3 - "$pidfile" <<'PYFIX'
+import fcntl, os, subprocess, sys
+from pathlib import Path
+pidfile = Path(sys.argv[1])
+with open(str(pidfile) + ".active", "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    child = subprocess.Popen(["sleep", "30"], pass_fds=(lock.fileno(),))
+    pidfile.write_text(f"{os.getpid()} {child.pid}\n")
+    child.wait()
+PYFIX
 CHILD
   commit cards
   started=$SECONDS
   card_test "$repo" "$repo/stage-cards/10-mismatch.md" --timeout 5
   (( SECONDS - started < 30 )) || fail "replay-mismatch: a 5-second timeout took $((SECONDS - started)) s"
   read -r shell_pid child_pid < "$TIMEOUT_PIDFILE" || fail "replay-mismatch: timed fixture did not start"
+  python3 - "$TIMEOUT_PIDFILE.active" <<'PYLOCK' || fail "replay-mismatch: timed fixture process survived"
+import fcntl, sys, time
+with open(sys.argv[1], "r+") as lock:
+    deadline = time.monotonic() + 1
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                sys.exit(1)
+            time.sleep(0.05)
+PYLOCK
   for pid in "$shell_pid" "$child_pid"; do
     if kill -0 "$pid" 2>/dev/null; then fail "replay-mismatch: timed fixture process survived"; fi
   done

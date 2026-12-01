@@ -13,7 +13,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Path claims:** scripts/card-test.sh, bin/autometta, scripts/card-lint.sh, templates/stage-card.md, scripts/add-stage.sh, skills/autometta-card-review/SKILL.md, skills/autometta-oracle/SKILL.md, skills/autometta-run-design/SKILL.md, docs/dispatch-contract.md, docs/runbook.md, templates/orchestrator-checklist.md, scripts/card-test-contract-smoke.sh
 - **Dispatch:** serial
 - **Pairing rationale:** Operator decision, 1 December 2026: this batch runs on the OpenAI subscription in a separate clone of the repo while the Claude session is short, so this is a same-family pairing. GPT-6.2 Astra is the frontier coding worker that card 205's tier check asks for on harness-core work. GPT-6.1 Sol verifies, because GPT-6.2 Sol verdicts ran 27 FAIL to 1 PASS in this repo (P-20261130-4abc). The cost is a verifier that shares the worker's blind spots; the compensating control is one Claude Opus review of the whole batch diff before the clone's dev is merged into the main checkout.
@@ -76,7 +76,7 @@ Print one `PASS|FAIL|WARN <check> <reason>` line per result. Return 1 for one or
 ## Contract test
 
 - **Test file:** `scripts/card-test-contract-smoke.sh`
-- **Assertions digest:** `sha256:6551ccc7a348e22e9cbcd81a711a22d0b6bdceebd77b232edcf9e6081c3de6ad`
+- **Assertions digest:** `sha256:60e87bfeaacfaeb2fb403bc4103d0bdf0713e20d0aa334c5c9dbc7fa56452088`
 - **Oracle proof:** Offline scratch clone, workspace-write, dev 9e5166a. Full run exited 1. First output line begins “FAIL: 222-card-test: lint-checks-format: malformed line” for a fenced check accepted by base lint. All 14 cases ran individually. Only queue-unchanged passed (0). The other 13 exited 1 for the missing Checks, verb, receipt warning or guidance. The sandbox binary is a command-running fixture. No positive implementation or live sandbox replay was claimed.
 
 ## Out of scope
@@ -96,3 +96,7 @@ Worker writes `state/envelopes/222-card-test.json`. Verifier writes `state/verif
 ## Family-specific notes
 
 Astra works at high effort and Sol verifies at high effort. Both use Codex workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`). Tests use fixture repos and temporary homes, need no GUI and make no assumption about a headless ancestor.
+
+## Recovery log
+
+Attempt 1 stopped before implementation. The timeout driver expected two PIDs but its declared fourth check invoked sleep directly. The orchestrator wired that check to the fixture and kept the timeout and PID requirements. The parent and child now also hold a shared file descriptor so the offline seat can detect a surviving descendant even when a process visibility probe returns no result. In disposable workspace-write controls, terminating the group passed and terminating only its parent failed. The full acceptance criteria and model pairing apply to attempt 2.
