@@ -150,6 +150,13 @@ enough that its diff fits one sentence:
    the verifier to hunt for "other members of the class". Card 199 failed
    seven attempts and emergence-lab 170 and 171 three each because each
    verdict found a new, narrower case (P-20261130-b587).
+11. **Amendment authority.** The tick's fix loop and its referee can
+   change a frozen test or criterion. Ask whether this card needs
+   `Amendment authority: park`. The default, `decide-and-flag`, lets the
+   referee apply a proven correction and flag it for the operator, which
+   suits a card with exact criteria. A card whose criteria are
+   judgement-heavy, or whose oracle is thin, should park, so a human
+   decides any change to what counts as done.
 
 Once Inputs, Deliverables and Path claims are drafted, run
 `autometta lessons match "$repo" "$card" --role author`. Check the local

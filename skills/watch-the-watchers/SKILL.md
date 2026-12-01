@@ -222,8 +222,11 @@ Never, whatever the evidence says:
   no edit to the mandate, the registry or any `state/budget.json`;
 - run `tick.sh --reset-halt`, which clears every subscriber at once;
 - move work onto a metered route, another family or a higher tier;
-- pass `--force` or `--discard` to a requeue, resolve a merge conflict,
-  force-push, move a publish branch or deploy;
+- pass `--force` or `--discard` to a requeue, force-push, move a publish
+  branch or deploy;
+- resolve a landing conflict, unless the operator's start prompt allows it.
+  Where it does, the resolved tree is a new candidate that needs a fresh
+  verifier PASS before it lands, and the tick never resolves one;
 - dispatch outside the tick, or grant an attempt beyond the ceiling through a
   new card, a new stage id or a new chat;
 - renew or re-register a wake-up lease once the operator has gone, or clear

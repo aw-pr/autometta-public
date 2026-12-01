@@ -25,7 +25,14 @@ The repo extracts patterns from two prior projects (`fractals-from-the-90s` disp
 
 The operational roles are the tick (deterministic, including the mechanical
 recovery that used to need an agent) and the operator's orchestration chat,
-plus the worker and the verifier it dispatches. The standard escalation recovery policy is ten total worker attempts per stage
+plus the worker and the verifier it dispatches, and two more dispatched roles:
+a fixer and a referee. Before a stage fails, the tick runs a bounded fix loop:
+a verifier FAIL whose failed criteria are all implementation defects goes to a
+fixer, then to a fresh verifier, for up to `Fix rounds` rounds (default 10)
+inside a `Loop allowance` of spend. A referee rules on what the loop cannot
+settle, with an `Amendment authority` that defaults to `decide-and-flag`. The
+orchestration chat's work is what the loop leaves: escalations, and decisions
+the referee parks. The standard escalation recovery policy is ten total worker attempts per stage
 (initial plus at most nine diagnosed repairs), recorded on the card and bounded
 by existing budget/quota gates. The orchestration chat may fix implementation
 and demonstrated semantic-preserving harness defects automatically; changed
@@ -62,7 +69,7 @@ Decisions, not preferences. Diverging needs an explicit conversation, not a quie
 - **Sandbox is the role boundary.** Codex `workspace-write` makes worker-self-verification structurally impossible. We *exploit* this rather than lift it. Verifier always runs outside the worker sandbox.
 - **Cross-family verification by default.** Worker in family A, verifier in family B (typically Codex worker, Claude verifier).
 - **Cron + tick > daemon.** A tick reads state, makes one transition, writes state, exits. Resumable, killable, debuggable.
-- **Budget file, not retries.** Hard stop on bounded total spend. No exponential backoff, no circuit breakers.
+- **Budget file, not retries.** Hard stop on bounded total spend. No exponential backoff, no circuit breakers. The fix loop obeys the same rule: it is bounded by a spend allowance and a round ceiling recorded on the stage.
 - **MCP is the only tool integration boundary.** No bespoke RPC.
 
 ## Headless gotchas to never re-learn

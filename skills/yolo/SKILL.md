@@ -268,8 +268,11 @@ Never, whatever the evidence says:
   no `--reset-tokens`, no `AUTOMETTA_IGNORE_RESERVE` or `AUTOMETTA_IGNORE_PACE`,
   no mandate edit after the operator has gone;
 - move work onto a metered route, another family or a higher tier;
-- pass `--force` or `--discard` to a requeue, resolve a merge conflict,
-  force-push, move a publish branch or deploy;
+- pass `--force` or `--discard` to a requeue, force-push, move a publish
+  branch or deploy;
+- resolve a landing conflict, unless the start prompt allows it. Where it
+  does, the resolved tree is a new candidate that needs a fresh verifier PASS
+  before it lands, and the tick never resolves one;
 - queue a card the operator did not queue, or dispatch outside the tick;
 - renew or re-register a wake-up lease, or clear a delivery error;
 - edit this skill, or the harness beyond a repair the recovery policy covers.
@@ -311,7 +314,11 @@ top of the log and give it in the chat: what landed, with commits; what is
 parked, each with the decision needed and your recommendation; attempts used
 per stage; spend against each cap (`state/cost-log.jsonl`); every halt cleared
 and why; any cap change or drain still in force; how each event reached
-you (wake-up, backstop or not at all); and the proposal ids recorded.
+you (wake-up, backstop or not at all); and the proposal ids recorded. List every flagged referee amendment
+(`phat-controller referee-flags REPO --since UTC_START`) with the stage and its
+proof for the operator, and say which stages the fix loop repaired without a
+chat and which it parked. A stage the fix loop is still working is not yours
+to requeue.
 
 ### Snapshot attendance usage
 

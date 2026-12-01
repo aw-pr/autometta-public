@@ -49,6 +49,13 @@ Archive the failed envelope, verifier artefact and logs under a numbered
 the existing preserve verb. Use `--keep-budget` for standing-policy retries,
 so halt/failure/spend gates are not cleared. Never blindly retry worker FAIL.
 
+A requeue is wrong while the tick's fix loop owns the next round: a stage whose
+verifier FAIL is on implementation criteria is repaired by the fixer, up to
+`Fix rounds`, inside the `Loop allowance`, and a chat requeue would race it
+and spend an attempt the loop was about to use. A stage that has left the loop
+(see `autometta-escalations`) is requeued as before, and the fixer rounds
+already used count towards the ten attempts.
+
 If the failure, death or halt behind this requeue was the harness's doing,
 or the verifier artefact carries a `HARNESS:` line, record it with
 `autometta-learning-log` after archiving and before running the script: the

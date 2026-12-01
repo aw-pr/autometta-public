@@ -24,7 +24,30 @@ not ten retries. An explicit stage/run limit overrides this default; never
 replace a stricter existing limit silently. Record the allowance on the card.
 The orchestration chat acts on delivered failure hooks under that standing
 authority: inspect, diagnose, repair, preserve evidence and requeue without
-asking again for an ordinary repair. The tick is not a blind model-fixer loop.
+asking again for an ordinary repair. The tick is not a blind model-fixer loop,
+but it does run a bounded fix loop of its own (`docs/tick-loop.md`, Fix loop):
+on a verifier FAIL whose failed criteria are all implementation defects it
+dispatches a fixer and a fresh verifier for up to `Fix rounds` rounds (default
+10) inside a `Loop allowance`.
+
+An episode the fix loop is working is not an escalation to act on; leave it,
+and do not requeue or repair it from the chat. What reaches the chat is what
+the loop leaves, in three forms:
+
+- **A stage that left the loop** (stop reasons such as `allowance`,
+  `rounds-spent`, `no-progress`, `class`, `dispute`, `blocked`, `no-envelope`,
+  `fixer-timeout` or `fix-refused`): read the stage's attempt record,
+  `state/uat/<stage>/attempts.jsonl`, diagnose from it and work it under the
+  recovery policy below, counting every fixer round the loop used.
+- **A referee park**: the referee ruled that a decision belongs to a human, or
+  the card's `Amendment authority` is `park`. Read its ruling under
+  `state/uat/<stage>/referee/`, give the operator one recommendation, and act
+  only after their yes where a criterion or frozen test would change.
+- **A flagged amendment**: under `decide-and-flag` the referee applied a
+  change to a frozen test or criterion and recorded it in
+  `state/referee-flags.jsonl` (`phat-controller referee-flags REPO`). Check it
+  against the proof it carries and list it for the operator; do not undo or
+  extend it alone.
 
 Before each requeue, reconcile live state, set `Recovery attempt` to the next
 actual worker attempt (initial value1), and append a `Recovery log` entry to

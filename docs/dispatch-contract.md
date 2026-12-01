@@ -563,7 +563,7 @@ not garbage-collected automatically.
 The operator's orchestration chat performs this re-brief-and-requeue step
 (`scripts/phat-controller.sh`, `docs/tick-loop.md` section (k); the tick itself
 retries a dead worker once). It reads the verifier artefact and the
-`wip_commit` diff and follows the recorded recovery policy: three total worker
+`wip_commit` diff and follows the recorded recovery policy: ten total worker
 attempts by default, with diagnosis and repair before each requeue. It acts
 automatically within the agreed outcome, preserves failed artefacts and records
 actual dispatches in the card's Recovery log; resettable tick counters are not
@@ -571,9 +571,16 @@ the total. `requeue-stage.sh --keep-budget` preserves all runtime gates. An
 orchestrator may correct a demonstrated harness bug with unchanged criteria,
 thresholds, coverage and independent evidence, recording old/new digests and
 production-shaped positive/negative proof. Changed requirements, relaxed
-acceptance, extra spend or a fourth attempt need explicit operator authority.
-A stricter existing operator limit wins. This is chat-managed recovery on
-failure hooks, not an unconditional model-retry loop in the tick.
+acceptance, extra spend or an eleventh attempt need explicit operator authority.
+A stricter existing operator limit wins.
+
+Before the chat is involved, the tick runs a bounded fix loop
+(`docs/tick-loop.md`, Fix loop). When every failed criterion is an
+implementation defect, a fixer repairs the preserved candidate and a fresh
+verifier judges it, for up to `Fix rounds` rounds (default 10) inside a `Loop
+allowance` of spend. Cases the loop cannot settle go to a referee, whose
+`Amendment authority` defaults to `decide-and-flag`. The chat works what the
+loop leaves behind.
 
 The same applies where there is no verifier artefact at all: a stage that went
 `stalled` because its worker exited without a dispatch envelope still has its
@@ -587,7 +594,12 @@ unrecoverable ones are few. The governing distinction is that they may change
 met**. Forbidden without exception: editing a card's acceptance criteria,
 objective or specification; verifying one's own dispatches; rewriting history,
 pushing non-fast-forward, or moving a publish branch outward; lifting one's own
-spend caps; resolving a merge conflict. The list is owned by
+spend caps. A landing conflict is the one qualified item: a chat may resolve
+one only where the run's start prompt allows it, the resolved tree is a new
+candidate that needs a fresh verifier PASS before it lands, and the tick never
+resolves a conflict, nor does a worker or a verifier. The dispatched referee's
+authority over a frozen test is the bounded authority of `Amendment authority`,
+not the chat's. The list is owned by
 `docs/proposals/orchestrator-role-review.md`. The operator may step outside it
 only in the conversation and by explicitly authorising it.
 
