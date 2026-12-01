@@ -560,3 +560,7 @@ the associated data hold clears. The next completed
 tick replaces the hold list with the data gates that actually refused a role
 on that fire. A fresh reading can still leave dispatch waiting on a different
 gate. The repo snapshot is `state/quota-window.json`.
+
+## Referee dispatches
+
+The liveness registry records role `referee` with the card's verifier wall-clock. Its log is `state/logs/<stage>-referee.log` and its final artefact is `state/uat/<stage>/referee/<round>/ruling.json`. The routine lifecycle events are `referee_started` and `referee_finished`. The latter reports the ruling kind when the process left a fresh ruling. The attempt ledger records the controller's dispatch and collection, including refusals. Each cost-log row charges the referee against the loop allowance.

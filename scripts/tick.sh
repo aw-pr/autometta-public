@@ -3902,7 +3902,46 @@ fix_loop_spend() {
 # Opening classification and decisions inside an open loop share this
 # referee hand-off.
 fix_loop_referee_handoff() {
-  printf '%s\n' park
+  local repo="$1" stage="$2" trigger="$3" yaml="$1/state/state.yaml" row result next path spent rc=0
+  local pc_tick_repair=true
+  local -x AUTOMETTA_REPAIR_SESSION=autometta-tick AUTOMETTA_ACTOR=autometta-tick
+  if ! declare -F pc_referee_locked >/dev/null; then
+    source "$script_dir/phat-controller.sh" --tick-repair-library
+  fi
+  row="$(fix_loop_row "$yaml" "$stage")" || { echo park; return; }
+  next="$(jq -r '.fix_loop.referee_next // empty' <<<"$row")"
+  if [[ -z "$next" ]]; then
+    result="$(pc_referee_locked "$repo" "$stage" "$trigger" "$repo/state/verifiers/$stage.json")" || rc=$?
+    case "$(jq -r '.status // empty' <<<"$result")" in
+      dispatched|running) echo open; return ;;
+      ruled) next="$(jq -r .next <<<"$result")" ;;
+      *) echo park; return ;;
+    esac
+    [[ "$next" == reassess || "$next" == fix ]] || { echo park; return; }
+    state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fix_loop.referee_next = $next' \
+      --arg id "$stage" --arg next "$next" || { echo park; return; }
+    row="$(fix_loop_row "$yaml" "$stage")" || { echo park; return; }
+  fi
+  spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || { echo park; return; }
+  if jq -e --argjson spent "$spent" '$spent >= .fix_loop.allowance_tokens' <<<"$row" >/dev/null; then
+    echo allowance; return
+  fi
+  path="$repo/state/uat/$stage/referee/$(jq -r .referee_round <<<"$row")"
+  if [[ "$next" == fix ]]; then
+    jq -e '(.fixer_round // 0) < .fix_loop.rounds_limit' <<<"$row" >/dev/null || { echo park; return; }
+    pc_fixer_dispatch_gate "$repo" "$yaml" "$stage" >&2 || { echo open; return; }
+  fi
+  python3 -B "$script_dir/lib/repair_activity.py" tick-claim "$repo" "$stage" >&2 || { echo open; return; }
+  rc=0
+  if [[ "$next" == reassess ]]; then
+    pc_reassessment_locked reassess "$repo" "$stage" "$path/decision.json" >&2 || rc=$?
+    python3 -B "$script_dir/lib/repair_activity.py" tick-release "$repo" "$stage" >&2 || { echo park; return; }
+  else
+    pc_fix_locked "$repo" "$stage" "$path/brief.md" >&2 || rc=$?
+  fi
+  if (( rc == 75 )); then echo open; return; fi
+  state_apply_json "$yaml" 'del((.stages[] | select(.id == $id)).fix_loop.referee_next)' --arg id "$stage" || { echo park; return; }
+  if (( rc == 0 )); then echo open; else echo park; fi
 }
 
 fix_loop_close() {
@@ -3948,7 +3987,14 @@ fix_loop_stop() {
   local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5"
   case "$reason" in
     class|dispute|no-progress|rounds-spent)
-      [[ "$(fix_loop_referee_handoff "$repo" "$stage" "$reason")" == park ]] || return 0
+      local handoff row
+      handoff="$(fix_loop_referee_handoff "$repo" "$stage" "$reason")"
+      case "$handoff" in
+        open) return 0 ;;
+        allowance) reason=allowance ;;
+      esac
+      row="$(fix_loop_row "$yaml" "$stage")" || return 1
+      spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 1
       ;;
   esac
   fix_loop_close "$repo" "$yaml" "$stage" "$reason" "$spent"
@@ -4025,6 +4071,12 @@ fix_loop_drive() {
   # read. The repo lock already belongs to this fire.
   if ! declare -F pc_fix_locked >/dev/null; then
     source "$script_dir/phat-controller.sh" --tick-repair-library
+  fi
+  if jq -e '.referee_pid or .fix_loop.referee_next' <<<"$row" >/dev/null; then
+    reason="$(jq -er .referee_trigger <<<"$row")" || return 1
+    spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 1
+    fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" "$reason" "$spent"
+    return
   fi
   pid="$(jq -r '.fixer_pid // empty' <<<"$row")"
   if [[ -z "$pid" ]]; then

@@ -37,7 +37,7 @@ if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
 fi
 
 case "$role" in
-  worker|verifier|fixer|controller) ;;
+  worker|verifier|fixer|referee|controller) ;;
   *) printf 'refusing unknown role: %s\n' "$role" >&2; exit 1 ;;
 esac
 
@@ -92,6 +92,8 @@ doc = {
     "started_at": started_at,
     "working_dir": working_dir,
 }
+if role == "referee":
+    doc["ruling"] = os.environ.get("AUTOMETTA_REFEREE_RULING")
 if log_streams == "1":
     doc["log_streams"] = True
 if quota_start:

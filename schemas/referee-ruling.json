@@ -1,0 +1,291 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Referee ruling",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "stage_id",
+    "round",
+    "referee_identity",
+    "candidate",
+    "verdict_sha256",
+    "kind",
+    "criteria",
+    "reason"
+  ],
+  "properties": {
+    "stage_id": {
+      "$ref": "#/$defs/text"
+    },
+    "referee_identity": {
+      "$ref": "#/$defs/text"
+    },
+    "reason": {
+      "$ref": "#/$defs/text"
+    },
+    "evidence": {
+      "$ref": "#/$defs/text"
+    },
+    "brief": {
+      "$ref": "#/$defs/text"
+    },
+    "round": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "candidate": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "verdict_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8000,
+      "enum": [
+        "reverify",
+        "correct",
+        "tighten",
+        "rebrief",
+        "amend",
+        "park"
+      ]
+    },
+    "criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "step_up": {
+      "type": "boolean"
+    },
+    "test_file": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^(?!\\.{1,2}$)[^/\\\\\\x00\\r\\n]+$"
+    },
+    "amendment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "criterion",
+        "reads_now",
+        "reads_after"
+      ],
+      "properties": {
+        "criterion": {
+          "$ref": "#/$defs/text"
+        },
+        "reads_now": {
+          "$ref": "#/$defs/text"
+        },
+        "reads_after": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "park": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision",
+        "recommended"
+      ],
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/text"
+        },
+        "recommended": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "proofs": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/correction"
+        },
+        {
+          "$ref": "#/$defs/tightening"
+        }
+      ]
+    }
+  },
+  "dependentRequired": {
+    "test_file": [
+      "proofs"
+    ],
+    "proofs": [
+      "test_file"
+    ]
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {
+          "const": "reverify"
+        },
+        "brief": false,
+        "step_up": false,
+        "test_file": false,
+        "amendment": false,
+        "park": false,
+        "proofs": false
+      },
+      "required": [
+        "evidence"
+      ]
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "correct"
+        },
+        "brief": false,
+        "step_up": false,
+        "amendment": false,
+        "park": false,
+        "proofs": {
+          "$ref": "#/$defs/correction"
+        }
+      },
+      "required": [
+        "evidence",
+        "test_file",
+        "proofs"
+      ]
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "tighten"
+        },
+        "brief": false,
+        "step_up": false,
+        "amendment": false,
+        "park": false,
+        "proofs": {
+          "$ref": "#/$defs/tightening"
+        }
+      },
+      "required": [
+        "evidence",
+        "test_file",
+        "proofs"
+      ]
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "rebrief"
+        },
+        "evidence": false,
+        "test_file": false,
+        "amendment": false,
+        "park": false,
+        "proofs": false
+      },
+      "required": [
+        "brief"
+      ]
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "amend"
+        },
+        "brief": false,
+        "step_up": false,
+        "park": false,
+        "proofs": {
+          "$ref": "#/$defs/correction"
+        }
+      },
+      "required": [
+        "evidence",
+        "amendment"
+      ]
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "park"
+        },
+        "evidence": false,
+        "brief": false,
+        "step_up": false,
+        "test_file": false,
+        "amendment": false,
+        "proofs": false
+      },
+      "required": [
+        "park"
+      ]
+    }
+  ],
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8000
+    },
+    "correction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirement",
+        "valid_rejected_before",
+        "valid_accepted_after",
+        "invalid_rejected_after"
+      ],
+      "properties": {
+        "requirement": {
+          "$ref": "#/$defs/text"
+        },
+        "valid_rejected_before": {
+          "$ref": "#/$defs/text"
+        },
+        "valid_accepted_after": {
+          "$ref": "#/$defs/text"
+        },
+        "invalid_rejected_after": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "tightening": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirement",
+        "invalid_accepted_before",
+        "invalid_rejected_after",
+        "valid_accepted_after"
+      ],
+      "properties": {
+        "requirement": {
+          "$ref": "#/$defs/text"
+        },
+        "invalid_accepted_before": {
+          "$ref": "#/$defs/text"
+        },
+        "invalid_rejected_after": {
+          "$ref": "#/$defs/text"
+        },
+        "valid_accepted_after": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    }
+  }
+}

@@ -14,6 +14,7 @@
     "clock_tick_budget_remaining"
   ],
   "properties": {
+    "amendment_authority": {"enum": ["decide-and-flag", "park"]},
     "version": {
       "type": "integer",
       "minimum": 1,
@@ -237,6 +238,29 @@
             "minimum": 0,
             "description": "Count of worker exits that matched a provider limit message later than USAGE_LIMIT_INSTANT_SECONDS after started_at and were rewound to pending after their work was pinned on a wip ref. Absent means 0. Once it reaches USAGE_LIMIT_MAX_REWINDS, a further such exit takes the ordinary missing-envelope path. Instant refusals are not counted, and a requeue does not reset it."
           },
+          "referee_pid": {"type": ["integer", "null"]},
+          "referee_round": {"type": "integer", "minimum": 1},
+          "referee_identity": {"type": "string"},
+          "referee_started_at": {"type": "string", "format": "date-time"},
+          "referee_authority": {"enum": ["decide-and-flag", "park"]},
+          "referee_trigger": {"enum": ["class", "dispute", "no-progress", "rounds-spent", "chat"]},
+          "referee_verdict_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "referee_dispatch_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "referee_candidate": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+          "referee_snapshot": {
+            "type": "object", "additionalProperties": false,
+            "required": ["primary_card", "run_card", "test"],
+            "properties": {
+              "primary_card": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+              "run_card": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+              "test": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"}
+            }
+          },
+          "referee_tokens": {"type": "integer", "minimum": 0},
+          "fixer_step_up": {
+            "type": "object", "additionalProperties": false, "required": ["from", "to", "round"],
+            "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "round": {"type": "integer", "minimum": 1}}
+          },
           "fixer_pid": {"type": ["integer", "null"]},
           "fixer_identity": {"type": "string"},
           "fixer_started_at": {"type": ["string", "null"], "format": "date-time"},
@@ -267,6 +291,7 @@
                   "reason": {"type": ["string", "null"]}
                 }
               },
+              "referee_next": {"enum": ["reassess", "fix"]},
               "fixer_timed_out": {"type": "boolean"},
               "collection": {
                 "type": "object",

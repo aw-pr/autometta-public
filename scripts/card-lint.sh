@@ -229,6 +229,12 @@ def lint_card(argument):
     fixer = metadata_value(lines, "Fixer")
     if fixer and family(fixer) != worker_family:
         findings.append(("pairing", "choose a Fixer in the Worker family"))
+    referee = metadata_value(lines, "Referee")
+    if referee and family(referee) == (family(fixer) if fixer else worker_family):
+        findings.append(("pairing", "choose a Referee in the other family from the fixer"))
+    authority = metadata_value(lines, "Amendment authority")
+    if authority is not None and authority not in ("park", "decide-and-flag"):
+        findings.append(("authority", "choose park or decide-and-flag for Amendment authority"))
     verifier_family = family(metadata_value(lines, "Verifier"))
     rationale = metadata_value(lines, "Pairing rationale") or ""
     if (
@@ -240,7 +246,7 @@ def lint_card(argument):
 
     # xhigh and max multiply thinking tokens on every turn of a long run and
     # burned weekly quota on cards nobody had asked to run that hard.
-    for role in ("Worker", "Verifier", "Fixer"):
+    for role in ("Worker", "Verifier", "Fixer", "Referee"):
         effort = (metadata_value(lines, f"{role} effort") or "").strip().lower()
         if effort in ("xhigh", "max") and not (metadata_value(lines, "Effort approved") or "").strip():
             findings.append(("effort", f"lower {role} effort to high, or add '- **Effort approved:** <the operator's request>'"))

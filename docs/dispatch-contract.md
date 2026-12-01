@@ -8,7 +8,7 @@ The contract is family-agnostic. The same shape works for a Claude Code worker, 
 
 ## Contract version
 
-**Contract version: 5** (2026-11-30).
+**Contract version: 6** (2026-12-01).
 
 A change to the shape of the contract is a versioned decision, so the shape carries a number and a reason. Anything that alters what the roles owe each other, what a stage card must carry, or the set of states a stage can be in, bumps it. Wording, examples and typo fixes do not.
 
@@ -19,6 +19,7 @@ A change to the shape of the contract is a versioned decision, so the shape carr
 | 3 | 2026-09-06 | Requires every new card to declare path claims or explicit serial dispatch, and replaces the repository-wide pairing failure latch with per-stage attributed failure history. See [Pipeline pairing](#pipeline-pairing). |
 | 4 | 2026-11-30 | Adds the fixer role and a separately counted round of repair on a preserved commit. |
 | 5 | 2026-11-30 | The tick can dispatch and collect fixers in a bounded fix loop and send each accepted candidate to a fresh verifier. |
+| 6 | 2026-12-01 | A cross-family referee rules on unresolved failures. Changes to the contract require an operator flag and independent verification. |
 
 Version 2 is additive. A `state.yaml` written against version 1 validates and ticks identically under version 2; there is no migration step.
 
@@ -1010,3 +1011,13 @@ separate, later card.
 6. `docs/verification.md` (stage 1): the gate model, in more detail than the acceptance section here.
 7. `docs/setup.md`, `docs/deployment.md`, and `docs/observability.md`: pass-2 operator flow.
 8. `stage-cards/`: real stage cards used to build Autometta itself.
+
+## Referee rulings
+
+A chat or the tick calls `phat-controller referee REPO STAGE [TRIGGER [VERDICT]]` on a preserved failure. The referee runs in the other family from the fixer. It reads the failure history and writes its ruling and proof artefacts under `state/uat/<stage>/referee/<round>/`. The controller checks the dispatch snapshot and commits permitted changes. A fresh verifier judges every proposed landing against the Objective.
+
+The dispatch record at `state/uat/<stage>/referee/<round>.dispatch.json`, its SHA-256 on the stage and the authority in the committed card make changes to the recorded inputs tamper-evident against an unsandboxed referee.
+
+The default amendment authority is `decide-and-flag`. A card at its dispatch base or the run state can select `park`, in which case the controller records a proposed amendment for the operator. Corrections and tightenings require four proofs. Every applied change to the frozen test or a criterion creates a hand-back entry in `state/referee-flags.jsonl`. Read these with `phat-controller referee-flags REPO [--since TIME]`.
+
+The command prints one JSON result. Exit 0 means a referee started or its ruling supplied a reassessment decision or fixer brief. Exit 3 covers a live referee, refusal, or a ruling that parks. Exit 1 reports a missing ruling or an operational failure.

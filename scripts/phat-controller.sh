@@ -599,9 +599,13 @@ pc_card_append() {
     return 1
   fi
   local rc=0
-  pc_card_append_text "$card_path" "$text" && pc_card_commit "$repo_root" "$card_path" "$message" || rc=$?
+  pc_card_append_locked "$repo_root" "$card_path" "$text" "$message" || rc=$?
   release_repo_lock "$repo_root"
   return "$rc"
+}
+
+pc_card_append_locked() {
+  pc_card_append_text "$2" "$3" && pc_card_commit "$1" "$2" "$4"
 }
 
 pc_card_append_text() {
@@ -769,13 +773,199 @@ pc_repair_activity() (
 pc_with_repair_lock() (
   local action="$1" repo="$2"
   shift 2
-  acquire_repo_lock "$repo" || { log "repo locked; retry after the tick"; return 3; }
+  if ! acquire_repo_lock "$repo"; then
+    log "repo locked; retry after the tick"
+    if [[ "$action" == pc_referee_locked ]]; then
+      jq -nc --arg stage "$1" '{status:"refused",stage_id:$stage,next:"park",reason:"repo locked"}'
+    fi
+    return 3
+  fi
   trap 'release_repo_lock "$repo"' EXIT
   "$action" "$repo" "$@"
 )
 
 pc_fix() { pc_with_repair_lock pc_fix_locked "$@"; }
 pc_fix_collect() { pc_with_repair_lock pc_fix_collect_locked "$@"; }
+
+pc_referee_event() {
+  local repo="$1" stage="$2" name="$3" fields="$4" payload
+  payload="$(jq -c --arg event "$name" '. + {event:$event,key:($event + ":" + (.round|tostring))}' <<<"$fields")" &&
+    python3 -B "$script_dir/lib/attempt_ledger.py" append "$repo" "$stage" "$payload"
+}
+
+pc_referee_dispatch() (
+  local repo="$1" stage="$2" trigger="$3" verdict="$4" card="$5" work="$6"
+  local yaml="$repo/state/state.yaml" record prepared candidate round identity fixer family pid started dest
+  record="$(python3 -B "$script_dir/lib/referee.py" prepare "$repo" "$stage" "$work" "$card" "$verdict")" || return 3
+  prepared="$(jq -ec .stage <<<"$record")" || return 1
+  candidate="$(jq -er .referee_candidate <<<"$prepared")"
+  round="$(jq -er .referee_round <<<"$prepared")"
+  reassessment_tree_matches "$repo" "$stage" "$candidate" || { echo "run tree differs from preserved commit" >&2; return 3; }
+  python3 -B "$script_dir/lib/repair_activity.py" check-owner "$repo" "$stage" || return 3
+  fixer="$(sed -n 's/^- \*\*Fixer:\*\* //p' "$card" | head -1)"
+  fixer="${fixer:-$(sed -n 's/^- \*\*Worker:\*\* //p' "$card" | head -1)}"
+  identity="$(sed -n 's/^- \*\*Referee:\*\* //p' "$card" | head -1)"
+  case "$(agent_family_for_identity "$fixer")" in
+    codex) identity="${identity:-Claude Fable 5.2 <claude-fable-5-2@local>}"; family=claude ;;
+    claude) identity="${identity:-GPT-6.2 Astra <gpt-6-2-astra@local>}"; family=codex ;;
+    *) echo "unknown fixer family" >&2; return 3 ;;
+  esac
+  [[ "$(agent_family_for_identity "$identity")" == "$family" ]] || { echo "referee must be in the other family" >&2; return 3; }
+  if budget_pause_active "$repo"; then echo "repo budget is paused" >&2; return 3; fi
+  # The worker admission gate reads the proposed identity from the stage.
+  # This is one new dispatch on the verifier billing route. Both seats in
+  # the temporary view represent it so the schedule, pace and reserve gates
+  # measure the actual subscription, including role-specific auth overrides.
+  local route worker_mode_var
+  route="$(REPO_ROOT="$repo" "$script_dir/auth-route.sh" "$family" --role verifier --print-mode)" || return 3
+  case "$family" in
+    claude) worker_mode_var=AUTOMETTA_CLAUDE_MODE_WORKER ;;
+    codex) worker_mode_var=AUTOMETTA_CODEX_MODE_WORKER ;;
+  esac
+  local -x "$worker_mode_var=$route"
+  local view
+  view="$(mktemp)" || return 1
+  trap 'rm -f "$view"' EXIT
+  state_json "$yaml" | jq --arg stage "$stage" --arg who "$identity" \
+    '(.stages[] | select(.id == $stage)) |= (.worker = $who | .verifier = $who)' >"$view" || return 1
+  quota_gate_role_dispatch "$repo" "$view" "$stage" worker >&2 || return 3
+  budget_gate_dispatch "$repo" "referee dispatch for $stage" >&2 || return 3
+  network_preflight_ok >&2 || return 3
+
+  dest="state/uat/$stage/referee/$round"
+  mkdir -p "$repo/${dest%/*}" && mkdir "$repo/$dest" || return 1
+  started="$(date -u +%FT%TZ)"
+  local base
+  base="$(jq -er --arg stage "$stage" '.stages[] | select(.id == $stage).dispatch_base_tip' "$view")" || return 1
+  record="$(jq --arg identity "$identity" --arg started "$started" --arg trigger "$trigger" \
+    '.stage += {referee_identity:$identity,referee_started_at:$started,referee_trigger:$trigger}' <<<"$record")" || return 1
+  python3 -B "$script_dir/lib/referee.py" record "$repo" <<<"$record" || { rmdir "$repo/$dest"; return 1; }
+  AUTOMETTA_FIX_ROUND="$round" AUTOMETTA_FIX_BASE="$base" AUTOMETTA_FIX_START="$candidate" \
+    AUTOMETTA_FIX_VERDICT="${verdict#"$repo"/}" AUTOMETTA_REFEREE_TRIGGER="$trigger" AUTOMETTA_REFEREE_IDENTITY="$identity" \
+    AUTOMETTA_REFEREE_AUTHORITY="$(jq -r .referee_authority <<<"$prepared")" \
+    AUTOMETTA_REFEREE_DIGEST="$(jq -r .referee_verdict_sha256 <<<"$prepared")" \
+    AUTOMETTA_REFEREE_BUDGET_SECONDS="$(verifier_budget_seconds_from_card "$card")" \
+    AUTOMETTA_REFEREE_RULING="$dest/ruling.json" AUTOMETTA_RESERVE_GATED=1 \
+    "$script_dir/spawn-worker.sh" --role referee "$card" "$repo" "$work" >"$view" || {
+      rm -f "$repo/$dest.dispatch.json"; rmdir "$repo/$dest"; return 3
+    }
+  read -r pid <"$view" || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  if ! prepared="$(python3 -B "$script_dir/lib/referee.py" record "$repo" "$pid" <<<"$record")" ||
+     ! state_apply_json "$yaml" '(.stages[]|select(.id == $id)) += $prepared' --arg id "$stage" --argjson prepared "$prepared"; then
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    return 1
+  fi
+  pc_referee_event "$repo" "$stage" referee_dispatched "$(jq -nc --argjson round "$round" --arg trigger "$trigger" '{round:$round,trigger:$trigger}')" >&2 || return 1
+  jq -nc --arg id "$stage" --argjson round "$round" --argjson pid "$pid" --arg ruling "$dest/ruling.json" \
+    '{status:"dispatched",stage_id:$id,round:$round,pid:$pid,log:("state/logs/" + $id + "-referee.log"),ruling:$ruling}'
+)
+
+pc_referee_collect() (
+  local repo="$1" stage="$2" row="$3" card="$4" work="$5" yaml="$1/state/state.yaml"
+  local round started identity trigger candidate dest ruling log_path epoch wall family tokens dispatch
+  # Charge the original dispatch even if a changed stage row invalidates its ruling.
+  dispatch="$(python3 -B "$script_dir/lib/referee.py" dispatch-fields "$repo" "$stage" <<<"$row" 2>/dev/null)" || dispatch="$row"
+  round="$(jq -er .referee_round <<<"$dispatch")"
+  started="$(jq -er .referee_started_at <<<"$dispatch")"
+  identity="$(jq -er .referee_identity <<<"$dispatch")"
+  trigger="$(jq -er .referee_trigger <<<"$dispatch")"
+  candidate="$(jq -er .referee_candidate <<<"$dispatch")"
+  dest="state/uat/$stage/referee/$round"
+  ruling="$dest/ruling.json"
+  log_path="$repo/state/logs/$stage-referee.log"
+  epoch="$(stage_started_epoch "$started")" || return 1
+  wall=$(( $(date +%s) - epoch ))
+  family="$(agent_family_for_identity "$identity")"
+
+  local result="" reason="" status=refused plan fixer step hooks config_index diagnostics
+  diagnostics="$(mktemp -d)" || return 1
+  trap 'rm -rf "$diagnostics"' EXIT
+  if ! reassessment_tree_matches "$repo" "$stage" "$candidate"; then
+    reason="run worktree differs from the referee's preserved commit"
+  else
+    fixer="$(jq -r '.fixer_step_up.to // empty' <<<"$row")"
+    [[ -n "$fixer" ]] || fixer="$(sed -n 's/^- \*\*Fixer:\*\* //p' "$card" | head -1)"
+    [[ -n "$fixer" ]] || fixer="$(sed -n 's/^- \*\*Worker:\*\* //p' "$card" | head -1)"
+    step="$(fixer_step_up_identity "$fixer")"
+    hooks="$(operator_hooks_path "$repo")" || return 1
+    config_index="${GIT_CONFIG_COUNT:-0}"
+    local -x GIT_CONFIG_COUNT=$((config_index + 1))
+    local -x "GIT_CONFIG_KEY_${config_index}=core.hooksPath" "GIT_CONFIG_VALUE_${config_index}=$hooks"
+    if ! plan="$(pc_reassessment_locked recovery-plan "$repo" "$stage" 2>"$diagnostics/error")"; then
+      reason="$(cat "$diagnostics/error")"
+    elif ! result="$(python3 -B "$script_dir/lib/referee.py" apply "$repo" "$stage" "$work" "$card" "$step" <<<"$plan" 2>"$diagnostics/error")"; then
+      reason="$(cat "$diagnostics/error")"; result=""
+    elif jq -e 'has("proposal")' <<<"$result" >/dev/null; then
+      cp -p "$card" "$diagnostics/card.before" || return 1
+      if ! pc_card_append_locked "$repo" "$card" "$(jq -r .proposal <<<"$result")" "$stage: phat-controller PROPOSED-AMENDMENT"; then
+        cp -p "$diagnostics/card.before" "$card" || return 1
+        git -C "$repo" restore --staged -- "${card#"$repo"/}" || return 1
+        reason="could not commit the proposed amendment"; result=""
+      fi
+    fi
+  fi
+  if [[ -z "$result" ]]; then
+    local kind=""
+    if [[ -f "$repo/$ruling" && ! -L "$repo/$ruling" ]]; then
+      kind="$(jq -r '.kind | strings | select(IN("amend","correct","tighten","rebrief","reverify","park"))' "$repo/$ruling" 2>/dev/null)" || kind=""
+    fi
+    result="$(jq -nc --arg id "$stage" --argjson round "$round" --arg status "$status" --arg kind "$kind" --arg reason "$reason" --arg ruling "$ruling" \
+      '{stage_id:$id,round:$round,status:$status,next:"park",kind:($kind|select(length > 0) // null),reason:$reason,ruling:$ruling,decision:null,
+        brief:null,fixer_identity:null,flagged:false,old_digest:null,new_digest:null}')"
+  fi
+
+  local outcome=pass
+  [[ "$(jq -r .status <<<"$result")" == ruled ]] || outcome=fail
+  budget_account_tokens_from_dispatch "$repo" "$log_path" referee "$work" "$epoch" "$family" >&2 || return 1
+  costlog_append "$repo" "$stage" referee "$identity" "$log_path" "$wall" "$outcome" "$work" "$epoch" >&2 || return 1
+  tokens="$(tail -n 1 "$repo/state/cost-log.jsonl" | jq -er '.total_tokens // 0')" || return 1
+  pc_referee_event "$repo" "$stage" referee_ruling "$(jq -c --arg trigger "$trigger" 'del(.proposal,.step_up) + {trigger:$trigger}' <<<"$result")" >&2 || return 1
+  state_apply_json "$yaml" '(.stages[]|select(.id == $id)) |= (
+    .referee_pid = null | .referee_tokens = $tokens | if $step != null then .fixer_step_up = $step else . end)' \
+    --arg id "$stage" --argjson tokens "$tokens" --argjson step "$(jq -c '.step_up // null' <<<"$result")" || return 1
+  jq -c 'del(.proposal,.step_up)' <<<"$result"
+  case "$(jq -r '.status + "/" + .next' <<<"$result")" in
+    failed/*) return 1 ;;
+    */park) return 3 ;;
+  esac
+)
+
+pc_referee_locked() (
+  local repo="$1" stage="$2" trigger="${3:-chat}" verdict="${4:-state/verifiers/$2.json}"
+  local yaml="$repo/state/state.yaml" row pid card work result rc=0
+  validate_stage_id "$stage" || return 2
+  case "$trigger" in class|dispute|no-progress|rounds-spent|chat) ;; *) return 2 ;; esac
+  [[ "$verdict" == /* ]] || verdict="$repo/$verdict"
+  if ! row="$(fix_loop_row "$yaml" "$stage")"; then
+    jq -nc --arg stage "$stage" '{status:"refused",stage_id:$stage,next:"park",reason:"stage absent from state"}'
+    return 3
+  fi
+  pid="$(jq -r '.referee_pid // empty' <<<"$row")"
+  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+    jq -nc --arg id "$stage" --argjson row "$row" '{status:"running",stage_id:$id,round:$row.referee_round,pid:$row.referee_pid}'
+    return 3
+  fi
+  card="$(stage_card_for_id "$repo" "$stage")"
+  work="$(worktree_path_for_stage "$repo" "$stage")"
+  if [[ -n "$pid" ]]; then
+    pc_referee_collect "$repo" "$stage" "$row" "$card" "$work"
+    return
+  fi
+  local errors
+  errors="$(mktemp)" || return 1
+  trap 'rm -f "$errors"' EXIT
+  if result="$(pc_referee_dispatch "$repo" "$stage" "$trigger" "$verdict" "$card" "$work" 2>"$errors")"; then
+    cat "$errors" >&2
+    printf '%s\n' "$result"
+  else
+    rc=$?
+    cat "$errors" >&2
+    jq -nc --arg stage "$stage" --arg reason "$(tail -1 "$errors")" \
+      '{status:"refused",stage_id:$stage,next:"park",reason:(if $reason == "" then "dispatch gate refused" else $reason end)}'
+    return "$rc"
+  fi
+)
 
 pc_fixer_dispatch_gate() {
   local repo="$1" yaml="$2" stage="$3"
@@ -1695,6 +1885,8 @@ exactly what it is asked for.
                                         record who is working a failure
   recovery-plan <repo> <stage-id>       print an episode-bound JSON decision form
   fix <repo> <stage-id> [brief-file]    dispatch a fixer on the preserved commit
+  referee <repo> <stage-id> [trigger [verdict]] dispatch or collect a referee ruling
+  referee-flags <repo> [--since TIME]   list flagged rulings as JSON lines
   fix-collect <repo> <stage-id>         collect the finished fixer round
   reassess <repo> <stage-id> <json>     verify a preserved or repaired candidate
   resume-to-verifier <repo> <stage-id> [--accept-partial]
@@ -1743,6 +1935,17 @@ pc_main() {
       fix_repo="$(cd "$1" && pwd -P)" || return 2
       shift
       pc_fix "$fix_repo" "$@"
+      ;;
+    referee)
+      [[ $# -ge 2 && $# -le 4 ]] || return 2
+      local referee_repo
+      referee_repo="$(cd "$1" && pwd -P)" || return 2
+      shift
+      pc_with_repair_lock pc_referee_locked "$referee_repo" "$@"
+      ;;
+    referee-flags)
+      [[ $# == 1 || ( $# == 3 && "$2" == --since ) ]] || return 2
+      python3 -B "$script_dir/lib/referee.py" flags "$1" "${@:3}"
       ;;
     fix-collect) [[ $# -eq 2 ]] || return 2; pc_fix_collect "$(cd "$1" && pwd -P)" "$2" ;;
     attempts) "$script_dir/attempts.sh" "$@" ;;

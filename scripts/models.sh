@@ -65,6 +65,16 @@ agent_family_for_identity() {
   fi
 }
 
+fixer_step_up_identity() {
+  case "$1" in
+    Claude*Haiku*) printf '%s\n' 'Claude Sonnet 5.5 <claude-sonnet-5-5@local>' ;;
+    Claude*Sonnet*) printf '%s\n' 'Claude Opus 5.5 <claude-opus-5-5@local>' ;;
+    Claude*Opus*) printf '%s\n' 'Claude Fable 5.2 <claude-fable-5-2@local>' ;;
+    GPT*Luna*|GPT*Terra*) printf '%s\n' 'GPT-6.2 Sol <gpt-6-2-sol@local>' ;;
+    GPT*Sol*) printf '%s\n' 'GPT-6.2 Astra <gpt-6-2-astra@local>' ;;
+  esac
+}
+
 # codex_local_model_for_identity <identity>
 # The inverse of agent-whoami for the local route: a card's declared identity
 # names the weights that role runs on. This is what lets the head and tail of a

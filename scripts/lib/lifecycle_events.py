@@ -162,7 +162,7 @@ def agent_run_id(repo, doc, stage):
 
 def _agent_event(repo, doc, finished):
     role = doc.get("role")
-    if role not in ("worker", "verifier", "fixer"):
+    if role not in ("worker", "verifier", "fixer", "referee"):
         return
     stage = doc.get("stage_id") or Path(doc.get("card_path") or "unknown").stem
     episode = doc.get("agent_id") or f'{doc.get("pid")}:{doc.get("started_at")}'
@@ -173,6 +173,8 @@ def _agent_event(repo, doc, finished):
         candidates, key, accepted = {
             "worker": ([f"state/envelopes/{stage}.json", f"state/handoffs/{stage}.json"], "status", ("pass", "partial", "fail")),
             "verifier": ([f"state/verifiers/{stage}.json"], "overall", ("PASS", "FAIL")),
+            "referee": ([doc["ruling"]] if doc.get("ruling") else [], "kind",
+                        ("reverify", "correct", "tighten", "rebrief", "amend", "park")),
             "fixer": ([f"state/fixers/{stage}.json"], "status", ("fixed", "dispute", "blocked")),
         }[role]
         for relative in candidates:

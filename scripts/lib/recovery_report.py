@@ -107,7 +107,7 @@ def report(repo, since, limit):
                 if route is None:
                     route = "worker" if next_event["worker_started"] != failed["worker_started"] else "verifier"
                 entry.update(next_verdict=next_event["verdict"], route=route,
-                             role_receipts={role: sum(r["role"] == role for r in rows) for role in ("worker", "verifier", "fixer")},
+                             role_receipts={role: sum(r["role"] == role for r in rows) for role in ("worker", "verifier", "fixer", "referee")},
                              recorded_tokens=sum(r.get("total_tokens") or 0 for r in rows) if rows else None,
                              unknown_usage=sum(r.get("total_tokens") is None for r in rows) if rows else None,
                              newly_failing_criteria=[c for c in next_event["failed_criteria"] if c not in failed["failed_criteria"]])

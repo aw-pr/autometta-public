@@ -184,7 +184,50 @@ def check_deadline(decision):
         require(deadline.tzinfo and dt.datetime.now(dt.timezone.utc) < deadline, "verifier dispatch deadline passed or lacks timezone")
 
 
-def validate_decision(repo, stage, card, row, decision, binding, archive):
+def check_referee_decision(repo, stage, card, state, row, decision, previous_card, current):
+    # The flag and the ruling bind the exact card appendix and candidate.
+    from referee import checked_dispatch, round_path, plain_path, ruling_section, validate_ruling
+    ref = decision["referee"]
+    require(isinstance(ref, dict) and not row.get("referee_pid"), "collect the referee before reassessment")
+    record, flags = checked_dispatch(repo, stage, card, state, row, collected=True)
+    folder = round_path(repo, stage, ref["round"])
+    path = plain_path(folder, "ruling.json")
+    require(ref["ruling"] == str(path.relative_to(repo)), "referee ruling is outside its round")
+    data = contents(path)
+    validate_ruling(data)
+    kind = data["kind"]
+    binding = decision["episode"]
+    require((ref["round"], stage, ref["kind"], binding["preserved"], binding["report_sha256"]) ==
+            (data["round"], data["stage_id"], kind, data["candidate"], data["verdict_sha256"]),
+            "referee ruling belongs to a different episode")
+    dispatch = record["stage"]
+    require((ref["round"], data["referee_identity"], data["candidate"], data["verdict_sha256"]) ==
+            (dispatch["referee_round"], dispatch["referee_identity"], dispatch["referee_candidate"],
+             dispatch["referee_verdict_sha256"]),
+            "referee dispatch changed")
+    require(kind in ("amend", "correct", "tighten", "reverify") and
+            decision["route"] == ("oracle" if "test_file" in data else "evidence"), "invalid referee decision route")
+    require(decision["diagnosis"] == data["reason"] and
+            checked_evidence(repo, stage, decision).decode() == data["evidence"] + "\n", "referee evidence changed")
+    require(all(decision.get(key) == value for key, value in data.get("proofs", {}).items()), "referee proofs changed")
+    old, new = field(previous_card, "Assertions digest"), field(current, "Assertions digest")
+    require((ref["old_digest"], ref["new_digest"]) == (old, new), "referee digests differ from card")
+    if kind == "reverify":
+        require(not flags, "unexpected hand-back flag for reverify")
+        return current
+    if kind == "amend":
+        require(dispatch["referee_authority"] == "decide-and-flag" and
+                ref.get("reads_after") == data["amendment"]["reads_after"], "unapproved referee amendment")
+    expected = dict(stage_id=stage, round=ref["round"], kind=kind, criteria=data["criteria"], old_digest=old,
+                    new_digest=new, meaning_changed=kind == "amend", candidate=decision["candidate"], ruling=ref["ruling"])
+    require(len(flags) == 1 and all(flags[0].get(k) == v for k, v in expected.items()),
+            "referee ruling lacks its hand-back flag")
+    section = "\n\n" + ruling_section(data, old, new, ref["ruling"]) + "\n"
+    require(current.endswith(section), "card differs from the flagged referee ruling")
+    return current[:-len(section)]
+
+
+def validate_decision(repo, stage, card, state, row, decision, binding, archive):
     require(decision["episode"] == binding, "stale episode; inspect this failure again")
     check_deadline(decision)
     route = decision["route"]
@@ -214,7 +257,11 @@ def validate_decision(repo, stage, card, row, decision, binding, archive):
     current = card.read_text()
     fixer = "fixer_round" in decision
     before = card_comparison(previous_card, route, fixer)
-    after = card_comparison(current, route, fixer)
+    comparison = current
+    if "referee" in decision:
+        require(not fixer, "cannot combine referee and fixer decisions")
+        comparison = check_referee_decision(repo, stage, card, state, row, decision, previous_card, current)
+    after = card_comparison(comparison, route, fixer)
     appendix = after[len(before):] if after.startswith(before) else ""
     log_heading = "\n\n## Recovery log\n"
     log_only = appendix.startswith(log_heading) and not re.search(
@@ -247,7 +294,8 @@ def validate_decision(repo, stage, card, row, decision, binding, archive):
             require(oracle and set(paths) <= {rel, oracle} and oracle in paths, "oracle correction also changes deliverables")
             if field(previous_card, "Assertions digest") != field(current, "Assertions digest"):
                 require(rel in paths, "commit the revised digest with the test")
-            for key in ("requirement", "valid_rejected_before", "valid_accepted_after", "invalid_rejected_after"):
+            before_key = "invalid_accepted_before" if decision.get("referee", {}).get("kind") == "tighten" else "valid_rejected_before"
+            for key in ("requirement", before_key, "valid_accepted_after", "invalid_rejected_after"):
                 require(isinstance(decision.get(key), str) and decision[key].strip(), "missing oracle proof: " + key)
         else:
             require(rel not in paths and oracle not in paths, "repair changes the card or its oracle")
@@ -331,13 +379,21 @@ def verifier_context(work, stage):
     archive = checked_archive(work, stage, record)
     decision = contents(archive / "decision.json")
     proof = {key: decision[key] for key in ("requirement", "valid_rejected_before", "valid_accepted_after",
-                                             "invalid_rejected_after") if key in decision}
+                                             "invalid_rejected_after", "invalid_accepted_before") if key in decision}
+    referee = ""
+    if "referee" in decision:
+        ref = decision["referee"]
+        referee = (f"Referee ruling: {ref['kind']}. Reason: {decision['diagnosis']}. "
+                   f"Previous digest: {ref['old_digest']}. Current digest: {ref['new_digest']}.\n")
+        if ref["kind"] == "amend":
+            referee += f"Amended reading: {ref['reads_after']}\n"
+        referee += "FAIL the stage if this change removes anything the card's Objective asks for.\n"
     return (f"\n## Independent reassessment\nCandidate {record['candidate']}. "
             f"Review the implementation with git diff {row['dispatch_base_tip']} {record['candidate']}. "
             f"Prior episode and original report are under {record['archive']}. "
             "Check the failed criteria, affected regressions and every required gate. "
             "Treat the following orchestrator evidence as claims to check independently.\n"
-            + decision["diagnosis"] + "\n" + (json.dumps(proof) + "\n" if proof else "") + (archive / "evidence.md").read_text() + "\n")
+            + referee + decision["diagnosis"] + "\n" + (json.dumps(proof) + "\n" if proof else "") + (archive / "evidence.md").read_text() + "\n")
 
 
 def validate_fix_schema(data):
@@ -445,7 +501,7 @@ def main():
     require(verifier_attempts_left(row, binding, cap), "verifier attempt cap reached")
     require(binding["worker_started"] and (binding["verifier_started"] or waiting_reassessment(row, binding)),
             "missing dispatch identity")
-    for role in ("verifier_pid", "worker_pid", "fixer_pid"):
+    for role in ("verifier_pid", "worker_pid", "fixer_pid", "referee_pid"):
         if row.get(role):
             try:
                 os.kill(row[role], 0)
@@ -487,10 +543,10 @@ def main():
         require(1 <= round_number <= fixer_round_limit(card_text), "fixer round limit reached")
         verdict = report if report.exists() else archive / "verifier.json"
         print(json.dumps(dict(episode=binding, round=round_number, verdict=str(verdict.relative_to(repo)),
-                              identity=field(card_text, "Fixer") or field(card_text, "Worker"))))
+                              identity=(row.get("fixer_step_up") or {}).get("to") or field(card_text, "Fixer") or field(card_text, "Worker"))))
         return
     decision = contents(Path(args[0]))
-    record = validate_decision(repo, stage, card, row, decision, binding, archive)
+    record = validate_decision(repo, stage, card, state, row, decision, binding, archive)
     if mode == "archive":
         archive_episode(repo, stage, card, envelope, archive, decision, binding, row)
         record["handoff_sha256"] = handoff_digest(archive)

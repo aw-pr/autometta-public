@@ -101,10 +101,10 @@ render_prompt() {
   local template_name="${role}-prompt.md"
   local template_path="$work_dir/templates/$template_name"
   local orchestrator=phat-controller
-  local -a fixer_fields=()
+  local -a role_fields=()
   if [[ "$role" == fixer ]]; then
     orchestrator="$(sed -n 's/^- \*\*Orchestrator:\*\* //p' "$card_path" | head -n1)"
-    fixer_fields=(
+    role_fields=(
       -e "s|<<verdict>>|$(sed_replacement_escape "$AUTOMETTA_FIX_VERDICT")|g"
       -e "s|<<brief>>|$(sed_replacement_escape "${AUTOMETTA_FIX_BRIEF:-none}")|g"
       -e "s|<<base>>|$(sed_replacement_escape "$AUTOMETTA_FIX_BASE")|g"
@@ -113,6 +113,18 @@ render_prompt() {
     )
   fi
 
+  if [[ "$role" == referee ]]; then
+    template_path="$script_dir/../templates/referee-prompt.md"
+    role_fields=(
+      -e "s|<<base>>|$AUTOMETTA_FIX_BASE|g"
+      -e "s|<<candidate>>|$AUTOMETTA_FIX_START|g"
+      -e "s|<<verdict>>|$(sed_replacement_escape "$AUTOMETTA_FIX_VERDICT")|g"
+      -e "s|<<digest>>|$AUTOMETTA_REFEREE_DIGEST|g"
+      -e "s|<<round>>|$AUTOMETTA_FIX_ROUND|g"
+      -e "s|<<trigger>>|$AUTOMETTA_REFEREE_TRIGGER|g"
+      -e "s|<<authority>>|$AUTOMETTA_REFEREE_AUTHORITY|g"
+    )
+  fi
   if [[ ! -f "$template_path" ]]; then
     template_path="$script_dir/../templates/$template_name"
   fi
@@ -125,7 +137,7 @@ render_prompt() {
     -e "s|<<stage-card-path>>|$(sed_replacement_escape "$card_path")|g" \
     -e "s|<<stage-id>>|$(sed_replacement_escape "$stage_id")|g" \
     -e "s|<<family-specific-notes-or-none>>|$(sed_replacement_escape "$family_notes")|g" \
-    ${fixer_fields[@]+"${fixer_fields[@]}"} "$template_path"
+    ${role_fields[@]+"${role_fields[@]}"} "$template_path"
 }
 
 update_stage_worker_pid() {
@@ -147,13 +159,13 @@ update_stage_worker_pid() {
 }
 
 main() {
-  local role=worker
-  if [[ "${1:-}" == --role && "${2:-}" == fixer ]]; then
-    role=fixer
+  local role=worker auth_role=worker
+  if [[ "${1:-}" == --role && ( "${2:-}" == fixer || "${2:-}" == referee ) ]]; then
+    role="$2"
     shift 2
   fi
   if [[ $# -lt 2 || $# -gt 3 ]]; then
-    log_msg "usage: $0 [--role fixer] <stage-card-path> <repo-root> [work-dir]"
+    log_msg "usage: $0 [--role fixer|referee] <stage-card-path> <repo-root> [work-dir]"
     exit 1
   fi
 
@@ -176,11 +188,18 @@ main() {
   if [[ "$role" == fixer ]]; then
     local fixer
     fixer="$(sed -n 's/^- \*\*Fixer:\*\* //p' "$card_path" | head -n1)"
-    worker_identity="${fixer:-$worker_identity}"
+    local stepped
+    stepped="$(STAGE_ID="$stage_id" yq -r '.stages[] | select(.id == strenv(STAGE_ID)) | .fixer_step_up.to // ""' "$state_path")"
+    worker_identity="${stepped:-${fixer:-$worker_identity}}"
     if [[ "$family" != "$(worker_family "$worker_identity")" ]]; then
       log_msg "Fixer must belong to the Worker family"
       return 1
     fi
+  fi
+  if [[ "$role" == referee ]]; then
+    worker_identity="${AUTOMETTA_REFEREE_IDENTITY:?referee identity required}"
+    family="$(worker_family "$worker_identity")"
+    auth_role=verifier
   fi
   if ! quota_spawn_permits "$repo_root" "$family" "$card_path"; then
     log_msg "worker ${stage_id} (${family}) not started: ${QUOTA_GATE_REASON}"
@@ -190,6 +209,9 @@ main() {
   if [[ "$role" == fixer ]]; then
     effort="$(sed -n 's/^- \*\*Fixer effort:\*\* //p' "$card_path" | head -n1)"
     effort="${effort:-medium}"
+  elif [[ "$role" == referee ]]; then
+    effort="$(sed -n 's/^- \*\*Referee effort:\*\* //p' "$card_path" | head -n1)"
+    effort="${effort:-high}"
   else
     effort="$(extract_worker_effort "$card_path")"
   fi
@@ -198,23 +220,34 @@ main() {
     log_msg "worker effort: ${effort} (${stage_id})"
   fi
   local requires_gui codex_sandbox requires_network requires_agent_home
-  requires_gui="$(extract_requires_gui "$card_path")"
+  if [[ "$role" == referee ]]; then
+    requires_gui=""; requires_network=""; requires_agent_home=""
+  else
+    requires_gui="$(extract_requires_gui "$card_path")"
+    requires_network="$(extract_requires_network "$card_path")"
+    requires_agent_home="$(extract_requires_agent_home "$card_path")"
+  fi
   codex_sandbox="$(resolve_codex_sandbox_for_card "$repo_root" "$requires_gui")"
   if [[ "$codex_sandbox" == "danger-full-access" ]]; then
     log_msg "worker runs codex unsandboxed: card declares Requires GUI (${stage_id})"
   fi
-  requires_network="$(extract_requires_network "$card_path")"
+  [[ "$role" != referee ]] || codex_sandbox=workspace-write
   codex_network_argv_for_card "$requires_network" "$codex_sandbox"
   codex_approval_argv
   if [[ ${#AUTOMETTA_CODEX_NETWORK_ARGV[@]} -gt 0 ]]; then
     log_msg "worker keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
   fi
-  requires_agent_home="$(extract_requires_agent_home "$card_path")"
   codex_agent_home_argv_for_card "$requires_agent_home" "$codex_sandbox"
   if [[ ${#AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]} -gt 0 ]]; then
     log_msg "worker may write the agent home dir: card declares Requires agent home (${stage_id})"
   fi
-  codex_state_argv_for_repo "$repo_root"
+  if [[ "$role" == referee ]]; then
+    local referee_dir
+    referee_dir="$(cd "$repo_root/$(dirname "$AUTOMETTA_REFEREE_RULING")" && pwd -P)" || return 1
+    AUTOMETTA_CODEX_STATE_ARGV=(--add-dir "$referee_dir")
+  else
+    codex_state_argv_for_repo "$repo_root"
+  fi
   claude_mcp_config_argv_for_repo "$repo_root" "$requires_gui"
   # Codex registers apply_patch from per-model metadata fetched from OpenAI's
   # model catalogue. A local Ollama model is not in that catalogue, so it falls
@@ -226,7 +259,7 @@ main() {
   # tokens. exec_command works on this route, so name the edit path that does.
   worker_family_notes="Repository worktree: ${work_dir}. Use it as the working directory for every repository-relative command. The stage card may live in another checkout; reading it must not change the repository root."
   if [[ "$family" == codex ]]; then
-    worker_route_mode="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" codex --print-mode --role worker 2>/dev/null || printf '')"
+    worker_route_mode="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" codex --print-mode --role "$auth_role" 2>/dev/null || printf '')"
     if [[ "$worker_route_mode" == local ]]; then
       worker_family_notes="${worker_family_notes} The apply_patch tool is NOT registered on this local route. Do not call it; every call fails with \"unsupported call: apply_patch\". Create and edit files with shell commands through exec_command instead, for example a python3 heredoc, or a shell heredoc that writes the file. Read each file back after writing it to confirm the change landed."
     fi
@@ -251,7 +284,7 @@ main() {
     source "$autometta_root_local/op-refs.sh"
   fi
   local auth_pairs
-  if ! auth_pairs="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" "$family" --role worker)"; then
+  if ! auth_pairs="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" "$family" --role "$auth_role")"; then
     log_msg "auth-route resolver failed for family=$family"
     exit 1
   fi
@@ -282,7 +315,7 @@ main() {
 
   local codex_mode=""
   if [[ "$family" == "codex" ]]; then
-    if ! codex_mode="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" codex --print-mode --role worker)"; then
+    if ! codex_mode="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" codex --print-mode --role "$auth_role")"; then
       log_msg "auth-route mode resolution failed for family=codex"
       exit 1
     fi
@@ -310,7 +343,7 @@ main() {
       if [[ "$codex_mode" == "local" ]]; then
         # Fail closed before spawn: a dispatch that dies after model
         # negotiation with Ollama burns a worker attempt on infrastructure.
-        local_model="$(codex_local_model_for_role worker "$repo_root" "$worker_identity")"
+        local_model="$(codex_local_model_for_role "$auth_role" "$repo_root" "$worker_identity")"
         if ! codex_local_preflight "$local_model"; then
           exit 1
         fi
@@ -349,11 +382,15 @@ main() {
   # and the agent ticker can see this worker. Best-effort; never fatal.
   local budget_secs=0
   local budget_line
-  budget_line="$(grep -E 'Worker wall-clock' "$card_path" 2>/dev/null | head -n1 || true)"
-  if [[ "$budget_line" =~ ([0-9]+)[[:space:]]*(minutes?|mins?|m)([^[:alpha:]]|$) ]]; then
-    budget_secs=$((${BASH_REMATCH[1]} * 60))
-  elif [[ "$budget_line" =~ ([0-9]+)[[:space:]]*(seconds?|secs?|s)([^[:alpha:]]|$) ]]; then
-    budget_secs="${BASH_REMATCH[1]}"
+  if [[ "$role" == referee ]]; then
+    budget_secs="${AUTOMETTA_REFEREE_BUDGET_SECONDS:?referee wall-clock required}"
+  else
+    budget_line="$(grep -E 'Worker wall-clock' "$card_path" 2>/dev/null | head -n1 || true)"
+    if [[ "$budget_line" =~ ([0-9]+)[[:space:]]*(minutes?|mins?|m)([^[:alpha:]]|$) ]]; then
+      budget_secs=$((${BASH_REMATCH[1]} * 60))
+    elif [[ "$budget_line" =~ ([0-9]+)[[:space:]]*(seconds?|secs?|s)([^[:alpha:]]|$) ]]; then
+      budget_secs="${BASH_REMATCH[1]}"
+    fi
   fi
   local registration_status=0
   if [[ "$family" == "claude" ]]; then
@@ -363,9 +400,9 @@ main() {
     "$script_dir/register-agent.sh" "$repo_root" "$pid" "$role" "$family" \
       "$worker_identity" "$card_path" "$log_path" "$budget_secs" "$work_dir" >/dev/null 2>&1 || registration_status=$?
   fi
-  if [[ "$role" == fixer && "$registration_status" != 0 ]]; then
+  if [[ "$role" != worker && "$registration_status" != 0 ]]; then
     kill -TERM -- "-$pid" 2>/dev/null || true
-    log_msg "could not register fixer $pid"
+    log_msg "could not register $role $pid"
     return 1
   fi
 

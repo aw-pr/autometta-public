@@ -194,6 +194,7 @@
   // Use it consistently for totals, cache shares and cost equivalents; older
   // snapshots without role history fall back to the ledger and legacy sums.
   function spendRole(role) {
+    if (role === "referee") return "verifier";
     return role === "fixer" ? "worker" : role;
   }
 
@@ -222,7 +223,7 @@
           n = row.input_tokens + row.cached_input_tokens + row.output_tokens;
         if (n == null) unknown[spendRole(row.role)] = true;
         else if (spendRole(row.role) === "worker") worker += n;
-        else if (row.role === "verifier") verifier += n;
+        else if (spendRole(row.role) === "verifier") verifier += n;
       });
       return {worker: unknown.worker ? null : worker, verifier: unknown.verifier ? null : verifier,
         total: unknown.worker || unknown.verifier ? null : worker + verifier};
@@ -236,7 +237,7 @@
     (spend.failures || []).forEach(function (row) {
       if (row.stage_id !== stage.id) return;
       var lost = Number(row.tokens_lost || 0);
-      if (row.role === "verifier") verifier += lost;
+      if (spendRole(row.role) === "verifier") verifier += lost;
       else worker += lost;
     });
     total = logged || worker + verifier;

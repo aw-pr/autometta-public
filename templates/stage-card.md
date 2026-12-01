@@ -9,6 +9,9 @@ Stage card template, part of the dispatch-contract pattern library. Reusable in 
 - **Orchestrator:** <<orchestrator-identity>>
 - **Worker:** <<worker-identity>>
 - **Fixer:** <<optional, defaults to Worker and must use the same family>>
+- **Referee:** <<optional, defaults to the frontier model in the other family from the fixer>>
+- **Referee effort:** <<optional, defaults to high. xhigh or max needs Effort approved>>
+- **Amendment authority:** <<optional, decide-and-flag or park. The stricter card or run setting applies>>
 - **Fixer effort:** <<optional, defaults to medium. xhigh or max needs Effort approved>>
 - **Verifier:** <<verifier-identity>>
 - **Base branch:** <<base-branch>>
