@@ -1646,16 +1646,14 @@ pc_push() {
 
 pc_merge_clean() {
   local repo_root="$1" stage_id="$2" base_branch="$3" run_branch="$4" merge_tree="$5"
-  local base_tip run_tip base_dir author_name author_email
+  local base_tip="$6" run_tip="$7" base_dir author_name author_email
   author_name="${PC_AGENT_IDENTITY% <*}"
   author_email="${PC_AGENT_IDENTITY##*<}"
   author_email="${author_email%>}"
-  base_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${base_branch}" 2>/dev/null || true)"
-  run_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
   [[ -n "$base_tip" && -n "$run_tip" && -n "$merge_tree" ]] || return 1
 
   if git -C "$repo_root" merge-base --is-ancestor "$base_tip" "$run_tip" 2>/dev/null; then
-    [[ "$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")" == "merged" ]]
+    [[ "$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch" "$run_tip")" == "merged" ]]
     return
   fi
 
@@ -1670,7 +1668,7 @@ pc_merge_clean() {
       GIT_AUTHOR_NAME="$author_name" GIT_AUTHOR_EMAIL="$author_email" \
         git merge --no-ff -m "Merge branch '${run_branch}' into ${base_branch}
 
-$(pc_controller_trailers)" "$run_branch" >/dev/null 2>&1
+$(pc_controller_trailers)" "$run_tip" >/dev/null 2>&1
     )
     return
   fi
@@ -1746,16 +1744,16 @@ pc_merge_awaiting_candidate() {
     "integration.state=awaiting ${run_branch} -> ${base_branch}" \
     "a conflict-free merge into ${base_branch}, worktree torn down, record closed to merged")"
 
-  if ! git -C "$repo_root" rev-parse -q --verify "refs/heads/${base_branch}" >/dev/null 2>&1; then
+  local base_tip run_tip recorded_head vouched_tip
+  if ! base_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${base_branch}" 2>/dev/null)"; then
     log "merge-awaiting: ${repo_root} ${stage_id} ${base_branch} or ${run_branch} no longer resolves; surfaced, not touched"
     pc_journal_outcome "$repo_root" "$decision_id" refused "a branch named by the integration record no longer resolves"
     release_repo_lock "$repo_root"
     return 3
   fi
 
-  if ! git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" >/dev/null 2>&1; then
-    local recorded_head
-    recorded_head="$(printf '%s' "$candidate" | jq -r '.integration.head // ""')"
+  recorded_head="$(jq -r '.integration.head // empty' <<<"$candidate")"
+  if ! run_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null)"; then
     if [[ -n "$recorded_head" ]] \
        && git -C "$repo_root" merge-base --is-ancestor "$recorded_head" "refs/heads/${base_branch}" 2>/dev/null; then
       record_stage_integration "$state_yaml" "$stage_id" \
@@ -1773,8 +1771,18 @@ pc_merge_awaiting_candidate() {
     return 3
   fi
 
+  vouched_tip="$(jq -r '.integration.rebased_tip // .integration.head // empty' <<<"$candidate")"
+  if [[ -z "$recorded_head" || ! "$vouched_tip" =~ ^[0-9a-f]{7,40}$ ]] ||
+     [[ "$(git -C "$repo_root" rev-parse "--disambiguate=${vouched_tip}" 2>/dev/null)" != "$run_tip" ]]; then
+    local reason="recorded head ${recorded_head:-missing}, vouched tip ${vouched_tip:-missing}, run tip ${run_tip}"
+    log "merge-awaiting: ${repo_root} ${stage_id} refused: ${reason}"
+    pc_journal_outcome "$repo_root" "$decision_id" refused "$reason"
+    release_repo_lock "$repo_root"
+    return 3
+  fi
+
   local merge_rc=0 merge_tree=""
-  merge_tree="$(git -C "$repo_root" merge-tree --write-tree "$base_branch" "$run_branch" 2>/dev/null)" || merge_rc=$?
+  merge_tree="$(git -C "$repo_root" merge-tree --write-tree "$base_tip" "$run_tip" 2>/dev/null)" || merge_rc=$?
   if (( merge_rc != 0 )); then
     log "merge-awaiting: ${repo_root} ${stage_id} ${run_branch} conflicts with ${base_branch}; surfaced, never resolved by the controller"
     pc_journal_outcome "$repo_root" "$decision_id" refused "conflict; prohibition 5 forbids resolving it"
@@ -1782,9 +1790,7 @@ pc_merge_awaiting_candidate() {
     return 3
   fi
 
-  local run_tip
-  run_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
-  if ! pc_merge_clean "$repo_root" "$stage_id" "$base_branch" "$run_branch" "$merge_tree"; then
+  if ! pc_merge_clean "$repo_root" "$stage_id" "$base_branch" "$run_branch" "$merge_tree" "$base_tip" "$run_tip"; then
     log "merge-awaiting: ${repo_root} ${stage_id} had a clean merge tree but base could not be advanced safely; surfaced"
     pc_journal_outcome "$repo_root" "$decision_id" failed "clean merge tree but base could not be advanced"
     release_repo_lock "$repo_root"

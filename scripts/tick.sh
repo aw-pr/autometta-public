@@ -1769,6 +1769,7 @@ pipeline_try_dispatch_tail() {
     log "pipeline pair ${head_stage} + ${tail_stage} dropped to serial: tail worker dispatch failed"
     return 1
   fi
+  state_apply_json "$state_yaml" '.current_stage = $head' --arg head "$head_stage" || return 1
   log "pipeline pair formed: worker ${tail_stage} dispatched while verifier ${head_stage} is running (p95 ${p95}, headroom ${headroom})"
   return 0
 }
@@ -2015,11 +2016,15 @@ rebase_disjoint_run_branch() {
     return 0
   fi
 
-  base_paths="$(git -C "$repo_root" diff --no-renames --name-only "$dispatch_base_tip" "$base_tip" -- \
-    . ':(exclude)state' 2>/dev/null | sort -u)"
-  run_paths="$(git -C "$repo_root" diff --no-renames --name-only "$dispatch_base_tip" "$run_tip" -- \
-    . ':(exclude)state' 2>/dev/null | sort -u)"
-  overlap="$(file_path_overlap "$base_paths" "$run_paths")"
+  local differing_paths shared_paths
+  base_paths="$(git -C "$repo_root" diff --ignore-submodules=none --no-renames --name-only "$dispatch_base_tip" "$base_tip" -- . ':(exclude)state' | sort -u)" &&
+  run_paths="$(git -C "$repo_root" diff --ignore-submodules=none --no-renames --name-only "$dispatch_base_tip" "$run_tip" -- . ':(exclude)state' | sort -u)" &&
+  differing_paths="$(git -C "$repo_root" diff --ignore-submodules=none --no-renames --name-only "$base_tip" "$run_tip" -- . ':(exclude)state' | sort -u)" || {
+    printf 'unavailable\n'
+    return 0
+  }
+  shared_paths="$(comm -12 <(printf '%s\n' "$base_paths") <(printf '%s\n' "$run_paths"))"
+  overlap="$(file_path_overlap "$shared_paths" "$differing_paths")"
   if [[ -n "$overlap" ]]; then
     printf 'overlap:%s\n' "$overlap"
     return 0
@@ -3459,12 +3464,13 @@ record_stage_integration() {
 # the branch it was already on.
 finalize_run_worktree() {
   local repo_root="$1" stage_id="$2" base_branch="$3"
-  local run_branch
-  run_branch="$(run_branch_for_stage "$stage_id")"
+  local run_tip="${4:-}"
   (
     cd "$repo_root"
-    local run_tip base_tip current_branch base_dir
-    run_tip="$(git rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
+    local base_tip current_branch base_dir
+    if [[ -z "$run_tip" ]]; then
+      run_tip="$(git rev-parse -q --verify "refs/heads/$(run_branch_for_stage "$stage_id")" 2>/dev/null || true)"
+    fi
     base_tip="$(git rev-parse -q --verify "refs/heads/${base_branch}" 2>/dev/null || true)"
     if [[ -z "$run_tip" || -z "$base_tip" ]]; then
       printf 'diverged\n'
@@ -3476,7 +3482,7 @@ finalize_run_worktree() {
     fi
     current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
     if [[ "$current_branch" == "$base_branch" ]]; then
-      if git merge --ff-only "$run_branch" >/dev/null 2>&1; then
+      if git merge --ff-only "$run_tip" >/dev/null 2>&1; then
         printf 'merged\n'
       else
         printf 'diverged\n'
@@ -3485,7 +3491,7 @@ finalize_run_worktree() {
     fi
     base_dir="$(worktree_dir_for_branch "$repo_root" "$base_branch")"
     if [[ -n "$base_dir" ]]; then
-      if git -C "$base_dir" merge --ff-only "$run_branch" >/dev/null 2>&1; then
+      if git -C "$base_dir" merge --ff-only "$run_tip" >/dev/null 2>&1; then
         printf 'merged\n'
       else
         printf 'diverged\n'
@@ -4351,7 +4357,7 @@ _process_verifier_artefact() {
       "$(integration_record awaiting "$base_branch" "$held_run_branch" "$held_run_tip" "")"
     log "stage ${stage_id} PASS: ${tail_hold_reason}; ${held_run_branch} left standing and not landed"
   elif [[ -n "$base_branch" && -d "$work_dir" ]]; then
-    local merge_result run_branch run_tip dispatch_base_tip rebase_result rebased_tip current_base_tip
+    local merge_result run_branch run_tip dispatch_base_tip rebase_result rebased_tip="" current_base_tip
     run_branch="$(run_branch_for_stage "$stage_id")"
     run_tip="$(cd "$repo_root" && git rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
     merge_result="$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")"
@@ -4397,7 +4403,7 @@ _process_verifier_artefact() {
           push_note="${push_note}; push held (${push_result#held: }), integrate locally"
         fi
         record_stage_integration "$state_yaml" "$stage_id" \
-          "$(integration_record awaiting "$base_branch" "$run_branch" "$run_tip" "$pushed")"
+          "$(integration_record awaiting "$base_branch" "$run_branch" "$run_tip" "$pushed" "${rebased_tip:+true}" "$rebased_tip")"
         log "stage ${stage_id} PASS: ${push_note}"
       fi
     fi
