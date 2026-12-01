@@ -7,14 +7,17 @@ import fcntl
 import json
 import math
 import os
+import re
 import select
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 DEFAULT_STALE_SECONDS = 600
@@ -111,7 +114,8 @@ def read_snapshot(family: str) -> dict[str, Any]:
         stale_seconds = DEFAULT_STALE_SECONDS
     age = max(0, int(now_epoch() - fetched_epoch))
     if age > max(0, stale_seconds):
-        return unknown(family, f"snapshot stale ({age}s old, limit {max(0, stale_seconds)}s)")
+        return {**unknown(family, f"snapshot stale ({age}s old, limit {max(0, stale_seconds)}s)"),
+                "source": source, "fetched_at": iso(fetched_epoch)}
     return {
         "family": family,
         "status": "known",
@@ -123,7 +127,133 @@ def read_snapshot(family: str) -> dict[str, Any]:
 
 
 def read_claude() -> dict[str, Any]:
-    return read_snapshot("claude")
+    try:
+        snapshot = read_snapshot("claude")
+    except (ValueError, OverflowError, OSError, RecursionError):
+        snapshot = unknown("claude", "snapshot malformed")
+    if snapshot["status"] == "known":
+        now = now_epoch()
+        if all(
+            window["resets_at"] is None or parse_time(window["resets_at"]) > now
+            for window in snapshot["windows"]
+        ):
+            return snapshot
+    live = read_claude_live()
+    if live is not None and publish_snapshot(live):
+        return live
+    return snapshot
+
+
+CLAUDE_USAGE_LINE = re.compile(
+    r"Current (?:session|week \((?P<scope>[^)]+)\)): (?P<used>[0-9]+(?:\.[0-9]+)?)% used"
+    r"(?: · resets (?P<reset>.*))?"
+)
+CLAUDE_RESET_TEXT = re.compile(
+    r"([A-Z][a-z]{2}) ([0-9]{1,2}) at ([0-9]{1,2})(?::([0-9]{2}))?(am|pm) \(([^()\s]+)\)"
+)
+CLAUDE_LIVE_TIMEOUT_SECONDS = 15
+
+
+def claude_reset_time(value: str | None, now: float) -> str | None:
+    match = CLAUDE_RESET_TEXT.fullmatch(value or "")
+    if match is None:
+        return None
+    month_text, day, hour, minute, period, zone_name = match.groups()
+    months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+    if month_text not in months or not 1 <= int(hour) <= 12:
+        return None
+    try:
+        zone = ZoneInfo(zone_name)
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+    year = datetime.fromtimestamp(now, zone).year
+    hour_24 = int(hour) % 12 + (12 if period == "pm" else 0)
+    for candidate in (year, year + 1):
+        try:
+            reset = datetime(candidate, months.index(month_text) + 1, int(day),
+                             hour_24, int(minute or 0), tzinfo=zone).timestamp()
+        except ValueError:
+            continue
+        if reset >= now - 86400:
+            return iso(reset)
+    return None
+
+
+def claude_binary() -> str | None:
+    override = os.environ.get("AUTOMETTA_CLAUDE_BIN")
+    if override:
+        found = shutil.which(os.path.expanduser(override))
+        return os.path.abspath(found) if found else None
+    found = shutil.which("claude")
+    if found:
+        return os.path.abspath(found)
+    for candidate in ("~/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"):
+        found = shutil.which(os.path.expanduser(candidate))
+        if found:
+            return found
+    return None
+
+
+def read_claude_live() -> dict[str, Any] | None:
+    if (
+        "AI_QUOTA_NOW_EPOCH" in os.environ
+        or os.environ.get("AUTOMETTA_CLAUDE_LIVE_READ") == "0"
+        or os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1"
+    ):
+        return None
+    binary = claude_binary()
+    if binary is None:
+        return None
+    env = {key: os.environ[key] for key in os.environ
+           if key not in {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}}
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            reply = subprocess.run(
+                [binary, "-p", "/usage", "--output-format", "json",
+                 "--setting-sources", "project", "--strict-mcp-config"],
+                cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, check=True, timeout=CLAUDE_LIVE_TIMEOUT_SECONDS,
+            )
+        payload = json.loads(reply.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
+        return None
+    result = payload.get("result") if isinstance(payload, dict) else None
+    if not isinstance(result, str):
+        return None
+
+    now = now_epoch()
+    windows = {}
+    for line in result.splitlines():
+        match = CLAUDE_USAGE_LINE.fullmatch(line.strip())
+        if match is None:
+            continue
+        scope = match["scope"]
+        if scope is None:
+            key, label = "5-hour", "5-hour"
+        elif scope == "all models":
+            key, label = "weekly", "Weekly"
+        else:
+            slug = re.sub(r"[\W_]+", "-", scope.lower()).strip("-")
+            key, label = f"weekly-{slug}", f"Weekly ({scope})"
+        windows[key] = {
+            "key": key,
+            "label": label,
+            "utilization": float(match["used"]),
+            "resets_at": claude_reset_time(match["reset"], now),
+        }
+    if not {"5-hour", "weekly"} <= windows.keys():
+        return None
+    sanitised = sanitise_windows(list(windows.values()), allow_overage=True)
+    if sanitised is None:
+        return None
+    return {
+        "family": "claude",
+        "status": "known",
+        "reason": None,
+        "source": "claude-usage-command",
+        "fetched_at": iso(now),
+        "windows": sanitised,
+    }
 
 
 def observe_claude_reset(reading: dict[str, Any]) -> None:
@@ -273,7 +403,7 @@ def read_codex() -> dict[str, Any]:
     live = read_codex_live()
     if live is None:
         return best
-    publish_codex_snapshot(live)
+    publish_snapshot(live)
     return live
 
 
@@ -412,19 +542,26 @@ def codex_app_server_request(binary: str, method: str) -> dict[str, Any] | None:
                 process.kill()
 
 
-def publish_codex_snapshot(reading: dict[str, Any]) -> None:
+def publish_snapshot(reading: dict[str, Any]) -> bool:
     """Writes the reading in the shared ai-quota contract, so the next reader
     inside the staleness window reuses it instead of starting another server."""
     quota_dir = Path(os.path.expanduser(os.environ.get("AI_QUOTA_DIR", "~/.local/state/ai-quota")))
     payload = {key: reading[key] for key in ("fetched_at", "source", "windows")}
+    payload["observed_at"] = reading["fetched_at"]
     try:
         quota_dir.mkdir(parents=True, exist_ok=True)
-        target = quota_dir / "codex.json"
+        target = quota_dir / f"{reading['family']}.json"
         tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
-        tmp.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
-        tmp.replace(target)
+        handle = tmp.open("x", encoding="utf-8")
+        try:
+            with handle:
+                handle.write(json.dumps(payload, sort_keys=True) + "\n")
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
     except OSError:
-        pass
+        return False
+    return True
 
 
 def codex_admission(reading: Any) -> dict[str, Any]:

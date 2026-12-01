@@ -19,7 +19,7 @@ Write each file listed under the card's "Deliverables" heading to the exact path
 
 **Do not run `git commit`, `git add`, or any other git mutation.** The working tree is the deliverable. The orchestrator commits your changes on verifier-pass with the correct `--author=<worker-identity>` and `Co-Authored-By: <verifier-identity>` trailer. A worker self-commit lands before the verifier has reported, loses the cross-family co-author trailer, and cannot be cleanly rejected on a FAIL verdict. You may freely create scratch files, run tests, and iterate against the dirty tree during your phase; the orchestrator stages and commits only the deliverable diff when the verifier passes.
 
-**Do not edit a frozen contract-test assertion block.** If the card has a Contract test section, the lines between the test file's `AUTOMETTA-CONTRACT-BEGIN` and `AUTOMETTA-CONTRACT-END` markers are the frozen acceptance spec, authored before you ran. Make them pass by changing your implementation, not the assertions. You may add fixtures, imports, and scaffolding outside the markers. If you are convinced an assertion is wrong, stop and surface it as a blocker (Step 6); do not edit it to match your code. The verifier recomputes the block digest and fails the stage if the assertions moved.
+**Do not edit a frozen contract-test assertion block.** If the card has a Contract test section, the lines between the test file's `AUTOMETTA-CONTRACT-BEGIN` and `AUTOMETTA-CONTRACT-END` markers are the frozen acceptance spec, authored before you ran. Make them pass by changing your implementation, not the assertions. You may add fixtures, imports, and scaffolding outside the markers. If you are convinced an assertion is wrong, stop and surface it as a blocker (Step 6); do not edit it to match your code. If the assertions moved, the required contract check refuses your tree before the verifier starts, and the attempt fails with the checker's output as the verdict.
 
 ## Step 4: Stay inside scope
 
@@ -55,6 +55,7 @@ The file must match this shape exactly:
 - `status` must be `"pass"` if all acceptance criteria are met, `"fail"` if the work cannot be completed, or `"partial"` if some deliverables are missing or criteria unmet.
 - `deliverables` must list every file you created or modified (relative paths from repo root).
 - `notes` is used verbatim in the stall marker when `status=fail`, so be specific about what blocked you.
+- If this dispatch shows a "Prior lessons" block and you actually used one of its lessons, add a line of its own inside `notes` reading `USED-LESSON: P-YYYYMMDD-xxxx`, one line per lesson used. Omit it when you did not use one; it is optional and changes no status. Report only IDs shown to you in this dispatch.
 
 ## Step 7: Return a summary
 

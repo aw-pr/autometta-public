@@ -26,7 +26,7 @@ Every panellist verifies the stage's run worktree, the tree that carries the wor
 
 The tick dispatches a panel like any verifier, and the panel runs in the background:
 
-1. In the foreground, inside the tick's call and under its repo lock, `spawn-verifier-panel.sh` runs every preflight: both auth routes, the API key the Claude panellists need, `op-fetch`, `verify-sdk.py` and, on a Codex API route, the sibling `CODEX_HOME`. A genuine configuration fault exits non-zero here, before anything starts, and the tick treats it as a dispatch-configuration fault.
+1. In the foreground, inside the tick's call and under its repo lock, `spawn-verifier-panel.sh` runs every preflight: both auth routes, the API key the Claude panellists need, `op-fetch`, `verify-sdk.py` and, on a Codex API route, the sibling `CODEX_HOME`. A genuine configuration fault exits non-zero here, before anything starts, and the tick treats it as a dispatch-configuration fault. The required contract check is not one when the candidate caused it: a check that refuses the run worktree but passes a detached copy of the stage's `dispatch_base_tip` (passed as `--base-tip`) exits 65, and the tick fails the attempt with its own FAIL verdict instead of halting the repo.
 2. It then starts the panel as a background process in its own process group, disowned, records that process as the stage's `verifier_pid` with `verifier_artefact: state/verifiers/<stage-id>.json`, registers it in `state/active-agents/` with the run worktree as its working directory, and exits 0. The tick fire returns within seconds rather than waiting out the panellists.
 3. The background panel dispatches the three panellists, waits for them up to the deadline, and writes the synthesis to `state/verifiers/<stage-id>.json`. It writes only its own files: the panellist artefacts and logs, the synthesis artefact and the synthesis log. It never writes `state.yaml` or `budget.json`; both belong to the tick.
 4. A later tick fire finds the synthesis with the panel process gone and consumes it exactly as it consumes a single verifier's artefact. A PASS lands the run worktree; a FAIL leaves the stage at `verifier_failed` for the operator. A panel verdict never halts the repo as a dispatch-configuration fault, though a FAIL still counts towards the repo's consecutive-failure cap, as a single verifier's FAIL does.
@@ -39,8 +39,8 @@ If the card declares `Verifier effort`, the panel applies it to every member. Th
 
 | Panellist | Route | Identity recorded |
 |---|---|---|
-| 0 | Claude Opus via SDK, `--model $AUTOMETTA_MODEL_OPUS` (currently `claude-opus-5-5`) | `Claude Opus 5 <claude-opus-5@local>` (a fixed label in `spawn-verifier-panel.sh`) |
-| 1 | Claude Sonnet via SDK, `--model $AUTOMETTA_MODEL_SONNET` (currently `claude-sonnet-5-5`) | `Claude Sonnet 5.5 <claude-sonnet-5-5@local>` |
+| 0 | Claude Opus via SDK, `--model $AUTOMETTA_MODEL_OPUS` (currently `claude-opus-5-5`) | `agent-whoami --model` for that model, currently `Claude Opus 5.5 <claude-opus-5-5@local>` |
+| 1 | Claude Sonnet via SDK, `--model $AUTOMETTA_MODEL_SONNET` (currently `claude-sonnet-5-5`) | `agent-whoami --model` for that model, currently `Claude Sonnet 5.5 <claude-sonnet-5-5@local>` |
 | 2 | Codex via `codex exec --model $AUTOMETTA_MODEL_CODEX` (currently `gpt-6.1-sol`) | `agent-whoami --model` for that model, currently `GPT-6.1 Sol <gpt-6-1-sol@local>` |
 
 The model ids come from `scripts/models.sh`, so a model bump there moves the panel with it.

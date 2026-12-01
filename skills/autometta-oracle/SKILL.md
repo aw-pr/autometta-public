@@ -137,6 +137,27 @@ An oracle or harness defect found while freezing or re-freezing (a gate that
 misreads the test, a fixture the seat cannot reach) is recorded with
 `autometta-learning-log`, whether or not the recovery policy let you repair it.
 
+For a setting declared tunable after landing, follow “Tuning after landing” in
+`docs/dispatch-contract.md`. Exercise the agreed run value explicitly, check
+the production range, and retain the behavioural assertions across later tuning.
+
+## When a verifier disputes the test
+
+Identify the approved observable behaviour and the assertion that measures it.
+On the preserved candidate show the old assertion rejecting a valid case,
+then show the corrected test accepting that case and rejecting a deliberately
+invalid one. Save commands, outputs, candidate revision, both tests and both
+digests. Run the existing regression checks affected by the change. For a
+numeric bound reproduce the reference at the production interface precision,
+seeds and units. For a fixture validate it against the production schema
+before exercising the assertion. An implementation-specific expectation needs
+a requirement that calls for that implementation.
+
+An orchestrator may re-freeze a demonstrated test defect within the agreed
+criteria. A new tolerance, narrower coverage, changed reference behaviour or
+a decision between two plausible meanings goes to the operator. If the card
+also has implementation defects, account for each before independent acceptance.
+
 ## Done when
 
 - Every criterion and constraint maps to a frozen assertion or an explicitly

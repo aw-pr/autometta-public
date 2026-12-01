@@ -40,14 +40,21 @@ specific ways:
 
 ## Recovery allowance and evidence
 
-The standard orchestration policy allows three total worker attempts per stage,
-including the initial one; a recorded operator limit wins. Follow
+The standard orchestration policy allows ten total implementation attempts per stage,
+including the initial worker and any orchestrator repair; a recorded operator limit wins. Follow
 `autometta-escalations` to diagnose and record the actual attempt number before
 requeue. This script resets per-attempt counters, not the recovery allowance.
 Archive the failed envelope, verifier artefact and logs under a numbered
 `state/uat/<stage>/attempt-<n>/` directory first, and preserve useful work with
 the existing preserve verb. Use `--keep-budget` for standing-policy retries,
 so halt/failure/spend gates are not cleared. Never blindly retry worker FAIL.
+
+A requeue is wrong while the tick's fix loop owns the next round: a stage whose
+verifier FAIL is on implementation criteria is repaired by the fixer, up to
+`Fix rounds`, inside the `Loop allowance`, and a chat requeue would race it
+and spend an attempt the loop was about to use. A stage that has left the loop
+(see `autometta-escalations`) is requeued as before, and the fixer rounds
+already used count towards the ten attempts.
 
 If the failure, death or halt behind this requeue was the harness's doing,
 or the verifier artefact carries a `HARNESS:` line, record it with
@@ -99,7 +106,10 @@ After running it:
 
 ## Before re-queuing a verifier FAIL: repair, do not rerun
 
-A FAIL does not mean the next attempt repeats the whole card. Triage first,
+First consider the verifier-only routes in `autometta-escalations`.
+`phat-controller reassess` keeps the candidate, failed proof and budget;
+`requeue-stage.sh` prepares a fresh worker. Use this section when a worker
+needs to change the implementation. Triage first,
 from the verifier JSON:
 
 1. **Count what passed.** If every criterion passed except a narrow defect
@@ -120,10 +130,15 @@ from the verifier JSON:
    in which case the full criterion runs. A same-family pairing is
    acceptable for a repair when the previous cross-family verifier already
    passed the judgement-heavy criteria; say so in the Pairing rationale.
-4. **Change the stage record's pairing too.** The tick dispatches the
-   `worker` and `verifier` recorded in `state/state.yaml`, not the card's
-   Metadata. Under `state/.tick.lock`, set both with `yq` before running
-   `requeue-stage.sh` (the one sanctioned hand edit of that file).
+4. **Update the pairing in the card and stage record.** The card's `Worker`
+   and `Verifier` lines select the models the spawn scripts run. The tick
+   uses the stage record's `worker` and `verifier` in `state/state.yaml` for
+   quota and pace gating, commit attribution and the cost tier. Under
+   `state/.tick.lock`, edit the card lines and set both record fields to the
+   matching identities with `yq` before running `requeue-stage.sh` (the one
+   sanctioned hand edit of that file). Editing the record alone leaves the
+   old models running. Editing the card alone runs the new models with the
+   old identities still used for gating, attribution and cost.
 5. **Apply the recorded recovery policy.** Shared-code repair within the agreed
    outcome is allowed while attempts and headroom remain, with verification
    widened to its blast radius. Ask for changed requirements, weaker acceptance,

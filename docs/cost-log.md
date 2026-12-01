@@ -58,7 +58,7 @@ below. Historical rows are retained without backfilling.
 | `ts` | string | UTC ISO8601 timestamp when the line was written (role reap time, not dispatch time). |
 | `repo` | string | Subscriber repo basename. |
 | `stage_id` | string | The stage this role served. |
-| `role` | string | `worker` or `verifier`. Historical rows may contain `phat-controller`, the retired scheduled role. |
+| `role` | string | `worker`, `fixer` or `verifier`. Historical rows may contain `phat-controller`, the retired scheduled role. |
 | `identity` | string | The full agent identity string from the stage card / state. |
 | `tier` | string | Capability tier derived from the identity (`T0`, `T1`, `T2`, `T4`, `T5`), matching the agent-orchestrator tier table. Supplies the fallback rate when the model has no explicit rate. |
 | `auth_route` | string | `subscription`, `api`, or `local` (codex only), resolved per role, the same way the dispatch resolves it (`scripts/auth-route.sh --print-mode --role`): per-role env override `AUTOMETTA_<FAMILY>_MODE_<ROLE>`, family env override `AUTOMETTA_<FAMILY>_MODE`, per-role manifest key `auth.<family>.<role>.mode`, family manifest key `auth.<family>.mode`, then subscription. A resolution failure records `subscription`. |
@@ -70,7 +70,7 @@ below. Historical rows are retained without backfilling.
 | `wall_clock_s` | int | Estimated wall-clock seconds for the role. |
 | `cost_usd_est` | float or null | Estimated USD equivalent from model rates, falling back to tier rates. Null when the breakdown is unavailable, because assigning a total to one rate would fabricate a cost. |
 | `cache_hit_rate` | float or null | `cached_input_tokens / (input_tokens + cached_input_tokens)`, 0 when recorded input was genuinely zero, null when the breakdown is unavailable. |
-| `result` | string | The loop's terminal verdict for this role: `pass`, `fail`, `partial`, `stalled`, `aborted`, or `refused` for a provider limit rewind. |
+| `result` | string | For a fixer, `fixed` records `pass`, `dispute` records `partial`, `blocked` records `fail`, and an absent or invalid envelope records `stalled`. The loop's terminal verdict for this role: `pass`, `fail`, `partial`, `stalled`, `aborted`, or `refused` for a provider limit rewind. |
 | `dispatch_id` | string, optional | Durable interrupted-role identity: stage, role, PID and original role start time. Historical and ordinary completion rows may omit it. |
 
 ### Worker vs verifier
@@ -87,6 +87,20 @@ per dispatched pass. Those historical rows remain part of the ledger. The
 current deterministic verbs dispatch no controller model and produce no
 controller-role cost line. The itemised cost log never replaces the budget
 ledger.
+
+### Stage totals
+
+The cost log records dispatch spend. The stage attempt record is
+`state/uat/<stage-id>/attempts.jsonl`. A stage total sums non-null
+`total_tokens` (including cached input) and `cost_usd_est` over all of the
+stage's cost rows, across requeues and fixer rounds. It includes token sums
+by role and counts worker rows as attempts and fixer rows as fixer rounds.
+`unread_rows` counts rows with null tokens. `unpriced_rows` counts rows with
+null cost, and an entirely unpriced total has null cost.
+
+The total excludes `autometta prep-usage` receipts, whose session spend
+has no stage attribution. Inspect a stage with
+`autometta attempts show <repo> <stage>`.
 
 ### Interrupted dispatch accounting
 
@@ -233,6 +247,34 @@ jq -c 'select((.usage_status // "legacy") != "recorded")' state/cost-log.jsonl
 # Cache-hit rate per verifier (SDK route)
 jq -r 'select(.role=="verifier") | "\(.stage_id) hit=\(.cache_hit_rate)"' state/cost-log.jsonl
 ```
+
+### Session receipts
+
+`autometta prep-usage` reads explicit Claude and Codex JSONL transcript files
+for a card or run. Use `--source ROLE FAMILY FILE` for each session and record
+the paths and UTC start when work begins. Authoring and admission receipts
+cover `preparation` and `cold-read`. Landing and hand-back receipts can also
+measure `attendance` from its recorded start. Pass a UTC `--until` to repeat a
+checkpoint, or omit it to use the current time. Both interval endpoints are
+inclusive. Keep the start fixed when comparing cumulative snapshots.
+
+The receipt reports interval elapsed seconds and the dispatch ledger token
+fields per role and combined. Claude cache creation counts as fresh input.
+Codex input is split into fresh and cache reads. Shared Claude requests go to
+the first source that contains them. Within the interval, Codex counts the
+increase from the last cumulative sample before the start, or from zero for a
+session that started within the interval. A malformed, unterminated trailing
+line is skipped so a live append can finish. Take another snapshot when the
+append completes to pick up the new reading.
+
+Compare the receipt and dispatch ledger for the same card or run using
+cache-inclusive `total_tokens` and estimated USD. Supply transcripts for
+preparation, cold reads and attendance whose usage is outside the dispatch
+rows. A receipt with unknown usage exits nonzero, marks `complete` false,
+and includes diagnostics and any known subtotal. Usage can be complete when a
+model has no list price. In that case `pricing_complete` is false and
+`cost_usd_est` is null. Receipts leave the transcripts, dispatch ledger and
+budget untouched.
 
 ### Live outlier baseline
 

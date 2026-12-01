@@ -56,3 +56,89 @@ list_disabled_subscribers() {
     printf '%s\n' "$file"
   done
 }
+
+enabled_subscriber_for_repo() {
+  local repo="$1" file registered
+  while IFS= read -r file; do
+    [[ "$(read_subscriber_field "$file" enabled)" == true ]] || continue
+    registered="$(read_subscriber_field "$file" repo_path)"
+    [[ -n "$registered" && "$repo" -ef "$registered" ]] && return 0
+  done < <(sort_subscribers)
+  return 1
+}
+
+tick_request_dir() {
+  printf '%s/tick-requests' "$(autometta_controller_home)"
+}
+
+tick_request_dir_safe() {
+  local dir="$1"
+  [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] &&
+    [[ "$(find "$dir" -prune -perm 0700 -print)" == "$dir" ]]
+}
+
+request_fleet_tick() {
+  local repo="$1" dir
+  dir="$(tick_request_dir)"
+  [[ -e "$dir" || -L "$dir" ]] || return 0
+  enabled_subscriber_for_repo "$repo" || return 0
+  if tick_request_dir_safe "$dir"; then
+    # mkdir publishes demand atomically. Every writer uses the same entry.
+    if mkdir -m 0700 "$dir/pending" 2>/dev/null ||
+      [[ -d "$dir/pending" && ! -L "$dir/pending" ]]; then
+      return 0
+    fi
+  fi
+  printf 'warning: could not request a fleet tick in %s; the queued card remains eligible for the heartbeat\n' "$dir" >&2
+}
+
+consume_fleet_tick_request() (
+  local dir entry
+  dir="$(tick_request_dir)"
+  [[ -e "$dir" || -L "$dir" ]] || return 0
+  tick_request_dir_safe "$dir" && [[ -r "$dir" && -x "$dir" ]] || return 1
+  cd -- "$dir" || return 1
+  shopt -s dotglob nullglob
+  for entry in ./*; do
+    # launchd fires on any entry. Clear stray files and empty directories too.
+    if [[ -d "$entry" && ! -L "$entry" ]]; then
+      rmdir "$entry" || return 1
+    else
+      rm -f -- "$entry" || return 1
+    fi
+  done
+)
+
+# The tick, controller verbs and direct admission share the same state lock.
+acquire_repo_lock() {
+  local repo_root="$1" lock_dir lock_pid stale
+  lock_dir="$repo_root/state/.tick.lock"
+  if ! mkdir "$lock_dir" 2>/dev/null; then
+    lock_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+    [[ "$lock_pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$lock_pid" 2>/dev/null || return 1
+
+    # Elect one reclaimer and move the stale directory out of the way atomically.
+    # Recheck the PID in case this is already a different holder's directory.
+    mkdir "$lock_dir/reclaim" 2>/dev/null || return 1
+    if [[ "$(cat "$lock_dir/pid" 2>/dev/null || true)" != "$lock_pid" ]] ||
+      ! stale="$(mktemp -d "$repo_root/state/.tick-lock-stale.XXXXXX")"; then
+      rmdir "$lock_dir/reclaim" 2>/dev/null || true
+      return 1
+    fi
+    if ! mv "$lock_dir" "$stale/lock"; then
+      rmdir "$stale" "$lock_dir/reclaim" 2>/dev/null || true
+      return 1
+    fi
+    rm -rf "$stale"
+    printf 'stale tick lock for %s (pid %s not running), reclaimed\n' "$repo_root" "$lock_pid" >&2
+    mkdir "$lock_dir" 2>/dev/null || return 1
+  fi
+  if ! printf '%s\n' "$$" > "$lock_dir/pid"; then
+    release_repo_lock "$repo_root"
+    return 1
+  fi
+}
+
+release_repo_lock() {
+  rm -rf "$1/state/.tick.lock"
+}

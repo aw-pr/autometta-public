@@ -30,6 +30,9 @@ Usage:
   autometta refresh-all-repos [--dry-run]
   autometta add-stage <repo-path> <stage-card-path>
   autometta status
+  autometta prep-usage --since ISO [--until ISO] --source ROLE FAMILY FILE ...
+  autometta attempts show <repo> <stage>
+  autometta attempts backfill <repo> [<stage>] [--write]
   autometta graph [--repo <repo-path>] [--json]   # read-only dependency readiness
   autometta attach [repo-path] [--dry-run]
   autometta tui [repo-path]
@@ -38,7 +41,7 @@ Usage:
   autometta wake <enable|disable|status|acknowledge> [options]
   autometta phat-controller <verb> [args]   # picture | preserve |
                                             # rebrief | propose-amendment |
-                                            # requeue | resume-to-verifier |
+                                            # requeue | repair-activity | recovery-plan | recovery-report | fix | fix-collect | referee | referee-flags | reassess | resume-to-verifier |
                                             # stale-halt |
                                             # merge-awaiting | smokes | push |
                                             # queue-card | escalate | journal
@@ -56,6 +59,8 @@ Usage:
   autometta first-attempts <repo-path> [--json] [--since <n>]
   autometta retro-grade [--last N] [--dry-run]
   autometta proposals <add|list|show|approve|reject|merge|card|land|dismiss|unlifted|lint> [args]
+  autometta lessons match REPO CARD --role author|worker|verifier [--json]
+  autometta lessons outcomes REPO [--id ID] [--json]
   autometta install-launchagent [<repo-path>] [--interval N]
   autometta uninstall-launchagent [<repo-path>]
   autometta uninstall-launchagent-phat-controller
@@ -164,6 +169,12 @@ case "$command_name" in
   status)
     run_script status.sh "$@"
     ;;
+  prep-usage)
+    exec python3 -B "$autometta_root/scripts/lib/prep-usage.py" "$@"
+    ;;
+  attempts)
+    run_script attempts.sh "$@"
+    ;;
   graph)
     run_script graph.sh "$@"
     ;;
@@ -213,6 +224,17 @@ case "$command_name" in
     ;;
   proposals)
     run_script proposals.sh "$@"
+    ;;
+  lessons)
+    case "${1:-}" in
+      match) run_script proposals.sh "$@" ;;
+      outcomes) shift; run_script lesson-receipts.sh outcomes "$@" ;;
+      *)
+        printf 'usage: autometta lessons match REPO CARD --role author|worker|verifier [--json]\n' >&2
+        printf '       autometta lessons outcomes REPO [--id ID] [--json]\n' >&2
+        exit 2
+        ;;
+    esac
     ;;
   install-launchagent)
     run_script install-launchagent.sh "$@"

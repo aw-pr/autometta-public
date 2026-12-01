@@ -54,7 +54,26 @@
     "repo": {
       "type": "string",
       "minLength": 1,
-      "description": "Basename of the subscriber repo the observation came from, when it is not autometta itself. Required on dismissed."
+      "description": "Subscriber registry key of the source repo, normally its basename. Defaults to autometta for scoped lesson lookup. Required on dismissed."
+    },
+    "advice": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Proposed only. A printable, evidence-backed suggestion of at most 240 UTF-8 bytes that fits the rendered advisory block."
+    },
+    "applies_to": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Proposed only. Concrete path relative to the source subscriber, matched by file or directory components."
+    },
+    "capability": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "description": "Proposed only. Exact tag that matches a card's Capabilities declaration."
+    },
+    "share_advice": {
+      "type": "boolean",
+      "description": "Proposed only. Explicit permission to show advice and its opaque id outside the source subscriber. Requires advice and at least one selector."
     },
     "stage_id": {
       "type": "string",

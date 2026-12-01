@@ -225,7 +225,17 @@ def lint_card(argument):
     elif not re.fullmatch(r"none\.?", decisions, flags=re.IGNORECASE):
         findings.append(("open-decisions", "resolve the listed questions and change Open decisions to none"))
 
-    worker_family = family(metadata_value(lines, "Worker"))
+    worker_identity = metadata_value(lines, "Worker")
+    worker_family = family(worker_identity)
+    fixer = metadata_value(lines, "Fixer")
+    if fixer and family(fixer) != worker_family:
+        findings.append(("pairing", "choose a Fixer in the Worker family"))
+    referee = metadata_value(lines, "Referee")
+    if referee and family(referee) == (family(fixer) if fixer else worker_family):
+        findings.append(("pairing", "choose a Referee in the other family from the fixer"))
+    authority = metadata_value(lines, "Amendment authority")
+    if authority is not None and authority not in ("park", "decide-and-flag"):
+        findings.append(("authority", "choose park or decide-and-flag for Amendment authority"))
     verifier_family = family(metadata_value(lines, "Verifier"))
     rationale = metadata_value(lines, "Pairing rationale") or ""
     if (
@@ -237,7 +247,7 @@ def lint_card(argument):
 
     # xhigh and max multiply thinking tokens on every turn of a long run and
     # burned weekly quota on cards nobody had asked to run that hard.
-    for role in ("Worker", "Verifier"):
+    for role in ("Worker", "Verifier", "Fixer", "Referee"):
         effort = (metadata_value(lines, f"{role} effort") or "").strip().lower()
         if effort in ("xhigh", "max") and not (metadata_value(lines, "Effort approved") or "").strip():
             findings.append(("effort", f"lower {role} effort to high, or add '- **Effort approved:** <the operator's request>'"))
@@ -245,7 +255,7 @@ def lint_card(argument):
 
     # Advisory only: the frontier tier lands high-complexity and UI work in
     # fewer attempts, and costs most when it is in a role that does not need it.
-    for role in ("Worker", "Verifier"):
+    for role in ("Worker", "Verifier", "Fixer"):
         identity = metadata_value(lines, role) or ""
         if re.search(r"fable|astra", identity, flags=re.IGNORECASE):
             if role == "Worker":
@@ -255,6 +265,16 @@ def lint_card(argument):
                 advice = (f"{identity} is the Verifier; checking criteria is a reading task where a cheaper "
                           "cross-family model usually gets there sooner, unless judging this card needs the frontier tier")
             notes.setdefault(argument, []).append(("frontier-tier", advice))
+
+    # Advisory only, until the weekly review decides P-20261130-4abc: GPT-6.2 Sol
+    # verdicts ran 27 FAIL to 1 PASS here after it was routed in as a verifier.
+    verifier_identity = metadata_value(lines, "Verifier") or ""
+    if re.search(r"gpt-6[.-]2[ -]sol", verifier_identity, flags=re.IGNORECASE):
+        notes.setdefault(argument, []).append((
+            "verifier-model",
+            f"{verifier_identity} is the Verifier; prefer GPT-6.1 Sol until the weekly review "
+            "decides P-20261130-4abc, or say in the pairing rationale why this card needs it",
+        ))
 
     if metadata_value(lines, "Worker wall-clock") is None:
         findings.append(("budget", "add a '- **Worker wall-clock:** <duration>' line under Budget"))
@@ -287,16 +307,35 @@ def lint_card(argument):
 
     claims_value = metadata_value(lines, "Path claims")
     deliverables = section_with_prefix(sections, "Deliverables") or []
+    deliverable_paths = []
+    for line in outside_fences(deliverables):
+        match = re.match(r"^\s*\d+\.\s+`([^`]+)`", line)
+        if match is not None:
+            path = path_token(match.group(1))
+            if path is not None:
+                deliverable_paths.append(path)
+
+    claims = (claims_value or "").split(",")
+    tier_paths = claims if claims_value is not None else deliverable_paths
+    harness_core = any(
+        re.fullmatch(r"scripts/(?:tick\.sh|phat-controller\.sh|lib/reassessment\.py|spawn-[^/]*\.sh)", path.strip())
+        for path in tier_paths
+    )
+    if harness_core and worker_identity and not re.search(
+        r"\b(?:claude[ -](?:opus[ -]5[.-]5|fable[ -]5[.-]\d+)|gpt-6(?:[.-]2[ -](?:sol|astra)|[ -]astra))\b",
+        worker_identity,
+        flags=re.IGNORECASE,
+    ):
+        notes.setdefault(argument, []).append((
+            "worker-tier",
+            f"{worker_identity} is the Worker on this harness-core card. "
+            "See the premium pairing guidance in skills/autometta-weekly-review/SKILL.md.",
+        ))
+
     if claims_value is not None:
-        claims = [claim.strip().rstrip("/") for claim in claims_value.split(",") if claim.strip()]
+        claims = [claim.strip().rstrip("/") for claim in claims if claim.strip()]
         unclaimed = None
-        for line in outside_fences(deliverables):
-            match = re.match(r"^\s*\d+\.\s+`([^`]+)`", line)
-            if match is None:
-                continue
-            deliverable = path_token(match.group(1))
-            if deliverable is None:
-                continue
+        for deliverable in deliverable_paths:
             deliverable = deliverable.rstrip("/")
             if deliverable == card_relative or deliverable == "state" or deliverable.startswith("state/"):
                 continue

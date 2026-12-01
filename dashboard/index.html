@@ -4,11 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Autometta Dashboard</title>
+  <link rel="icon" href="logo.png" sizes="256x256" type="image/png" />
+  <link rel="icon" href="logo-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="logo-180.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#020617" />
   <link rel="stylesheet" href="dashboard.css" />
 </head>
 <body>
   <header class="header">
-    <h1 id="page-title">Autometta Dashboard</h1>
+    <h1 class="wordmark"><img class="brand-mark" src="logo-a.png" alt="A" /><span class="aw-gradient">utometta</span><span id="page-title" class="title-rest"> Dashboard</span></h1>
     <div class="meta">
       <span id="generated-at">loading...</span>
       <span id="live-status" class="live-status"></span>
@@ -30,6 +35,7 @@
       <div class="stage-heading">
         <h2 title="Click a stage for its card and dispatch breakdown. Queued cards stay at the top. Cached reads count in token totals; cost equivalents are not subscription charges.">Per stage</h2>
         <div id="stage-order" class="repo-filter range-filter"></div>
+        <div id="stage-unqueued" class="repo-filter range-filter"></div>
         <span class="usage-muted usage-key" title="Main tokens are uncached input plus output, including cache writes. Predictions use the same measure. Cached reads are shown separately and still contribute to cost equivalents. ? means the breakdown is unavailable.">Tokens: uncached / ~predicted; +cache separate</span>
       </div>
       <div id="run-totals" class="run-totals"></div>

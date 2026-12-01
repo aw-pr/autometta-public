@@ -37,7 +37,7 @@
     "criteria": {
       "type": "array",
       "minItems": 1,
-      "description": "Per-criterion verdicts in stage-card order.",
+      "description": "Per-criterion verdicts in stage-card order, followed by any extra FAIL entries for constraints and required checks.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -51,7 +51,7 @@
           "id": {
             "type": "integer",
             "minimum": 1,
-            "description": "Acceptance criterion number from the stage card."
+            "description": "Acceptance criterion number from the stage card, or the next consecutive number for an extra FAIL entry."
           },
           "name": {
             "type": "string",
@@ -69,6 +69,21 @@
           "evidence": {
             "type": "string",
             "description": "Concrete evidence supporting the verdict, typically file references or command results."
+          },
+          "failure_class": {
+            "type": "string",
+            "enum": ["implementation", "oracle", "card", "environment"],
+            "description": "Kind of failure, chosen by which repair must come first."
+          },
+          "defect_class": {
+            "type": "string",
+            "minLength": 1,
+            "description": "General class of inputs or behaviours represented by the finding."
+          },
+          "breaks": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Criterion, rule or constraint of the card broken by the finding."
           }
         }
       }

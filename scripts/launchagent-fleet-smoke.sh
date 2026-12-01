@@ -152,4 +152,49 @@ for doc in MANUAL.md docs/setup.md; do
 done
 # AUTOMETTA-CONTRACT-END
 
+legacy_template="$fixture/repos/beta/.autometta/launchagent.plist.tpl"
+sed '/<key>QueueDirectories<\/key>/,/<\/array>/d
+     /<key>AUTOMETTA_HOME<\/key>/,+1d
+     /<key>AbandonProcessGroup<\/key>/,+1d' "$legacy_template" > "$fixture/legacy-template"
+cp "$fixture/legacy-template" "$legacy_template"
+custom_controller="$fixture/custom & controller"
+AUTOMETTA_HOME="$custom_controller" HOME="$home" AUTOMETTA_ROOT="$repo_root" \
+  AUTOMETTA_LAUNCHAGENT_BIN=/usr/local/bin/autometta PATH="$bin_dir:$PATH" \
+  "$repo_root/scripts/install-launchagent.sh" "$fixture/repos/beta" --interval 225 >/dev/null
+request_dir="$custom_controller/tick-requests"
+[[ "$(plist_value "$fleet_plist" QueueDirectories:0)" == "$request_dir" ]] ||
+  fail "legacy template did not gain the controller request directory"
+[[ "$(stat -f '%u %Lp' "$request_dir")" == "$(id -u) 700" ]] ||
+  fail "request directory has unexpected ownership or mode"
+[[ "$(plist_value "$fleet_plist" EnvironmentVariables:AUTOMETTA_HOME)" == "$custom_controller" ]] ||
+  fail "fleet environment does not agree with its request directory"
+[[ "$(plist_value "$fleet_plist" WorkingDirectory)" == "$custom_controller" ]] ||
+  fail "fleet working directory does not agree with its environment"
+[[ "$(plist_value "$fleet_plist" AbandonProcessGroup)" == true ]] ||
+  fail "legacy template did not retain children on job exit"
+[[ "$(plist_value "$fleet_plist" ProgramArguments:0)" == /usr/local/bin/autometta ]] ||
+  fail "stable CLI path was changed"
+[[ "$(plist_value "$fleet_plist" StartInterval)" == 225 ]] || fail "legacy template interval changed"
+[[ "$(plist_value "$fleet_plist" FixtureMarker)" == beta-template ]] || fail "custom plist key was lost"
+cmp -s "$fixture/legacy-template" "$legacy_template" || fail "legacy template changed on disk"
+
+interval="$(plist_value "$fleet_plist" EnvironmentVariables:AUTOMETTA_TICK_INTERVAL_SECONDS)"
+[[ "$interval" == 225 ]] || fail "heartbeat fallback lost the custom interval"
+# Make the signal path unusable and exercise repeated fires with a mock clock.
+chmod 0755 "$request_dir"
+fire_at() (
+  export AUTOMETTA_HOME="$custom_controller" AUTOMETTA_TICK_INTERVAL_SECONDS="$interval"
+  source "$repo_root/scripts/tick.sh"
+  local epoch="$1"
+  date() {
+    if [[ "${1:-}" == +%s ]]; then printf '%s\n' "$epoch"; else command date "$@"; fi
+  }
+  quota_refresh_tick() { printf '%s\n' "$epoch" >> "$fixture/scans"; exit 0; }
+  main
+)
+fire_at 10000
+fire_at 10224
+fire_at 10225
+[[ "$(cat "$fixture/scans")" == $'10000\n10225' ]] || fail "unusable signal path broke heartbeat cadence"
+
 printf 'PASS launchagent-fleet-smoke\n'

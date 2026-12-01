@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dashboard.sh — regenerate ~/.autometta/dashboard/{data.json,
-# index.html, dashboard.js, dashboard.css, vendor/chart.min.js} and
+# index.html, dashboard.js, dashboard.css, icons, vendor/chart.min.js} and
 # optionally open the page in the default browser.
 #
 # --watch keeps regenerating on an interval instead of once. The page polls
@@ -101,7 +101,8 @@ mkdir -p "$dashboard_dir/vendor"
 # Copy static assets. Source of truth is the repo's dashboard/ directory;
 # the controller home is a regenerated mirror.
 src_dir="$autometta_root/dashboard"
-for asset in index.html dashboard.js dashboard.css; do
+for asset in index.html dashboard.js dashboard.css manifest.webmanifest \
+  logo.png logo-a.png logo-32.png logo-180.png logo-192.png logo-512.png; do
   if [[ -f "$src_dir/$asset" ]]; then
     cp "$src_dir/$asset" "$dashboard_dir/$asset"
   else

@@ -26,7 +26,7 @@ const context = vm.createContext({
 });
 const source = fs.readFileSync(process.env.AUTOMETTA_DASHBOARD_JS, 'utf8');
 vm.runInContext(source.slice(0, source.lastIndexOf('  var first =')) + `
-  window.test = { state, charts, draw, chartCommon, stageRoleCell,
+  window.test = { state, charts, draw, chartCommon, stageRoleCell, stageStatusCell,
     stageRowsByRecency, tableHtml, bindSorters, sortControls, initialiseRepoSelection, saveRepoSelection, visibleRepos };
   window.test.captureStages = function (repos) {
     var table = renderPagedTable, order = renderStageOrder, captured;
@@ -119,6 +119,13 @@ for (const dir of ['asc', 'desc']) {
 assert.equal(api.sortRows(pinnedRows.slice().reverse(), [])[0].pinned, true,
   'queue pinning also applies without a custom column sort');
 const renderedStages = api.captureStages(queueFixture);
+const repairing = api.stageStatusCell({status: 'verifier_failed', repair_activity: {
+  phase: 'fixing', label: 'Fixing failure', owner: '<Codex>', display: 'Fixing failure · <Codex> · 6m · updated 2m ago'
+}});
+assert.match(repairing.html, /Verification failed/);
+assert.match(repairing.html, /Fixing failure · &lt;Codex&gt; · 6m · updated 2m ago/);
+assert.match(api.stageStatusCell({status: 'in_progress', repair_activity: {label: 'Waiting for verifier'}}).html,
+  /Waiting for verifier/);
 assert.equal(api.sortRows(renderedStages.rows, [{col: 6, dir: 'desc'}]).slice(0, 3)
   .map(row => row.key).join(','), 'promo-flow/39-map,promo-flow/41-spread,promo-flow/40-list',
   'the actual stage renderer pins all queued rows before applying date sorts');

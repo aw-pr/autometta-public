@@ -14,7 +14,7 @@ State and memory that agents need across sessions live **in the repo**, not in a
 
 ## What this repo is
 
-Autometta is a **pattern library**, not a runtime. v1.1.0: the contract, the loop and the operator surfaces are stable and in daily use; still one human, one machine. The repo contains prose (`README.md`, `docs/`), markdown templates, the skills under `skills/` (`agent-orchestrator`, `autometta-setup`, `autometta-run-design`, `autometta-card-review`, `autometta-oracle`, `autometta-requeue`, `autometta-escalations`, `autometta-learning-log`, `autometta-weekly-review`, `yolo`, `phat-controller`), a shared `memory/` store, and the bash scaffolding for the tick loop (`scripts/`, `schemas/`, `state/`). There is no build and no package manifest - do not invent one. The test suite is the set of `scripts/*-smoke.sh` contract tests, run through `scripts/check-contract-test-gate.sh`; a script change that touches a covered contract should extend or add a smoke.
+Autometta is a **pattern library**, not a runtime. v1.1.0: the contract, the loop and the operator surfaces are stable and in daily use; still one human, one machine. The repo contains prose (`README.md`, `docs/`), markdown templates, the skills under `skills/` (`agent-orchestrator`, `autometta-setup`, `autometta-run-design`, `autometta-card-review`, `autometta-oracle`, `autometta-requeue`, `autometta-escalations`, `autometta-learning-log`, `autometta-weekly-review`, `yolo`, `watch-the-watchers`, `phat-controller`), a shared `memory/` store, and the bash scaffolding for the tick loop (`scripts/`, `schemas/`, `state/`). There is no build and no package manifest - do not invent one. The test suite is the set of `scripts/*-smoke.sh` contract tests, run through `scripts/check-contract-test-gate.sh`; a script change that touches a covered contract should extend or add a smoke.
 
 The repo extracts patterns from two prior projects (`fractals-from-the-90s` dispatch contract; `agentic-rag-kimble` pass 28-29 autonomous loop) and packages them for solo single-machine multi-agent CLI work. See `README.md` for the pitch and `docs/philosophy.md` for the long-form scope.
 
@@ -25,8 +25,15 @@ The repo extracts patterns from two prior projects (`fractals-from-the-90s` disp
 
 The operational roles are the tick (deterministic, including the mechanical
 recovery that used to need an agent) and the operator's orchestration chat,
-plus the worker and the verifier it dispatches. The standard escalation recovery policy is three total worker attempts per stage
-(initial plus at most two diagnosed repairs), recorded on the card and bounded
+plus the worker and the verifier it dispatches, and two more dispatched roles:
+a fixer and a referee. Before a stage fails, the tick runs a bounded fix loop:
+a verifier FAIL whose failed criteria are all implementation defects goes to a
+fixer, then to a fresh verifier, for up to `Fix rounds` rounds (default 10)
+inside a `Loop allowance` of spend. A referee rules on what the loop cannot
+settle, with an `Amendment authority` that defaults to `decide-and-flag`. The
+orchestration chat's work is what the loop leaves: escalations, and decisions
+the referee parks. The standard escalation recovery policy is ten total worker attempts per stage
+(initial plus at most nine diagnosed repairs), recorded on the card and bounded
 by existing budget/quota gates. The orchestration chat may fix implementation
 and demonstrated semantic-preserving harness defects automatically; changed
 requirements, relaxed acceptance or extra limits still need approval.
@@ -62,7 +69,7 @@ Decisions, not preferences. Diverging needs an explicit conversation, not a quie
 - **Sandbox is the role boundary.** Codex `workspace-write` makes worker-self-verification structurally impossible. We *exploit* this rather than lift it. Verifier always runs outside the worker sandbox.
 - **Cross-family verification by default.** Worker in family A, verifier in family B (typically Codex worker, Claude verifier).
 - **Cron + tick > daemon.** A tick reads state, makes one transition, writes state, exits. Resumable, killable, debuggable.
-- **Budget file, not retries.** Hard stop on bounded total spend. No exponential backoff, no circuit breakers.
+- **Budget file, not retries.** Hard stop on bounded total spend. No exponential backoff, no circuit breakers. The fix loop obeys the same rule: it is bounded by a spend allowance and a round ceiling recorded on the stage.
 - **MCP is the only tool integration boundary.** No bespoke RPC.
 
 ## Headless gotchas to never re-learn
@@ -105,7 +112,8 @@ Invariants when reviewing or writing scaffolding. This list is numbered on its o
 - `skills/autometta-escalations/` - work the operator's pending escalations from an orchestration chat.
 - `skills/autometta-learning-log/` - where and how any orchestration chat records halts, harness-caused failures, workarounds and missing guidance as they happen, for the weekly review. Every other orchestration skill points here.
 - `skills/autometta-weekly-review/` - once a week, decide the open harness proposals in `memory/proposals.jsonl` with the operator and card the approved ones (`docs/learning-log.md`).
-- `skills/yolo/` - attend a queued run with the operator away: caps and stop time agreed in one prompt, a written standing authority, a hard stop at a stage's third failed attempt, and a decision log whose lessons go to the proposals ledger.
+- `skills/yolo/` - attend a queued run with the operator away: caps and stop time agreed in one prompt, a written standing authority, a hard stop at a stage's agreed attempt ceiling (ten unless the operator sets more), and a decision log whose lessons go to the proposals ledger.
+- `skills/watch-the-watchers/` - attend the whole fleet from one master chat above the per-repo chats: ceilings agreed in one prompt, one read-only picture (`scripts/fleet-watch.sh`) whose digest decides whether anything needs a look, cover for a repo whose chat has gone deaf, and a fleet log.
 - `skills/phat-controller/` - a pointer: the role is retired, work the queue through `autometta-escalations`.
 
 ## Auth routes: subscription vs API key (agents: read this before any dispatch)

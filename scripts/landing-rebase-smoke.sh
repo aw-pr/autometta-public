@@ -99,6 +99,7 @@ overlap_parks_and_controller_merges_smoke() {
     "$(integration_record awaiting dev "autometta/$fixture_stage" "$verified_tip" false)"
   assert_eq awaiting "$(state_json "$fixture_repo/state/state.yaml" | jq -r '.stages[0].integration.state')" "overlap did not record awaiting"
   assert_eq '' "$(git -C "$fixture_repo" status --porcelain)" "base checkout was dirtied by park"
+  state_apply_json "$fixture_repo/state/state.yaml" '.stages[0].status = "completed" | .current_stage = null'
   "$script_dir/phat-controller.sh" merge-awaiting "$fixture_repo" "$fixture_stage" >/dev/null
   assert_true git -C "$fixture_repo" merge-base --is-ancestor "$verified_tip" dev
   assert_eq merged "$(state_json "$fixture_repo/state/state.yaml" | jq -r '.stages[0].integration.state')" "pc_merge_awaiting did not close clean parked branch"

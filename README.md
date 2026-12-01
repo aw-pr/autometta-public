@@ -2,7 +2,7 @@
 
 **Token-maxing is the gateway drug to AI psychosis. Autometta is a lightweight YOLO pattern library for headless agent orchestration on a single machine without constant human oversight. Worker agents code against requirement cards, verified by cross-family agents: Codex verifies Claude, and vice versa.**
 
-![Runtime](https://img.shields.io/badge/runtime-bash%203.2%2B%20%7C%20python%203-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-91%20of%20101%20passing%20on%202026--11--15-yellow) ![Status](https://img.shields.io/badge/status-single--operator%20daily%20use-orange)
+![Runtime](https://img.shields.io/badge/runtime-bash%203.2%2B%20%7C%20python%203-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-119%20of%20151%20passing%20on%202026--12--01-yellow) ![Status](https://img.shields.io/badge/status-single--operator%20daily%20use-orange)
 
 Autometta turns requirement cards into implemented, independently checked commits. It runs Claude Code and Codex CLI as worker and verifier pairs on one laptop. A cron-driven tick handles dispatch, budgets and recovery. The human writes the cards and takes the decisions the contract cannot.
 
@@ -49,7 +49,7 @@ flowchart LR
   end
 
   LAND["PASS<br/>commit with role trailers<br/>land or await integration"]:::pass
-  KEEP["FAIL<br/>preserve the attempt<br/>escalate to the operator"]:::fail
+  KEEP["FAIL<br/>preserve the attempt<br/>fix loop, referee, then operator"]:::fail
 
   STATE --> CARD --> W
   V --> LAND
@@ -59,6 +59,8 @@ flowchart LR
 The card is the brief for both roles. The worker implements inside its declared permissions and returns a structured envelope. The verifier checks the tree against the card and its frozen assertions. The orchestrator owns the commit and the decision to integrate.
 
 The automated layer is a short-lived tick run by macOS launchd or Linux cron. It reads state, advances whatever is eligible, records the result and exits. Two adjacent stages may overlap when their declared path claims are disjoint; verification and landing stay ordered. A stage that depends on earlier code waits until that code is on its dispatch base.
+
+A FAIL is not the end of a stage either. When every failed criterion is an implementation defect, the tick opens a bounded fix loop: a fixer from the worker's family repairs the preserved attempt, the tick collects its work as one commit, and a fresh verifier judges it, within the card's round limit and token allowance. A dispute about the card or its test, or a loop that stops making progress, goes to a referee from the other family. The referee can order a re-verification or a re-brief, correct a frozen test with proof that the approved meaning is unchanged, or amend the card and flag the change where the card allows it. Only what neither can settle reaches the operator.
 
 A verifier PASS is not the same as integration. If a run branch cannot land cleanly the work waits as `awaiting integration` for the operator. Mechanical recovery is the tick's job. Decisions go to the operator's orchestration chat through lifecycle hooks, with optional idle wake-ups that are batched and rate-limited. There is no scheduled controller agent; that experiment is covered below.
 
@@ -101,6 +103,8 @@ The ledger opened on 2026-11-08. Two weeks in, on 2026-11-22:
 | Rejected | 0 |
 | Still open | 67 |
 
+By 1 December the ledger held 267 proposals: 28 landed, 13 carded, 12 merged, 2 dismissed and 209 still awaiting review.
+
 Two approval rounds have gone all the way round. On 18 November six proposals became [cards 175 to 178](stage-cards/) and all four had landed within two hours. On 22 November three more became cards 179 to 181 and landed in a little over an hour. They fixed things the loop had got wrong about itself: usage from an interrupted dispatch that went uncounted, a verifier's finish time taken from the verifier's own clock, a card's explicit serial flag ignored once it also declared path claims, budget headroom that nobody checked before queueing a batch.
 
 It was not clean. Five of the seven cards passed verification at the first attempt. Card 177 was rejected once by its verifier and card 180 twice before it landed on the third attempt. Another harness card from the same week, 183, reached the three-attempt limit with three worker passes and three independent rejections, and is parked with the work preserved. With 67 items undecided, recording is running well ahead of review, and two weeks is too short to say whether the fixed mechanisms stay fixed.
@@ -135,8 +139,9 @@ The release history records how the contract grew:
 | 2026-08 | v0.2.0: TUI, pipeline pairs, stale-build warning and verifier bake-off |
 | 2026-09 | v1.0.0: typed fact ledger, guarded SDK verifier route, frozen card assertions and network preflight |
 | 2026-10 | v1.1.0: model-scoped reserve, live agent progress, stage dependency graph and Codex admission below full usage |
+| 2026-12 | v1.2.0: bounded fix loop with a fixer and a referee, attempt ledger, stacked starts, seat checks and a learning loop for the harness itself |
 
-Since the tag:
+Since v1.1.0, in v1.2.0:
 
 - **Controller retired.** The scheduled controller agent is gone. Lifecycle notices and bounded native wake-ups replace it.
 - **Card quality.** Card lint, a first-attempt rate, and the card-review and oracle skills.
@@ -144,7 +149,11 @@ Since the tag:
 - **A learning loop.** Harness lessons go to a proposals ledger and are decided at a weekly review. See [How it learns](#how-it-learns).
 - **Failing closed.** An unreadable budget file refuses that repo's dispatch. An unknown Claude quota reading holds Claude dispatch. A provider limit that lands mid-run pins the work on a branch before the stage is rewound. An interrupted dispatch is charged once.
 - **Spend, before and after.** A headroom report at card preparation compares the card and batch estimates with the remaining budget. The dashboard, TUI and ticker show the running dispatch's spend against a typical one. A run summary can be rendered at a finish or a halt.
-- **Unattended runs.** The `yolo` skill attends a queued run with the operator away: caps and a stop time agreed up front, a hard stop at a stage's third failed attempt, and a decision log to read in the morning.
+- **Unattended runs.** The `yolo` skill attends a queued run with the operator away: caps and a stop time agreed up front, a hard stop at a stage's agreed attempt ceiling (ten by default), and a decision log to read in the morning.
+- **A fix loop and a referee.** An implementation FAIL gets bounded repair rounds from a fixer, each judged by a fresh verifier, and what the loop cannot settle goes to a referee from the other family before it reaches the operator. Every FAIL verdict names its failure class, and a candidate that fails the contract check fails its attempt instead of halting the repo. A per-stage attempt ledger records every attempt, fixer round and the stage's total tokens, and the dashboard and TUI show them.
+- **Stacked starts.** A card that opts in can start its worker while its one unlanded prerequisite is still being verified. It is verified and landed only after that prerequisite lands, and a prerequisite that fails holds it without counting a failure.
+- **Advice and seats.** Relevant lessons are shown at carding and dispatch, and each dispatch records which it was shown. Card lint notes a low-tier worker on a harness-core card. The tick reads Claude quota from Claude Code itself when the exported reading is stale or missing, and queue insertion and verifier hand-offs wake the fleet tick.
+- **Fleet attendance.** The `watch-the-watchers` skill puts one master chat above the per-repo chats. A read-only script, `scripts/fleet-watch.sh`, prints the fleet on one screen with a digest over the signals that wait for someone, so the chat spends a turn only when that digest moves. It covers a repo whose own chat has gone deaf and brings the operator decisions, not events.
 
 Three experiments closed against adoption on the way. A resident SDK controller lost to cron plus tick: the SDK session could not create its own session directory inside the sandbox, and a resident process gives up restartability and outside observation for nothing. A worker SDK route was tried and parked: it could not reach its first tool call without widening the very scope the sandbox exists to hold. A terminal multiplexer was retired once the SDK transport covered what it was probing. The postmortems are under `docs/experiments/`. The SDK survives in one seat, the verifier, with a route guard: the raw Claude API SDK returns 429 on a subscription token while `claude -p` answers on the same one, so that pairing is sent back to the CLI (see [SDK verifiers](docs/sdk-verifier.md)). The bets did not change; the passes since v0.1 have been about making the loop remember what it learnt and refuse to lie about what it checked.
 
@@ -161,7 +170,7 @@ The [lessons](docs/lessons.md) file records twenty-three headless gotchas, each 
 
 ## Evidence and limits
 
-One operator runs this daily across several repositories. The latest tag is v1.1.0, dated 2026-10-09. The tag means the contract, loop and operator surfaces are stable. It does not mean teams or production.
+One operator runs this daily across several repositories. The latest tag is v1.2.0, dated 2026-12-01. The tag means the contract, loop and operator surfaces are stable. It does not mean teams or production.
 
 | Evidence | What it shows |
 | --- | --- |

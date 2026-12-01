@@ -74,7 +74,11 @@ one-line report and ends.
    (`scripts/facts-query.sh --subject <stage>`), the file and anchor. Where
    a reference cannot be opened or does not say what the proposal says it
    says, note that; it lowers the recommendation, it does not delete the
-   proposal.
+   proposal. For a proposal that carries advice, run `autometta lessons
+   outcomes <repo> --id <id>` and read how often it was shown, applied or
+   unreported, and what the independent verifier then said. That is an
+   observation, not evidence that the advice caused a PASS, and it never
+   moves the proposal on its own.
 3. **Cluster by cause.** Group proposals that would be closed by the same
    change, or that describe the same mechanism from different runs. Keep the
    best-evidenced id as the survivor and `scripts/proposals.sh merge <dup>

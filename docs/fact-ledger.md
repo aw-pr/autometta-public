@@ -68,6 +68,14 @@ one outcome this design does not allow.
 
 ## Vocabulary
 
+On a PASS, the tick records stage spend as `measured` facts, sourced from
+`state/cost-log.jsonl`. The stage id is the subject. The objects are
+`total_tokens=<figure>` and, when a cost is available,
+`cost_usd_est=<figure>`. The figures match the landing trailers, including
+the trailing `+` for unread token rows or unpriced cost rows. When the
+candidate is already committed, the tick puts the measurements in
+`state/facts-pending.jsonl` for the next landing commit to drain.
+
 The `predicate` field is a closed enum of eight. Subjects and objects are
 plain strings, but use the identifiers the rest of the repo already uses:
 stage ids, commit SHAs, repo-relative paths, gotcha labels, agent identity

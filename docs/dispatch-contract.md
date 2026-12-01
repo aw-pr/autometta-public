@@ -8,7 +8,7 @@ The contract is family-agnostic. The same shape works for a Claude Code worker, 
 
 ## Contract version
 
-**Contract version: 3** (2026-09-06).
+**Contract version: 6** (2026-12-01).
 
 A change to the shape of the contract is a versioned decision, so the shape carries a number and a reason. Anything that alters what the roles owe each other, what a stage card must carry, or the set of states a stage can be in, bumps it. Wording, examples and typo fixes do not.
 
@@ -17,6 +17,9 @@ A change to the shape of the contract is a versioned decision, so the shape carr
 | 1 | up to 2026-08-23 | The seven steps, contract tests, the pass-2 stage lifecycle with `pending, in_progress, completed, failed, stalled, verifier_failed`. Unnumbered at the time; recorded here as the shape everything before card 43 was written against. |
 | 2 | 2026-08-24 | Adds the terminal `superseded` stage status: a card an operator has decided should not run, which is not a failure. See [Stage statuses](#stage-statuses). |
 | 3 | 2026-09-06 | Requires every new card to declare path claims or explicit serial dispatch, and replaces the repository-wide pairing failure latch with per-stage attributed failure history. See [Pipeline pairing](#pipeline-pairing). |
+| 4 | 2026-11-30 | Adds the fixer role and a separately counted round of repair on a preserved commit. |
+| 5 | 2026-11-30 | The tick can dispatch and collect fixers in a bounded fix loop and send each accepted candidate to a fresh verifier. |
+| 6 | 2026-12-01 | A cross-family referee rules on unresolved failures. Changes to the contract require an operator flag and independent verification. |
 
 Version 2 is additive. A `state.yaml` written against version 1 validates and ticks identically under version 2; there is no migration step.
 
@@ -58,8 +61,9 @@ Before dispatch, the orchestrator runs `templates/orchestrator-checklist.md` aga
 Every queued card must also state its scheduling choice. It either declares
 repo-relative `Path claims` and is eligible for pairing, or carries the exact
 line `- **Dispatch:** serial`. `add-stage.sh` refuses a new card that declares
-neither. Historic queued cards without claims remain serial and are not
-rewritten.
+neither. A dependency card (`Depends on`) may opt in to overlap with
+`- **Dispatch:** pipeline` plus claims; see `docs/dependency-graph.md`. Historic
+queued cards without claims remain serial and are not rewritten.
 
 ### Step 2: Worker prompt assembly
 
@@ -85,6 +89,8 @@ The acceptance command runs in the verifier's environment, not the worker's. A v
 
 The verifier returns a structured report: which criteria passed, which failed, evidence for each. The report is consumed by the orchestrator; the verifier does not act on its own findings. A failing verifier report is the orchestrator's signal to re-brief, surface to the user, or abandon the stage, depending on the failure budget.
 
+Each FAIL entry names its `failure_class` (`environment`, `card`, `oracle` or `implementation`, in repair order), describes the wider set of cases in `defect_class`, and cites the criterion, rule or constraint in `breaks`. Give each breached constraint and each failed required check its own FAIL entry after the card's numbered criteria. Quote the constraint or name the check in `breaks`. Put findings outside the card's criteria, rules and constraints in `additional_findings`, where they do not affect the verdict. The schema keeps the classification fields optional for compatibility.
+
 Cross-family verification is the default. Worker in family A, verifier in family B. Two independent training distributions reduce the chance both will hallucinate the same green.
 
 ### Pipeline pairing
@@ -100,6 +106,18 @@ claiming `scripts/tick.sh` or `scripts/lib` remains serial. `current_stage`
 stays the ordered landing head. The tail waits for the head, then passes through
 the actual-diff overlap check and rebase path before verification, so strict
 landing order does not change.
+
+Landing is head first for every pair. The tail carries an order link to its
+head from the moment the pair forms. While the link stands, the tail does not
+land ahead of a head that is pending, in progress or awaiting integration, and
+never lands with a file its head's landed diff changed, at the tick's
+fast-forward, at `phat-controller.sh merge-awaiting` or at the deprecated
+commit in the subscriber checkout. A head that fails releases its tail, which
+then lands by a plain fast-forward. Two adjacent dependency siblings may pair
+only when both opt in with `Dispatch: pipeline` and claims, share the same
+prerequisite set, and the base still sits at the head's recorded dispatch tip.
+Siblings that edit the same file stay serial. `docs/dependency-graph.md` holds
+the full rules.
 
 A member failure drops only the current pair to serial and never latches
 pairing off for the repository. Only failures caused by pairing are counted:
@@ -148,10 +166,28 @@ The orchestrator identity is read from the stage card's `Orchestrator` metadata 
 
 **phat-controller verb commits carry the same shape.** The `scripts/phat-controller.sh` verbs write commits of their own (a card re-brief, a merge of an already-verified run branch), and they follow the rule the same way: the author is the model asserted for the call through `AUTOMETTA_CONTROLLER_IDENTITY` (or `AGENT_WHOAMI`), and the role travels in `Autometta-Controller` plus a plain `Co-Authored-By`. Attributing them to the role itself was the earlier behaviour and it was wrong in one specific way: the author field is `git shortlog`'s grouping key, so `Phat Controller <phat-controller@local>` appeared as a contributor that is neither a person nor a model, and the model that actually did the work went unrecorded in git. The journal is unaffected either way; its `actor` field has always been the role, which is correct there. Where `agent-whoami` cannot name the model the author falls back to the role, which is no worse than the behaviour it replaced, and the `Co-Authored-By` line is dropped so a commit is not co-authored with itself. Query it with `git log --format='%(trailers:key=Autometta-Controller,valueonly)'`.
 
+When the tick creates the landing commit and the stage has cost rows, it
+appends `Autometta-Tokens: <tokens> (<attempts> attempts)` after the role
+trailers. The token total includes cached input. The parentheses also show
+fixer rounds and unread rows when present. With unread rows, a `+` follows
+the token figure. With priced rows the tick adds
+`Autometta-Cost-Est: <cost to two decimals> USD`. With unpriced rows it adds a
+`+` to the cost figure and follows `USD` with `(<count> unpriced)`.
+
+```text
+Autometta-Tokens: 4200000+ (3 attempts, 1 fixer round, 1 unread)
+Autometta-Cost-Est: 3.00+ USD (2 unpriced)
+```
+
+Use `git log --format='%(trailers:key=Autometta-Tokens,valueonly)'` to query
+the token trailer. These trailers are exclusive to landing commits created
+by the tick. The total for an already-committed candidate is recorded in the
+stage attempt ledger.
+
 **The orchestrator commits, not the worker.** The worker leaves a dirty working tree as its deliverable; the verifier evaluates that dirty tree and writes its artefact; the orchestrator reads the artefact's `overall` field and acts:
 
 - `overall: PASS`: orchestrator stages the non-state working-tree changes and commits with `--author=<worker-identity>`, plain `Co-Authored-By` trailers for the orchestrator and verifier, and the `Autometta-Orchestrator` / `Autometta-Worker` / `Autometta-Verifier` role trailers (see the attribution note above). The commit subject is `<stage-id>: <headline>`, where the headline comes from the verifier artefact's `headline` field if present, otherwise from the stage card's title line. The stage moves to `completed`; the commit SHA is recorded in `state/state.yaml`.
-- `overall: FAIL` (or a missing / malformed `overall` field, treated as FAIL by the orchestrator): no commit. The stage moves to `verifier_failed`, `current_stage` is cleared, and the dirty working tree is left intact for the operator to inspect, amend the stage card, and re-run, or revert.
+- In a single verifier report or an individual panellist artefact, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel vote. On `overall: FAIL`, or if `overall` is missing or malformed, the orchestrator withholds the delivery commit, moves the stage to `verifier_failed`, clears `current_stage`, and leaves the dirty working tree intact for operator review.
 - Backward-compat: if a worker on an older prompt self-committed before the verifier ran, the working tree on a PASS artefact will be clean. The tick logs a deprecated-path warning and marks the stage `completed` without erroring. New stages should rely on the orchestrator commit path so the `Co-Authored-By: <verifier>` trailer appears in `git log`.
 
 **Committed is not integrated.** The commit lands on the stage's run branch, inside its own worktree. Whether it reaches the base branch depends on whether base moved between dispatch and PASS, and during an active session it usually has: any orchestrator commit to base produces it. Both outcomes are written to the stage's `integration` record in `state/state.yaml`.
@@ -162,6 +198,14 @@ The orchestrator identity is read from the stage card's `Orchestrator` metadata 
 Neither path checks a branch out in the shared checkout at `repo_root`. See `docs/tick-loop.md` section (j).
 
 This concentrates the commit decision at the one point where the verifier verdict is known. A worker that self-committed before the verifier ran would land its diff with an unknown verifier identity (the cross-family co-author trailer would be missing on every commit) and would force a `git revert` whenever the verifier later said FAIL. See [[memory/decision-orchestrator-commits-on-verifier-pass]] for the full rationale and rejected alternatives.
+
+### Fixer after a verifier FAIL
+
+The chat or tick holding the current repair claim in phase `fixing` can dispatch a fixer on the preserved commit. The fixer uses the worker's family, sandbox and auth route. It may edit the implementation within the card's deliverables. Git metadata, the card and frozen assertion blocks are outside its write authority.
+
+Each dispatch increments the stage's `fixer_round`. The current card's `Fix rounds` sets the limit, falling back to `Recovery attempts` or 10. The card's implementation attempt stays at its previous value. The fixer records a reproduction, defect class, sweep and passing result for each failed criterion, or returns a dispute with evidence or a reason it is blocked.
+
+The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed` until the claim holder arms reassessment for independent verification. The tick calls the same repair operations when it owns a round of the [fix loop](tick-loop.md#fix-loop). A landed fixer commit retains the fixer's authorship.
 
 ## Contract tests: freezing acceptance as executable assertions
 
@@ -175,7 +219,7 @@ Three roles touch the contract test, and no role both writes the assertions and 
 
 - **Orchestrator authors and records the assertions (step 1).** They are written from the card's intent before any implementation exists, and their digest is recorded on the card before it is queued. `scripts/add-stage.sh` refuses a card that names a test file without a `sha256:` assertions digest. A card with no contract test remains valid. This queue-time check would have caught cards 113, 114 and 124 in the 108-124 batch; card 124 landed with a worker-authored test. The worker does not author its own oracle, so the test cannot be tautological: it asserts what the card intended, not what the code happens to do. Before queueing, the orchestrator also proves the block red on the base and green against a throwaway reference, and records that on the card's `Oracle proof` line.
 - **Worker satisfies the assertions (step 3), without editing them.** The worker may add fixtures, imports, and scaffolding around the frozen block, but the assertion lines between the markers are read-only to it. A worker that believes an assertion is wrong surfaces a blocker (worker prompt step 6) rather than editing the assertion to suit its implementation.
-- **Verifier runs the assertions and guards the freeze (steps 4-5).** The acceptance command is the contract test. The verifier also checks that the frozen block was not weakened: it recomputes the block digest and compares it to the digest the card declares. A changed assertion whose new digest is not recorded in the card is an automatic FAIL, independent of whether the other criteria pass.
+- **Verifier runs the assertions and guards the freeze (steps 4-5).** The acceptance command is the contract test. The verifier also checks that the frozen block was not weakened: it recomputes the block digest and compares it to the digest the card declares. A changed assertion whose new digest is not recorded in the card is an automatic FAIL, independent of whether the other criteria pass. Under the tick the verifier never sees that case: the required contract check refuses the candidate before the verifier starts, and the tick records the FAIL verdict with the checker's output (see The gate).
 
 This three-way split is stronger than worker-writes-and-verifier-checks, because the party that authors the spec (orchestrator), the party that satisfies it (worker), and the party that polices it (verifier) are three different sessions, in at least two different model families.
 
@@ -218,7 +262,7 @@ Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` 
   cd '/path/to/subscriber worktree' && '/path/to/autometta/scripts/check-contract-test-gate.sh' --verify-card '/path/to/stage-cards/NN-foo.md'
   ```
 
-  The card may live in the subscriber's main checkout; the named test is always read from the run worktree. Single and panel CLI prompts preserve subscriber prose and append this command with an executed receipt that explicitly supersedes stale repo-relative instructions. CLI verifiers repeat the command independently. All SDK transports use the shared per-stage context builder, which supplies the command, exit code and observed digest evidence to verifiers without a shell. These paths and results stay outside the cacheable rubric. A failed required check stops dispatch or SDK context construction before a PASS can be accepted. Record the command, exit code, test path, declared and actual digests, and routed result in the verifier artefact; missing evidence prevents PASS.
+  The card may live in the subscriber's main checkout; the named test is always read from the run worktree. Under the tick the command also carries `--base <dispatch_base_tip>`, the stage's recorded dispatch base, so a change the worker committed is gated as an uncommitted one is. Single and panel CLI prompts preserve subscriber prose and append this command with an executed receipt that explicitly supersedes stale repo-relative instructions. CLI verifiers repeat the command independently. All SDK transports use the shared per-stage context builder, which supplies the command, exit code and observed digest evidence to verifiers without a shell. These paths and results stay outside the cacheable rubric. A failed required check stops dispatch or SDK context construction before a PASS can be accepted. Under the tick, a check that refuses the candidate tree but passes a detached copy of the stage's recorded `dispatch_base_tip` fails the attempt rather than the repo: the spawn exits 65, and the tick writes a FAIL verdict naming the check, with its command, exit status, the checked test path and its output as evidence, and takes the ordinary FAIL path (work preserved on its `wip/` ref, `verifier_failed`, no halt). A check that cannot run, a checker line on stderr that is not its own, a base tree that fails it as well, a refusal at a stage with no recorded base tip and a refusal at a reassessed stage remain a dispatch configuration fault (`docs/tick-loop.md`). Record the command, exit code, test path, declared and actual digests, and routed result in the verifier artefact; missing evidence prevents PASS.
 - **At commit (backstop).** The orchestrator can chain the staged gate into pre-commit alongside the publish-guard scan. Because the orchestrator is the only party that commits (step 7), this covers every stage that lands.
 
 Scaffolding changes that preserve the frozen block keep its digest unchanged and pass. The freeze check does not execute assertions: run the card's acceptance commands separately.
@@ -228,6 +272,25 @@ To regenerate the digest after a deliberate assertion change, run `scripts/check
 The gate distinguishes three states for a staged file, not two. A file no card names as its contract test is genuinely not the gate's business and is skipped. A file a card names as its contract test but that carries no `AUTOMETTA-CONTRACT-BEGIN`/`AUTOMETTA-CONTRACT-END` block is a violation, not a skip: absent and broken are different, and a gate that treats "nothing to check" as "nothing wrong" fails open, which is worse than no gate at all, because a passing gate is read as evidence. A marked file is recomputed and compared to its card's declared digest as described above. Consequently, a card whose `Assertions digest` line is prose rather than a real `sha256:` digest does not satisfy the contract-test requirement, and a card naming a test that carries no marker block will not dispatch clean: the worker prompt calls for the frozen block to exist and the card to record its real digest before the stage is considered done.
 
 A regression smoke that no stage card freezes may instead declare `AUTOMETTA-CONTRACT-NONE reason=<text>` on a comment line of its own. This opt-out is for regression suites, not a test a card relies on as its contract: the gate rejects a file that carries both markers, omits the reason, or is named by a card with a real `sha256:` assertions digest.
+
+### Tuning after landing
+
+A card may designate a setting for operator tuning after landing. Record the
+value used for acceptance, the permitted range and units, and the behavioural
+checks that must continue to pass. In the frozen test, exercise the accepted
+value through an explicit fixture and check that the production setting is in
+range. During initial verification, read the actual production default and record
+its agreement with the acceptance value in the verdict. If the exact default
+must stay fixed for future releases, assert it in the regression instead.
+
+Once independent verification has passed and the revision has landed, the
+operator may select a value in the declared range. Record the accepted revision,
+digest and value, the operator's selection, and the affected regression results
+with the tuning change. Exercise the new production value as well as the
+original fixture. The accepted run and its verdict remain historical evidence.
+For older cards with an exact frozen default, or a value outside the agreed
+range, obtain an explicit amendment and retain the earlier digest and verdict.
+An open or failed run still uses its original acceptance criteria.
 
 ### Card lint
 
@@ -477,8 +540,11 @@ whether the push landed) on the stage in `state/state.yaml`, leaving branch
 and worktree standing for manual integration; `autometta status` lists them. On verifier FAIL, `tick.sh` automatically
 commits the non-state diff on the run branch with the worker as author, pins
 the commit at `wip/<stage>-attempt-<n>`, and records that ref and SHA as
-`wip_branch` and `wip_commit` in the stage record. A clean worktree has
-nothing to preserve. A preservation error is loud but non-fatal: the tick
+`wip_branch` and `wip_commit` in the stage record. A clean worktree whose
+run branch carries commits ahead of the dispatch base, none of them yet on
+a `wip/` ref of the stage, has its run tip pinned the same way, so requeue
+cannot delete the only ref that holds them. A clean worktree with nothing
+ahead of the base has nothing to preserve. A preservation error is loud but non-fatal: the tick
 leaves the worktree standing and completes the FAIL transition.
 
 A preserve stays inside its run worktree. The tick force-adds the paths a
@@ -497,7 +563,7 @@ not garbage-collected automatically.
 The operator's orchestration chat performs this re-brief-and-requeue step
 (`scripts/phat-controller.sh`, `docs/tick-loop.md` section (k); the tick itself
 retries a dead worker once). It reads the verifier artefact and the
-`wip_commit` diff and follows the recorded recovery policy: three total worker
+`wip_commit` diff and follows the recorded recovery policy: ten total worker
 attempts by default, with diagnosis and repair before each requeue. It acts
 automatically within the agreed outcome, preserves failed artefacts and records
 actual dispatches in the card's Recovery log; resettable tick counters are not
@@ -505,9 +571,16 @@ the total. `requeue-stage.sh --keep-budget` preserves all runtime gates. An
 orchestrator may correct a demonstrated harness bug with unchanged criteria,
 thresholds, coverage and independent evidence, recording old/new digests and
 production-shaped positive/negative proof. Changed requirements, relaxed
-acceptance, extra spend or a fourth attempt need explicit operator authority.
-A stricter existing operator limit wins. This is chat-managed recovery on
-failure hooks, not an unconditional model-retry loop in the tick.
+acceptance, extra spend or an eleventh attempt need explicit operator authority.
+A stricter existing operator limit wins.
+
+Before the chat is involved, the tick runs a bounded fix loop
+(`docs/tick-loop.md`, Fix loop). When every failed criterion is an
+implementation defect, a fixer repairs the preserved candidate and a fresh
+verifier judges it, for up to `Fix rounds` rounds (default 10) inside a `Loop
+allowance` of spend. Cases the loop cannot settle go to a referee, whose
+`Amendment authority` defaults to `decide-and-flag`. The chat works what the
+loop leaves behind.
 
 The same applies where there is no verifier artefact at all: a stage that went
 `stalled` because its worker exited without a dispatch envelope still has its
@@ -521,7 +594,12 @@ unrecoverable ones are few. The governing distinction is that they may change
 met**. Forbidden without exception: editing a card's acceptance criteria,
 objective or specification; verifying one's own dispatches; rewriting history,
 pushing non-fast-forward, or moving a publish branch outward; lifting one's own
-spend caps; resolving a merge conflict. The list is owned by
+spend caps. A landing conflict is the one qualified item: a chat may resolve
+one only where the run's start prompt allows it, the resolved tree is a new
+candidate that needs a fresh verifier PASS before it lands, and the tick never
+resolves a conflict, nor does a worker or a verifier. The dispatched referee's
+authority over a frozen test is the bounded authority of `Amendment authority`,
+not the chat's. The list is owned by
 `docs/proposals/orchestrator-role-review.md`. The operator may step outside it
 only in the conversation and by explicitly authorising it.
 
@@ -945,3 +1023,13 @@ separate, later card.
 6. `docs/verification.md` (stage 1): the gate model, in more detail than the acceptance section here.
 7. `docs/setup.md`, `docs/deployment.md`, and `docs/observability.md`: pass-2 operator flow.
 8. `stage-cards/`: real stage cards used to build Autometta itself.
+
+## Referee rulings
+
+A chat or the tick calls `phat-controller referee REPO STAGE [TRIGGER [VERDICT]]` on a preserved failure. The referee runs in the other family from the fixer. It reads the failure history and writes its ruling and proof artefacts under `state/uat/<stage>/referee/<round>/`. The controller checks the dispatch snapshot and commits permitted changes. A fresh verifier judges every proposed landing against the Objective.
+
+The dispatch record at `state/uat/<stage>/referee/<round>.dispatch.json`, its SHA-256 on the stage and the authority in the committed card make changes to the recorded inputs tamper-evident against an unsandboxed referee.
+
+The default amendment authority is `decide-and-flag`. A card at its dispatch base or the run state can select `park`, in which case the controller records a proposed amendment for the operator. Corrections and tightenings require four proofs. Every applied change to the frozen test or a criterion creates a hand-back entry in `state/referee-flags.jsonl`. Read these with `phat-controller referee-flags REPO [--since TIME]`.
+
+The command prints one JSON result. Exit 0 means a referee started or its ruling supplied a reassessment decision or fixer brief. Exit 3 covers a live referee, refusal, or a ruling that parks. Exit 1 reports a missing ruling or an operational failure.

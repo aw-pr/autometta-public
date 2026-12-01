@@ -540,3 +540,62 @@ Before queueing, the orchestrating chat runs `autometta-card-review` and
 frozen block. Planning allowance 19M (4, 4, 5, 6) against a role median of
 1.0M and p95 of 3.7M. promo-flow is held (`operator-hold`) with card 36
 requeued as a repair until this batch lands.
+
+## Fix loop batch 198-206, designed 2026-11-30
+
+**Approved by the operator on 30 November 2026; not yet queued.** The design, its evidence and the decisions that await
+the operator's yes are in
+[`docs/proposals/fix-loop.md`](../docs/proposals/fix-loop.md) (ledger entry
+P-20261130-b29c). In short: 29
+halts in five weeks, 13 of them `failure-cap` and 13 `token-cap`; one FAIL in
+five waits more than four hours for its next attempt; about four FAILs in ten are
+small code defects and a third are the card or its frozen test; and the
+repair routes that would close them (`recovery-plan`, `reassess`) can only be
+driven from an orchestration chat. The batch moves diagnosed repair into
+dispatched roles, first as a verb a chat calls, then as a loop the tick runs.
+
+| Card | Outcome | Worker | Verifier | Contract test | Needs decision |
+| --- | --- | --- | --- | --- | --- |
+| [198](198-verdict-failure-class.md) | Each failed criterion carries a failure class, the wider defect class and the criterion or rule it breaks; an overall FAIL always names a failed criterion | GPT-6.2 Sol, medium | Opus 5.5, high | `scripts/verdict-class-contract-smoke.sh` | none |
+| [199](199-contract-check-fails-attempt.md) | A candidate that fails the required contract check gets a FAIL verdict; the repo is not halted (P-20261126-ea6f) | Opus 5.5, medium | GPT-6.2 Sol, high | `scripts/contract-check-fails-attempt-contract-smoke.sh` | none |
+| [199a](199a-failed-stage-not-awaiting.md) | A stage that failed verification is never awaiting integration: the reaper records none, `merge-awaiting` refuses it, `reassess` clears a stale record (P-20261130-f645) | GPT-6.2 Sol, medium | Opus 5.5, high | `scripts/failed-stage-not-awaiting-contract-smoke.sh` | none |
+| [200](200-fixer-role.md) | A chat starts a dispatched fixer in the standing run worktree on the preserved commit: role, prompt, envelope, spawn mode and the `fix` verb | GPT-6.2 Astra, medium | Opus 5.5, high | `scripts/fixer-role-contract-smoke.sh` | 2 |
+| 200a | `fix-collect` turns a fixer's work into one child commit and a `repair` decision that `reassess` accepts, with the card's attempt advanced; cut from the 200 draft at card review | GPT-6.2 Sol, high | Opus 5.5, high | to be named | 2 |
+| 201 | The tick runs the fix loop: fixer then verifier on an implementation-class FAIL, inside `Fix rounds` (default 10) and `Loop allowance`, with rounds inside the loop not counted as run failures and one loop record per stage | Opus 5.5, high | GPT-6.2 Astra, high | to be named | 1, 4, 5 |
+| 202 | A referee rules on what the loop cannot: frozen-test correction or tightening under the four proofs, a sharper brief, one tier step-up, or an amendment it decides and flags; `Amendment authority` on the card, default `decide-and-flag` | GPT-6.2 Astra, high | Fable 5.2, high | to be named | 3, 6 |
+| 203 | The recovery policy, the negative list, the card template and the escalations, yolo, requeue, run-design and card-review skills describe the loop; a chat may resolve a landing conflict that then needs a fresh PASS | Sonnet 5.5, medium | GPT-6.2 Sol, high | None (prose; grep checks) | 7 |
+| 204 | A measured second opinion on passed stages: a frontier verifier re-reads a sample of stages passed by Sonnet 5.5 and by Opus 5.5 and the report gives a false-PASS rate per verifier model | orchestration chat, by hand | n/a | None (experiment; report under `docs/experiments/`) | 9 |
+| 205 | `card-lint` notes a worker below the frontier-reasoning tier on a harness-core card; `scripts/models.sh` defaults and the panel labels match the registry; the requeue skill's step-down edits what the spawn scripts read | GPT-6.2 Sol, medium | Sonnet 5.5, high | to be named | 9 |
+| 206 | A stacked start: one dependent card may start from its head's unverified branch once the head's worker has passed, by rules S1 to S8 in the note; verified only on the landed head | Opus 5.5, high | GPT-6.2 Astra, high | to be named | 8 |
+
+Order and gates: 198, 199, 199a, 206, 200, 200a, 201, 202 are serial, each
+`Depends on` the one before, because each touches `scripts/tick.sh`,
+`scripts/phat-controller.sh` or the verdict that the next one reads. 199a
+fixes P-20261130-f645 on its own: a failed reassessment leaves the stage
+awaiting integration, which refuses the next reassessment and, by reading
+the code, lets `merge-awaiting` land a candidate that failed verification.
+No subscriber's state held such a record on 30 November 2026. 203 depends on 202. 204 is independent of all of them and can run as
+soon as its spend is agreed. 205 is independent and may pair with 203.
+
+198, 199 and 199a are ready to queue as of 30 November 2026: frozen tests
+digested and red on the base for each card's reason, baselines recorded, a
+Codex seat check run, and one Codex cold read folded in. The 200 draft holds
+the whole fixer specification and is cut into 200 and 200a at card review;
+it is too wide for one dispatch as it stands. The cards after them are written
+once those have landed, because their anchors in `scripts/tick.sh` move with
+each landing. Before queueing, each later card goes through `autometta-card-review` and
+`autometta-oracle` as the first three did.
+
+Planning allowance, from the pair medians in the cost log: 198 about
+8M cache-inclusive tokens for one attempt, 199 about 12M and 199a about 10M, 200 and 200a about
+8M each, 201 and 202
+about 16M each (195, on the same file, took 8M an attempt at this pairing).
+
+The operator's answers of 30 November are in the note: decide and flag, a
+flat ten rounds watched for a week, stacked start carded now as 206 and
+placed fourth so it can be tried on this week's large runs, token caps
+raised to a 2,000M backstop and the failure cap to 5 (configuration, applied
+that day), and YOLO carry-over through Claude session stops by default
+(`skills/yolo/SKILL.md`, P-20261130-7dd6). 198, 199 and 199a are the first
+wave; the cards after them are prepared and queued in order as each
+predecessor lands.

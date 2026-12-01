@@ -20,9 +20,12 @@ another model-driven controller loop.
 - `state/budget.json`: spend caps, tick usage, failure counters, halt reason.
 - `state/logs/<stage-id>-worker.log`: worker process log.
 - `state/logs/<stage-id>-verifier.log`: verifier process log.
+- `state/logs/<stage-id>-fixer.log` records the current fixer dispatch. Collection copies it to `state/uat/<stage-id>/fix/<round>/fixer.log`.
+- `state/fixers/<stage-id>.json` records the fixer's result. The registry role is `fixer` and the lifecycle notices are `fixer_started` and `fixer_finished`.
 - `state/verifiers/<stage-id>.json`: structured verifier result.
+- `state/uat/<stage-id>/attempts.jsonl` records the ordered events for a stage across requeues.
 - `state/active-agents/<pid>.json`: per-agent liveness registry, one file
-  per dispatched worker or verifier currently in flight.
+  per dispatched worker, fixer or verifier currently in flight.
 - `state/recent-agents/<pid>-<stage-id>.json`: completed agent runs,
   moved here by the heartbeat watchdog when the process exits.
 - `state/heartbeat.json`: latest watchdog report (per-agent flags for
@@ -47,6 +50,14 @@ Print the current controller status:
 autometta status
 ```
 
+For the whole fleet on one screen:
+
+```sh
+scripts/fleet-watch.sh
+```
+
+It prints one row per enabled subscriber (the stage in flight, queue depth, blocked stages, consecutive failures, spend and tick counters against their caps, any halt or pause, the wake-up owner and its lease, waiting escalations), then the quota windows with the age of each reading, then a list of signals. It reads state and writes nothing. A signal is an observation, such as `queue-empty`, `no-live-owner` or `escalation-waiting`; it never names an action. `--json` prints the same picture as data. `--since-digest <digest>` prints one line when the signals that wait for someone are unchanged, which keeps a master chat's check-in cheap (`skills/watch-the-watchers`). Signals that resolve themselves, such as a pause or a session window at its line, are marked `~` and left out of the digest. The picture also lists the last few Claude session windows from the tick's own log: the peak each reached, what was left unused at its reset, how long it sat at or over the line where new cards stop, and the holds and provider limit exits inside it. That is the evidence for moving `window_reserve.percent`. `scripts/fleet-watch-smoke.sh` covers it against a fixture fleet.
+
 To summarise a run at its finish or halt boundary, `scripts/run-summary.sh REPO RUN_ID finished|halted` prints one JSON summary to stdout and writes nothing (see `docs/tick-loop.md`, "Portable run summary").
 
 ### First-attempt history
@@ -56,6 +67,35 @@ list landed stages and the first-attempt clean rate. A stage is clean only when
 its history has no failed WIP attempt, no `## Re-brief` section in its card and
 no phat-controller re-brief commit. The command reads git history and cards
 only, so its rate also covers eras before `state/cost-log.jsonl`.
+
+### Stage attempt ledger
+
+`state/uat/<stage-id>/attempts.jsonl` is the append-only per-stage event log.
+Each line carries a schema version, sequence number, UTC write time, stage,
+event, attempt number, source and stable event key. A repeated `key` leaves
+the file unchanged. The attempt number counts worker starts and begins at
+zero. Fixer rounds have their own count.
+
+| Event | Writer and key |
+| --- | --- |
+| `worker_started` | `register-agent.sh` after worker registration. Keyed by PID and registry start time. |
+| `verifier_started` | `register-agent.sh` after each verifier registration, including the panel parent and each member. Keyed by PID and registry start time. |
+| `verdict` | `tick.sh` when it consumes the verifier artefact. Keyed by the report's SHA-256. |
+| `requeued` | `requeue-stage.sh` after the state reset. Keyed by UTC time and script PID. |
+| `reassessed` | `phat-controller reassess` after arming the stage. Keyed by the decision file's SHA-256. |
+| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. |
+| `landed` | `tick.sh` after the PASS commit is available, before integration. Keyed by commit SHA. |
+
+Readers skip lines that do not parse. Event summaries skip event types they
+do not yet know. A torn line stays on disk and is excluded from the sequence
+count. Requeue and retention preserve the ledger, and a write error is
+logged without changing the stage decision.
+
+`autometta attempts show <repo> <stage>` prints the events and the stage's
+dispatch total. `autometta attempts backfill <repo> [<stage>]` previews events
+derived from the cost log for stages missing a ledger. Add `--write` to save
+them. The source is `backfill` and fields the spend record cannot supply are
+null, including verdict failure classes.
 
 ### What an operator now has
 
@@ -79,6 +119,20 @@ card detail pane, which carries the stage card under the metadata and scrolls
 with `j`/`k`; `o` pages that card read-only in a tmux window, and `O` opens it in
 the desktop's default viewer, which can usually write to it. The escalations
 panel title carries the pending count from `scripts/escalations.sh list`.
+
+The pinned card shows worker attempts used against the recovery ceiling
+(`?` if unknown), the last twelve verdicts and any fixer rounds from
+`attempts_ledger`. An ellipsis marks earlier verdicts. It also shows
+cache-inclusive tokens, estimated cost in USD and the attempts covered by
+`stage_totals`. `verifier runs` counts verifier dispatches against the
+verifier cap (three by default). The attempt count above it tracks worker
+dispatches against the card's `Recovery attempts` ceiling.
+
+The **This run** panel shows cache-inclusive tokens, estimated cost, attempts
+and any fixer rounds from `current_run.run_totals`. In both totals, tokens
+are displayed in thousands. A `+` marks a lower bound for tokens when some
+dispatch usage was unread, or for cost when some rows could not be priced.
+A null cost is omitted.
 
 The `[3] Agents` panel shows live agents followed by the queued next stages.
 Queued rows come from the aggregate payload's `queue` field and are display-only;
@@ -231,7 +285,8 @@ records, because that is the file the controller dispatches from. `PLAN.md`
 and `state/recent-agents/` are consulted only for cards `state.yaml` has never
 seen. A card on disk that has never been queued is labelled `unqueued`, which
 is deliberately not the same word as `pending`: it is a real and useful
-category, but it is not queue depth.
+category, but it is not queue depth. The HTML dashboard draws the same set as
+`unqueued` rows in its Per stage table (`docs/dashboard.md`, Unqueued cards).
 
 `autometta-autometta` is the fleet viewer, and card 66 applied card 63's
 "fits its pane" discipline to it. It has five windows: `tui` (window 0, the
@@ -300,20 +355,24 @@ The published snapshot contract is one file per family at
 }
 ```
 
-For Claude, the reader consumes `claude.json`. Autometta makes no network
-request and reads no credential or Keychain entry. The publisher controls its
-own cadence; the current panel polls the upstream source about every five
-minutes. Autometta's default staleness bound is ten minutes
-(`AI_QUOTA_STALE_SECONDS`). Only the contract fields above are propagated;
-unknown or extra fields are discarded.
+For Claude, the reader reuses a fresh `claude.json`. If it is absent,
+malformed, older than `AI_QUOTA_STALE_SECONDS` (ten minutes by default), or
+past a window reset, the reader runs
+`claude -p /usage --output-format json --setting-sources project --strict-mcp-config`
+in an empty temporary directory. The command makes no model turn and the
+reader accesses no credential. A successful read publishes Autometta's own
+`claude.json`, replacing any link to an external publisher. A failed read
+keeps the previous reading. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
+the live read or `AUTOMETTA_CLAUDE_BIN` to choose the executable.
 
 For Codex, the same reader may inspect local rollout JSONL because that source
 is not rate limited. It uses the newest local `rate_limits` event and exposes
-the same window shape. An absent, malformed or stale Claude snapshot, or
-missing Codex rollout evidence, is `unknown` with a reason. Unknown is not zero
-utilisation: it is logged and displayed legibly. Under a hold reserve, a stale
-or malformed Claude snapshot or a failed reader holds that card for the tick
-without pausing the queue; an absent snapshot (no exporter) admits. Unknown
+the same window shape. If the Claude live read fails or is off, an absent,
+malformed or stale snapshot is `unknown` with a reason. Missing Codex rollout
+evidence can also give an unknown reading. The logs and dashboards show the
+reason for an unknown reading. Under a hold reserve, a stale or malformed
+Claude snapshot or a failed reader holds that card for the tick without
+pausing the queue. An absent snapshot admits. Unknown
 Codex evidence holds new Codex cards under the default admission gate and
 admits only under the legacy reserve policy. An observed Claude session reset
 is published once as a fleet-wide notice (see
@@ -321,7 +380,7 @@ is published once as a fleet-wide notice (see
 
 ## Per-agent liveness registry
 
-Every worker or verifier dispatched through `spawn-worker.sh` or
+Every worker, fixer or verifier dispatched through `spawn-worker.sh` or
 `spawn-verifier.sh` registers itself into `state/active-agents/<pid>.json`
 at dispatch time. The registry entry records pid, role, family, identity,
 card path, log path, start time, and parsed budget. Manual orchestrator
@@ -493,3 +552,19 @@ deletion. Run the reaper by hand with `--dry-run` to see what it would do.
 
 If an append-only event log is added later, it should be treated as an operator
 transcript. It must not become the state machine.
+
+### Waiting for quota data
+
+A ready role can wait for a provider reading even when the repo has no budget
+pause. The repo status and dashboard show the stage, role, provider and gate
+reason. A stale publisher reading retains its source and observation time.
+The TUI names the waiting role and provider. Refresh the publisher if the
+observation stops advancing. The tick log records a newer observation when
+the associated data hold clears. The next completed
+tick replaces the hold list with the data gates that actually refused a role
+on that fire. A fresh reading can still leave dispatch waiting on a different
+gate. The repo snapshot is `state/quota-window.json`.
+
+## Referee dispatches
+
+The liveness registry records role `referee` with the card's verifier wall-clock. Its log is `state/logs/<stage>-referee.log` and its final artefact is `state/uat/<stage>/referee/<round>/ruling.json`. The routine lifecycle events are `referee_started` and `referee_finished`. The latter reports the ruling kind when the process left a fresh ruling. The attempt ledger records the controller's dispatch and collection, including refusals. Each cost-log row charges the referee against the loop allowance.

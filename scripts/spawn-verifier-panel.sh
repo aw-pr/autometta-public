@@ -2,7 +2,7 @@
 # spawn-verifier-panel.sh: dispatch N=3 verifiers in parallel and synthesise
 # a majority-vote result.
 #
-# Args: <stage-card-path> <repo-root> [--work-dir <dir>] [--read-only]
+# Args: <stage-card-path> <repo-root> [--work-dir <dir>] [--read-only] [--base-tip <sha>]
 #
 # --work-dir:  the tree the panellists verify, normally the stage's run
 #              worktree (spawn-verifier.sh passes it). Defaults to repo-root.
@@ -12,6 +12,9 @@
 #              FAIL majority, 2 for no quorum or a tie. Never writes
 #              state.yaml, budget.json or the canonical artefact. Used by
 #              autometta panel.
+# --base-tip:  the stage's recorded dispatch_base_tip (spawn-verifier.sh
+#              passes it). A contract check that refuses the work tree but
+#              passes a detached copy of this commit exits 65, not 1.
 #
 # Without --read-only (the tick): every preflight runs in the foreground, then
 # the panel starts as a disowned background process in its own process group,
@@ -22,7 +25,7 @@
 # the panellists. The tick charges that sum when it consumes the synthesis.
 #
 # Fixed panel composition for v1:
-#   panel-0: Claude Opus 5   via SDK (scripts/verify-sdk.py --model claude-opus-5)
+#   panel-0: Claude Opus 5.5 via SDK (scripts/verify-sdk.py --model claude-opus-5-5)
 #   panel-1: Claude Sonnet 5.5 via SDK (scripts/verify-sdk.py --model claude-sonnet-5-5)
 #   panel-2: current GPT Sol via codex exec (models.sh default)
 #
@@ -43,8 +46,8 @@ source "$script_dir/budget.sh"
 # shellcheck source=./models.sh
 source "$script_dir/models.sh"
 
-PANELLIST_OPUS="Claude Opus 5 <claude-opus-5@local>"
-PANELLIST_SONNET="Claude Sonnet 5.5 <claude-sonnet-5-5@local>"
+PANELLIST_OPUS="$(AGENT_WHOAMI= agent-whoami --model "$AUTOMETTA_MODEL_OPUS")"
+PANELLIST_SONNET="$(AGENT_WHOAMI= agent-whoami --model "$AUTOMETTA_MODEL_SONNET")"
 PANELLIST_CODEX="$(AGENT_WHOAMI= agent-whoami --model "$AUTOMETTA_MODEL_CODEX")"
 
 PANEL_IDENTITY="spawn-verifier-panel.sh <panel@local>"
@@ -196,7 +199,8 @@ run_panel() {
 
   # Panellist 0: Opus via SDK.
   # shellcheck disable=SC2086
-  ( cd "$work_dir" && op-fetch $PANEL_CLAUDE_AUTH_PAIRS -- \
+  ( cd "$work_dir" && AUTOMETTA_DISPATCH_LESSONS="$PANEL_LESSONS" \
+      op-fetch $PANEL_CLAUDE_AUTH_PAIRS --pass AUTOMETTA_DISPATCH_LESSONS -- \
       python3 "$PANEL_SDK_SCRIPT" \
         --stage-id "$stage_id" \
         --card "$card_path" \
@@ -209,7 +213,8 @@ run_panel() {
 
   # Panellist 1: Sonnet via SDK.
   # shellcheck disable=SC2086
-  ( cd "$work_dir" && op-fetch $PANEL_CLAUDE_AUTH_PAIRS -- \
+  ( cd "$work_dir" && AUTOMETTA_DISPATCH_LESSONS="$PANEL_LESSONS" \
+      op-fetch $PANEL_CLAUDE_AUTH_PAIRS --pass AUTOMETTA_DISPATCH_LESSONS -- \
       python3 "$PANEL_SDK_SCRIPT" \
         --stage-id "$stage_id" \
         --card "$card_path" \
@@ -224,6 +229,7 @@ run_panel() {
   # JSON artefact directly to p2_out.
   local codex_prompt
   codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$p2_out")"
+  codex_prompt+="$PANEL_LESSONS"
 
   if [[ -n "$PANEL_CODEX_HOME_OVERRIDE" ]]; then
     # shellcheck disable=SC2086
@@ -240,11 +246,12 @@ run_panel() {
 
   log_msg "panel: pids opus=${p0_pid} sonnet=${p1_pid} codex=${p2_pid}"
 
-  "$script_dir/register-agent.sh" "$repo_root" "$p0_pid" verifier claude \
+  # The aggregate PID owns the verifier handoff once all votes are reconciled.
+  AUTOMETTA_PANEL_MEMBER=1 "$script_dir/register-agent.sh" "$repo_root" "$p0_pid" verifier claude \
     "$PANELLIST_OPUS" "$card_path" "$p0_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
-  "$script_dir/register-agent.sh" "$repo_root" "$p1_pid" verifier claude \
+  AUTOMETTA_PANEL_MEMBER=1 "$script_dir/register-agent.sh" "$repo_root" "$p1_pid" verifier claude \
     "$PANELLIST_SONNET" "$card_path" "$p1_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
-  "$script_dir/register-agent.sh" "$repo_root" "$p2_pid" verifier codex \
+  AUTOMETTA_PANEL_MEMBER=1 "$script_dir/register-agent.sh" "$repo_root" "$p2_pid" verifier codex \
     "$PANELLIST_CODEX" "$card_path" "$p2_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
 
   # Wait until every panellist has exited or the deadline passes. A vote is
@@ -378,13 +385,39 @@ run_panel() {
   mv -f "$tmp_synth" "$synth_path"
 }
 
+# Exit status for a candidate tree that fails the required contract check
+# while its dispatch base tree passes it (EX_DATAERR), as in spawn-verifier.sh.
+CONTRACT_CHECK_REFUSED_STATUS=65
+# 65 means the candidate alone was refused. Any other command here that
+# happens to exit 65 leaves as 1, so the status keeps that one meaning.
+contract_refusal_reported=0
+# A refusal is the classifier's verdict, not a status: the context must carry
+# its receipt line too, or a 65 from the launcher would pass for one.
+classified_refusal() {
+  grep -qF "The dispatch base tree passes, so the refusal is the candidate's." <<<"$1"
+}
+reserve_refusal_status() {
+  local rc="$1"
+  if (( rc == CONTRACT_CHECK_REFUSED_STATUS && contract_refusal_reported != 1 )); then
+    exit 1
+  fi
+}
+
 main() {
   local read_only=0
-  local card_path="" repo_root="" work_dir=""
+  local card_path="" repo_root="" work_dir="" base_tip=""
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --read-only) read_only=1 ;;
+      --base-tip)
+        if [[ $# -lt 2 || ! "$2" =~ ^[0-9a-f]{40}$ ]]; then
+          log_msg "--base-tip needs a full commit id"
+          exit 1
+        fi
+        base_tip="$2"
+        shift
+        ;;
       --work-dir)
         if [[ $# -lt 2 || -z "$2" ]]; then
           log_msg "--work-dir needs a directory"
@@ -408,7 +441,7 @@ main() {
   done
 
   if [[ -z "$card_path" || -z "$repo_root" ]]; then
-    log_msg "usage: $0 <stage-card-path> <repo-root> [--work-dir <dir>] [--read-only]"
+    log_msg "usage: $0 <stage-card-path> <repo-root> [--work-dir <dir>] [--read-only] [--base-tip <sha>]"
     exit 1
   fi
   [[ -n "$work_dir" ]] || work_dir="$repo_root"
@@ -419,11 +452,19 @@ main() {
 
   local stage_id
   stage_id="$(extract_stage_id "$card_path")"
-  PANEL_CONTRACT_CONTEXT="$(cd "$work_dir" && python3 "$script_dir/verify-sdk.py" --contract-context "$card_path")" || {
+  local -a base_tip_argv=()
+  [[ -z "$base_tip" ]] || base_tip_argv=(--base-tip "$base_tip")
+  PANEL_CONTRACT_CONTEXT="$(cd "$work_dir" && python3 "$script_dir/verify-sdk.py" --contract-context "$card_path" ${base_tip_argv[@]+"${base_tip_argv[@]}"})" || {
+    local context_rc=$?
     render_panel_prompt "$card_path" "$work_dir" "$stage_id" "state/verifiers/${stage_id}.panel/codex.json"
     log_msg "required contract check failed; panel dispatch stopped before acceptance"
+    if (( context_rc == CONTRACT_CHECK_REFUSED_STATUS )) && [[ -n "$base_tip" ]] && classified_refusal "$PANEL_CONTRACT_CONTEXT"; then
+      contract_refusal_reported=1
+      exit "$CONTRACT_CHECK_REFUSED_STATUS"
+    fi
     exit 1
   }
+  PANEL_LESSONS="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role verifier 2>/dev/null)" || PANEL_LESSONS=""
   local effort
   effort="$(sed -n 's/^- \*\*Verifier effort:\*\* //p' "$card_path" | head -n1)"
 
@@ -509,7 +550,7 @@ main() {
     local tmp_panel_dir
     tmp_panel_dir="$(mktemp -d)"
     # shellcheck disable=SC2064
-    trap "rm -rf -- '$tmp_panel_dir'" EXIT
+    trap "panel_exit_rc=\$?; rm -rf -- '$tmp_panel_dir'; reserve_refusal_status \$panel_exit_rc" EXIT
     run_panel "$card_path" "$repo_root" "$work_dir" "$stage_id" "$tmp_panel_dir" \
       "$tmp_panel_dir/synthesis.json" "" "$budget_secs" "$poll_interval"
     cat "$tmp_panel_dir/synthesis.json"
@@ -568,4 +609,5 @@ main() {
   printf '%s\n' "$panel_pid"
 }
 
+trap 'reserve_refusal_status $?' EXIT
 main "$@"

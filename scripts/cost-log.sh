@@ -45,7 +45,7 @@ costlog_auth_route() {
   local role="$3"
   local mode=""
   local -a role_argv=()
-  case "$role" in worker|verifier) role_argv=( --role "$role" ) ;; esac
+  case "$role" in worker|verifier) role_argv=( --role "$role" ) ;; fixer) role_argv=( --role worker ) ;; referee) role_argv=( --role verifier ) ;; esac
   mode="$(REPO_ROOT="$repo_root" "$_costlog_script_dir/auth-route.sh" "$family" \
     --print-mode ${role_argv[@]+"${role_argv[@]}"} 2>/dev/null)" || mode=""
   case "$mode" in
@@ -351,18 +351,21 @@ costlog_append() {
     subscription_usage="$(python3 "$_costlog_script_dir/lib/subscription-usage.py" "$repo_root" "$log_path" "$role" "$family" "$since_epoch" 2>/dev/null)" || subscription_usage='null'
   fi
   mkdir -p "$repo_root/state"
-  if ! row_json="$(python3 - "$out_file" "$ts" "$repo_name" "$stage_id" "$role" "$identity" \
+  if ! row_json="$(python3 -B - "$_costlog_script_dir/lib" "$out_file" "$ts" "$repo_name" "$stage_id" "$role" "$identity" \
       "$tier" "$auth_route" "$input_tokens" "$cached_tokens" "$output_tokens" \
       "$total_tokens" "$usage_status" "$wall_clock_s" "$result" "$rin" "$rcached" "$rout" \
       "$adv_model" "$adv_tier" "$adv_in" "$adv_out" "$arin" "$arout" "${cache_writes:-null}" "$subscription_usage" "$model" "$dispatch_id" <<'PY'
 import json
 import sys
 
+sys.path.insert(0, sys.argv[1])
+from cost_estimate import estimate_usd
+
 (out_file, ts, repo, stage_id, role, identity, tier, auth_route,
  input_tokens, cached_tokens, output_tokens, total_tokens, usage_status,
  wall_clock_s, result,
  rin, rcached, rout,
- adv_model, adv_tier, adv_in, adv_out, arin, arout, cache_writes, subscription_usage, model, dispatch_id) = sys.argv[1:]
+ adv_model, adv_tier, adv_in, adv_out, arin, arout, cache_writes, subscription_usage, model, dispatch_id) = sys.argv[2:]
 
 def optional_int(value):
     return None if value == "null" else int(value)
@@ -376,11 +379,7 @@ rin, rcached, rout = float(rin), float(rcached), float(rout)
 
 cost = None
 if usage_status == "recorded":
-    cost = (
-        input_tokens * rin
-        + cached_tokens * rcached
-        + output_tokens * rout
-    ) / 1_000_000.0
+    cost = estimate_usd((input_tokens, cached_tokens, output_tokens), (rin, rcached, rout))
 
 adv_in = int(adv_in)
 adv_out = int(adv_out)

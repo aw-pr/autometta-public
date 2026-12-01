@@ -3,6 +3,8 @@ set -euo pipefail
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./subscribers.sh
+source "$script_dir/subscribers.sh"
 
 log_msg() {
   printf '%s\n' "$1" >&2
@@ -150,6 +152,11 @@ validate_contract_test() {
 }
 
 main() {
+  local locked_by_controller=false
+  if [[ "${1:-}" == --locked && $# -eq 3 ]]; then
+    locked_by_controller=true
+    shift
+  fi
   if [[ $# -ne 2 ]]; then
     log_msg "usage: $0 <repo-root> <stage-card-path>"
     exit 1
@@ -176,12 +183,35 @@ main() {
     exit 1
   fi
 
-  local stage_id worker_identity verifier_identity gate_type gate_stage_id gate_json path_claims_json path_claims_state_json depends_on_json dispatch_line exists_count run_id candidate_json
+  local stage_id worker_identity verifier_identity gate_type gate_stage_id gate_json path_claims_json path_claims_state_json depends_on_json dispatch_line landing_action exists_count run_id candidate_json
   stage_id="$(extract_stage_id "$stage_card_path")"
   validate_contract_test "$stage_card_path"
+  local readiness_rc=0
+  "$script_dir/worktree-readiness.sh" "$repo_root" "$stage_card_path" || readiness_rc=$?
+  case "$readiness_rc" in
+    0) ;;
+    1) log_msg "worktree dependencies for ${stage_id} are temporarily unavailable; dispatch will recheck" ;;
+    *) exit "$readiness_rc" ;;
+  esac
+
+  if [[ "$locked_by_controller" == true ]]; then
+    if [[ "$(cat "$repo_root/state/.tick.lock/pid" 2>/dev/null || true)" != "$PPID" ]]; then
+      log_msg "cannot queue ${stage_id}: parent does not hold the repository lock"
+      exit 1
+    fi
+  else
+    if ! acquire_repo_lock "$repo_root"; then
+      log_msg "cannot queue ${stage_id}: repository is locked; retry after the lock clears"
+      exit 1
+    fi
+    locked_repo="$repo_root"
+    trap 'release_repo_lock "$locked_repo"' EXIT
+  fi
   exists_count="$(STAGE_ID="$stage_id" yq -r '.stages | map(select(.id == strenv(STAGE_ID))) | length' "$state_path")"
   if [[ "$exists_count" != "0" ]]; then
     log_msg "exists: ${stage_id}"
+    # The lock owner needs to distinguish a new row from a duplicate.
+    [[ "$locked_by_controller" != true ]] || exit 10
     exit 0
   fi
   worker_identity="$(extract_identity "$stage_card_path" "Worker")"
@@ -190,18 +220,33 @@ main() {
   path_claims_json="$(extract_path_claims "$stage_card_path")"
   depends_on_json="$(extract_depends_on "$stage_card_path")"
   dispatch_line="$(grep -m1 -E '^- \*\*Dispatch' "$stage_card_path" || true)"
+  landing_action="$(grep -Fxm1 -- '- **Landing action:** queue-successor' "$stage_card_path" || true)"
+  if [[ "$(grep -cE '^- \*\*Dispatch' "$stage_card_path" || true)" -gt 1 ]]; then
+    log_msg 'refusing card with more than one Dispatch line'
+    exit 1
+  fi
+  if [[ "$dispatch_line" == '- **Dispatch:** stacked' && "$(jq 'length' <<<"$depends_on_json")" == "0" ]]; then
+    log_msg 'refusing card with "- **Dispatch:** stacked" and no Depends on'
+    exit 1
+  fi
   if [[ "$(jq 'length' <<<"$depends_on_json")" != "0" ]]; then
     if [[ -n "$gate_type" ]]; then
       log_msg 'refusing dependency card with Gate metadata; Depends on replaces legacy gates'
       exit 1
     fi
-    if [[ "$(jq 'length' <<<"$path_claims_json")" != "0" ]]; then
-      log_msg 'refusing dependency card with Path claims; dependency graphs dispatch serially'
-      exit 1
-    fi
-    if [[ "$dispatch_line" != '- **Dispatch:** serial' ]]; then
-      log_msg 'refusing dependency card without "- **Dispatch:** serial"'
-      exit 1
+    if [[ "$dispatch_line" == '- **Dispatch:** pipeline' ]]; then
+      if [[ "$(jq 'length' <<<"$path_claims_json")" == "0" ]]; then
+        log_msg 'refusing dependency card with "- **Dispatch:** pipeline" and no Path claims'
+        exit 1
+      fi
+    elif [[ "$dispatch_line" != '- **Dispatch:** stacked' ]]; then
+      if [[ "$(jq 'length' <<<"$path_claims_json")" != "0" ]]; then
+        log_msg 'refusing dependency card with Path claims and no explicit pipeline or stacked dispatch'
+        exit 1
+      elif [[ "$dispatch_line" != '- **Dispatch:** serial' ]]; then
+        log_msg 'refusing dependency card without explicit serial, pipeline or stacked dispatch'
+        exit 1
+      fi
     fi
   elif [[ "$(jq 'length' <<<"$path_claims_json")" == "0" ]]; then
     if [[ "$dispatch_line" != '- **Dispatch:** serial' ]]; then
@@ -243,7 +288,7 @@ main() {
   fi
 
   STAGE_ID="$stage_id" WORKER="$worker_identity" VERIFIER="$verifier_identity" \
-    RUN_ID="$run_id" GATE_JSON="$gate_json" PATH_CLAIMS_STATE_JSON="$path_claims_state_json" DEPENDS_ON_JSON="$depends_on_json" DISPATCH_LINE="$dispatch_line" yq -i \
+    RUN_ID="$run_id" GATE_JSON="$gate_json" PATH_CLAIMS_STATE_JSON="$path_claims_state_json" DEPENDS_ON_JSON="$depends_on_json" DISPATCH_LINE="$dispatch_line" LANDING_ACTION="$landing_action" yq -i \
     '.stages += [({
       "id": strenv(STAGE_ID),
       "run_id": strenv(RUN_ID),
@@ -259,9 +304,17 @@ main() {
     } + (strenv(GATE_JSON) | from_json)
       + (strenv(PATH_CLAIMS_STATE_JSON) | from_json)
       + (if strenv(DISPATCH_LINE) == "- **Dispatch:** serial" then {"dispatch": "serial"} else {} end)
+      + (if strenv(DISPATCH_LINE) == "- **Dispatch:** pipeline" and ((strenv(DEPENDS_ON_JSON) | from_json) | length) > 0 then {"dispatch": "pipeline"} else {} end)
+      + (if strenv(DISPATCH_LINE) == "- **Dispatch:** stacked" then {"dispatch": "stacked"} else {} end)
+      + (if strenv(LANDING_ACTION) != "" then {"landing_action": "queue-successor"} else {} end)
       + ((strenv(DEPENDS_ON_JSON) | from_json) as $depends
          | if ($depends | length) > 0 then {"depends_on": $depends} else {} end))]' "$state_path"
   log_msg "added: ${stage_id}"
+  if [[ "$locked_by_controller" == false ]]; then
+    release_repo_lock "$repo_root"
+    trap - EXIT
+    request_fleet_tick "$repo_root"
+  fi
 }
 
 main "$@"

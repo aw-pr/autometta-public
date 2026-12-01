@@ -184,10 +184,13 @@ Code and Codex lifecycle hooks. Without mcp-hub, run Autometta's
 Hooks deliver new or changed escalations and lifecycle notices at session start, on user prompts and
 after tools. Optional `scripts/wakeups.sh enable` registration adds native Claude
 `asyncRewake` and Codex queue delivery. Use `--fleet` for a fleet fallback.
-One outstanding wake per chat, a 120-second fleet cooldown, six/hour and 24/day
-rolling fleet caps bound storms. `disable` stops new delivery; restarts do not
-reset counters. Headless workers/verifiers and subagents are excluded. See
-`docs/tick-loop.md` under Escalations for scope, leases and delivery state.
+One outstanding wake per chat and a 120-second fleet cooldown apply within
+rolling fleet caps of 15/hour and 72/day. Routine wakes may use up to six/hour
+and 24/day and expire after 15 minutes. Confirmed actions take priority and can
+wait for capacity while the episode and registration remain live. `disable`
+stops new delivery. Restarts preserve the counters. Headless workers/verifiers
+and subagents are excluded. See `docs/tick-loop.md` under Escalations for
+scope, leases and delivery state.
 
 ### Optional: set the host's reserve in the mandate
 

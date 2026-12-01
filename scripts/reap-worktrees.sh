@@ -18,11 +18,9 @@
 #      with a symlink to the shared one, which shows up as two deletions and
 #      one untracked path in every run worktree -- so the check excludes the
 #      'state' pathspec exactly as the PASS commit path does.
-#   3. A run branch holding commits that are not on the base branch is work
-#      awaiting integration. It is reported and the stage's .integration
-#      record is backfilled so `autometta status` shows it, but the worktree
-#      and branch stay. Removing them would delete the only local copy of a
-#      passed stage's commit.
+#   3. A run branch holding commits outside the base branch and without a
+#      matching WIP pin stays with its worktree. Only a completed stage gets
+#      an awaiting integration record.
 #   4. A worktree whose stage is not in state.yaml at all is reported, not
 #      removed. Something else made it; it is not ours to collect.
 #
@@ -105,7 +103,23 @@ consider() {
   if [[ "$status" == "in_progress" || "$stage_id" == "$current_stage" ]]; then
     return 0
   fi
+  integration_state="$(jq -r --arg id "$stage_id" \
+    '.stages[] | select(.id == $id) | .integration.state // ""' "$state_snapshot" 2>/dev/null || printf '')"
+  if [[ "$status" != "completed" && "$integration_state" == "awaiting" ]]; then
+    if $dry_run; then
+      say "${stage_id}: would remove stale awaiting integration record (status=${status})"
+    else
+      state_apply_json "$state_yaml" \
+        'del(.stages[] | select(.id == $id and .status == $status and .integration.state == "awaiting").integration)' \
+        --arg id "$stage_id" --arg status "$status"
+      say "${stage_id}: removed stale awaiting integration record (status=${status})"
+    fi
+  fi
 
+  if ! repair_worktree_available "$repo_root" "$stage_id"; then
+    say "$stage_id: worktree held for failure recovery"
+    return 0
+  fi
   wip_branch="$(stage_field "$stage_id" wip_branch)"
   wip_commit="$(stage_field "$stage_id" wip_commit)"
   if [[ -n "$wip_branch" && -n "$wip_commit" ]] \
@@ -153,10 +167,7 @@ consider() {
 
   run_branch="$(run_branch_for_stage "$stage_id")"
   base_branch="$(stage_field "$stage_id" base_branch)"
-  integration_state="$(jq -r --arg id "$stage_id" \
-    '.stages[] | select(.id == $id) | .integration.state // ""' "$state_snapshot" 2>/dev/null || printf '')"
-
-  local run_tip base_tip
+  local run_tip base_tip reassessed_candidate
   run_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
   if [[ -n "$run_tip" ]]; then
     if [[ -z "$base_branch" ]]; then
@@ -170,9 +181,21 @@ consider() {
     fi
     if ! git -C "$repo_root" merge-base --is-ancestor "$run_tip" "$base_tip" 2>/dev/null; then
       if $preserved && [[ "$run_tip" == "$wip_commit" ]]; then
+        # Further reassessment uses the existing candidate checkout even
+        # when failure preservation has pinned its tip.
+        if [[ "$status" == "verifier_failed" || "$status" == "stalled" ]]; then
+          reassessed_candidate="$(jq -r --arg id "$stage_id" \
+            '.stages[] | select(.id == $id) | .reassessment.candidate // ""' "$state_snapshot")"
+          if [[ "$run_tip" == "$reassessed_candidate" ]]; then
+            say "${stage_id}: ${run_branch} and its worktree left standing for reassessment (status=${status})"
+            return 0
+          fi
+        fi
         say "${stage_id}: ${run_branch} is pinned at ${wip_commit} on ${wip_branch}; safe to reap"
       else
-        if [[ "$integration_state" != "awaiting" ]]; then
+        if [[ "$status" != "completed" ]]; then
+          say "${stage_id}: ${run_branch} is outside ${base_branch} without a matching WIP pin; worktree and branch left standing (status=${status})"
+        elif [[ "$integration_state" != "awaiting" ]]; then
           $dry_run || record_stage_integration "$state_yaml" "$stage_id" \
             "$(integration_record awaiting "$base_branch" "$run_branch" "$run_tip" "")"
           say "${stage_id}: ${run_branch} is not on ${base_branch}; recorded as awaiting integration"
@@ -182,7 +205,7 @@ consider() {
         return 0
       fi
     fi
-    if [[ "$integration_state" == "awaiting" ]]; then
+    if [[ "$status" == "completed" && "$integration_state" == "awaiting" ]]; then
       $dry_run || record_stage_integration "$state_yaml" "$stage_id" \
         "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "")"
       say "${stage_id}: ${run_branch} is now contained in ${base_branch}; integration closed out"
@@ -194,7 +217,11 @@ consider() {
     return 0
   fi
   remove_run_worktree "$repo_root" "$stage_id"
-  say "${stage_id}: reaped ${work_dir} (status=${status})"
+  if [[ -d "$work_dir" ]]; then
+    say "${stage_id}: retained ${work_dir} (status=${status})"
+  else
+    say "${stage_id}: reaped ${work_dir} (status=${status})"
+  fi
 }
 
 while IFS= read -r line; do

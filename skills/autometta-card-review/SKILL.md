@@ -63,10 +63,30 @@ attempt; it must not become a second implementation before the worker starts.
   heartbeat and shell state-change waits for monitoring; invoke a model for a
   concrete failure or decision. Do not spend model turns watching unchanged logs.
 
+### Snapshot preparation usage
+
+Record the UTC start and explicit transcript paths against the card or run
+when authoring starts. At the preparation checkpoint and again at admission,
+use the same start and include all authoring and cold-read sessions for that
+scope. Add one `--source` per transcript in attribution order.
+
+```sh
+autometta prep-usage --since "$authoring_started_utc" --until "$checkpoint_utc" \
+  --source preparation codex "$author_transcript" \
+  --source cold-read claude "$review_transcript"
+```
+
+Omit `--until` for a live snapshot. Keep the admission receipt with the card or
+run evidence so landing and hand-back can compare against it. Compare
+`total_tokens` with cache-inclusive dispatch `total_tokens` for the same card
+or run and compare `cost_usd_est` in USD where prices are available. Record
+incomplete usage or missing prices alongside the known subtotal. See
+[Session receipts](../../docs/cost-log.md#session-receipts).
+
 ## Recovery limit
 
-Record `Recovery attempts: 3` for a normal stage: initial attempt plus at most
-two diagnosed repairs, subject to existing spend/quota gates. A stricter
+Record `Recovery attempts: 10` for a normal stage: initial attempt plus at most
+nine diagnosed repairs, subject to existing spend/quota gates. A stricter
 operator limit overrides it. This is the orchestration-chat policy, not an
 automatic retry counter in the tick. The card's Recovery log preserves actual
 worker starts across requeues; missing evidence still prevents acceptance.
@@ -88,7 +108,17 @@ enough that its diff fits one sentence:
    and can that seat run it? Codex roles run under workspace-write: no
    socket unless `Requires network`, no browser unless `Requires GUI`. A
    one-shot `claude -p` session cannot wait for a background batch. The
-   wall clock is what the card declares.
+   wall clock is what the card declares. If the command depends on the
+   harness or worktree, run a quick probe in the actual judging seat. Check
+   that the browser launches, the seat can write to its permitted evidence
+   directory, or `/bin/ps` can inspect a known process on the host, according
+   to what the criterion needs. Use the existing network and provider gates
+   for connectivity and route availability. Record the commit, seat, sandbox,
+   worktree, command, exit status and observed result with the card evidence.
+   Record an unavailable capability as an environment gap and preserve the
+   cause separately from the result of any product assertion that ran.
+   For a Codex verifier seat choose GPT-6.1 Sol, not GPT-6.2 Sol
+   (autometta-run-design section 2; P-20261130-4abc).
 3. **Baseline.** Record red or green for each acceptance command, reusing
    evidence on unchanged source/environment. Run missing or invalidated checks.
    An unintended baseline failure (card 116), or
@@ -110,6 +140,29 @@ enough that its diff fits one sentence:
 9. **Restore and re-brief steps.** If the card restores files from an
    earlier attempt (`git checkout <<sha>> -- .`), check what else that
    rewinds: the card file itself is usually in that tree.
+10. **A finish line for verifier judgement.** A criterion the verifier
+   judges with fixtures of its own is a closed list of named cases. Say
+   in the criterion that the list is the whole of it, and that anything
+   further the verifier finds goes in `additional_findings` as a proposed
+   follow-up with its reproduction, failing the stage only when it breaks
+   a listed case or another criterion. A universal claim ("no path lets
+   X") is judged by the diff and the listed cases. A re-brief never asks
+   the verifier to hunt for "other members of the class". Card 199 failed
+   seven attempts and emergence-lab 170 and 171 three each because each
+   verdict found a new, narrower case (P-20261130-b587).
+11. **Amendment authority.** The tick's fix loop and its referee can
+   change a frozen test or criterion. Ask whether this card needs
+   `Amendment authority: park`. The default, `decide-and-flag`, lets the
+   referee apply a proven correction and flag it for the operator, which
+   suits a card with exact criteria. A card whose criteria are
+   judgement-heavy, or whose oracle is thin, should park, so a human
+   decides any change to what counts as done.
+
+Once Inputs, Deliverables and Path claims are drafted, run
+`autometta lessons match "$repo" "$card" --role author`. Check the local
+evidence the lookup cites and apply relevant lessons to the draft before
+freezing it. Use `- **Capabilities:** tag-one, tag-two` for capabilities the
+card explicitly exercises. Workers and verifiers get fresh advice at dispatch.
 
 ## 2. The oracle
 
@@ -138,6 +191,14 @@ the card or assign it explicitly as evidence work for a bounded attempt. A same-
 all you can use, say so in the card's Surfacing concern.
 
 ## 4. Lint, then queue
+
+If tools need private dependencies in the run worktree, declare
+`- **Worktree dependencies:** local-copy` and run
+`scripts/worktree-readiness.sh REPO CARD`. The command checks for a readable
+source `node_modules` without copying or installing anything. A missing source
+is reported and the card can still queue. Restore the source before dispatch.
+The tick checks again and reports copy or unsafe symlink errors as runtime
+deferrals. See [Worktree dependencies](../../docs/setup.md#worktree-dependencies).
 
 Before queue review, run `scripts/readiness-headroom.sh REPO CARD BATCH RETRY`.
 Use nonnegative integer token estimates: CARD is one worker/verifier attempt,

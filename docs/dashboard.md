@@ -62,18 +62,51 @@ to newest first. Sorts are remembered per table and survive polls and reloads.
 Sorting applies before paging, uses actual numbers rather than token estimates,
 and keeps unavailable figures last and totals rows pinned.
 
-Per stage has two orders, remembered per viewer. Matching queued cards always
-lead, including when a column sort is active. Without a column sort, the
-last-queued card leads each repo's queue, so newly added cards are visible before
-they have a start time. Queue membership comes from the actual dispatch queue;
-an undated terminal stage is not treated as queued. Column sorts apply within
-the queued and remaining sets separately.
+Per stage has two orders, remembered per viewer. Matching queued cards lead
+unless **Attempts** is the primary sort. With **Attempts** first, queued
+and remaining cards are sorted together. Other column sorts apply within
+the queued and remaining sets separately. Without a column sort, the
+last-queued card leads each repo's queue, so newly added cards are visible
+before they have a start time. Queue membership comes from the actual
+dispatch queue; an undated terminal stage is not treated as queued.
 
 The default, newest first, follows the queued cards with the fleet's dated
 stages by last movement (completed, else started), then terminal stages that
 never ran. By repo groups each set by repo, with dated stages newest first
 within each repo. The Started column reports dispatch start time; it remains
 blank until a queued card runs.
+
+### Unqueued cards
+
+A card on disk that the queue has never been given appears in Per stage as a
+row with the status `unqueued`, drawn as an outline. It is not queue depth: the
+tick dispatches none of them until they are queued. The row shows the worker
+and verifier named on the card with the usual prediction beside a spend of
+zero, so it also answers what queueing the card is likely to cost. Opening the
+row shows the card and when its file last changed.
+
+An unqueued card has no start or completion time, so its file's last change
+stands in for both orders. A card a model has just written sits near the top of
+newest first and an untouched one sinks with age. It is never pinned with the
+queued cards. The time is the file's on this machine, not the card's authored
+date: a checkout, merge or bulk move that rewrites a card re-dates it, so a
+batch of cards sharing one minute was moved together, not written together.
+
+The `unqueued cards` switch beside the order buttons shows or hides the rows,
+remembered per viewer, and carries the count across the visible repos. Typing
+`unqueued` in the Status filter shows them alone. Each repo tile carries its
+own count.
+
+The rule is the one `scripts/list-cards.sh` uses: the file name is a stage id,
+`state.yaml` has no stage for it, no registered agent names it, and neither a
+done row in `PLAN.md` nor a completed registry record says it landed before the
+ledger kept count. The walker derives it from the card index and the stage list
+it already holds, because `list-cards.sh` takes seconds a repo;
+`scripts/dashboard-unqueued-smoke.sh` holds the two to one answer.
+
+Unknown is not unqueued. With no readable stage list every card on disk would
+read as never queued, so a repo whose `state.yaml` or card set cannot be read
+reports `unavailable` on its tile and in the switch, and adds no rows.
 
 The stage chart follows the same order, newest card first, and a runs slider
 beside the range control scopes it to the most recent N runs (remembered per
@@ -446,6 +479,21 @@ fleet. The freshness marker therefore names the transport it is on, and
           },
           "live_share": null
         }
+      ],
+      // Cards on disk the queue has never held. Beside the stages, never
+      // among them: every figure read from "stages" is about dispatched work.
+      // null when the stage list or the card set could not be read.
+      "unqueued_cards": [
+        {
+          "id": "12-...",
+          "status": "unqueued",
+          "card": "stage-cards/12-....md",
+          "orchestrator": "Claude Fable 5.2 <claude-fable-5-2@local>",
+          "worker": "Claude Opus 5.5 <claude-opus-5-5@local>",
+          "verifier": "GPT-6.2 Astra <gpt-6-2-astra@local>",
+          "card_modified_at": "...",
+          "estimate": {"worker": null, "verifier": null, "total_uncached_tokens": null}
+        }
       ]
     }
   ],
@@ -475,6 +523,39 @@ fleet. The freshness marker therefore names the transport it is on, and
 The per-stage `tokens` / `worker_tokens` / `verifier_tokens` fields are
 **additive**: older `state.yaml` files without them parse to `0` /
 `null` and continue to render.
+
+Each stage also carries two fields derived from its runtime records.
+
+- `attempts_ledger` is null without a stage ledger. It reports the
+  `source` (live or backfill), worker starts as `attempts`, the card's
+  `ceiling` or null, `fixer_rounds`, the ordered verdict `sequence` as
+  `P` and `F`, and the latest `landed` commit and spend figures or null.
+- `stage_totals` is null without stage cost rows. It reports `tokens`
+  including cached input, `cost_usd_est`, `attempts` counted from worker
+  cost rows, `fixer_rounds`, tokens `by_role`, `unread_rows` and
+  `unpriced_rows`.
+
+`current_run.run_totals` aggregates dispatch spend over the run's stages
+with `stage_totals`. It reports the number of those `stages` and the sums of
+`attempts`, `fixer_rounds`, `tokens`, `cost_usd_est`, `unread_rows` and
+`unpriced_rows`. A stage or run with no priced dispatches has null cost.
+
+The stages table's **Attempts** column reads `attempts_ledger`. It shows
+worker attempts used against the recovery ceiling (`?` if the ceiling is
+unknown), up to the last twelve verdicts, and any fixer rounds. An ellipsis
+marks an earlier part of the verdict sequence. The column sorts numerically
+by `attempts_ledger.attempts`, using zero for a stage without a ledger. As
+the primary sort it orders all matching stages together, including queued
+stages. The `backfill` marker appears when `attempts_ledger.source` is
+`backfill` and its tooltip says the ledger was rebuilt from the cost log.
+
+Below the existing **Total tokens** figure, `stage_totals` supplies the
+cache-inclusive tokens, estimated cost in USD and worker attempts covered.
+Expanding a stage shows `stage_totals.by_role`, including the fixer when
+present. The run line adds tokens, estimated cost, attempts and any fixer
+rounds from `current_run.run_totals`. In both totals, `+` marks a lower bound
+on tokens if `unread_rows` is positive or on cost if `unpriced_rows` is
+positive. A null cost is omitted.
 
 A stage's `estimate` predicts each role in uncached tokens (input plus output,
 cache writes included) per dispatch: the median for that model in that role

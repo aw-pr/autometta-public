@@ -7,6 +7,7 @@ One line per memory file. Keep entries <=150 chars: `- [Title](file.md): one-lin
 - [Style pre-verifier check](feedback-style-constraints-pre-check.md): em-dash and AI-tell scan before the verifier; writers miss their own.
 - [Cross-family verification validated](project-cross-family-verification-validated.md): Stage 0: Codex caught style faults Claude missed.
 - [Card exempt from outside-files rule](feedback-acceptance-criterion-stage-card-exemption.md): the card lives outside the deliverables dir.
+- [Card preparation cost](feedback-card-preparation-cost.md): operator finds prechecks costly for what they return; cheap set only, more needs a named risk.
 - [Loop name is phat-controller](decision-loop-name-phat-controller.md): Pass-2 loop layer naming decision.
 - [Single tick, multi-repo subscribe](decision-single-tick-multi-repo-subscribe.md): One cron tick model, repos subscribe.
 - [Identity via orchestrator skill](decision-identity-via-orchestrator-skill.md): Maintain cross-family identity equivalents.

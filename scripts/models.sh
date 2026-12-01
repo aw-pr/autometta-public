@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# models.sh — single source of truth for the model IDs autometta dispatches to.
-# This is the ONE place to bump on a model release; every spawn script sources
-# this file rather than hard-coding model strings of its own.
+# Spawn scripts source the default model ids from this file.
+# The tier ids mirror the `claude` and `openai` tiers in mcp-hub's
+# `config/models.json`, where newer tier defaults must be set first.
 #
 # Sourced by spawn-worker.sh, spawn-verifier.sh, and spawn-verifier-panel.sh.
 
@@ -63,6 +63,16 @@ agent_family_for_identity() {
   else
     printf 'unknown\n'
   fi
+}
+
+fixer_step_up_identity() {
+  case "$1" in
+    Claude*Haiku*) printf '%s\n' 'Claude Sonnet 5.5 <claude-sonnet-5-5@local>' ;;
+    Claude*Sonnet*) printf '%s\n' 'Claude Opus 5.5 <claude-opus-5-5@local>' ;;
+    Claude*Opus*) printf '%s\n' 'Claude Fable 5.2 <claude-fable-5-2@local>' ;;
+    GPT*Luna*|GPT*Terra*) printf '%s\n' 'GPT-6.2 Sol <gpt-6-2-sol@local>' ;;
+    GPT*Sol*) printf '%s\n' 'GPT-6.2 Astra <gpt-6-2-astra@local>' ;;
+  esac
 }
 
 # codex_local_model_for_identity <identity>

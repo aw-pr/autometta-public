@@ -55,6 +55,7 @@ IFS=$' \t\n'
 
 usage() { sed -n '2,44p' "$0"; exit 2; }
 
+original_args=("$@")
 worktree_only=false
 force=false
 discard=false
@@ -75,6 +76,13 @@ repo_root="$(cd "$1" && pwd)"
 stage_id="$2"
 [ -n "$stage_id" ] || usage
 
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  operation=requeue
+  [[ "$worktree_only" != true ]] || operation=housekeeping
+  exec python3 "$script_dir/lib/repair_activity.py" "$operation" "$repo_root" "$stage_id" \
+    "$script_dir/requeue-stage.sh" "${original_args[@]}"
+fi
+
 # Removing a worktree needs neither yq nor jq, and --worktree-only is called
 # from housekeeping paths that must not fail a tick over a missing tool.
 if [ "$worktree_only" = false ]; then
@@ -92,6 +100,7 @@ remove_worktree_and_branch() {
   rm -rf "$work_dir"
   git -C "$repo_root" worktree prune >/dev/null 2>&1 || true
   git -C "$repo_root" branch -D "$run_branch" >/dev/null 2>&1 || true
+  git -C "$repo_root" update-ref -d "refs/autometta/stacked/${stage_id}" || return 1
   echo "requeue: removed run worktree ${work_dir} and branch ${run_branch} (if present)"
 }
 
@@ -221,6 +230,16 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
       | if .id == $id then
           .status = "pending"
           | .auto_retries = 0
+          | if .stacked != null and .dispatch_base_tip == .stacked.cut_commit
+            then del(.dispatch_base_tip) else . end
+          | del(.stack_snapshot)
+          | if .verifier_attempt_cap_reason == "bounded fix loop" and .fix_loop.prior_verifier_cap != null
+            then .fix_loop.prior_verifier_cap as $prior
+              | if $prior.cap == null then del(.verifier_attempt_cap, .verifier_attempt_cap_reason)
+                else .verifier_attempt_cap = $prior.cap | .verifier_attempt_cap_reason = $prior.reason end
+            else . end
+          | del(.reassessment, .fixer_pid, .fixer_identity, .fixer_started_at, .fixer_round, .fixer_tokens, .fix_loop,
+                .referee_pid, .referee_started_at, .referee_trigger)
           | .verifier_attempts = 0
           | .completed_at = null
           | .verifier_started_at = null
@@ -228,6 +247,7 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
           | .verifier_completed_receipt = null
           | .started_at = null
           | .worker_pid = null
+          | .worker_dispatch_id = null
           | .verifier_pid = null
           | .worker_tokens = 0
           | .verifier_tokens = 0
@@ -242,6 +262,9 @@ if ! yq -P '.' "$tmp_json" > "$tmp_yaml" || [ ! -s "$tmp_yaml" ]; then
 fi
 mv "$tmp_yaml" "$state_yaml"
 rm -f "$tmp_json"
+
+python3 -B "$script_dir/lib/attempt_ledger.py" requeued "$repo_root" "$stage_id" "$$" "${AUTOMETTA_ACTOR:-unknown}" ||
+  printf 'requeue: could not record the reset of %s in the attempt ledger\n' "$stage_id" >&2
 
 # Clear this repo's halt so the next tick considers it. Re-queueing a stage
 # is exactly the operator saying "that failure is dealt with", so it clears
@@ -273,6 +296,7 @@ if [ "$keep_budget" = false ] && [ -f "$budget_json" ]; then
   mv "$tmp_budget" "$budget_json"
 fi
 
+rm -f "$repo_root/state/repair-claims/$stage_id.json" || echo "requeue: obsolete repair claim file could not be removed" >&2
 echo "requeue: $stage_id in $repo_root reset to pending; stale envelopes purged."
 echo "requeue: next tick dispatches a fresh worker. If the card was re-briefed,"
 echo "requeue: make sure the re-brief references committed work, not the tree."

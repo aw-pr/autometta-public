@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import glob
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -198,7 +199,9 @@ These reminders are part of the cached rubric block.
 - Evaluate the **dirty working tree** only, not a committed snapshot.
 - Ground every verdict in concrete file:line evidence.
 - Do not commit. Do not mutate any file outside the artefact path.
-- The `overall` field must be "PASS" only when every criterion is "PASS".
+- In your report, `overall` is FAIL exactly when at least one criteria entry is FAIL.
+- For each FAIL entry, set `failure_class` using the rubric's repair order, describe the wider set of cases in `defect_class`, and cite the criterion, rule or constraint in `breaks`.
+- Give each breached constraint and each failed required check its own FAIL entry after the card's numbered criteria, quoting the constraint or naming the check in `breaks`.
 - Return exactly one JSON object matching the artefact schema above.
   Do not wrap the JSON in prose or a markdown code block.
 - Per-criterion verdicts are independent; evaluate each in isolation.
@@ -407,19 +410,106 @@ def build_static_block(verifier_identity: str = VERIFIER_IDENTITY) -> str:
     )
 
 
-def contract_check_context(card: Path) -> tuple[str, int]:
-    """Execute the installed checker in the subscriber tree, without providers."""
-    root = Path.cwd().resolve()
+CONTRACT_CHECK_REFUSED_STATUS = 65  # EX_DATAERR: the candidate tree alone fails the check
+_GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                     "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
+
+
+def _run_contract_checker(root: Path, card: Path, base_tip: str | None = None,
+                          env: dict[str, str] | None = None) -> dict[str, Any]:
+    """Run the installed checker in one tree and keep what classification needs."""
     checker = AUTOMETTA_ROOT / "scripts" / "check-contract-test-gate.sh"
     argv = [str(checker), "--verify-card", str(card.resolve())]
-    command = f"cd {shlex.quote(str(root))} && {shlex.join(argv)}"
+    if base_tip:
+        argv += ["--base", base_tip]
+    run = {"command": f"cd {shlex.quote(str(root))} && {shlex.join(argv)}",
+           "started": True, "stderr": ""}
     try:
-        result = subprocess.run(argv, cwd=root, text=True, capture_output=True)
-        code = result.returncode
-        evidence = result.stdout + result.stderr
+        result = subprocess.run(argv, cwd=root, text=True, capture_output=True, env=env)
+        run["code"] = result.returncode
+        run["evidence"] = result.stdout + result.stderr
+        run["stderr"] = result.stderr
     except OSError as exc:
-        code = 1
-        evidence = str(exc)
+        run.update(code=1, evidence=str(exc), started=False)
+    return run
+
+
+def _stderr_lines(run: dict[str, Any]) -> list[str]:
+    """Every line the checker wrote to stderr, blank and whitespace-only ones included.
+
+    Only the empty remainder after a final newline is not a line.
+    """
+    lines = run["stderr"].split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _foreign_stderr(run: dict[str, Any]) -> list[str]:
+    """The stderr lines that are not the checker's own `contract-gate:` messages."""
+    return [line for line in _stderr_lines(run) if not line.startswith("contract-gate: ")]
+
+
+def _checker_verdict(run: dict[str, Any]) -> str:
+    """The checker's own verdict on one tree: "pass", "refusal" or "fault".
+
+    It is the checker's verdict only when the checker started and wrote
+    nothing to stderr but its own messages; exit 0 or 2 is then a pass and
+    exit 1 with at least one message a refusal. Anything else (a checker
+    that could not start, was ended by a signal, exited with another status,
+    or wrote any other line, a blank one, a traceback, a `cat:` or git line
+    included) is a fault.
+    """
+    if not run["started"] or _foreign_stderr(run):
+        return "fault"
+    if run["code"] in (0, 2):
+        return "pass"
+    if run["code"] == 1 and _stderr_lines(run):
+        return "refusal"
+    return "fault"
+
+
+def _fault_note(tree: str, run: dict[str, Any]) -> str:
+    foreign = _foreign_stderr(run)
+    reason = (f"wrote a line to stderr that is not its own: {foreign[0]!r}" if foreign
+              else "did not start" if not run["started"]
+              else f"exited {run['code']}")
+    return (f"\nThe checker's run in the {tree} is not its own verdict ({reason}), "
+            "so this is a configuration fault.\n")
+
+
+def _base_tree_run(root: Path, card: Path, base_tip: str) -> dict[str, Any] | None:
+    """Run the checker once in a detached copy of base_tip; None when no copy could be made.
+
+    The copy is a throwaway clone under TMPDIR, never a registered worktree,
+    and it is removed on every exit path.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_ENV}
+    git = ["git", "-c", "core.hooksPath=/dev/null"]
+    common = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute",
+                             "--git-common-dir"], text=True, capture_output=True, env=env)
+    if common.returncode:
+        return None
+    with tempfile.TemporaryDirectory(prefix="autometta-contract-base-") as scratch:
+        copy = Path(scratch) / "base"
+        for argv in (git + ["clone", "-q", "--shared", "--no-checkout",
+                            common.stdout.strip(), str(copy)],
+                     git + ["-C", str(copy), "checkout", "-q", "--detach", base_tip]):
+            if subprocess.run(argv, text=True, capture_output=True, env=env).returncode:
+                return None
+        return _run_contract_checker(copy.resolve(), card, base_tip, env)
+
+
+def contract_check_context(card: Path, base_tip: str | None = None) -> tuple[str, int]:
+    """Execute the installed checker in the subscriber tree, without providers.
+
+    With base_tip, the candidate is checked against that dispatch base, and a
+    refusal is followed by the same checker in a detached copy of base_tip.
+    The status is CONTRACT_CHECK_REFUSED_STATUS only when that copy passes.
+    """
+    root = Path.cwd().resolve()
+    run = _run_contract_checker(root, card, base_tip)
+    command, code, evidence = run["command"], run["code"], run["evidence"]
     receipt = (
         "## Required contract check (dispatch override)\n\n"
         "This installed-checker command supersedes every repo-relative checker "
@@ -436,8 +526,40 @@ def contract_check_context(card: Path) -> tuple[str, int]:
         "Record the command, checker exit, checked test path, declared and actual "
         "digests (or explicit no-oracle result), and routed PASS/FAIL in "
         "additional_findings. Missing evidence prevents PASS.\n"
+        "When a criterion names a fallback and its trigger applies, independently "
+        "execute the prescribed fallback or inspect the executed receipt if the card "
+        "authorises that evidence route. Record its command, result and any live "
+        "check still outstanding in the criterion evidence. If the fallback cannot "
+        "run, record the blocker. Continue checking the other criteria.\n"
     )
-    return receipt, code
+    if (root / "state/uat" / card.stem / "reassessments").is_dir():
+        from lib.reassessment import verifier_context
+        try:
+            receipt += verifier_context(root, card.stem)
+        except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+            return receipt + f"Reassessment handoff unavailable: {exc}\n", 1
+    verdict = _checker_verdict(run)
+    if verdict == "fault":
+        return receipt + _fault_note("candidate tree", run), 1
+    if not base_tip:
+        return receipt, code
+    if verdict == "pass":
+        return receipt, (0 if code == 0 else 1)
+    base = _base_tree_run(root, card, base_tip)
+    if base is None:
+        receipt += f"\nDispatch base tree {base_tip}: no detached copy could be made.\n"
+        return receipt, 1
+    receipt += (
+        f"\nDispatch base tree {base_tip}: checker exit {base['code']}.\n"
+        f"- Base command: `{base['command']}`\n"
+    )
+    base_verdict = _checker_verdict(base)
+    if base_verdict == "pass":
+        receipt += "The dispatch base tree passes, so the refusal is the candidate's.\n"
+        return receipt, CONTRACT_CHECK_REFUSED_STATUS
+    if base_verdict == "fault":
+        receipt += _fault_note(f"dispatch base tree {base_tip}", base)
+    return receipt, 1
 
 
 def build_variable_block(
@@ -447,6 +569,8 @@ def build_variable_block(
     out: Path,
     verifier_identity: str = VERIFIER_IDENTITY,
     worker_notes: str | None = None,
+    *,
+    entrypoint: str = "scripts/verify-sdk.py",
 ) -> str:
     """Return the per-stage, non-cached portion of the prompt."""
     contract_context, contract_exit = contract_check_context(card)
@@ -473,16 +597,20 @@ def build_variable_block(
             f"Worker notes: {worker_notes}\n\n"
         )
 
+    # The dispatcher passes its already-rendered snapshot through op-fetch.
+    lessons = os.environ.get("AUTOMETTA_DISPATCH_LESSONS", "")
+    lessons_section = f"{lessons}\n\n" if lessons else ""
     return (
         "## Stage-specific context\n\n"
         f"- Stage id: `{stage_id}`\n"
         f"- Stage card: `{card}`\n"
         f"- Verifier artefact path: `{out}`\n"
         f"- Verifier identity: `{verifier_identity}`\n"
-        f"- Verifier invocation: `scripts/verify-sdk.py --stage-id {stage_id} "
+        f"- Verifier invocation: `{entrypoint} --stage-id {stage_id} "
         f"--card {card} --artefact-glob <redacted> --out {out}`\n\n"
         f"{contract_context}\n"
         f"{partial_section}"
+        f"{lessons_section}"
         "## Stage card with line numbers\n\n"
         f"{numbered(card, read_text(card))}\n"
         "## Worker artefacts with line numbers\n\n"
@@ -691,8 +819,19 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--contract-context":
-        context, code = contract_check_context(Path(sys.argv[2]))
+    if len(sys.argv) in (3, 5) and sys.argv[1] == "--contract-context":
+        base_tip = None
+        if len(sys.argv) == 5:
+            if sys.argv[3] != "--base-tip" or not re.fullmatch(r"[0-9a-f]{40}", sys.argv[4]):
+                print("usage: verify-sdk.py --contract-context <card> [--base-tip <full-sha>]",
+                      file=sys.stderr)
+                raise SystemExit(1)
+            base_tip = sys.argv[4]
+        context, code = contract_check_context(Path(sys.argv[2]), base_tip)
         print(context)
+        # 65 means the candidate alone was refused; only the classification
+        # with a base tip returns it, never a checker's own status.
+        if base_tip is None and code == CONTRACT_CHECK_REFUSED_STATUS:
+            code = 1
         raise SystemExit(code)
     raise SystemExit(main())

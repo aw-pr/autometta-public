@@ -442,6 +442,16 @@ class TuiState:
 
 def stage_state(payload, stage):
     status = stage.get("status") or "pending"
+    for hold in (payload.get("quota") or {}).get("data_holds") or []:
+        if hold.get("stage") == stage.get("id") and status in ("pending", "in_progress"):
+            return "○", f"{hold['role']} waits for {hold['family']} quota data", None
+    activity = stage.get("repair_activity")
+    if activity:
+        if status in ALERT_STAGE_STATUSES:
+            return "✖", activity["label"], None
+        if status == "in_progress":
+            verifying = activity["phase"] == "verifying"
+            return "▶", activity["label"], "verifier" if verifying else None
     agent = next((a for a in payload.get("agents") or [] if a.get("stage_id") == stage.get("id")), None)
     if status == "completed":
         return "✔", "done", None
@@ -489,7 +499,8 @@ def escalation_rows(payload):
         rows.append(("HALTED", "halted", payload.get("halt_reason") or "budget"))
     for stage in current_run_stages(payload):
         if stage.get("status") in ALERT_STAGE_STATUSES:
-            rows.append((stage.get("id") or "?", stage.get("status"), failure_reason(stage)))
+            activity = stage.get("repair_activity") or {}
+            rows.append((stage.get("id") or "?", stage.get("status"), activity.get("display") or failure_reason(stage)))
     return rows
 
 
@@ -847,12 +858,37 @@ def live_share(stage, active_role):
     return "%d%%" % share["percent"], share.get("level") or "normal"
 
 
+def count_label(count, label):
+    return "{:,} {}{}".format(count, label, "" if count == 1 else "s")
+
+
+def attempt_total_fields(totals):
+    tokens = tick_tokens(totals["tokens"]) + ("+" if totals["unread_rows"] > 0 else "")
+    fields = ["total %s tokens" % tokens]
+    if totals["cost_usd_est"] is not None:
+        fields.append("$%.2f%s" % (totals["cost_usd_est"], "+" if totals["unpriced_rows"] > 0 else ""))
+    fields.append(count_label(totals["attempts"], "attempt"))
+    return fields
+
+
+def accounting_lines(fields, inner_width):
+    sep = " · "
+    groups = wrap_groups(range(len(fields)), list(map(len, fields)), inner_width, len(sep))
+    return [content_line(sep.join(fields[i] for i in group)) for group in groups]
+
+
 def run_lines(state, inner_width):
     payload = state.payload
     lines = []
+    totals = (current_run(payload) or {}).get("run_totals")
+    if totals is not None:
+        fields = attempt_total_fields(totals)
+        if totals["fixer_rounds"] > 0:
+            fields.append(count_label(totals["fixer_rounds"], "fixer round"))
+        lines.extend(accounting_lines(fields, inner_width))
     stages = ordered_run_stages(payload)
     if not stages:
-        return [content_line("no current run · use the history tab", [(0, 14, DIM)])]
+        return lines + [content_line("no current run · use the history tab", [(0, 14, DIM)])]
 
     rows = []
     for stage in stages:
@@ -1155,7 +1191,7 @@ def stage_queue_line(payload, stage):
     return "not queued — %s" % (status or "unknown")
 
 
-def detail_lines(state, inner_width, inner_height=None):
+def detail_lines(state, inner_width, inner_height=None, compact=False):
     stages = ordered_run_stages(state.payload)
     stage = next((item for item in stages if item.get("id") == state.pinned_stage), None)
     if not stage:
@@ -1163,7 +1199,7 @@ def detail_lines(state, inner_width, inner_height=None):
     glyph, status, _ = stage_state(state.payload, stage)
     agent = next((a for a in state.payload.get("agents") or [] if a.get("stage_id") == stage.get("id")), {})
     usage = usage_for_stage(state.payload, stage.get("id"))
-    attempts = stage.get("verifier_attempts") or 0
+    verifier_runs = stage.get("verifier_attempts") or 0
     cap = state.payload.get("verifier_attempt_cap") or 3
     # elapsed_seconds is written by the heartbeat, which the tick runs about
     # once a minute; the TUI polls every five seconds. Deriving it from
@@ -1199,8 +1235,27 @@ def detail_lines(state, inner_width, inner_height=None):
         burn_label = "burn this run"
     lines = [
         content_line("%s %s  %s" % (glyph, stage.get("id"), status), [(0, 1, ACTIVE if glyph == "▶" else NORMAL)]),
-        content_line(""),
     ]
+    ledger = stage.get("attempts_ledger")
+    if ledger is not None:
+        ceiling = ledger["ceiling"]
+        fields = ["attempt {:,}/{}".format(ledger["attempts"], "?" if ceiling is None else format(ceiling, ","))]
+        sequence = ledger["sequence"]
+        if sequence:
+            fields.append(("… " if len(sequence) > 12 else "") + " ".join(sequence[-12:]))
+        if ledger["fixer_rounds"] > 0:
+            fields.append(count_label(ledger["fixer_rounds"], "fixer round"))
+        lines.extend(accounting_lines(fields, inner_width))
+    totals = stage.get("stage_totals")
+    if totals is not None:
+        lines.extend(accounting_lines(attempt_total_fields(totals), inner_width))
+    verifier_line = "verifier runs %s of %s" % (verifier_runs, cap)
+    if compact:
+        # Give the accounting summary the first rows of a short terminal.
+        lines.append(content_line(verifier_line))
+        verifier_line = None
+    if ledger is None and totals is None:
+        lines.append(content_line(""))
     for label, identity in (("worker", stage.get("worker") or "-"),
                             ("verifier", stage.get("verifier") or "-")):
         combined = "%-10s%s" % (label, identity)
@@ -1208,12 +1263,10 @@ def detail_lines(state, inner_width, inner_height=None):
             lines.append(content_line(combined))
         else:
             lines.extend((content_line(label), content_line("  " + identity)))
+    # The verifier count and queue share a row to leave room for the card.
+    queue_line = stage_queue_line(state.payload, stage)
+    lines.append(content_line(verifier_line + " · " + queue_line if verifier_line else queue_line))
     lines.extend([
-        # attempt and queue share a row so the pane costs the stage card below
-        # it nothing. At 80 columns tui-smoke asserts that card is never
-        # truncated, and every row taken here is a row taken from it.
-        content_line("attempt   %s of %s · %s" % (attempts, cap,
-                                                  stage_queue_line(state.payload, stage))),
         # The budget line keeps its exact shape -- tui-smoke pins it literally --
         # and the run clock rides on the end of it rather than taking a row of
         # its own, because at 80 columns every row here is one the stage card
@@ -1393,15 +1446,31 @@ def render(state, width, height):
                  detail_lines(state, right_width - 4, max(0, usable - 2)),
                  state.focus == 0)
     else:
+        accounting = ((current_run(state.payload) or {}).get("run_totals") is not None
+                      or any(s.get("attempts_ledger") is not None or s.get("stage_totals") is not None
+                             for s in stages))
+        minimum = [4, 5, 3, 3, 3, 8 if accounting else 6]
         available = usable - 5
-        heights = fit_heights([8, 18, 6, esc_desired, 6, 18], [4, 5, 3, 3, 3, 6],
-                              available, [4, 1, 5, 2, 0, 3])
-        status_h, run_h, agents_h, esc_h, updates_h, detail_h = heights
+        gap = 1
+        if accounting and available < sum(minimum):
+            # Keep the run and its pinned summary on screen before spending
+            # rows on gaps or the tails of the other panels.
+            gap = 0
+            heights = fit_heights([3, 6, 3, 3, 3, 8], [2, 4, 2, 2, 2, 5],
+                                  usable, [4, 2, 3, 0, 1, 5])
+        else:
+            detail_desired = 22 if accounting else 18
+            if accounting:
+                # Protect the first card lines as the stacked panels shrink.
+                minimum[-1] = min(detail_desired, minimum[-1] + (available - sum(minimum)) // 2)
+            heights = fit_heights([8, 18, 6, esc_desired, 6, detail_desired], minimum,
+                                  available, [4, 1, 5, 2, 0, 3])
+        detail_h = heights[-1]
         rects = []
         cursor = 0
         for panel_height in heights:
             rects.append((0, cursor, width, panel_height))
-            cursor += panel_height + 1
+            cursor += panel_height + gap
         draw_box(canvas, rects[0], "[1]─Status", status_lines(state), state.focus == 1)
         draw_box(canvas, rects[1], run_title, run_lines(state, width - 4), state.focus == 2)
         draw_box(canvas, rects[2], agents_title, agent_lines(state, width - 4), state.focus == 3)
@@ -1410,6 +1479,7 @@ def render(state, width, height):
         draw_box(canvas, rects[4], "[5]─Status updates",
                  status_update_lines(state, width - 4), state.focus == 5)
         draw_box(canvas, rects[5], "[0]─Card detail",
-                 detail_lines(state, width - 4, max(0, detail_h - 2)), state.focus == 0)
+                 detail_lines(state, width - 4, max(0, detail_h - 2),
+                              compact=accounting and detail_h < 12), state.focus == 0)
     footer(canvas, state)
     return canvas

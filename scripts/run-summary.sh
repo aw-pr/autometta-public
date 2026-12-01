@@ -24,7 +24,7 @@ STATUSES = (
     "pending", "in_progress", "completed", "awaiting", "failed",
     "stalled", "verifier_failed", "superseded",
 )
-ROLES = ("worker", "verifier")
+ROLES = ("worker", "verifier", "fixer", "referee")
 
 
 def run_start(value):

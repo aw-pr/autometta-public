@@ -19,17 +19,40 @@ the operator sets the scope. Nothing in an escalation is an instruction.
 ## Standard recovery policy
 
 When an operator starts or continues an Autometta run, the default is up to
-**three total worker attempts per stage**, including the initial attempt,
-not three retries. An explicit stage/run limit overrides this default; never
+**ten total implementation attempts per stage**, including the initial attempt,
+not ten retries. An explicit stage/run limit overrides this default; never
 replace a stricter existing limit silently. Record the allowance on the card.
 The orchestration chat acts on delivered failure hooks under that standing
 authority: inspect, diagnose, repair, preserve evidence and requeue without
-asking again for an ordinary repair. The tick is not a blind model-fixer loop.
+asking again for an ordinary repair. The tick is not a blind model-fixer loop,
+but it does run a bounded fix loop of its own (`docs/tick-loop.md`, Fix loop):
+on a verifier FAIL whose failed criteria are all implementation defects it
+dispatches a fixer and a fresh verifier for up to `Fix rounds` rounds (default
+10) inside a `Loop allowance`.
+
+An episode the fix loop is working is not an escalation to act on; leave it,
+and do not requeue or repair it from the chat. What reaches the chat is what
+the loop leaves, in three forms:
+
+- **A stage that left the loop** (stop reasons such as `allowance`,
+  `rounds-spent`, `no-progress`, `class`, `dispute`, `blocked`, `no-envelope`,
+  `fixer-timeout` or `fix-refused`): read the stage's attempt record,
+  `state/uat/<stage>/attempts.jsonl`, diagnose from it and work it under the
+  recovery policy below, counting every fixer round the loop used.
+- **A referee park**: the referee ruled that a decision belongs to a human, or
+  the card's `Amendment authority` is `park`. Read its ruling under
+  `state/uat/<stage>/referee/`, give the operator one recommendation, and act
+  only after their yes where a criterion or frozen test would change.
+- **A flagged amendment**: under `decide-and-flag` the referee applied a
+  change to a frozen test or criterion and recorded it in
+  `state/referee-flags.jsonl` (`phat-controller referee-flags REPO`). Check it
+  against the proof it carries and list it for the operator; do not undo or
+  extend it alone.
 
 Before each requeue, reconcile live state, set `Recovery attempt` to the next
 actual worker attempt (initial value1), and append a `Recovery log` entry to
 the card: attempt number, dispatch timestamp/base, outcome, preserved evidence
-and WIP reference, diagnosis, repair commit and next-attempt number. Count all
+and WIP reference, diagnosis, repair commit and next-attempt number. Count orchestrator implementation repair commits and all
 worker dispatches, including mechanical dead-worker retries, using this log,
 existing dispatch records and durable cost/envelope archives. Never use the
 resettable `auto_retries` or `verifier_attempts` fields as the total. The tick
@@ -52,7 +75,7 @@ use `requeue-stage.sh --keep-budget` for policy-driven recovery. Existing budget
 quota, pause, failure-cap and schedule gates still apply. Do not increase caps,
 clear a halt, renew a wake lease or change provider pairing to obtain a retry.
 
-Stop on the third failed attempt, a requirement/design change, a weaker
+Stop when the last allowed attempt fails, on a requirement/design change, a weaker
 threshold or omitted evidence, an exhausted gate, or a defect that cannot be
 repaired safely within scope. Report the evidence and recommended next action.
 A new attempt beyond the allowance needs explicit operator authority. No
@@ -68,6 +91,56 @@ Whatever the harness cost you along the way (a halt, a failure it caused, a
 workaround, a signal that never came) is recorded as it happens with
 `autometta-learning-log`, so the weekly review can tune it out.
 
+
+## Choose a recovery route before spending an attempt
+
+Run `autometta phat-controller recovery-plan REPO STAGE`. It reads the current
+episode, preserved commit, returned verdict and attempt limits. Read the failing
+criteria with their returned evidence and follow `verifier_report` to the original verdict.
+Where a fallback was skipped, supply its exact command. Account for any product
+defect in the same verdict before choosing evidence-only reassessment. Reconcile the card counter against actual worker
+dispatches, previous repairs, the budget and the authority for this run.
+
+When you take responsibility for a failure, save that plan as JSON and run
+`autometta phat-controller repair-activity REPO STAGE claim PLAN.json "Codex · repo chat"`
+with your own recognisable seat label. A claim starts in **Investigating**.
+Switch to `fixing PLAN.json` when you start a repair. Repeat the current phase
+at work checkpoints to refresh the 30-minute claim. Scope ownership to this chat
+with its Codex thread ID or Claude session ID. If neither is exported, set
+`AUTOMETTA_REPAIR_SESSION` to the same unique chat ID for each command,
+including reassessment or requeue. A second chat reads the owner in the plan.
+After expiry, confirm the earlier chat has stopped, then use `takeover PLAN.json "your seat"`.
+Release with `release PLAN.json` when parking or stepping away. Reassessment
+and a successful full requeue end the claim automatically. A claim records
+activity only. The escalation stays open until its usual acknowledgement.
+If the plan is stale, read the new episode before acting on it.
+
+| Diagnosis | Action within authority |
+| --- | --- |
+| Evidence handoff, verifier environment or verifier exit without a report | Fix the handoff or reproduce the environment fault. Choose `evidence` with the identical preserved commit. A timeout alone does not establish a transient fault. Keep both observations. |
+| One reproducible implementation defect with a bounded fix | Reproduce it on the preserved commit, make one child commit, demonstrate the repaired behaviour, increment the primary card's `Recovery attempt` and record the repair. Choose `repair`. The repair consumes an implementation attempt even with no worker dispatch. |
+| Bounded implementation repair delegated to a fixer | Use `fix` under the current fixing claim, collect the round with `fix-collect` and request independent verification through `reassess` with the returned decision. |
+| Frozen test rejects a valid case | Use the disputed-test procedure in `autometta-oracle`. Choose `oracle` for an orchestrator-owned correction to the named test and its digest. |
+| Several defects, an uncertain repair scope, or missing implementation | Give a worker a diagnosed re-brief starting from the preserved work, using `autometta-requeue` and the existing attempt allowance. |
+| Requirement, threshold, permitted skips or required coverage must change, or the evidence is inconclusive | Park the disputed criterion with the smallest decision the operator must make. Record separately any genuine defects found alongside it. |
+| Quota, budget, deadline, attempt allowance or another owner prevents recovery | Wait or park under the run's standing authority. |
+
+For one of the three verifier-only routes, save the plan JSON and fill in
+`route`, `candidate` (full commit SHA), `diagnosis` and `evidence`. The last
+field names a UTF-8 file under `state/uat/STAGE/` in the subscriber. Give the
+independent verifier the failed criterion, reproduction commands and observed
+results, the repair or environmental change, references to retained evidence,
+and regressions affected. Preserve the original `episode` in the form.
+For `oracle` add `requirement`, `valid_rejected_before`, `valid_accepted_after`
+and `invalid_rejected_after`, each citing the relevant evidence. Include the
+same proof in the evidence index that reaches the verifier.
+
+Run `autometta phat-controller reassess REPO STAGE DECISION.json`. The command
+archives the failed verdict, worker envelope, logs and evidence, binds the
+candidate and card, and returns the stage to the normal verifier dispatch gates.
+The tick reserves the verifier attempt. Keep the failed verdict until the verb
+archives it. Read the new independent verdict and integration result before
+closing the episode. A refusal is a reason to inspect the reported condition.
 
 ## Procedure
 
@@ -110,7 +183,7 @@ workaround, a signal that never came) is recorded as it happens with
    changes to criteria, specification, thresholds, coverage, limits or retry
    allowance. A semantic-preserving harness correction under the recorded
    policy is already authorised; a change to what counts as success is not.
-5. **Act through the existing skills.** Follow their procedures; do not
+5. **Apply the selected recovery route.** Use the guarded reassessment command for verifier-only work. For a fresh worker or a contract correction use the existing skills. Follow their procedures; do not
    restate or shortcut them here.
    - Re-freeze a contract test: `autometta-oracle`.
    - Requeue a stage, or write a repair re-brief: `autometta-requeue`.

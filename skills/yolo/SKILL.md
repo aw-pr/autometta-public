@@ -5,9 +5,9 @@ description: >-
   stop time and whether to carry on across Claude session windows in one
   prompt before they leave, then work every failure, stall,
   halt and awaiting integration on the queued run under a written standing
-  authority, park whatever needs the operator, stop any stage at its third
-  failed attempt, and hand back a decision log with the lessons recorded for
-  the weekly review. Use ONLY when the operator says "yolo", "YOLO this run",
+  authority, park whatever needs the operator, stop any stage at its agreed
+  attempt ceiling (ten unless the operator set otherwise), and hand back a
+  decision log with the lessons recorded for the weekly review. Use ONLY when the operator says "yolo", "YOLO this run",
   "attend the run without me", "run it overnight", "mind it while I'm away",
   or "spend the window down before it resets". Needs an Autometta subscriber
   repo with a run already queued. Not for designing or queueing a run
@@ -45,18 +45,23 @@ This is the only time you may ask anything. Do all of it in one go.
    - **Claude session ceiling:** default 90% used. In force:
      `100 - window_reserve.percent`, or `overnight.percent` inside a declared
      overnight window.
-   - **Carry on into the next Claude session window?** Opt-in, default no.
-     Yes: the queue stops at the ceiling, waits for the session to reset,
-     starts again, and you attend across the gap (see Session holds). No:
-     the first hold at the ceiling ends your attendance. Tell the operator
-     before they answer that no does not yet keep the queue stopped: the
-     tick restarts dispatch at the reset whoever is watching, until the
-     per-repo hold in proposal `P-20261116-4c12` lands.
+   - **Carry on into the next Claude session window?** Default yes: the
+     queue stops at the ceiling, waits for the session to reset, starts
+     again, and you attend across the gap (see Session holds). The operator
+     may decline, and the first hold at the ceiling then ends your
+     attendance. Tell them before they decline that no does not yet keep the
+     queue stopped: the tick restarts dispatch at the reset whoever is
+     watching, until the per-repo hold in proposal `P-20261116-4c12` lands.
+     Yes covers the session window only. A weekly or model-scoped limit,
+     whose reset is days away, still ends the run.
    - **Codex ceiling:** default whatever the host already resolves:
      `window_reserve.codex_admit_percent` (100 when unset) and the pace gate
      if it is on. YOLO sets no figure of its own.
    - **Repo token cap:** the resting cap and the headroom left in this UTC
      day. Offer a drain only if the queued cards' spend basis exceeds it.
+   - **Attempts per stage:** default ten. In force: each card's `Recovery
+     attempts`. A higher figure applies only to the cards that carry it, and
+     only for this run.
    - **Stop time:** default the end of the declared overnight window, else
      eight hours from now. Spending a window down, it is that window's
      reset. Never later than twelve hours after this prompt: the wake-up
@@ -74,10 +79,12 @@ This is the only time you may ask anything. Do all of it in one go.
    `scripts/install-escalation-hook.sh --check --family all` reports both
    families installed. `scripts/wakeups.sh status` shows this chat as the
    live owner of the repo scope, with a lease that outlasts the stop time, no
-   latched error, and fewer than 24 attempts in the last 24 hours. Wake-ups
-   are best effort: the fleet shares six an hour and 24 a day, routine starts
-   spend the same allowance as failures, and an event more than 15 minutes
-   old is dropped. Say what you found.
+   latched error, and room within the fleet's rolling caps. `scripts/wakeups.sh
+   limits` prints the bounds in force: 15 in the last hour and 72 in the last
+   24 hours, with routine wakes at up to six an hour and 24 a day, unless the
+   operator set others for this run. Routine wakes expire after 15 minutes. Confirmed actions take priority
+   and can wait for capacity while the episode and lease remain live. Say what
+   you found.
 5. **Arm the backstop.** If your harness has a native timer (Claude Code: a
    session cron or a scheduled wake-up; Codex has none today), schedule one
    check-in every 30 minutes, no faster, ending at the stop time. A check-in
@@ -99,6 +106,21 @@ semantic-preserving oracle or harness defect, preserve, requeue with
 down a tier as `autometta-requeue` describes; it never steps up, changes
 family or changes auth route. YOLO adds three things:
 
+- **Choose the recovery route autonomously.** For every failed verifier, use
+  the decision table and JSON form in `autometta-escalations`. Claim the
+  episode when investigation starts and mark it
+  fixing when editing begins. Refresh at work checkpoints. Release when
+  parking or reaching the mandate cutoff. An unattended claim can be taken
+  over after reconciling its episode and previous owner's work. No claim
+  extends the run mandate or wake-up lease. Within the
+  signed run scope, you may hand over missing evidence, make a bounded repair
+  on the preserved commit or correct a proven test defect. Set
+  `dispatch_before` to the last UTC time the mandate allows a fresh verifier
+  to start. Use the actual verifier cutoff if workers and verifiers have
+  separate deadlines. Log the episode, failed criteria, reason, commit,
+  proof, both remaining allowances and deadline before arming the command.
+  Park an exhausted allowance, a repeated remedy without progress, or a
+  change in the meaning of acceptance. A fresh verifier owns every verdict.
 - **Act first, report in the log.** The report that policy asks for before a
   retry (diagnosis, changed scope, headroom, attempts left) is written to the
   run log before you act, in place of telling the operator.
@@ -114,7 +136,7 @@ family or changes auth route. YOLO adds three things:
   current state, and re-check the episode before any mutation: the tick or
   another chat may have moved it.
 - **Classify as the escalations skill does.** If the evidence does not settle
-  the class, park. A guess costs a dispatch and one of three attempts.
+  the class, park. A guess costs a dispatch and one of its attempts.
 - **Prefer what git can undo.** A re-brief, a preserved branch and a requeue
   are all revertible. Whatever changes what was asked for, or whether it was
   met, is not yours.
@@ -134,7 +156,7 @@ family or changes auth route. YOLO adds three things:
 
 | Episode | Alone, you |
 | --- | --- |
-| Implementation defect | Repair re-brief through `autometta-requeue`: preserve, archive the attempt, `--keep-budget`, next attempt recorded on the card. |
+| Broad implementation defect | Repair re-brief through `autometta-requeue`: preserve, archive the attempt, `--keep-budget`, next attempt recorded on the card. |
 | Dead or silent agent | Let the tick's single mechanical retry run. A second death is diagnosed as a failed attempt. |
 | Oracle or harness defect, criteria unchanged | Correct it under the recovery policy (`autometta-oracle` for a re-freeze), with the proof that policy asks for. |
 | Card defect, or a contract that contradicts a criterion | Park. Append `propose-amendment`; never apply it. |
@@ -228,11 +250,14 @@ and a plain `requeue-stage.sh` (no `--keep-budget`) on the affected stage.
 
 ## Hard stops
 
-**The third failed attempt ends a stage.** Count every worker dispatch as the
-escalations skill does. When a stage's third attempt fails there is no
-fourth: not on a card that allows more, not when the diagnosis is certain,
-not through a new pairing, a new card, a new stage id or a new chat. A
-stricter limit on the card still wins. Preserve the work, park the stage and
+**The last agreed attempt ends a stage.** Count every worker dispatch as the
+escalations skill does. The ceiling is ten, or the figure the operator
+agreed at the start prompt where the card's `Recovery attempts` allows it.
+When a stage's attempt at the ceiling fails there is no further attempt: not
+when the diagnosis is certain, not through a new pairing, a new card, a new
+stage id or a new chat. A stricter limit on the card still wins. From the
+fourth attempt a retry must differ in kind from those before it: a re-brief
+on a changed approach, never the same remedy again. Preserve the work, park the stage and
 everything that depends on it, and go on attending whatever is independent.
 
 Never, whatever the evidence says:
@@ -243,8 +268,11 @@ Never, whatever the evidence says:
   no `--reset-tokens`, no `AUTOMETTA_IGNORE_RESERVE` or `AUTOMETTA_IGNORE_PACE`,
   no mandate edit after the operator has gone;
 - move work onto a metered route, another family or a higher tier;
-- pass `--force` or `--discard` to a requeue, resolve a merge conflict,
-  force-push, move a publish branch or deploy;
+- pass `--force` or `--discard` to a requeue, force-push, move a publish
+  branch or deploy;
+- resolve a landing conflict, unless the start prompt allows it. Where it
+  does, the resolved tree is a new candidate that needs a fresh verifier PASS
+  before it lands, and the tick never resolves one;
 - queue a card the operator did not queue, or dispatch outside the tick;
 - renew or re-register a wake-up lease, or clear a delivery error;
 - edit this skill, or the harness beyond a repair the recovery policy covers.
@@ -273,12 +301,42 @@ entry per decision, **written before you act** and completed afterwards:
 
 ## Hand-back
 
+For a recovery pilot, run `autometta phat-controller recovery-report REPO
+--since UTC_START`. It reports the first ten recorded verifier failures from
+that time, including fresh-worker recoveries and unresolved cases. Recheck
+new failing criterion IDs against the actual verdict for additional defects
+within an existing criterion. Compare recorded role tokens, unknown usage
+and time to independent PASS. Include the normal attendance and preparation
+receipts separately.
+
 When the run ends, or at the operator's first prompt, put a summary at the
 top of the log and give it in the chat: what landed, with commits; what is
 parked, each with the decision needed and your recommendation; attempts used
 per stage; spend against each cap (`state/cost-log.jsonl`); every halt cleared
 and why; any cap change or drain still in force; how each event reached
-you (wake-up, backstop or not at all); and the proposal ids recorded.
+you (wake-up, backstop or not at all); and the proposal ids recorded. List every flagged referee amendment
+(`phat-controller referee-flags REPO --since UTC_START`) with the stage and its
+proof for the operator, and say which stages the fix loop repaired without a
+chat and which it parked. A stage the fix loop is still working is not yours
+to requeue.
+
+### Snapshot attendance usage
+
+Record the UTC attendance start and transcript paths in the run log at
+admission. Take a receipt at each landing and at hand-back. Use the same start
+for both snapshots and add a source for each attendance session used by the
+run, including chats resumed in a new transcript.
+
+```sh
+autometta prep-usage --since "$attendance_started_utc" --until "$snapshot_utc" \
+  --source attendance codex "$attendance_transcript"
+```
+
+Record attendance alongside the admission preparation and cold-read receipt
+and the dispatch ledger totals for this run's attempts. Compare cache-inclusive
+`total_tokens` and list-price `cost_usd_est` in USD where available. Include
+any unknown balances or prices in the run log. See
+[Session receipts](../../docs/cost-log.md#session-receipts).
 
 ## Recording what the run taught
 

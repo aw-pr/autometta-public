@@ -77,9 +77,12 @@ and set Codex's `features.hooks = true`. Verify with
 `scripts/install-escalation-hook.sh --check --family all`. These hooks deliver
 new or changed escalations and lifecycle notices during active chats. Optional
 `scripts/wakeups.sh enable` registration adds native idle wake-ups with batching,
-one outstanding message per chat, a 120-second fleet cooldown and six/hour,
-24/day rolling fleet caps. Add `--fleet` for a fleet fallback. The host remains
-off until enabled; `scripts/wakeups.sh disable` is the off switch. The CLI
+one outstanding message per chat and a 120-second fleet cooldown. The rolling
+fleet caps are 15/hour and 72/day, of which routine wakes may use up to six/hour
+and 24/day. Confirmed actions get priority and can wait past the 15-minute
+routine expiry while the decision and registration remain live. Add `--fleet`
+for a fleet fallback. The host remains off until enabled. Use
+`scripts/wakeups.sh disable` to turn it off. The CLI
 exposes the same controls as `autometta wake` once this revision is installed.
 See [Escalations](tick-loop.md#escalations) for scope and delivery semantics.
 
@@ -124,6 +127,25 @@ reviewed setup files explicitly. The tick refuses dirty non-state files, so
 finish that commit before dispatch. See [state snapshots](tick-loop.md#j-the-state-snapshot-and-keeping-out-of-the-shared-tree)
 for the runtime backup boundary.
 
+### Private run history
+
+In a subscriber checkout, `git config --local autometta.runHistory true` opts future run boundaries into local history. The tick stores card 182's compact reports in the Git ref `refs/autometta/run-history`. Each finished run or attributable budget halt updates `runs/<run-id>.json` in that ref's tree. Read it without switching branches:
+
+```sh
+git ls-tree -r --name-only refs/autometta/run-history
+git show refs/autometta/run-history:runs/run-20261122-080000.json
+git log refs/autometta/run-history -- runs/run-20261122-080000.json
+```
+
+The report history has its own root commit. The tick creates it locally and leaves the working branch, real index, checkout files and remotes alone. Normal clones do not fetch custom refs. For an operator-authorised private backup, explicitly transfer this ref to a private remote, then fetch it in another clone:
+
+```sh
+git push PRIVATE_REMOTE refs/autometta/run-history:refs/autometta/run-history
+git fetch PRIVATE_REMOTE refs/autometta/run-history:refs/autometta/run-history
+```
+
+To stop recording, run `git config --local autometta.runHistory false`. Existing history remains readable. The first observation after opt-in establishes a baseline. Runs already terminal at that point are historical.
+
 ### Queueing path claims
 
 The card template requires an explicit dispatch choice. Use `Dispatch: serial`
@@ -146,6 +168,53 @@ that check. Claims are a dispatch precondition,
 not a landing guarantee: after N passes, the tick checks both actual diffs and
 escalates rather than rebasing on any file overlap or conflict.
 
+### Worktree dependencies
+
+Add `- **Worktree dependencies:** local-copy` to a card when its tools need a
+real `node_modules` inside the run worktree. Omit the line for the usual
+worktree setup, which links to the subscriber's dependencies when available.
+`local-copy` is the only accepted mode.
+
+From the Autometta checkout, run the read-only check with the subscriber
+checkout and the card path:
+
+```sh
+scripts/worktree-readiness.sh REPO CARD
+```
+
+Exit 0 means the card omits the declaration or the source directory is readable.
+Exit 1 asks you to restore `node_modules` in the subscriber checkout and rerun
+the check. `add-stage` reports this temporary gap and still queues the card.
+Exit 2 identifies invalid metadata or invocation. Correct the declaration
+before queueing.
+
+The tick rechecks readiness before starting either an ordinary or pipelined
+worker. It clones the dependency files where supported or copies them and
+checks that relative symlinks stay inside the copy. For an unsafe link, restore
+the source with files or relative links that stay inside `node_modules`. For a
+copy error, check source permissions and free space. The tick logs the cause
+and leaves the stage pending without consuming a worker attempt. A complete
+copy is moved into place in one step and excluded through Git's local
+`info/exclude`. The verifier uses the same run worktree. The check and copy use
+local files. The existing network and provider gates still apply to dispatch.
+
+### Acceptance environment
+
+Use a small capability probe in the judging seat when the acceptance command
+depends on its harness, sandbox or worktree. Examples include launching the
+required browser, creating and removing a scratch file in the permitted
+evidence directory, and running `/bin/ps` against a known process when host
+process inspection is part of acceptance. Run dependency-sensitive probes
+in a disposable worktree with the declared dependency layout. Use the existing
+network and provider checks for connectivity and route availability.
+
+Keep a short receipt with the card evidence. Record the commit, judging role
+and harness, worktree and sandbox, probe command, exit status and observed
+result. For example, if the browser launch worked at carding and now exits
+before the app loads on the same commit, record the runtime error and when it
+was observed. A product assertion has a verdict once the probe succeeds and
+the assertion actually runs.
+
 ## 4. Scheduling
 
 macOS uses one fleet LaunchAgent, `com.autometta.tick.fleet`, installed once per
@@ -157,17 +226,45 @@ With no repo argument, the installer uses the canonical
 `.autometta/launchagent.plist.tpl` (a gitignored, per-machine copy), copying the
 canonical template there if it is missing. Both forms replace the same fleet
 agent and remove any legacy tick agents. Set the interval in seconds (default
-300) with `--interval N`:
+300) with `--interval N`. The installer sets the fleet request directory and
+controller home in the rendered plist, including when a subscriber template
+predates these settings.
 
 ```sh
 autometta install-launchagent [<path-to-repo>] [--interval N]
 ```
 
-After upgrading from the former home name, wait for a queue gap and rerun
-`autometta install-launchagent` once per machine.
-This is the only manual migration step: it reloads the plist with
-`~/.autometta` as its working directory. Do not reload it while a worker or
-verifier is in flight.
+New cards and successful verifier resumes or reassessments for enabled
+subscribers request a scan via `$AUTOMETTA_HOME/tick-requests` after saving
+state and releasing the repo lock. On macOS, a detached observer also
+requests a scan when the recorded verifier process exits, including the
+aggregate process for a panel. A report written while the verifier is
+still running waits for its exit. The observer stops at the verifier's
+wall-clock allowance plus 50% grace, using a ten-minute allowance when
+the registration has none.
+
+The fleet job clears coalesced requests at the start of a scan. Arrivals
+during a scan can request another pass. Each scan applies the usual
+report, integration and dispatch checks. The configured heartbeat
+interval, 300 seconds by default, handles lost requests and hosts
+without a supported observer or installed request directory.
+
+To activate after upgrading, reload between fleet ticks. The standard plist uses
+`AbandonProcessGroup` so detached workers and verifiers can finish. On an
+older install without that setting, wait for those processes to exit first. Save a copy of the existing fleet
+plist outside `~/Library/LaunchAgents/`, then rerun the installer with your
+usual controller home, subscriber template argument and interval. Check the
+loaded job and the rendered plist's `QueueDirectories`, `StartInterval`
+and `EnvironmentVariables.AUTOMETTA_HOME`.
+
+To roll back to the saved timer-only plist, use another idle gap. Boot out
+`gui/$(id -u)/com.autometta.tick.fleet` with `launchctl bootout`, restore the
+saved plist in `~/Library/LaunchAgents/`, and load it with
+`launchctl bootstrap "gui/$(id -u)"` followed by the restored plist path.
+Move `$AUTOMETTA_HOME/tick-requests` out of the controller home while the job
+is unloaded so further admissions use the timer only. If the request directory cannot be cleared, the scheduler continues to scan
+at the configured heartbeat interval. Check directory ownership, mode
+(`0700`) and contents to restore immediate pickup.
 
 The installed plist is written to `~/Library/LaunchAgents/` and is not committed.
 It runs `autometta tick` in the user's Aqua session so CLI credentials stored in

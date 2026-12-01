@@ -59,6 +59,21 @@
           },
           "evidence": {
             "type": "string"
+          },
+          "failure_class": {
+            "type": "string",
+            "enum": ["implementation", "oracle", "card", "environment"],
+            "description": "Kind of failure, chosen by which repair must come first."
+          },
+          "defect_class": {
+            "type": "string",
+            "minLength": 1,
+            "description": "General class of inputs or behaviours represented by the finding."
+          },
+          "breaks": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Criterion, rule or constraint of the card broken by the finding."
           }
         }
       }

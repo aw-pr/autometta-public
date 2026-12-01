@@ -3,8 +3,8 @@ set -euo pipefail
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=resolve-root.sh
-. "$script_dir/resolve-root.sh"
+# shellcheck source=subscribers.sh
+. "$script_dir/subscribers.sh"
 # Self root, not the resolved root: the plist template and the fallback binary are assets of
 # the tree this script is part of. Which root the installed tick then runs is
 # the plist's own AUTOMETTA_ROOT, an operator decision, not this script's.
@@ -41,7 +41,7 @@ xml_escape() {
 }
 
 sed_escape() {
-  printf '%s' "$1" | sed -e 's/[&|]/\\&/g'
+  printf '%s' "$1" | sed -e 's/[\&|]/\\&/g'
 }
 
 replace_placeholder() {
@@ -131,11 +131,22 @@ elif command -v autometta >/dev/null 2>&1; then
 else
   autometta_bin="$autometta_root/bin/autometta"
 fi
+[[ "$controller_home" = /* ]] || controller_home="$PWD/$controller_home"
 log_dir="$controller_home/log"
 mkdir -p "$HOME/Library/LaunchAgents" "$log_dir"
+request_dir="$(AUTOMETTA_HOME="$controller_home" tick_request_dir)"
+if [[ ! -e "$request_dir" && ! -L "$request_dir" ]]; then
+  mkdir -m 0700 "$request_dir"
+fi
+if ! tick_request_dir_safe "$request_dir"; then
+  printf 'unsafe fleet tick request directory: %s (expected an owned directory with mode 0700)\n' "$request_dir" >&2
+  exit 1
+fi
 
 plist_file="$HOME/Library/LaunchAgents/${label}.plist"
 path_value="${AUTOMETTA_LAUNCHAGENT_PATH:-$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
+rendered_plist="$(mktemp "$plist_file.XXXXXX")"
+trap 'rm -f "$rendered_plist"' EXIT
 
 replace_placeholder AUTOMETTA_HOME "$controller_home" < "$template" \
   | replace_placeholder REPO_PATH "$controller_home" \
@@ -143,9 +154,29 @@ replace_placeholder AUTOMETTA_HOME "$controller_home" < "$template" \
   | replace_placeholder INTERVAL_SECONDS "$interval" \
   | replace_placeholder AUTOMETTA_BIN "$autometta_bin" \
   | replace_placeholder LOG_DIR "$log_dir" \
+  | replace_placeholder TICK_REQUEST_DIR "$request_dir" \
   | replace_placeholder PATH "$path_value" \
-  > "$plist_file"
-chmod 0644 "$plist_file"
+  > "$rendered_plist"
+# Subscriber templates can predate these keys. Overlay the fleet settings on
+# the rendered plist so the source template and its other settings survive.
+python3 - "$rendered_plist" "$controller_home" "$request_dir" <<'PY'
+import plistlib
+import sys
+
+path, home, request_dir = sys.argv[1:]
+with open(path, "rb") as source:
+    plist = plistlib.load(source)
+plist["QueueDirectories"] = [request_dir]
+plist["WorkingDirectory"] = home
+plist["AbandonProcessGroup"] = True
+env = plist.setdefault("EnvironmentVariables", {})
+env["AUTOMETTA_HOME"] = home
+env["AUTOMETTA_TICK_INTERVAL_SECONDS"] = str(plist["StartInterval"])
+with open(path, "wb") as target:
+    plistlib.dump(plist, target)
+PY
+chmod 0644 "$rendered_plist"
+mv -f "$rendered_plist" "$plist_file"
 
 uid="$(id -u)"
 for legacy_plist in "$HOME/Library/LaunchAgents"/com.autometta.tick.*.plist; do

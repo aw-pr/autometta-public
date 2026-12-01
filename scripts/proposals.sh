@@ -13,7 +13,8 @@
 #
 # Usage:
 #   proposals.sh add --title T --kind K --target PATH[,PATH] --change TEXT \
-#                    --evidence REF[,REF] [--repo NAME] [--stage ID] [--run ID]
+#                    --evidence REF[,REF] [--repo NAME] [--stage ID] [--run ID] \
+#                    [--advice TEXT] [--applies-to PATH] [--capability TAG] [--share-advice]
 #   proposals.sh list [--status proposed|approved|rejected|merged|carded|landed|dismissed|open|all]
 #   proposals.sh show <id>
 #   proposals.sh approve <id> --note TEXT
@@ -42,27 +43,33 @@ schema_path="$repo_root/schemas/proposals-ledger.json"
 ledger_path="${PROPOSALS_LEDGER_PATH:-$repo_root/memory/proposals.jsonl}"
 
 usage() {
-  sed -n '14,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '14,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
 die() { printf 'proposals: %s\n' "$*" >&2; exit 1; }
 usage_error() { printf 'proposals: %s\n' "$*" >&2; usage; }
 
-for tool in python3 jq; do
-  command -v "$tool" >/dev/null 2>&1 || { printf 'proposals: %s not found on PATH\n' "$tool" >&2; exit 2; }
-done
+if ! command -v python3 >/dev/null 2>&1; then
+  printf 'proposals: python3 not found on PATH\n' >&2
+  exit 2
+fi
+if [[ "${1:-}" != match ]] && ! command -v jq >/dev/null 2>&1; then
+  printf 'proposals: jq not found on PATH\n' >&2
+  exit 2
+fi
 
 # Append one line under a directory lock so two chats cannot interleave a
 # write. macOS has no flock; mkdir is atomic everywhere.
 append_line() {
-  local line="$1" lock="$ledger_path.lock" waited=0
+  local line="$1" refusal="$2" lock="$ledger_path.lock" waited=0
   mkdir -p "$(dirname "$ledger_path")"
   until mkdir "$lock" 2>/dev/null; do
     (( waited < 50 )) || die "ledger locked for over 5s: $lock"
     sleep 0.1; waited=$((waited + 1))
   done
   trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+  lint_ledger "$line" >/dev/null || die "$refusal (lint above)"
   printf '%s\n' "$line" >> "$ledger_path"
   rmdir "$lock"
   trap - EXIT
@@ -79,8 +86,34 @@ lint_ledger() {
   if ! "$script_dir/facts-lint.sh" --schema "$schema_path" "$tmp" >/dev/null; then
     rm -f "$tmp"; return 1
   fi
-  python3 - "$tmp" <<'PY'
-import json, sys
+  local rc=0
+  read_ledger "$tmp" lint || rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
+
+match_lessons() {
+  # shellcheck source=./resolve-root.sh
+  source "$script_dir/resolve-root.sh"
+  autometta_resolve_root "$repo_root"
+  local key path
+  local registry=()
+  while IFS= read -r -d '' key && IFS= read -r -d '' path; do
+    registry+=("$key" "$path")
+  done < <(subscriber_entries)
+  read_ledger "${PROPOSALS_LEDGER_PATH:-$AUTOMETTA_ROOT_RESOLVED/memory/proposals.jsonl}" \
+    match "$AUTOMETTA_ROOT_RESOLVED" "${#registry[@]}" ${registry[@]+"${registry[@]}"} "$@"
+}
+
+read_ledger() {
+  python3 - "$@" <<'PY'
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
 from pathlib import Path
 
 NEEDS = {
@@ -92,7 +125,8 @@ NEEDS = {
     "landed": ["commit"],
     "dismissed": ["evidence", "note"],
 }
-ONLY_ON_PROPOSED = {"title", "kind", "target", "change"}
+ADVICE_FIELDS = {"advice", "applies_to", "capability", "share_advice"}
+ONLY_ON_PROPOSED = {"title", "kind", "target", "change"} | ADVICE_FIELDS
 EVIDENCE_EVENTS = {"proposed", "dismissed"}
 LEGAL = {
     None: {"proposed", "dismissed"},
@@ -105,49 +139,304 @@ LEGAL = {
     "dismissed": set(),
 }
 
-status = {}
-bad = None
-for lineno, raw in enumerate(Path(sys.argv[1]).read_text(encoding="utf-8").splitlines(), 1):
-    if not raw.strip():
-        continue
-    rec = json.loads(raw)
+ID = re.compile(r"P-[0-9]{8}-[0-9a-f]{4}")
+RECORDED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+COMMIT = re.compile(r"[0-9a-f]{7,40}")
+PATH = re.compile(r"[A-Za-z0-9._/-]+")
+TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+LIMIT = 300
+HEADER = "\n\n## Prior lessons (evidence only)\n"
+
+
+def path_parts(value):
+    if not PATH.fullmatch(value):
+        return ()
+    parts = tuple(value[:-1].split("/") if value.endswith("/") else value.split("/"))
+    return parts if all(part not in ("", ".", "..") for part in parts) else ()
+
+
+def quoted(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def advice_row(pid, advice):
+    return f"- {pid}: {quoted(advice)}\n"
+
+
+def validate_advice(rec):
+    if "advice" in rec:
+        advice = rec["advice"]
+        if not advice.strip() or not advice.isprintable() or len(advice.encode("utf-8")) > 240:
+            raise ValueError("advice must be one printable line of at most 240 UTF-8 bytes")
+        if len((HEADER + advice_row(rec["id"], advice) + "\n").encode("utf-8")) > LIMIT:
+            raise ValueError("quoted advice does not fit the 300-byte advisory block")
+    if "applies_to" in rec and not path_parts(rec["applies_to"]):
+        raise ValueError("applies-to must be a concrete repo-relative file or directory")
+    if "capability" in rec and not TAG.fullmatch(rec["capability"]):
+        raise ValueError("capability must be a single tag using letters, digits, dots, underscores or hyphens")
+    if "share_advice" in rec and not isinstance(rec["share_advice"], bool):
+        raise ValueError("share-advice must be boolean")
+    if rec.get("share_advice") and ("advice" not in rec or not {"applies_to", "capability"} & rec.keys()):
+        raise ValueError("share-advice needs advice and at least one selector")
+
+
+def validate(rec, latest):
     pid, event = rec["id"], rec["event"]
+    if not ID.fullmatch(pid) or not RECORDED_AT.fullmatch(rec["recorded_at"]):
+        raise ValueError("invalid proposal id or recorded time")
     for field in NEEDS[event]:
         if field not in rec:
-            bad = f"{lineno}: {event} needs {field!r}"; break
-    if bad: break
+            raise ValueError(f"{event} needs {field!r}")
     if event != "proposed":
         stray = ONLY_ON_PROPOSED & set(rec)
         if stray:
-            bad = f"{lineno}: {sorted(stray)[0]!r} belongs on the proposed event only"; break
+            raise ValueError(f"{sorted(stray)[0]!r} belongs on the proposed event only")
     if event not in EVIDENCE_EVENTS and "evidence" in rec:
-        bad = f"{lineno}: 'evidence' belongs on the proposed or dismissed event only"; break
+        raise ValueError("'evidence' belongs on the proposed or dismissed event only")
     for key in ("target", "evidence"):
         if key in rec:
             vals = rec[key]
-            if not vals or not all(isinstance(v, str) and v for v in vals):
-                bad = f"{lineno}: {key} must be a non-empty list of strings"; break
+            if not isinstance(vals, list) or not vals or not all(isinstance(v, str) and v for v in vals):
+                raise ValueError(f"{key} must be a non-empty list of strings")
             if key == "target" and any(v.startswith("/") for v in vals):
-                bad = f"{lineno}: target paths must be repo-relative"; break
-    if bad: break
+                raise ValueError("target paths must be repo-relative")
     if event == "merged" and rec["into"] == pid:
-        bad = f"{lineno}: a proposal cannot merge into itself"; break
-    if event == "merged" and rec["into"] not in status:
-        bad = f"{lineno}: merge target {rec['into']} is not a known proposal"; break
-    current = status.get(pid)
+        raise ValueError("a proposal cannot merge into itself")
+    if event == "merged" and rec["into"] not in latest:
+        raise ValueError(f"merge target {rec['into']} is not a known proposal")
+    current = latest.get(pid, {}).get("event")
     if event not in LEGAL[current]:
-        was = current or "nothing"
-        bad = f"{lineno}: {pid} cannot go from {was} to {event}"; break
-    status[pid] = event
+        raise ValueError(f"{pid} cannot go from {current or 'nothing'} to {event}")
 
-if bad:
-    print(f"FAIL proposals ledger line {bad}", file=sys.stderr)
-    sys.exit(1)
-print(f"PASS proposals ledger: {len(status)} proposal{'' if len(status) == 1 else 's'}")
+
+def load_proposals(ledger, lint=False):
+    opened, latest = {}, {}
+    if not ledger.is_file():
+        raise OSError("proposal ledger is unavailable")
+    for lineno, raw in enumerate(ledger.read_text(encoding="utf-8").split("\n"), 1):
+        if not raw.strip():
+            continue
+        try:
+            rec = json.loads(raw)
+            validate(rec, latest)
+            if lint:
+                validate_advice(rec)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f"line {lineno}: {exc}") from exc
+        pid = rec["id"]
+        if rec["event"] == "proposed":
+            opened[pid] = rec
+        latest[pid] = rec
+    return opened, latest
+
+
+def card_selectors(text):
+    paths, tags = set(), set()
+    section, fence, in_comment = "", "", False
+    for line in text.splitlines():
+        if in_comment:
+            in_comment = "-->" not in line
+            continue
+        delimiter = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if delimiter:
+            marker = delimiter[1]
+            if not fence:
+                fence = marker
+            elif marker.startswith(fence) and line.strip() == marker:
+                fence = ""
+            continue
+        if fence:
+            continue
+        if "<!--" in line:
+            in_comment = "-->" not in line
+            line = line.split("<!--", 1)[0].rstrip()
+        heading = re.match(r"^#{1,6}\s+(.+)", line)
+        if heading:
+            section = heading[1].strip()
+            continue
+        metadata = re.fullmatch(r"- \*\*(Path claims|Capabilities):\*\*\s*(.*)", line)
+        if metadata:
+            name, values = metadata.groups()
+        elif section in ("Path claims", "Capabilities"):
+            name, values = section, re.sub(r"^\s*[-*+]\s+", "", line)
+        else:
+            if section in ("Inputs", "Deliverables"):
+                candidates = re.findall(r"`([^`\n]+)`", line)
+                item = re.match(r"^\s*(?:[-*+]|\d+\.)\s+([A-Za-z0-9._/-]+)(?=\s|$)", line)
+                if item and ("/" in item[1] or "." in item[1] or line.endswith(item[1])):
+                    candidates.append(item[1])
+                for candidate in candidates:
+                    parts = path_parts(re.sub(r":\d+(?:-\d+)?$", "", candidate))
+                    if parts:
+                        paths.add(parts)
+            continue
+        for token in values.split(","):
+            token = token.strip().strip("`")
+            if name == "Capabilities" and TAG.fullmatch(token):
+                tags.add(token)
+            elif name == "Path claims" and (parts := path_parts(token)):
+                paths.add(parts)
+    return paths, tags
+
+
+def git(repo, *args):
+    if not (repo / ".git").exists():
+        return None
+    env = {key: val for key, val in os.environ.items() if key not in {
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE", "GIT_NAMESPACE",
+    }}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    env["GIT_ALLOW_PROTOCOL"] = ""
+    try:
+        return subprocess.run(["git", "--no-replace-objects", "-C", str(repo), *args],
+                              env=env, capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def git_common_dir(repo):
+    result = git(repo, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+    if result is not None and result.returncode == 0:
+        top, common = os.fsdecode(result.stdout).splitlines()
+        if Path(top).resolve() == repo:
+            return Path(common).resolve()
+    return None
+
+
+def source_keys(repo, registry):
+    registered = [(key, Path(path).resolve()) for key, path in registry if Path(path).is_absolute()]
+    keys = {key for key, root in registered if repo == root}
+    result = git(repo, "worktree", "list", "--porcelain", "-z")
+    if result is not None and result.returncode == 0:
+        # A common directory alone does not prove a checkout is a registered worktree.
+        worktrees = {Path(os.fsdecode(field[9:])).resolve()
+                     for field in result.stdout.split(b"\0") if field.startswith(b"worktree ")}
+        common = git_common_dir(repo)
+        if common is not None and repo in worktrees:
+            keys.update(key for key, root in registered if root in worktrees and git_common_dir(root) == common)
+    return keys
+
+
+def is_ancestor(repo, commit, version):
+    result = git(repo, "merge-base", "--is-ancestor", commit, version)
+    return result is not None and result.returncode == 0
+
+
+def vendor_stamp(repo):
+    try:
+        lines = (repo / ".autometta-vendor").read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return "", set()
+    version = next((line.partition(":")[2].strip() for line in lines if line.startswith("vendored_from:")), "")
+    return version, {line.partition(":")[2].strip() for line in lines if line.startswith("file:")}
+
+
+def retired(proposal, event, repo, source_repo, vendor):
+    commit = event.get("commit", "")
+    if event["event"] != "landed" or not COMMIT.fullmatch(commit):
+        return False
+    if is_ancestor(repo, commit, "HEAD"):
+        return True
+    version, files = vendor
+    return (COMMIT.fullmatch(version) is not None and set(proposal["target"]) <= files
+            and is_ancestor(source_repo, commit, version))
+
+
+def specificity(proposal, paths, tags):
+    selector = path_parts(proposal.get("applies_to", ""))
+    scores = [(2, 0)] if proposal.get("capability") in tags else []
+    if selector:
+        for path in paths:
+            depth = min(len(selector), len(path))
+            if selector[:depth] == path[:depth]:
+                scores.append((3 if selector == path else 1, depth))
+    return max(scores, default=(0, 0))
+
+
+def matching_lessons(ledger, repo, card_text, source_repo, registry, role):
+    opened, latest = load_proposals(ledger)
+    paths, tags = card_selectors(card_text)
+    keys = source_keys(repo, registry)
+    vendor = vendor_stamp(repo)
+    candidates = []
+    for pid, proposal in opened.items():
+        source_key = proposal.get("repo", "autometta")
+        if not isinstance(source_key, str) or not proposal.get("advice"):
+            continue
+        same_repo = source_key in keys
+        if not same_repo and proposal.get("share_advice") is not True:
+            continue
+        event = latest[pid]
+        if event["event"] in ("rejected", "merged", "dismissed"):
+            continue
+        try:
+            validate_advice(proposal)
+        except (ValueError, TypeError, AttributeError):
+            continue
+        score = specificity(proposal, paths, tags)
+        if score[0] and not retired(proposal, event, repo, source_repo, vendor):
+            candidates.append((same_repo, score, proposal))
+    candidates.sort(key=lambda candidate: candidate[2]["id"])
+    candidates.sort(key=lambda candidate: (candidate[0], candidate[1], candidate[2]["recorded_at"]), reverse=True)
+
+    entries, rows, seen = [], [], set()
+    remaining = LIMIT - len(HEADER.encode("utf-8")) - 1
+    for same_repo, _, proposal in candidates:
+        pid, advice = proposal["id"], proposal["advice"].strip()
+        normalised = " ".join(unicodedata.normalize("NFC", advice).casefold().split())
+        row = advice_row(pid, advice)
+        size = len(row.encode("utf-8"))
+        if normalised in seen or size > remaining:
+            continue
+        entry = {"id": pid, "advice": advice}
+        if role == "author" and same_repo:
+            # Local author output adds references outside the dispatch budget.
+            ref = next((ref for ref in proposal["evidence"] if ref.isprintable()), None)
+            if ref:
+                entry["evidence"] = ref
+                row += f"  Evidence: {quoted(ref)}\n"
+        entries.append(entry)
+        rows.append(row)
+        seen.add(normalised)
+        remaining -= size
+        if len(entries) == 3:
+            break
+    return entries, HEADER + "".join(rows) + "\n" if rows else ""
+
+
+ledger, mode, *arguments = sys.argv[1:]
+if mode == "lint":
+    try:
+        _, latest = load_proposals(Path(ledger), lint=True)
+    except (OSError, ValueError) as exc:
+        print(f"FAIL proposals ledger {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(f"PASS proposals ledger: {len(latest)} proposal{'' if len(latest) == 1 else 's'}")
+else:
+    source_repo, count, *arguments = arguments
+    count = int(count)
+    registry = list(zip(arguments[:count:2], arguments[1:count:2]))
+    parser = argparse.ArgumentParser(prog="autometta lessons match", allow_abbrev=False)
+    parser.add_argument("repo", type=Path)
+    parser.add_argument("card", type=Path)
+    parser.add_argument("--role", choices=("author", "worker", "verifier"), required=True)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(arguments[count:])
+    try:
+        repo = args.repo.resolve(strict=True)
+        if not repo.is_dir() or not args.card.is_file():
+            raise ValueError("REPO must be a directory and CARD a regular file")
+        card = args.card.read_text(encoding="utf-8")
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
+    try:
+        entries, block = matching_lessons(Path(ledger), repo, card, Path(source_repo), registry, args.role)
+    except (OSError, ValueError, RuntimeError, TypeError):
+        entries, block = [], ""
+    output = json.dumps(entries, ensure_ascii=False) + "\n" if args.json else block
+    sys.stdout.buffer.write(output.encode("utf-8"))
 PY
-  local rc=$?
-  rm -f "$tmp"
-  return $rc
 }
 
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -173,14 +462,15 @@ mint_unused_id() {
 
 # Every repo path in the subscriber registry, enabled or not: a repo disabled
 # after this week's run still holds this week's verifier artefacts.
-subscriber_repo_paths() {
+subscriber_entries() {
   # shellcheck source=./subscribers.sh
   source "$script_dir/subscribers.sh"
-  local file
+  local file key path
   while IFS= read -r file; do
     [[ -n "$file" ]] || continue
-    read_subscriber_field "$file" repo_path
-    printf '\n'
+    key="${file##*/}"
+    path="$(read_subscriber_field "$file" repo_path)"
+    [[ -n "$path" ]] && printf '%s\0%s\0' "${key%.yaml}" "$path"
   done < <(sort_subscribers)
 }
 
@@ -195,10 +485,10 @@ subscriber_repo_paths() {
 list_unlifted() {
   local repos=()
   local path
-  while IFS= read -r path; do
-    [[ -n "$path" ]] && repos+=("$path")
-  done < <(subscriber_repo_paths)
-  python3 - "$ledger_path" "$(basename "$repo_root")" "${repos[@]}" <<'PY'
+  while IFS= read -r -d '' _ && IFS= read -r -d '' path; do
+    repos+=("$path")
+  done < <(subscriber_entries)
+  python3 - "$ledger_path" "$(basename "$repo_root")" ${repos[@]+"${repos[@]}"} <<'PY'
 import hashlib, json, subprocess, sys
 from datetime import datetime
 from pathlib import Path
@@ -308,15 +598,19 @@ transition() {
   local line
   line="$(jq -nc --arg id "$pid" --arg event "$event" --arg agent "$agent" --arg at "$(now_utc)" \
     --argjson extra "$extra" '{id:$id, event:$event, agent:$agent, recorded_at:$at} + $extra')"
-  lint_ledger "$line" >/dev/null || die "$event refused for $pid (lint above)"
-  append_line "$line"
+  append_line "$line" "$event refused for $pid"
   printf '%s %s\n' "$pid" "$event"
 }
 
 [[ $# -ge 1 ]] || usage
 verb="$1"; shift
+if [[ "$verb" == match ]]; then
+  match_lessons "$@"
+  exit
+fi
 agent=""
 title="" kind="" target="" change="" evidence="" repo="" stage="" run="" note="" into="" commit=""
+advice="" applies_to="" capability="" share_advice=false
 status_filter="open"
 pid=""
 
@@ -332,6 +626,19 @@ while [[ $# -gt 0 ]]; do
         --status) status_filter="$2" ;;
       esac
       shift 2 ;;
+    --advice|--applies-to|--capability)
+      [[ "$verb" == add ]] || usage_error "$1 belongs on add"
+      [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || usage_error "$1 needs a value"
+      case "$1" in
+        --advice) advice="$2" ;;
+        --applies-to) applies_to="$2" ;;
+        --capability) capability="$2" ;;
+      esac
+      shift 2 ;;
+    --share-advice)
+      [[ "$verb" == add ]] || usage_error "$1 belongs on add"
+      share_advice=true
+      shift ;;
     -h|--help) usage ;;
     -*) usage_error "unknown option: $1" ;;
     *)
@@ -350,14 +657,19 @@ case "$verb" in
       --arg title "$title" --arg kind "$kind" --arg change "$change" \
       --argjson target "$(csv_to_json_array "$target")" \
       --argjson evidence "$(csv_to_json_array "$evidence")" \
+      --arg advice "$advice" --arg applies_to "$applies_to" --arg capability "$capability" \
+      --argjson share_advice "$share_advice" \
       --arg repo "$repo" --arg stage "$stage" --arg run "$run" '
       {id:$id, event:"proposed", agent:$agent, recorded_at:$at,
        title:$title, kind:$kind, target:$target, change:$change, evidence:$evidence}
       + (if $repo != "" then {repo:$repo} else {} end)
       + (if $stage != "" then {stage_id:$stage} else {} end)
-      + (if $run != "" then {run_id:$run} else {} end)')"
-    lint_ledger "$line" >/dev/null || die "add refused (lint above)"
-    append_line "$line"
+      + (if $run != "" then {run_id:$run} else {} end)
+      + (if $advice != "" then {advice:$advice} else {} end)
+      + (if $applies_to != "" then {applies_to:$applies_to} else {} end)
+      + (if $capability != "" then {capability:$capability} else {} end)
+      + (if $share_advice then {share_advice:true} else {} end)')"
+    append_line "$line" 'add refused'
     printf '%s\n' "$new_id"
     ;;
   list)
@@ -417,8 +729,7 @@ case "$verb" in
       {id:$id, event:"dismissed", agent:$agent, recorded_at:$at,
        repo:$repo, evidence:$evidence, note:$note}
       + (if $stage != "" then {stage_id:$stage} else {} end)')"
-    lint_ledger "$line" >/dev/null || die "dismiss refused (lint above)"
-    append_line "$line"
+    append_line "$line" 'dismiss refused'
     printf '%s dismissed\n' "$new_id"
     ;;
   unlifted)

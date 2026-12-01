@@ -12,6 +12,10 @@
   var FALLBACK_PAGE_SIZE = 10;
   var PAGE_SIZE_CHOICES = [10, 25, 50, 0]; // 0 means every row
 
+  // Keep the column IDs used by saved sorts and widths when inserting a column.
+  var STAGE_ATTEMPTS_COL = 8;
+  var STAGE_COLUMN_ORDER = [0, 1, 2, STAGE_ATTEMPTS_COL, 3, 4, 5, 6, 7];
+
   // Ranges slice the token charts by stage completion date. 0 means no cutoff.
   var RANGE_CHOICES = [
     { days: 1, label: "24h" },
@@ -38,6 +42,7 @@
     // Row keys in the order the paged table last drew them, after filtering.
     rowOrder: Object.create(null),
     stageOrder: null,
+    showUnqueued: null,
     lastGeneratedAt: null,
     pollFailures: 0
   };
@@ -188,6 +193,11 @@
   // Dispatch history includes failed attempts as well as the landed attempt.
   // Use it consistently for totals, cache shares and cost equivalents; older
   // snapshots without role history fall back to the ledger and legacy sums.
+  function spendRole(role) {
+    if (role === "referee") return "verifier";
+    return role === "fixer" ? "worker" : role;
+  }
+
   function stageSpend(repo, stage) {
     var spend = repo.spend || {};
     // A spend query that could not run reports null figures and a state_error,
@@ -211,9 +221,9 @@
         var n = row.total_tokens;
         if (n == null && row.input_tokens != null && row.cached_input_tokens != null && row.output_tokens != null)
           n = row.input_tokens + row.cached_input_tokens + row.output_tokens;
-        if (n == null) unknown[row.role] = true;
-        else if (row.role === "worker") worker += n;
-        else if (row.role === "verifier") verifier += n;
+        if (n == null) unknown[spendRole(row.role)] = true;
+        else if (spendRole(row.role) === "worker") worker += n;
+        else if (spendRole(row.role) === "verifier") verifier += n;
       });
       return {worker: unknown.worker ? null : worker, verifier: unknown.verifier ? null : verifier,
         total: unknown.worker || unknown.verifier ? null : worker + verifier};
@@ -227,7 +237,7 @@
     (spend.failures || []).forEach(function (row) {
       if (row.stage_id !== stage.id) return;
       var lost = Number(row.tokens_lost || 0);
-      if (row.role === "verifier") verifier += lost;
+      if (spendRole(row.role) === "verifier") verifier += lost;
       else worker += lost;
     });
     total = logged || worker + verifier;
@@ -323,7 +333,7 @@
 
   function roleUsage(repo, stage, role) {
     return ((repo.spend || {}).role_usage || []).filter(function (row) {
-      return row.stage_id === stage.id && row.role === role;
+      return row.stage_id === stage.id && spendRole(row.role) === role;
     });
   }
 
@@ -346,7 +356,7 @@
     if (!rows.length && (recorded[role] !== 0 ||
         (recorded.total > 0 && !recorded.worker && !recorded.verifier))) unknown = true;
     (repo.agents || []).forEach(function (a) {
-      if (a.stage_id !== stage.id || a.role !== role) return;
+      if (a.stage_id !== stage.id || spendRole(a.role) !== role) return;
       // An agent with no reading yet adds and marks nothing: absence is not
       // a figure, and a live "?" would hide what earlier attempts settled.
       if (!a.live_usage && a.live_uncached_tokens == null && a.live_total_tokens == null) return;
@@ -408,13 +418,33 @@
     return html;
   }
 
+  function countLabel(count, label) {
+    return fmtInt(count) + " " + label + (count === 1 ? "" : "s");
+  }
+
+  function attemptTotalMarkup(totals, includeFixerRounds) {
+    var tokens = fmtInt(totals.tokens) + (totals.unread_rows > 0 ? "+" : "");
+    var fields = ['<span title="Cache-inclusive tokens across dispatches">' + tokens + ' tokens</span>'];
+    if (totals.cost_usd_est != null) {
+      var cost = '$' + Number(totals.cost_usd_est).toFixed(2) + (totals.unpriced_rows > 0 ? "+" : "");
+      fields.push('<span title="Estimated dispatch cost">' + cost + '</span>');
+    }
+    fields.push('<span>' + countLabel(totals.attempts, 'attempt') + '</span>');
+    if (includeFixerRounds && totals.fixer_rounds > 0) {
+      fields.push('<span>' + countLabel(totals.fixer_rounds, 'fixer round') + '</span>');
+    }
+    return '<div class="attempt-totals">' + fields.join(' ') + '</div>';
+  }
+
   function stageUsageTotal(repo, stage) {
     var w = roleTokenSplit(repo, stage, "worker"), v = roleTokenSplit(repo, stage, "verifier");
     var total = w.uncached == null || v.uncached == null ? null : w.uncached + v.uncached;
-    return {html: '<div class="role-usage">' + usageTokenMarkup({uncached: total,
+    var html = '<div class="role-usage">' + usageTokenMarkup({uncached: total,
       cached: w.cached == null || v.cached == null ? null : w.cached + v.cached,
       input: w.input == null || v.input == null ? null : w.input + v.input, live: w.live || v.live},
-      (stage.estimate || {}).total_uncached_tokens) + '</div>', sort: total, cls: 'usage-total-cell'};
+      (stage.estimate || {}).total_uncached_tokens) + '</div>';
+    if (stage.stage_totals) html += attemptTotalMarkup(stage.stage_totals, false);
+    return {html: html, sort: total, cls: 'usage-total-cell'};
   }
 
   function roleEffortLabel(stage, role) {
@@ -460,9 +490,15 @@
   }
 
   function stageUsageDetails(repo, stage) {
+    var byRole = (stage.stage_totals || {}).by_role || {};
+    var roles = Object.keys(byRole);
+    var roleTotals = roles.length ? '<div class="usage-details"><h3>Tokens by role</h3>' +
+      '<ul class="attempt-role-totals">' + roles.map(function (role) {
+        return '<li>' + esc(role) + ' ' + fmtInt(byRole[role]) + '</li>';
+      }).join(' ') + '</ul></div>' : '';
     var rows = ((repo.spend || {}).role_usage || []).filter(function (r) { return r.stage_id === stage.id; });
-    if (!rows.length) return '<p class="usage-muted">No settled dispatch breakdown recorded.</p>';
-    return '<div class="usage-details"><h3>Settled dispatches</h3><p class="usage-muted">Quota movement includes other chats and jobs on the account. Readings may lag; overlapping movements are not additive. pp = percentage points.</p>' +
+    if (!rows.length) return roleTotals + '<p class="usage-muted">No settled dispatch breakdown recorded.</p>';
+    return roleTotals + '<div class="usage-details"><h3>Settled dispatches</h3><p class="usage-muted">Quota movement includes other chats and jobs on the account. Readings may lag; overlapping movements are not additive. pp = percentage points.</p>' +
       rows.map(function (r) {
         var writes = r.cache_creation_input_tokens;
         var input = writes != null && r.input_tokens != null ? r.input_tokens - writes : r.input_tokens;
@@ -506,7 +542,8 @@
       '<span class="run-id">' + esc(run.id || "current run") + "</span>" +
       '<span>' + completed + " of " + stages.length + " stages done</span>" +
       '<span class="run-tokens">' + fmtInt(tokens) + " processed tokens</span>" +
-      '<span>$' + cost.toFixed(2) + " settled</span></div>";
+      '<span>$' + cost.toFixed(2) + " settled</span>" +
+      (run.run_totals ? attemptTotalMarkup(run.run_totals, true) : "") + "</div>";
   }
 
   function renderRunTotals(repos) {
@@ -720,8 +757,10 @@
 
   // --- tables --------------------------------------------------------------
 
-  function tableHtml(headers, rows, filters, sorts) {
-    var html = '<table class="stages"><thead><tr>' + headers.map(function (h, i) {
+  function tableHtml(headers, rows, filters, sorts, columnOrder) {
+    var columns = columnOrder || headers.map(function (_, i) { return i; });
+    var html = '<table class="stages"><thead><tr>' + columns.map(function (i) {
+      var h = headers[i];
       var label = h.label != null ? h.label : h;
       if (!sorts) return "<th>" + esc(label) + "</th>";
       var priority = sorts.findIndex(function (s) { return s.col === i; });
@@ -735,7 +774,7 @@
         (sort ? (sort.dir === "desc" ? "▼" : "▲") + (priority + 1) : "↕") + "</span></button></th>";
     }).join("") + "</tr>";
     if (filters) {
-      html += '<tr class="filter-row">' + headers.map(function (h, i) {
+      html += '<tr class="filter-row">' + columns.map(function (i) {
         return '<th><input type="search" data-filter-col="' + i + '" placeholder="filter" value="' +
           esc(filters[i] || "") + '" /></th>';
       }).join("") + "</tr>";
@@ -756,6 +795,7 @@
         rowCls = (rowCls + " clickable").trim();
         attrs = ' data-expand="' + esc(key) + '"';
       }
+      if (columnOrder) cells = columnOrder.map(function (i) { return cells[i]; });
       html += "<tr" + (rowCls ? ' class="' + esc(rowCls) + '"' : "") + attrs + ">" +
         cells.map(function (cell) {
           if (cell && typeof cell === "object" && cell.html != null) {
@@ -881,10 +921,10 @@
     return text;
   }
 
-  function sortRows(rows, sorts) {
+  function sortRows(rows, sorts, sortAcrossQueue) {
     if (!sorts.length && !rows.some(function (row) { return row.pinned; })) return rows;
     return rows.slice().sort(function (a, b) {
-      if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+      if (!sortAcrossQueue && !!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
       for (var i = 0; i < sorts.length; i++) {
         var s = sorts[i], av = sortValue(rowCells(a)[s.col]), bv = sortValue(rowCells(b)[s.col]);
         // Unknown figures stay last in either direction.
@@ -956,7 +996,7 @@
   // Paged sibling of renderSimpleTable. `key` names the table for the stored
   // page size; `footer` is a row pinned below every page (a totals line), which
   // must not be paginated away and is never filtered.
-  function bindStageSizing(wrap) {
+  function bindStageSizing(wrap, columnOrder) {
     if (!wrap.dataset.sizingReady) {
       wrap.dataset.sizingReady = "true";
       var height = Number(storeGet("autometta.stagesHeight"));
@@ -975,8 +1015,8 @@
     var saved;
     try { saved = JSON.parse(storeGet("autometta.stageColumnWidths")); } catch (e) { saved = null; }
     var widths = headers.map(function (header, i) {
-      return Array.isArray(saved) && isFinite(saved[i]) && saved[i] >= 60
-        ? Number(saved[i]) : Math.max(60, header.getBoundingClientRect().width);
+      var width = Array.isArray(saved) ? saved[columnOrder[i]] : null;
+      return isFinite(width) && width >= 60 ? Number(width) : Math.max(60, header.getBoundingClientRect().width);
     });
     var group = document.createElement("colgroup");
     widths.forEach(function () { group.appendChild(document.createElement("col")); });
@@ -1002,7 +1042,9 @@
         };
         handle.onpointerup = handle.onpointercancel = function () {
           handle.onpointermove = null;
-          storeSet("autometta.stageColumnWidths", JSON.stringify(widths));
+          var byColumn = [];
+          columnOrder.forEach(function (col, index) { byColumn[col] = widths[index]; });
+          storeSet("autometta.stageColumnWidths", JSON.stringify(byColumn));
         };
       };
       handle.onclick = function (event) { event.stopPropagation(); };
@@ -1019,7 +1061,9 @@
     }
     var filters = state.filters[key] || (state.filters[key] = Object.create(null));
     var sorts = sortsFor(key);
-    var rows = sortRows(filterRows(allRows, filters), sorts);
+    var columnOrder = key === "stages" ? STAGE_COLUMN_ORDER : null;
+    var sortAcrossQueue = columnOrder && sorts.length && sorts[0].col === STAGE_ATTEMPTS_COL;
+    var rows = sortRows(filterRows(allRows, filters), sorts, sortAcrossQueue);
     state.rowOrder[key] = rows.map(function (row) { return row && row.key; });
 
     // Redrawing replaces the inputs, so a poll landing mid-keystroke would
@@ -1060,9 +1104,9 @@
       '<button type="button" data-page="next"' + (page >= pages - 1 ? " disabled" : "") + ">next</button>" +
       "</div>";
 
-    var changed = setTableHtml(wrap, sortControls(headers, sorts) + tableHtml(headers, shown, filters, sorts) +
+    var changed = setTableHtml(wrap, sortControls(headers, sorts) + tableHtml(headers, shown, filters, sorts, columnOrder) +
       (rows.length ? "" : '<p class="empty">(no rows match the filters)</p>') + controls);
-    if (key === "stages") bindStageSizing(wrap);
+    if (columnOrder) bindStageSizing(wrap, columnOrder);
     bindSorters(wrap, key, function () { renderPagedTable(id, headers, allRows, key, footer); });
 
     wrap.querySelectorAll("input[data-filter-col]").forEach(function (input) {
@@ -1137,7 +1181,25 @@
         '<div class="row"><span>tokens spent</span><span>' + fmtInt(r.tokens_spent) + "</span></div>" +
         '<div class="row"><span>cap</span><span>' + fmtInt(r.token_cap_total) + " (" + pct + "%)</span></div>" +
         '<div class="row"><span>stages</span><span>' + r.stages.length + "</span></div>" +
+        (r.unqueued_cards === undefined ? "" :
+          '<div class="row"><span>unqueued cards</span><span>' +
+          (r.unqueued_cards === null ? "unavailable" : r.unqueued_cards.length) + "</span></div>") +
         (r.halted ? '<div class="row"><span>halted</span><span>' + esc(r.halt_reason || "") + "</span></div>" : "");
+      ((r.quota || {}).data_holds || []).forEach(function (hold) {
+        var reading = r.quota.families[hold.family] || {};
+        var line = document.createElement("div");
+        line.textContent = "Waiting for quota data · " + hold.stage + " " + hold.role +
+          " · " + hold.family + " · " + hold.reason + " · source " + (reading.source || "unknown") +
+          ", last observation " + (reading.fetched_at || "unknown");
+        div.appendChild(line);
+      });
+      (r.stages || []).forEach(function (stage) {
+        if (!stage.repair_activity) return;
+        var line = document.createElement("div");
+        line.className = "repair-activity";
+        line.textContent = stage.id + " · " + stage.repair_activity.display;
+        div.appendChild(line);
+      });
       grid.appendChild(div);
     });
   }
@@ -1286,9 +1348,64 @@
     });
   }
 
-  // A stage's last movement: finished if it has, else when it started.
+  // --- unqueued cards ------------------------------------------------------
+  //
+  // A card on disk the queue has never been given. The aggregator lists them
+  // beside a repo's stages, not among them, because every figure drawn from
+  // the stage list is a figure about dispatched work. They join the stage
+  // table alone, as rows with a status of their own that this switch hides.
+
+  function unqueuedShown() {
+    if (state.showUnqueued == null) state.showUnqueued = storeGet("autometta.showUnqueued") !== "0";
+    return state.showUnqueued;
+  }
+
+  // null says the walker could not tell, and an absent key that the payload
+  // predates the listing. Neither is a count of zero, so neither adds a row.
+  function unqueuedCards(repo) {
+    return Array.isArray(repo.unqueued_cards) ? repo.unqueued_cards : [];
+  }
+
+  function tableStages(repo) {
+    var stages = repo.stages || [];
+    return unqueuedShown() ? stages.concat(unqueuedCards(repo)) : stages;
+  }
+
+  function renderUnqueuedSwitch(repos) {
+    var wrap = document.getElementById("stage-unqueued");
+    if (!wrap) return;
+    var listed = repos.filter(function (r) { return r.unqueued_cards !== undefined; });
+    if (!listed.length) { wrap.innerHTML = ""; return; }
+    var unknown = listed.filter(function (r) { return r.unqueued_cards === null; }).length;
+    var count = listed.reduce(function (n, r) { return n + unqueuedCards(r).length; }, 0);
+    var shown = unqueuedShown();
+    wrap.innerHTML =
+      '<span class="filter-label" title="Cards on disk that have never been queued. Not queue depth: ' +
+      'the tick dispatches none of them until they are queued.">unqueued cards ' + fmtInt(count) +
+      (unknown ? " (" + unknown + " repo" + (unknown === 1 ? "" : "s") + " unavailable)" : "") + "</span>" +
+      [{ on: true, label: "show" }, { on: false, label: "hide" }].map(function (choice) {
+        return '<button type="button" data-unqueued="' + (choice.on ? "1" : "0") + '"' +
+          (choice.on === shown ? ' class="on"' : "") + ">" + choice.label + "</button>";
+      }).join("");
+    wrap.querySelectorAll("button[data-unqueued]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.showUnqueued = btn.getAttribute("data-unqueued") === "1";
+        storeSet("autometta.showUnqueued", state.showUnqueued ? "1" : "0");
+        state.page.stages = 0;
+        renderAll();
+      });
+    });
+  }
+
+  function unqueuedNote(card) {
+    return '<p class="usage-muted">Not queued: the tick will not dispatch this card until it is.' +
+      (card.card_modified_at ? " Card last changed " + esc(card.card_modified_at) + "." : "") + "</p>";
+  }
+
+  // A stage's last movement: finished if it has, else when it started. An
+  // unqueued card has done neither, so its file's last change stands in.
   function stageActivity(stage) {
-    return stage.completed_at || stage.started_at || "";
+    return stage.completed_at || stage.started_at || stage.card_modified_at || "";
   }
 
   // Queue position, last first. The queue array is the order the tick will
@@ -1312,15 +1429,15 @@
     var rows = [];
     repos.forEach(function (r) {
       var queuePos = queuePositions(r);
-      var group = r.stages.map(function (s) { return { repo: r.name, stage: s, queuePos: queuePos[s.id] }; });
-      function band(s) { return queuePos[s.id] ? 0 : (s.started_at || s.completed_at) ? 1 : 2; }
+      var group = tableStages(r).map(function (s) { return { repo: r.name, stage: s, queuePos: queuePos[s.id] }; });
+      function clock(s) { return s.started_at || s.completed_at || s.card_modified_at; }
+      function band(s) { return queuePos[s.id] ? 0 : clock(s) ? 1 : 2; }
       group.sort(function (a, b) {
         var ab = band(a.stage), bb = band(b.stage);
         if (ab !== bb) return ab - bb;
         if (ab === 0) return queuePos[b.stage.id] - queuePos[a.stage.id];
         if (ab === 2) return 0;
-        var at = a.stage.started_at || a.stage.completed_at;
-        var bt = b.stage.started_at || b.stage.completed_at;
+        var at = clock(a.stage), bt = clock(b.stage);
         return at < bt ? 1 : at > bt ? -1 : 0;
       });
       group.forEach(function (row, i) { row.groupStart = i === 0; rows.push(row); });
@@ -1334,7 +1451,7 @@
     var dated = [], queued = [], undated = [];
     repos.forEach(function (r) {
       var queuePos = queuePositions(r);
-      r.stages.forEach(function (s) {
+      tableStages(r).forEach(function (s) {
         var row = { repo: r.name, stage: s, queuePos: queuePos[s.id] };
         if (row.queuePos) queued.push(row);
         else if (stageActivity(s)) dated.push(row);
@@ -1347,6 +1464,40 @@
     });
     queued.sort(function (a, b) { return b.queuePos - a.queuePos; });
     return queued.concat(dated, undated);
+  }
+
+  function stageStatusCell(stage) {
+    var activity = stage.repair_activity;
+    var phase = stage.phase || stage.status;
+    var label = phase;
+    if (activity) {
+      label = stage.status === "verifier_failed" ? "Verification failed" : stage.status;
+      if (stage.status === "in_progress") label = activity.label;
+    }
+    var html = '<span class="status ' + esc(stage.status) + " " + esc(phase || "") + '">' +
+      esc(label) + liveShareMarkup(stage.live_share) + "</span>";
+    if (activity && stage.status !== "in_progress") {
+      html += '<div class="repair-activity">' + esc(activity.display) + "</div>";
+    }
+    return { html: html, sort: activity ? activity.label : label };
+  }
+
+  function stageAttemptsCell(ledger) {
+    if (!ledger) return { html: "", sort: 0, cls: "attempts-cell" };
+    var ceiling = ledger.ceiling == null ? "?" : fmtInt(ledger.ceiling);
+    var html = '<span class="attempt-chip">attempt ' + fmtInt(ledger.attempts) + '/' + ceiling + '</span>';
+    if (ledger.source === "backfill") {
+      html += ' <span class="attempt-backfill" title="Attempt ledger rebuilt from the cost log">backfill</span>';
+    }
+    var sequence = ledger.sequence || [];
+    if (sequence.length) {
+      html += ' <div class="attempt-sequence">' + (sequence.length > 12 ? '… ' : '') +
+        esc(sequence.slice(-12).join(' ')) + '</div>';
+    }
+    if (ledger.fixer_rounds > 0) {
+      html += ' <div class="attempt-fixer">' + countLabel(ledger.fixer_rounds, 'fixer round') + '</div>';
+    }
+    return { html: html, sort: ledger.attempts, cls: "attempts-cell" };
   }
 
   function renderStagesTable(repos) {
@@ -1362,24 +1513,24 @@
       // rather than inferred from the row above.
       var expand =
         '<div class="card-path">' + esc(cardPath) + "</div>" +
-        stageUsageDetails(byName[row.repo] || {}, s) +
+        (s.status === "unqueued" ? unqueuedNote(s) : stageUsageDetails(byName[row.repo] || {}, s)) +
         '<pre class="card-text">' + esc(s.card_text || "card not read") + "</pre>";
       return { cls: row.groupStart ? "group-start" : "", expand: expand, pinned: !!row.queuePos,
                key: stageKey(row.repo, s.id), cells: [
         row.repo,
         { html: '<span class="caret">\u25b8</span> ' + esc(s.id), sort: s.id },
-        { html: '<span class="status ' + esc(s.status) + " " + esc(s.phase || "") + '">' + esc(s.phase || s.status) +
-            liveShareMarkup(s.live_share) + "</span>", sort: s.phase || s.status },
+        stageStatusCell(s),
         stageRoleCell(byName[row.repo] || {}, s, "worker"),
         stageRoleCell(byName[row.repo] || {}, s, "verifier"),
         stageUsageTotal(byName[row.repo] || {}, s),
         s.started_at || "",
-        s.completed_at || ""
+        s.completed_at || "",
+        stageAttemptsCell(s.attempts_ledger)
       ] };
     });
     renderPagedTable("stages-table-wrap",
       ["Repo", "Stage", "Status", "Worker", "Verifier",
-       "Total tokens", "Started", "Completed"],
+       "Total tokens", "Started", "Completed", "Attempts"],
       cells, "stages", null);
   }
 
@@ -1592,6 +1743,7 @@
     renderRepoFilter();
     renderRangeFilter();
     renderRunsFilter(stages);
+    renderUnqueuedSwitch(repos);
 
     renderReposGrid(repos);
     renderAgents(repos);
@@ -1613,7 +1765,7 @@
     var scoped = data.scope && data.scope !== "fleet";
     var title = scoped ? "Autometta Dashboard - " + data.scope : "Autometta Dashboard";
     document.title = title;
-    document.getElementById("page-title").textContent = title;
+    document.getElementById("page-title").textContent = title.replace(/^Autometta/, "");
     if (data.drain && data.drain.active) {
       document.getElementById("drain-banner").textContent =
         "DRAIN cap " + fmtInt(data.drain.cap) + ", expires " + data.drain.expires_at;
