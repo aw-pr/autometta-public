@@ -329,7 +329,7 @@ budget_gate_dispatch() { return 0; }
 spawn_verifier_for_stage() { touch "$2/state/verifier-dispatched"; }
 
 returned_dir="$(mktemp -d)"
-mkdir -p "$returned_dir/state/handoffs" "$returned_dir/stage-cards"
+mkdir -p "$returned_dir/state/handoffs" "$returned_dir/state/logs" "$returned_dir/stage-cards"
 new_budget "$returned_dir"
 returned_started="$(python3 - <<'PY'
 import datetime
