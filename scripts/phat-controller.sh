@@ -1682,6 +1682,9 @@ pc_merge_clean() {
   author_email="${author_email%>}"
   [[ -n "$base_tip" && -n "$run_tip" && -n "$merge_tree" ]] || return 1
 
+  if git -C "$repo_root" merge-base --is-ancestor "$run_tip" "$base_tip"; then
+    return 0
+  fi
   if git -C "$repo_root" merge-base --is-ancestor "$base_tip" "$run_tip" 2>/dev/null; then
     [[ "$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch" "$run_tip")" == "merged" ]]
     return
@@ -1714,6 +1717,57 @@ $(pc_controller_trailers)" "$run_tip" >/dev/null 2>&1
   )" || return 1
   [[ -n "$merge_commit" ]] || return 1
   git -C "$repo_root" update-ref "refs/heads/${base_branch}" "$merge_commit" "$base_tip"
+}
+
+# Read the stored bytes so mailmaps, message recoding and trailing newlines
+# cannot hide a change to the author's identity, date, or role trailers.
+pc_rebase_metadata_matches() {
+  python3 - "$1" "$2" <<'PYTHON'
+import subprocess
+import sys
+
+def metadata(commit):
+    raw = subprocess.check_output(["git", "cat-file", "commit", commit])
+    headers, message = raw.split(b"\n\n", 1)
+    author, = (line for line in headers.split(b"\n") if line.startswith(b"author "))
+    return author, message
+
+sys.exit(metadata(sys.argv[1]) != metadata(sys.argv[2]))
+PYTHON
+}
+
+# Legacy awaiting records kept only the verified pre-rebase head. Prove each
+# replayed commit changed the same paths, modes and exact blob IDs, and that
+# the replay started on the recorded base's history.
+pc_legacy_rebase_matches() (
+  cd "$1" || return 1
+  local original="$2" replay="$3" dispatch="$4" base="$5" old_diff new_diff
+  [[ "$dispatch" =~ ^[0-9a-f]{40}$ && "$original" != "$dispatch" ]] || return 1
+  git merge-base --is-ancestor "$dispatch" "$original" || return 1
+  while [[ "$original" != "$dispatch" ]]; do
+    if git rev-parse --verify -q "$original^2" >/dev/null ||
+       git rev-parse --verify -q "$replay^2" >/dev/null; then
+      return 1
+    fi
+    old_diff="$(git diff-tree --no-ext-diff --no-renames --no-abbrev --ignore-submodules=none -r -z "$original^" "$original" | git hash-object --stdin)" || return 1
+    new_diff="$(git diff-tree --no-ext-diff --no-renames --no-abbrev --ignore-submodules=none -r -z "$replay^" "$replay" | git hash-object --stdin)" || return 1
+    [[ "$old_diff" == "$new_diff" ]] || return 1
+    pc_rebase_metadata_matches "$original" "$replay" || return 1
+    original="$(git rev-parse --verify "$original^")" || return 1
+    replay="$(git rev-parse --verify "$replay^")" || return 1
+  done
+  [[ "$replay" != "$dispatch" ]] &&
+    git merge-base --is-ancestor "$dispatch" "$replay" &&
+    git merge-base --is-ancestor "$replay" "$base"
+)
+
+# The shared writer is best-effort. Landing requires the exact record to be
+# readable from disk before advancing the base or reporting success.
+pc_persist_integration() {
+  local state_yaml="$1" stage_id="$2" record="$3"
+  record_stage_integration "$state_yaml" "$stage_id" "$record" &&
+    state_json "$state_yaml" | jq -e --arg id "$stage_id" --argjson record "$record" \
+      'any(.stages[]; .id == $id and .integration == $record)' >/dev/null
 }
 
 pc_merge_awaiting_candidate() {
@@ -1783,15 +1837,25 @@ pc_merge_awaiting_candidate() {
   fi
 
   recorded_head="$(jq -r '.integration.head // empty' <<<"$candidate")"
+  local recorded_rebase resolved_tip="" merged_record
+  recorded_rebase="$(jq -r '.integration.rebased_tip // empty' <<<"$candidate")"
+  vouched_tip="${recorded_rebase:-$recorded_head}"
+  if [[ -n "$recorded_head" && "$vouched_tip" =~ ^[0-9a-f]{7,40}$ ]]; then
+    resolved_tip="$(git -C "$repo_root" rev-parse "--disambiguate=${vouched_tip}")"
+  fi
+  merged_record="$(integration_record merged "$base_branch" "$run_branch" "$recorded_head" "" "${recorded_rebase:+true}" "$recorded_rebase")"
   if ! run_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null)"; then
-    if [[ -n "$recorded_head" ]] \
-       && git -C "$repo_root" merge-base --is-ancestor "$recorded_head" "refs/heads/${base_branch}" 2>/dev/null; then
-      record_stage_integration "$state_yaml" "$stage_id" \
-        "$(integration_record merged "$base_branch" "$run_branch" "$recorded_head" "")"
+    if [[ "$resolved_tip" =~ ^[0-9a-f]{40}$ ]] \
+       && git -C "$repo_root" merge-base --is-ancestor "$resolved_tip" "$base_tip" 2>/dev/null; then
+      if ! pc_persist_integration "$state_yaml" "$stage_id" "$merged_record"; then
+        pc_journal_outcome "$repo_root" "$decision_id" failed "could not persist merged integration record"
+        release_repo_lock "$repo_root"
+        return 1
+      fi
       pc_progress_clear "$repo_root" "$stage_id" merge-awaiting
       pc_journal_outcome "$repo_root" "$decision_id" acted \
-        "${run_branch} no longer resolves, but ${recorded_head} is already contained in ${base_branch}; record closed"
-      log "merge-awaiting: ${repo_root} ${stage_id} closed stale ${run_branch}; ${recorded_head} is already in ${base_branch}"
+        "${run_branch} no longer resolves, but ${resolved_tip} is already contained in ${base_branch}; record closed"
+      log "merge-awaiting: ${repo_root} ${stage_id} closed stale ${run_branch}; ${resolved_tip} is already in ${base_branch}"
       release_repo_lock "$repo_root"
       return 0
     fi
@@ -1801,14 +1865,25 @@ pc_merge_awaiting_candidate() {
     return 3
   fi
 
-  vouched_tip="$(jq -r '.integration.rebased_tip // .integration.head // empty' <<<"$candidate")"
-  if [[ -z "$recorded_head" || ! "$vouched_tip" =~ ^[0-9a-f]{7,40}$ ]] ||
-     [[ "$(git -C "$repo_root" rev-parse "--disambiguate=${vouched_tip}" 2>/dev/null)" != "$run_tip" ]]; then
-    local reason="recorded head ${recorded_head:-missing}, vouched tip ${vouched_tip:-missing}, run tip ${run_tip}"
-    log "merge-awaiting: ${repo_root} ${stage_id} refused: ${reason}"
-    pc_journal_outcome "$repo_root" "$decision_id" refused "$reason"
-    release_repo_lock "$repo_root"
-    return 3
+  if [[ "$resolved_tip" != "$run_tip" ]]; then
+    if [[ -z "$recorded_rebase" && "$resolved_tip" =~ ^[0-9a-f]{40}$ ]] &&
+       pc_legacy_rebase_matches "$repo_root" "$resolved_tip" "$run_tip" \
+         "$(jq -r '.dispatch_base_tip // empty' <<<"$candidate")" "$base_tip"; then
+      local awaiting_record
+      awaiting_record="$(jq -c --arg tip "$run_tip" '.integration + {rebased:true, rebased_tip:$tip}' <<<"$candidate")"
+      if ! pc_persist_integration "$state_yaml" "$stage_id" "$awaiting_record"; then
+        pc_journal_outcome "$repo_root" "$decision_id" failed "could not persist proven rebased tip before landing"
+        release_repo_lock "$repo_root"
+        return 1
+      fi
+      merged_record="$(integration_record merged "$base_branch" "$run_branch" "$recorded_head" "" true "$run_tip")"
+    else
+      local reason="recorded head ${recorded_head:-missing}, vouched tip ${vouched_tip:-missing}, run tip ${run_tip}"
+      log "merge-awaiting: ${repo_root} ${stage_id} refused: ${reason}"
+      pc_journal_outcome "$repo_root" "$decision_id" refused "$reason"
+      release_repo_lock "$repo_root"
+      return 3
+    fi
   fi
 
   local merge_rc=0 merge_tree=""
@@ -1828,8 +1903,11 @@ pc_merge_awaiting_candidate() {
   fi
 
   teardown_run_worktree "$repo_root" "$stage_id"
-  record_stage_integration "$state_yaml" "$stage_id" \
-    "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "")"
+  if ! pc_persist_integration "$state_yaml" "$stage_id" "$merged_record"; then
+    pc_journal_outcome "$repo_root" "$decision_id" failed "could not persist merged integration record"
+    release_repo_lock "$repo_root"
+    return 1
+  fi
   pc_progress_clear "$repo_root" "$stage_id" merge-awaiting
   pc_journal_outcome "$repo_root" "$decision_id" acted "${run_branch} integrated into ${base_branch}"
   log "merge-awaiting: ${repo_root} ${stage_id} merged ${run_branch} into ${base_branch}"
