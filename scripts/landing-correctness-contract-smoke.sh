@@ -277,8 +277,9 @@ assert_moved_refused() {
   ! in_dev "$h1" || die "$label: merge-awaiting landed part of a moved run branch"
   [[ "$(record_json "$stage")" == "$record_before" ]] || die "$label: merge-awaiting changed the integration record of a moved run branch"
   [[ "$(branch_tip "autometta/$stage")" == "$h2" ]] || die "$label: merge-awaiting moved or deleted the run branch"
-  [[ -d "$(work_dir_of "$stage")" && "$(git -C "$(work_dir_of "$stage")" rev-parse HEAD)" == "$h2" &&
-     -z "$(git -C "$(work_dir_of "$stage")" status --porcelain)" ]] || die "$label: merge-awaiting removed the run worktree"
+  [[ -d "$(work_dir_of "$stage")" && "$(git -C "$(work_dir_of "$stage")" rev-parse HEAD)" == "$h2" ]] || die "$label: merge-awaiting removed the run worktree or changed its HEAD"
+  git -C "$(work_dir_of "$stage")" status --porcelain=v1 -z --untracked-files=all >"$out.status-after" || die "$label: could not inspect the run worktree"
+  cmp -s "$out.status-before" "$out.status-after" || die "$label: merge-awaiting changed run worktree status"
   local lines
   lines="$(grep -F -- "$stage" "$out" | grep -F -- "${h2:0:7}")" || die "$label: no output line names the stage and live tip"
   if [[ "${recorded_head_absent:-false}" == false ]]; then
@@ -292,6 +293,7 @@ case_ma_moved_ff() {
   dev_before="$(dev_tip)"
   record_before="$(record_json "$stage")"
   out="$scratch/$name/merge.out"
+  git -C "$(work_dir_of "$stage")" status --porcelain=v1 -z --untracked-files=all >"$out.status-before" || die "could not snapshot the run worktree"
   "$pc" merge-awaiting "$repo" "$stage" >"$out" 2>&1 || rc=$?
   assert_moved_refused "ma-moved-ff" "$rc" "$out" "$dev_before" "$record_before"
 }
@@ -303,6 +305,7 @@ case_ma_missing_head() {
   dev_before="$(dev_tip)"
   record_before="$(record_json "$stage")"
   out="$scratch/$name/merge.out"
+  git -C "$(work_dir_of "$stage")" status --porcelain=v1 -z --untracked-files=all >"$out.status-before" || die "could not snapshot the run worktree"
   "$pc" merge-awaiting "$repo" "$stage" >"$out" 2>&1 || rc=$?
   assert_moved_refused ma-missing-head "$rc" "$out" "$dev_before" "$record_before"
 }
@@ -313,6 +316,7 @@ case_ma_moved_merge() {
   dev_before="$(dev_tip)"
   record_before="$(record_json "$stage")"
   out="$scratch/$name/merge.out"
+  git -C "$(work_dir_of "$stage")" status --porcelain=v1 -z --untracked-files=all >"$out.status-before" || die "could not snapshot the run worktree"
   # The scan, with no stage named, takes the same rule.
   "$pc" merge-awaiting "$repo" >"$out" 2>&1 || rc=$?
   assert_moved_refused "ma-moved-merge" "$rc" "$out" "$dev_before" "$record_before"
@@ -324,6 +328,7 @@ case_ma_moved_detached() {
   dev_before="$(dev_tip)"
   record_before="$(record_json "$stage")"
   out="$scratch/$name/merge.out"
+  git -C "$(work_dir_of "$stage")" status --porcelain=v1 -z --untracked-files=all >"$out.status-before" || die "could not snapshot the run worktree"
   "$pc" merge-awaiting "$repo" "$stage" >"$out" 2>&1 || rc=$?
   assert_moved_refused "ma-moved-detached" "$rc" "$out" "$dev_before" "$record_before"
 }

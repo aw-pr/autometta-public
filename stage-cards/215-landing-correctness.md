@@ -80,7 +80,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/landing-correctness-contract-smoke.sh`
-- **Assertions digest:** `sha256:5f829e7231eacd28882b50112be455d5037f5b8ef29112c1a37a805f3f500f65`
+- **Assertions digest:** `sha256:871a0cabd88a03f95d0500a5909e37826827f3f599590ac6e1db44b218a077e0`
 - **Oracle proof:** Eleven independent temporary subscribers on 9e5166a. Seven cases were red and four green (suite exit 1, 96 seconds). The three moved-tip routes and the missing-head case land when they should refuse. The disjoint rebase loses its rebased tip, the identical change parks, and the pipeline tail takes current_stage. The four controls exercise the unmoved tip and the differing-content, differing-mode and delete/modify overlaps. The earlier draft reports a green eight-case reference on d1a8545. Its retained reference regression ledger records only six completed passes. That reference did not exercise the new assertions. No new reference was built. Both seats must run the final frozen test and every regression on the candidate.
 
 ## Out of scope
