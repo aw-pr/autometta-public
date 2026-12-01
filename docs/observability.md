@@ -355,20 +355,24 @@ The published snapshot contract is one file per family at
 }
 ```
 
-For Claude, the reader consumes `claude.json`. Autometta makes no network
-request and reads no credential or Keychain entry. The publisher controls its
-own cadence; the current panel polls the upstream source about every five
-minutes. Autometta's default staleness bound is ten minutes
-(`AI_QUOTA_STALE_SECONDS`). Only the contract fields above are propagated;
-unknown or extra fields are discarded.
+For Claude, the reader reuses a fresh `claude.json`. If it is absent,
+malformed, older than `AI_QUOTA_STALE_SECONDS` (ten minutes by default), or
+past a window reset, the reader runs
+`claude -p /usage --output-format json --setting-sources project --strict-mcp-config`
+in an empty temporary directory. The command makes no model turn and the
+reader accesses no credential. A successful read publishes Autometta's own
+`claude.json`, replacing any link to an external publisher. A failed read
+keeps the previous reading. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
+the live read or `AUTOMETTA_CLAUDE_BIN` to choose the executable.
 
 For Codex, the same reader may inspect local rollout JSONL because that source
 is not rate limited. It uses the newest local `rate_limits` event and exposes
-the same window shape. An absent, malformed or stale Claude snapshot, or
-missing Codex rollout evidence, is `unknown` with a reason. Unknown is not zero
-utilisation: it is logged and displayed legibly. Under a hold reserve, a stale
-or malformed Claude snapshot or a failed reader holds that card for the tick
-without pausing the queue; an absent snapshot (no exporter) admits. Unknown
+the same window shape. If the Claude live read fails or is off, an absent,
+malformed or stale snapshot is `unknown` with a reason. Missing Codex rollout
+evidence can also give an unknown reading. The logs and dashboards show the
+reason for an unknown reading. Under a hold reserve, a stale or malformed
+Claude snapshot or a failed reader holds that card for the tick without
+pausing the queue. An absent snapshot admits. Unknown
 Codex evidence holds new Codex cards under the default admission gate and
 admits only under the legacy reserve policy. An observed Claude session reset
 is published once as a fleet-wide notice (see

@@ -1007,13 +1007,16 @@ Claude before starting any new card that names a subscription Claude worker or
 verifier, so a Codex worker cannot commit the queue to a Claude verifier after
 the session line has already been crossed.
 
-Explicit zero or `action: off` disables that reserve. Under a hold reserve, a
-Claude reading the tick cannot trust holds Claude dispatch: a stale snapshot
-(older than `AI_QUOTA_STALE_SECONDS`), a malformed one, or a reader that failed
+Explicit zero or `action: off` disables that reserve. Before applying the
+reserve, the reader tries to refresh an absent, stale or malformed Claude
+snapshot, or one past a window reset, through Claude Code's `/usage` command.
+If the live read fails or is off (`AUTOMETTA_CLAUDE_LIVE_READ=0`), the prior
+reading determines admission. Under a hold reserve, a stale snapshot (older
+than `AI_QUOTA_STALE_SECONDS`), a malformed snapshot or a reader failure
 holds that card for the tick with a `reading unknown: <reason> ... held` log
 line and no pause, so dispatch resumes on the first tick with a fresh reading.
-Only `snapshot absent` (a host with no exporter) admits, as do reserve off,
-`action: observe` and an `--ignore-reserve` drain. A Claude window reported
+The `snapshot absent` case admits, as do reserve off, `action: observe` and
+an `--ignore-reserve` drain. A Claude window reported
 above 100% is kept as a known, exhausted reading and holds to its reset like
 any other window inside the reserve. Scheduled reserve and curfew settings
 are unchanged. A model-scoped window, keyed `<period>-<name>` such as
