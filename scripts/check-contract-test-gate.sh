@@ -49,20 +49,25 @@ extract_block() {
   '
 }
 
+# Drain the writer even after a match so pipefail preserves its real status.
+has_matching_line() {
+  awk -v pattern="$1" '$0 ~ pattern { found=1 } END { exit !found }'
+}
+
 # Card path declared on the BEGIN marker line (card=<path>), read from stdin.
 card_path_from_marker() {
   awk -v b="$MARKER_BEGIN" '
-    index($0, b) {
+    !found && index($0, b) {
       for (i = 1; i <= NF; i++)
-        if ($i ~ /^card=/) { sub(/^card=/, "", $i); print $i; exit }
+        if ($i ~ /^card=/) { sub(/^card=/, "", $i); print $i; found=1; break }
     }'
 }
 
 # First sha256:... token on an "Assertions digest" line, backticks stripped.
 declared_digest() {
   awk '
-    /Assertions digest/ {
-      for (i = 1; i <= NF; i++) { t = $i; gsub(/`/, "", t); if (t ~ /^sha256:/) { print t; exit } }
+    !found && /Assertions digest/ {
+      for (i = 1; i <= NF; i++) { t = $i; gsub(/`/, "", t); if (t ~ /^sha256:/) { print t; found=1; break } }
     }'
 }
 
@@ -257,7 +262,7 @@ cmd_gate() {
     untracked="$(git ls-files --others --exclude-standard)" || return $?
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      naming_card="$(printf '%s\n' "$declarations" | awk -F'\t' -v f="$f" '$1 == f { print $2; exit }')"
+      naming_card="$(awk -F'\t' -v f="$f" '$1 == f { print $2; exit }' <<<"$declarations")"
       case "$f" in
         scripts/*-smoke.sh) changed="$(printf '%s\n%s\n' "$changed" "$f" | awk 'NF && !seen[$0]++')" ;;
         *) [ -n "$naming_card" ] && changed="$(printf '%s\n%s\n' "$changed" "$f" | awk 'NF && !seen[$0]++')" ;;
@@ -280,19 +285,19 @@ EOF
     [ -n "$f" ] || continue
 
     naming_cards="$(printf '%s\n' "$declarations" | awk -F'\t' -v f="$f" '$1 == f { print $2 }')"
-    naming_card="$(printf '%s\n' "$naming_cards" | awk 'NF { print; exit }')"
+    naming_card="$(awk 'NF { print; exit }' <<<"$naming_cards")"
     case "$f" in
       scripts/*-smoke.sh) ;;
       *) [ -n "$naming_card" ] || continue ;;
     esac
 
-    if "$content" "$f" | grep -q "$MARKER_NONE"; then
-      if "$content" "$f" | grep -q "$MARKER_BEGIN"; then
+    if "$content" "$f" | has_matching_line "$MARKER_NONE"; then
+      if "$content" "$f" | has_matching_line "$MARKER_BEGIN"; then
         warn "$f: cannot carry both $MARKER_NONE and $MARKER_BEGIN markers"
         violations=$((violations + 1)); continue
       fi
 
-      if ! "$content" "$f" | grep -Eq "^[[:space:]]*#[[:space:]]*${MARKER_NONE}[[:space:]]+reason=[^[:space:]]"; then
+      if ! "$content" "$f" | has_matching_line "^[[:space:]]*#[[:space:]]*${MARKER_NONE}[[:space:]]+reason=[^[:space:]]"; then
         warn "$f: $MARKER_NONE marker needs a reason=<text>"
         violations=$((violations + 1)); continue
       fi
@@ -310,7 +315,7 @@ EOF
       continue
     fi
 
-    if "$content" "$f" | grep -q "$MARKER_BEGIN"; then
+    if "$content" "$f" | has_matching_line "$MARKER_BEGIN"; then
       card="$("$content" "$f" | card_path_from_marker)"
       if [ -z "$card" ]; then
         warn "$f: $MARKER_BEGIN marker has no card=<path>"
@@ -330,7 +335,7 @@ EOF
       fi
 
       if [ "$recomputed" != "$declared" ]; then
-        if printf '%s\n' "$changed" | grep -qx -- "$card"; then
+        if grep -qx -- "$card" <<<"$changed"; then
           warn "$f: assertions changed but card $card still declares $declared (recomputed $recomputed); update the card's 'Assertions digest' line in this commit"
         else
           warn "$f: frozen assertions changed but their card $card is not in this commit (declared $declared, recomputed $recomputed)"
