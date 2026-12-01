@@ -63,9 +63,8 @@ This is the only time you may ask anything. Do all of it in one go.
      only for this run.
    - **Stop time:** default the end of the declared overnight window, else
      eight hours from now. Spending a window down, it is that window's
-     reset. Never later than twelve hours after this prompt: the wake-up
-     lease ends then and only a human prompt renews it. With carry-over,
-     say how many session resets fall before it.
+     reset. Choose a UTC stop time within the fleet maximum of seven days.
+     With carry-over, say how many session resets fall before it.
 3. **Apply the answers while the operator is still there.** Where an answer
    differs from the value in force, state the exact change, make it and
    record before and after: a mandate edit for a reserve or ceiling (say that
@@ -79,9 +78,12 @@ This is the only time you may ask anything. Do all of it in one go.
    Once the operator has gone the caps are fixed.
 4. **Check that events can reach you.**
    `scripts/install-escalation-hook.sh --check --family all` reports both
-   families installed. `scripts/wakeups.sh status` shows this chat as the
-   live owner of the repo scope, with a lease that outlasts the stop time, no
-   latched error, and room within the fleet's rolling caps. `scripts/wakeups.sh
+   families installed. While the operator is present, record the agreed end with
+   `scripts/wakeups.sh enable <family> --session <id> --repo <repo> --lease-until <stop time UTC>`.
+   Give the stop time in ISO 8601 format ending in `Z` or `+00:00`.
+   Confirm in `scripts/wakeups.sh status` that this session owns the repo,
+   its `expires_at` matches the stop time, it has no latched error and there
+   is room within the fleet's rolling caps. `scripts/wakeups.sh
    limits` prints the bounds in force: 15 in the last hour and 72 in the last
    24 hours, with routine wakes at up to six an hour and 24 a day, unless the
    operator set others for this run. Routine wakes expire after 15 minutes. Confirmed actions take priority
@@ -89,15 +91,32 @@ This is the only time you may ask anything. Do all of it in one go.
    you found.
 5. **Arm the backstop.** If your harness has a native timer (Claude Code: a
    session cron or a scheduled wake-up; Codex has none today), schedule one
-   check-in every 30 minutes, no faster, ending at the stop time. A check-in
-   runs `scripts/escalations.sh list` and `scripts/phat-controller.sh picture
-   <repo>` and compares them with the last log entry. Nothing changed: one
+   check-in every 30 minutes, no faster, ending at the stop time. Use the prompt
+   `[AUTOMETTA_CHECKIN] Compare the escalations list and repo picture with the last log entry.`
+   The prefix keeps scheduled prompts from renewing the lease, so the agreed
+   stop time still bounds attendance. Run `scripts/escalations.sh list` and
+   `scripts/phat-controller.sh picture <repo>`. Nothing changed: one
    line, no log entry, idle again. This is the one sanctioned exception to
    "no model polling" and it never acts on an unchanged episode. With no
    timer, tell the operator the run is attended only as far as wake-ups reach.
 6. **Open the run log and report.** Write the header (see Run log), then tell
    the operator in a few lines: caps in force, stop time, how you will be
    woken, what you will do alone and what you will park.
+
+## Run yolo, I'm off
+
+If the operator asks you to attend and leaves without answering the start
+questions, use every value already in force. State those values in the run
+log and the start report. Default carry-over to no and arm
+`autometta hold <repo> --on-next-pause`. Use the stop-time default from the
+start questions, capped at seven days from now. Record it in UTC.
+
+Check the repo owner in `scripts/wakeups.sh status`. If it is closed or
+lapsed, register this attending chat with the enable command in step 4,
+setting `--lease-until` to the recorded stop time. Confirm the new session
+and expiry in status and log the previous owner, new owner and end time.
+This takeover is the only lease change allowed after the operator leaves.
+Leave a live owner in place and report any gap in wake-up coverage.
 
 ## Standing authority
 
@@ -201,8 +220,9 @@ With carry-over agreed:
   turns spend the same session: finish the entry in hand, cancel the
   30-minute backstop, and set a single one-shot timer for the absolute time
   (Claude Code: a non-recurring session cron pinned to that minute, hour and
-  date, which is host local time, so convert from UTC). Read back the fire
-  time the harness reports and log it. Do not chain shorter timers across
+  date, which is host local time, so convert from UTC). Start the prompt with
+  `[AUTOMETTA_CHECKIN]` and only schedule it if it falls before the stop time.
+  Read back the fire time the harness reports and log it. Do not chain shorter timers across
   the gap: a turn that fires while the session is exhausted is refused and
   the chain ends there. A chat on another family keeps its backstop and
   adds the one-shot.
@@ -275,7 +295,9 @@ Never, whatever the evidence says:
   does, the resolved tree is a new candidate that needs a fresh verifier PASS
   before it lands, and the tick never resolves one;
 - queue a card the operator did not queue, or dispatch outside the tick;
-- renew or re-register a wake-up lease, or clear a delivery error;
+- renew a live owner's lease or replace its registration after the operator
+  leaves. `scripts/wakeups.sh renew` is the operator's terminal command;
+- clear a delivery error;
 - edit this skill, or the harness beyond a repair the recovery policy covers.
 
 End the run, and stop the backstop, when the run finishes, the stop time

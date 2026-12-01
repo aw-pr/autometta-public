@@ -81,7 +81,10 @@ one outstanding message per chat and a 120-second fleet cooldown. The rolling
 fleet caps are 15/hour and 72/day, of which routine wakes may use up to six/hour
 and 24/day. Confirmed actions get priority and can wait past the 15-minute
 routine expiry while the decision and registration remain live. Add `--fleet`
-for a fleet fallback. The host remains off until enabled. Use
+for a fleet fallback. With a chat session, `enable --lease-until <UTC time>`
+sets the expiry up to seven days ahead, and `scripts/wakeups.sh renew` from
+an operator terminal renews all live owners without a delivery error.
+The host remains off until enabled. Use
 `scripts/wakeups.sh disable` to turn it off. The CLI
 exposes the same controls as `autometta wake` once this revision is installed.
 See [Escalations](tick-loop.md#escalations) for scope and delivery semantics.

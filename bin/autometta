@@ -40,7 +40,7 @@ Usage:
   autometta tui [repo-path]
   autometta detach [repo-path|--all]
   autometta tick [--repair|--reset-halt [--reset-tokens]]
-  autometta wake <enable|disable|status|acknowledge> [options]
+  autometta wake <enable|disable|status|acknowledge|renew> [options]  (enable accepts --lease-until UTC)
   autometta phat-controller <verb> [args]   # picture | preserve |
                                             # rebrief | propose-amendment |
                                             # requeue | repair-activity | recovery-plan | recovery-report | fix | fix-collect | referee | referee-flags | reassess | resume-to-verifier |

@@ -2,7 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -22,10 +22,12 @@ from session_context import codex_socket, interactive
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 PREFIX = "[AUTOMETTA_WAKE:"
+CHECKIN_PREFIX = "[AUTOMETTA_CHECKIN]"
 LEASE = 12 * 3600
 MAX_AGE = CATCHUP_SECONDS
 HOUR = 3600
 DAY = 24 * HOUR
+LEASE_MAX = 7 * DAY
 ACTION_MAX_AGE = DAY + MAX_AGE
 DEBOUNCE = 10
 COOLDOWN = 120
@@ -153,6 +155,22 @@ def live(owner, now):
     return not owner.get("closed") and owner["expires_at"] > now
 
 
+def lease_end(owner, now):
+    return max(now + LEASE, owner.get("lease_until", 0))
+
+
+def parse_lease_until(value, now):
+    if not value.endswith(("Z", "+00:00")) or not ("T" in value or " " in value):
+        raise ValueError("lease end must be an ISO 8601 UTC time ending in Z or +00:00")
+    stamp = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    end = stamp.timestamp()
+    if end <= now:
+        raise ValueError("lease end is in the past")
+    if end > now + LEASE_MAX:
+        raise ValueError("lease end exceeds 7 days")
+    return end
+
+
 def register(state, scope, family, session, now, socket=None, pid=None, replace=False):
     if family not in ("claude", "codex") or not session:
         raise ValueError("a primary chat family and session id are required")
@@ -163,7 +181,7 @@ def register(state, scope, family, session, now, socket=None, pid=None, replace=
     previous = state["owners"].get(scope)
     if previous and live(previous, now):
         if (previous["family"], previous["session"]) == (family, session):
-            previous["expires_at"] = now + LEASE
+            previous["expires_at"] = lease_end(previous, now)
             previous["error"] = None
             return previous
         if not replace:
@@ -173,6 +191,9 @@ def register(state, scope, family, session, now, socket=None, pid=None, replace=
     owner = dict(family=family, session=session, socket=socket, pid=pid,
                  registered_at=now, expires_at=now + LEASE, seen={}, pending=None,
                  error=None, last_sent=0, closed=False)
+    if previous and chat_key(previous) == (family, session) and "lease_until" in previous:
+        owner["lease_until"] = previous["lease_until"]
+        owner["expires_at"] = lease_end(owner, now)
     state["owners"][scope] = owner
     return owner
 
@@ -182,17 +203,24 @@ def boundary(payload):
     return hashlib.sha256(json.dumps([payload.get(key) for key in fields]).encode()).hexdigest()
 
 
+def scheduled_checkin(payload):
+    prompt = payload.get("prompt")
+    return (payload.get("hook_event_name") == "UserPromptSubmit"
+            and isinstance(prompt, str) and prompt.startswith(CHECKIN_PREFIX))
+
+
 def observe(payload, family):
     if not (directory() / "state.json").exists() or os.environ.get("AUTOMETTA_WAKEUPS") == "0":
         return
-    if not interactive(payload):
+    if scheduled_checkin(payload) or not interactive(payload):
         return
     now = time.time()
     event = payload.get("hook_event_name")
     session = payload["session_id"]
     prompt = payload.get("prompt")
     synthetic = isinstance(prompt, str) and prompt.startswith(PREFIX)
-    transport = codex_socket() if family == "codex" and event == "UserPromptSubmit" and not synthetic else None
+    human_prompt = event == "UserPromptSubmit" and not synthetic
+    transport = codex_socket() if family == "codex" and human_prompt else None
     with locked() as state:
         if not state["enabled"]:
             return
@@ -202,11 +230,11 @@ def observe(payload, family):
             pending = owner.get("pending")
             if event == "SessionEnd":
                 owner["closed"] = True
-            elif event == "UserPromptSubmit" and not synthetic:
+            elif human_prompt:
                 if not live(owner, now):
                     owner["registered_at"] = now
                     owner["closed"] = False
-                owner["expires_at"] = now + LEASE
+                owner["expires_at"] = lease_end(owner, now)
                 if transport:
                     owner["socket"], owner["pid"] = transport
             elif pending and event == "UserPromptSubmit" and synthetic and prompt.startswith(f'{PREFIX}{pending["id"]}]'):
@@ -217,7 +245,6 @@ def observe(payload, family):
                   and pending.get("armed_boundary") != boundary(payload)):
                 owner["pending"] = None
         human_start = event == "SessionStart" and payload.get("source") == "startup"
-        human_prompt = event == "UserPromptSubmit" and not synthetic
         if not owned and (human_start or human_prompt):
             cwd = payload.get("cwd") or os.getcwd()
             socket, pid = (transport or codex_socket()) if family == "codex" else (None, None)
@@ -464,44 +491,70 @@ def take_claude(state, session, now, armed_boundary=None):
     return None
 
 
+def waiter_seconds(state, session, now):
+    ends = (owner["expires_at"] for owner in state["owners"].values()
+            if chat_key(owner) == ("claude", session) and live(owner, now))
+    return max(0, max(ends, default=now) - now - 30)
+
+
 def wait(payload):
-    if not (directory() / "state.json").exists() or not interactive(payload):
+    if scheduled_checkin(payload) or not (directory() / "state.json").exists() or not interactive(payload):
         return 0
     observe(payload, "claude")
     session = payload["session_id"]
     key = hashlib.sha256(session.encode()).hexdigest()
     with (directory() / (key + ".waiter.lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        deadline = time.monotonic() + LEASE - 30
-        while time.monotonic() < deadline:
+        while True:
             if os.environ.get("AUTOMETTA_WAKEUPS") == "0":
                 return 0
             try:
                 with locked() as state:
-                    if not state["enabled"] or not any(
-                            o["family"] == "claude" and o["session"] == session and live(o, time.time())
-                            for o in state["owners"].values()):
+                    now = time.time()
+                    remaining = waiter_seconds(state, session, now)
+                    if not state["enabled"] or not remaining:
                         return 0
                     ready = any(o["session"] == session and (o.get("pending") or {}).get("status") == "ready"
                                 for o in state["owners"].values())
-                    text = take_claude(state, session, time.time(), boundary(payload))
+                    text = take_claude(state, session, now, boundary(payload))
                     if ready:
                         save(state)
                 if text:
                     print(text, file=sys.stderr, flush=True)
                     return 2
             except BlockingIOError:
-                pass
-            time.sleep(2)
-    return 0
+                state = load()
+                remaining = waiter_seconds(state, session, time.time())
+                if not state["enabled"] or not remaining:
+                    return 0
+            time.sleep(min(2, remaining))
+
+
+def renew(state, now):
+    lines = []
+    for scope, owner in state["owners"].items():
+        if owner.get("closed"):
+            reason = "closed"
+        elif owner["expires_at"] <= now:
+            reason = "lapsed"
+        elif owner.get("error"):
+            reason = "delivery error latched"
+        else:
+            owner["expires_at"] = max(owner["expires_at"], now + LEASE)
+            end = datetime.fromtimestamp(owner["expires_at"], timezone.utc)
+            lines.append(f"renewed {scope} until {end:%Y-%m-%dT%H:%M:%SZ}")
+            continue
+        lines.append(f"not renewed {scope}: {reason}")
+    return lines
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("enable", "disable", "status", "acknowledge", "flush", "hook", "wait",
-                                            "limits"))
+                                            "limits", "renew"))
     parser.add_argument("family", nargs="?", choices=("claude", "codex"))
     parser.add_argument("--session")
+    parser.add_argument("--lease-until", metavar="UTC")
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--fleet", action="store_true")
     parser.add_argument("--socket")
@@ -509,6 +562,30 @@ def main():
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", dest="chosen")
     parser.add_argument("--clear", action="store_true")
     args = parser.parse_args()
+    thread = os.environ.get("CODEX_THREAD_ID")
+    family = args.family or ("codex" if thread else None)
+    session = args.session or (thread if family == "codex" else None)
+    lease_until = None
+    if args.lease_until is not None:
+        if args.command != "enable" or not (family and session):
+            parser.error("--lease-until requires enable with a chat family and session id")
+        try:
+            lease_until = parse_lease_until(args.lease_until, time.time())
+        except ValueError as exc:
+            parser.error(str(exc))
+    if args.command == "renew":
+        if "CLAUDECODE" in os.environ or "CODEX_THREAD_ID" in os.environ:
+            parser.error("run renew from an operator terminal outside a chat")
+        if os.environ.get("AUTOMETTA_WAKEUPS") == "0" or not (directory() / "state.json").exists():
+            parser.error("wake-ups are disabled")
+        with locked() as state:
+            if not state["enabled"]:
+                parser.error("wake-ups are disabled")
+            lines = renew(state, time.time())
+            save(state)
+        for line in lines:
+            print(line)
+        return 0
     if args.command == "limits":
         if args.chosen or args.clear:
             try:
@@ -556,12 +633,12 @@ def main():
                 raise ValueError("no matching outstanding wake-up")
         else:
             state["enabled"] = True
-            session = args.session or os.environ.get("CODEX_THREAD_ID")
-            family = args.family or ("codex" if os.environ.get("CODEX_THREAD_ID") else None)
             if session and family:
                 socket, pid = (args.socket, None) if args.socket else codex_socket() if family == "codex" else (None, None)
                 scope = "fleet" if args.fleet else str(args.repo.resolve()) if args.repo else scope_for(Path.cwd())
-                register(state, scope, family, session, time.time(), socket, pid, replace=True)
+                owner = register(state, scope, family, session, time.time(), socket, pid, replace=True)
+                if lease_until is not None:
+                    owner["lease_until"] = owner["expires_at"] = lease_until
         save(state)
     print("Autometta wake-ups " + ("enabled" if state["enabled"] else "disabled"))
     return 0

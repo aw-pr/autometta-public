@@ -604,6 +604,14 @@ Explicit registration accepts `claude|codex` and `--session <id>`; Codex require
 the owning local server's socket, discovered from its process ancestry or
 provided with `--socket <path>`. There is no fallback to another daemon.
 
+To match an agreed stop time, add `--lease-until <UTC time>` to the chat's
+`enable` command. Supply a future ISO 8601 timestamp ending in `Z` or
+`+00:00`, at most 7 days ahead. The owner records that exact expiry. A human
+prompt or re-registration by the same session grants the standard 12 hours
+and preserves a later operator-set end. Start every scheduled check-in prompt
+with `[AUTOMETTA_CHECKIN]` so it cannot register a chat or renew its lease.
+An unmarked check-in counts as a human prompt.
+
 The broker runs once at the end of the existing fleet tick. Worker and verifier
 starts and finishes, stalled or failed stages, integration outcomes and run
 completion or halts qualify. The first event waits ten seconds for batching.
@@ -650,8 +658,8 @@ the rate bounds for one run with `scripts/wakeups.sh limits --set NAME=VALUE`
 `card_hourly_cap`, `cooldown_seconds`, `per_flush`); each has an allowed range
 that the verb prints, a value outside it is refused, and a limits file that is
 malformed or out of range changes nothing. `scripts/wakeups.sh limits --clear`
-returns to the defaults. One wake outstanding per chat, the digest size, the
-freshness rules and the 12-hour lease are not settable. Every wake is a turn
+returns to the defaults. The outstanding-wake bound, digest size, freshness
+rules and standard lease duration are fixed. Every wake is a turn
 in a chat, so a wider bound spends that chat's provider window:
 
 | Bound | Default |
@@ -665,7 +673,15 @@ in a chat, so a wider bound spends that chat's provider window:
 | Digest | At most eight complete rows and 3,500 characters; outcomes first |
 | Routine event freshness | After registration and no older than 15 minutes |
 | Action event freshness | After registration, up to 24 hours and 15 minutes from the event while the registration and decision remain live |
-| Registration and Claude waiter | Bounded to 12 hours; human prompts renew the lease |
+| Registration and Claude waiter | Standard lease of 12 hours. The waiter stops 30 seconds before the last live lease for its session expires. |
+
+Run `scripts/wakeups.sh renew` from an operator terminal to give every live
+owner without a delivery error at least 12 hours from now. For each it prints
+`renewed <scope> until <YYYY-MM-DDTHH:MM:SSZ>`, preserving any later expiry.
+For each skipped owner it prints `not renewed <scope>: <reason>`, reporting
+`closed`, `lapsed` or `delivery error latched` in that order of precedence.
+An outstanding wake remains pending. The command refuses to run when wake-ups
+are disabled or either `CLAUDECODE` or `CODEX_THREAD_ID` is set.
 
 Each digest consumes one reservation before native delivery. An action uses
 the fleet total. A routine digest uses both the fleet total and routine
