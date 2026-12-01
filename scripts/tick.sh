@@ -3098,9 +3098,9 @@ file_size_bytes() {
 }
 
 # force_add_card_deliverables: after the ordinary ignore-respecting add, walk
-# the card's declared deliverables and force-add whichever exist, ignored or
-# not. A directory is added file-by-file so the size limit applies inside it
-# too. Must run with $PWD == the worktree being preserved.
+# the card's declared files and ignored directories. An ignored directory
+# is added file-by-file so the size limit applies to each file.
+# Must run with $PWD == the worktree being preserved.
 force_add_card_deliverables() {
   local repo_root="$1" stage_id="$2" reason_label="$3" card_path="$4"
   local max_mb="${AUTOMETTA_PRESERVE_MAX_MB:-50}"
@@ -3116,6 +3116,7 @@ force_add_card_deliverables() {
     }
     safe_path="${physical_path#"$work_dir/"}"
     if [[ -d "$safe_path" ]]; then
+      git check-ignore --no-index -q -- "$safe_path/" || continue
       local f size
       while IFS= read -r -d '' f; do
         size="$(file_size_bytes "$f")"
@@ -3288,12 +3289,14 @@ preserve_failed_work() {
       // (if (.additional_findings // "") != "" then .additional_findings else "verifier reported FAIL" end)
     ' "$artefact_abs" 2>/dev/null || printf 'verifier reported FAIL')"
   fi
-  reason="$(printf '%s' "$reason" | tr '\r\n\t' '   ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | cut -c1-240)"
+  reason="$(printf '%s' "$reason" | redact_stage_paths "$repo_root" "$stage_id" | tr '\r\n\t' '   ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | cut -c1-240)"
   [[ -n "$reason" ]] || reason="verifier reported FAIL"
 
-  local rc=0
+  local rc=0 wip_subject
+  wip_subject="$(printf 'wip(%s): attempt %s, %s' "$stage_id" "$attempt" "$reason_label" |
+    redact_stage_paths "$repo_root" "$stage_id")" || return 1
   commit_stage_work "$repo_root" "$stage_id" "$work_dir" "$card_path" "$worker_identity" \
-    "wip(${stage_id}): attempt ${attempt}, ${reason_label}: ${reason}" "$reason_label" \
+    "${wip_subject}: ${reason}" "$reason_label" \
     pin_preservation_commit "$repo_root" "$state_yaml" "$stage_id" "$wip_branch" "$attempt" "$reason_label" || rc=$?
   if (( rc == 3 )); then
     pin_committed_run_tip "$repo_root" "$state_yaml" "$stage_id" "$work_dir" "$wip_branch" "$attempt" "$reason_label" \
@@ -3577,6 +3580,41 @@ facts_pending_path() { printf '%s\n' "$1/state/facts-pending.jsonl"; }
 # not adopted it, and a landing is no place to create one.
 facts_ledger_enabled() { [[ -d "$1/memory" ]]; }
 
+# Scrub path tokens before bounding prose or appending a fact. Older spooled
+# facts belong to their own stage, which may have a different run worktree.
+redact_stage_paths() {
+  local repo="$1" stage="$2" mode="${3:-text}"
+  python3 -c '
+import json, os, re, sys
+repo, work, mode = sys.argv[1:]
+text = sys.stdin.read()
+if mode == "fact":
+    fact = json.loads(text)
+    if fact.get("stage_id"):
+        work = repo + "-run-" + fact["stage_id"]
+
+roots = {os.path.expanduser("~"): "~", repo: ".", work: "."}
+prefixes = "|".join(map(re.escape, sorted(roots, key=len, reverse=True)))
+end = r"(?=$|[\s`\x22\x27,;:)\]}>]|[.!?](?![\w./-]))"
+pattern = re.compile(r"(?<![\w./~-])(" + prefixes + r")(?:(/?)" + end + r"|(/))")
+
+def replace(match):
+    root = roots[match[1]]
+    if match[3]:
+        return "~/" if root == "~" else ""
+    return root
+
+def redact(value):
+    return pattern.sub(replace, value)
+
+if mode == "fact":
+    clean = {k: redact(v) if isinstance(v, str) else v for k, v in fact.items()}
+    sys.stdout.write(text if clean == fact else json.dumps(clean, ensure_ascii=False, separators=(",", ":")))
+else:
+    sys.stdout.write(redact(text))
+' "$repo" "$(worktree_path_for_stage "$repo" "$stage")" "$mode"
+}
+
 # Collapse a verifier's prose to one bounded line. Same scrub the wip commit
 # subject uses, for the same reason: it is going somewhere that cannot hold a
 # paragraph.
@@ -3584,12 +3622,13 @@ facts_oneline() {
   printf '%s' "$1" | tr '\r\n\t' '   ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | cut -c1-200
 }
 
-# facts_append <target-file> <json-line>
+# facts_append <target-file> <json-line> <repo-root> <stage-id>
 #
 # Validate one fact line and append it. On any failure the target file is not
 # opened at all, so a rejected line cannot leave a half-written ledger behind.
 facts_append() {
-  local target="$1" line="$2"
+  local target="$1" line="$2" repo="$3" stage="$4"
+  line="$(printf '%s' "$line" | redact_stage_paths "$repo" "$stage" fact)" || return 1
   local lint="$script_dir/facts-lint.sh"
   if [[ -z "$target" || -z "$line" ]]; then
     log "facts: refusing to append an empty fact"
@@ -3690,6 +3729,7 @@ facts_failed_criterion_object() {
     // (if (.additional_findings // "") != "" then .additional_findings else "verifier reported FAIL" end)
   ' "$artefact_abs" 2>/dev/null || printf 'verifier reported FAIL')"
   [[ -n "$object" && "$object" != "null" ]] || object="verifier reported FAIL"
+  object="$(printf '%s' "$object" | redact_stage_paths "$2" "$3")" || return 1
   facts_oneline "$object"
 }
 
@@ -3748,11 +3788,11 @@ $(awk '/^## Objective/{found=1;next} /^## /{found=0} found' "$card_path" 2>/dev/
 }
 
 facts_record_measurements() {
-  local target="$1" stage_id="$2" run_id="$3" measurements="$4" object
+  local target="$1" stage_id="$2" run_id="$3" measurements="$4" repo="$5" object
   while IFS= read -r object; do
     [[ -n "$object" ]] || continue
     facts_append "$target" \
-      "$(facts_line "$stage_id" measured "$object" state/cost-log.jsonl "$stage_id" "$run_id")" || true
+      "$(facts_line "$stage_id" measured "$object" state/cost-log.jsonl "$stage_id" "$run_id")" "$repo" "$stage_id" || true
   done <<<"$measurements"
 }
 
@@ -3780,18 +3820,18 @@ facts_record_landing() {
     local queued
     while IFS= read -r queued; do
       [[ -n "$queued" ]] || continue
-      if facts_append "$ledger" "$queued"; then
+      if facts_append "$ledger" "$queued" "$repo_root" "$stage_id"; then
         written=$((written + 1))
       fi
     done < "$pending"
   fi
 
-  facts_record_measurements "$ledger" "$stage_id" "$run_id" "$measurements"
+  facts_record_measurements "$ledger" "$stage_id" "$run_id" "$measurements" "$repo_root"
   [[ "$verdict_facts" == true ]] || return 0
 
   if [[ -n "$verifier_identity" ]]; then
     if facts_append "$ledger" \
-        "$(facts_line "$stage_id" verified-by "$verifier_identity" "$source_rel" "$stage_id" "$run_id")"; then
+        "$(facts_line "$stage_id" verified-by "$verifier_identity" "$source_rel" "$stage_id" "$run_id")" "$repo_root" "$stage_id"; then
       written=$((written + 1))
     fi
   else
@@ -3803,7 +3843,7 @@ facts_record_landing() {
   if [[ -n "$relation" ]]; then
     IFS=$'\t' read -r predicate rel_subject rel_object rel_confidence <<<"$relation"
     if facts_append "$ledger" \
-        "$(facts_line "$rel_subject" "$predicate" "$rel_object" "$source_rel" "$stage_id" "$run_id" "$rel_confidence")"; then
+        "$(facts_line "$rel_subject" "$predicate" "$rel_object" "$source_rel" "$stage_id" "$run_id" "$rel_confidence")" "$repo_root" "$stage_id"; then
       written=$((written + 1))
     fi
   fi
@@ -3837,10 +3877,10 @@ facts_queue_failed_criterion() {
   local source_rel object run_id line
   source_rel="$artefact_rel"
   [[ -n "$source_rel" ]] || source_rel="state/verifiers/${stage_id}.json"
-  object="$(facts_failed_criterion_object "$artefact_abs")"
+  object="$(facts_failed_criterion_object "$artefact_abs" "$repo_root" "$stage_id")"
   run_id="$(facts_stage_field "$state_yaml" "$stage_id" run_id)"
   line="$(facts_line "$stage_id" failed-criterion "$object" "$source_rel" "$stage_id" "$run_id")"
-  if facts_append "$(facts_pending_path "$repo_root")" "$line"; then
+  if facts_append "$(facts_pending_path "$repo_root")" "$line" "$repo_root" "$stage_id"; then
     log "stage ${stage_id} FAIL: queued a failed-criterion fact for the next landing"
     return 0
   fi
@@ -4225,7 +4265,7 @@ _process_verifier_artefact() {
   if [[ -z "$headline" ]]; then
     headline="worker output accepted"
   fi
-  commit_subject="${stage_id}: ${headline}"
+  commit_subject="$(printf '%s: %s' "$stage_id" "$headline" | redact_stage_paths "$repo_root" "$stage_id")" || return 1
 
   local base_branch work_dir
   base_branch="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" '.stages[] | select(.id == $id) | .base_branch // empty')"
@@ -4260,10 +4300,11 @@ _process_verifier_artefact() {
 
   local commit_rc=0 made_commit
   made_commit="$(
-    cd "$commit_dir"
-    local non_state_changes
+    cd "$commit_dir" || exit 2
+    local candidate dispatch_base non_state_changes
+    candidate="$(jq -r '.reassessment.candidate // empty' <<<"$loop_row")" || exit 2
     non_state_changes="$(git status --porcelain -- . ':(exclude)state' || true)"
-    if [[ -z "$non_state_changes" ]]; then
+    if [[ -z "$candidate" && -z "$non_state_changes" ]]; then
       log "stage ${stage_id} PASS but no diff to commit, presumably worker self-committed (deprecated path)"
       exit 0
     fi
@@ -4271,10 +4312,17 @@ _process_verifier_artefact() {
       log "stage ${stage_id} PASS but worker identity missing from state.yaml; refusing to commit"
       exit 2
     fi
-    git add -- . ':(exclude)state' >/dev/null 2>&1 || true
-    if git diff --cached --quiet; then
-      log "stage ${stage_id} PASS: nothing staged after add (state-only diff); skipping worker commit"
-      exit 0
+    if [[ -n "$candidate" ]]; then
+      dispatch_base="$(jq -er '.dispatch_base_tip' <<<"$loop_row")" || exit 2
+      [[ "$commit_dir" == "$work_dir" ]] && reassessment_tree_matches "$repo_root" "$stage_id" "$candidate" &&
+        git merge-base --is-ancestor "$dispatch_base" "$candidate" || exit 2
+      git read-tree "$candidate" || exit 2
+    else
+      git add -- . ':(exclude)state' >/dev/null 2>&1 || true
+      if git diff --cached --quiet; then
+        log "stage ${stage_id} PASS: nothing staged after add (state-only diff); skipping worker commit"
+        exit 0
+      fi
     fi
     # The ledger is written after the worker diff is staged and before the
     # commit, so the facts about this landing are part of it. It runs after
@@ -4307,9 +4355,16 @@ _process_verifier_artefact() {
       [[ -n "$spend_trailer" ]] && trailer_lines+=( "$spend_trailer" )
     done <<<"$spend_trailers"
     if (( ${#trailer_lines[@]} > 0 )); then
-      commit_args+=( -m "$(printf '%s\n' "${trailer_lines[@]}")" )
+      local trailers
+      trailers="$(printf '%s\n' "${trailer_lines[@]}" | redact_stage_paths "$repo_root" "$stage_id")" || exit 2
+      commit_args+=( -m "$trailers" )
+    fi
+    if [[ -n "$candidate" ]]; then
+      git reset --soft "$dispatch_base" || exit 2
+      commit_args+=( --allow-empty )
     fi
     if ! git commit "${commit_args[@]}" >/dev/null 2>&1; then
+      [[ -z "$candidate" ]] || git reset --soft "$candidate" || exit 2
       log "stage ${stage_id} PASS: git commit failed; leaving working tree intact"
       exit 2
     fi
@@ -4330,7 +4385,7 @@ _process_verifier_artefact() {
   if [[ -n "$commit_sha" ]]; then
     if [[ "$made_commit" != committed && -n "$measurements" ]] && facts_ledger_enabled "$commit_dir"; then
       facts_record_measurements "$(facts_pending_path "$repo_root")" "$stage_id" \
-        "$(facts_stage_field "$state_yaml" "$stage_id" run_id)" "$measurements" || true
+        "$(facts_stage_field "$state_yaml" "$stage_id" run_id)" "$measurements" "$repo_root" || true
     fi
     if [[ -n "$spend_totals" ]]; then
       python3 -B "$script_dir/lib/attempt_ledger.py" landed "$repo_root" "$stage_id" "$commit_sha" "$spend_totals" ||
@@ -5850,7 +5905,8 @@ _process_repo_locked() {
       local verifier_work_dir
       verifier_work_dir="$(worktree_path_for_stage "$repo_root" "$current_stage")"
       local verifier_spawn_rc=0 verifier_preflight="$repo_root/state/logs/${current_stage}-verifier-preflight.out"
-      spawn_verifier_for_stage "$card_path" "$repo_root" "$verifier_work_dir" >"$verifier_preflight" || verifier_spawn_rc=$?
+      mkdir -p "$repo_root/state/logs" &&
+        spawn_verifier_for_stage "$card_path" "$repo_root" "$verifier_work_dir" >"$verifier_preflight" || verifier_spawn_rc=$?
       cat "$verifier_preflight" 2>/dev/null || true
       local contract_verdict_written=false
       # A reassessed candidate already passed this check, so its refusal halts.

@@ -59,6 +59,13 @@ fixture() {
     clock_tick_cap:100,clock_ticks_used:2,wall_clock_cap_seconds:6000,wall_clock_elapsed_seconds:2,
     consecutive_failures:1,consecutive_failure_cap:3,halted:false}' >"$repo/state/budget.json"
 }
+assert_landing() {
+  local candidate="$1"
+  [[ "$(git -C "$repo" rev-parse dev)" != "$candidate" ]]
+  [[ "$(git -C "$repo" show -s --format=%P dev)" == "$base" ]]
+  [[ "$(git -C "$repo" rev-parse "wip/$stage-attempt-1")" == "$wip" ]]
+  git -C "$repo" diff --exit-code "$candidate" dev -- . ':(exclude)memory/facts.jsonl'
+}
 plan() {
   ctl recovery-plan "$repo" "$stage" | jq --arg e "state/uat/$stage/index.md" \
     '.route="evidence" | .diagnosis="Evidence handoff repaired" | .evidence=$e' >"$decision"
@@ -203,7 +210,7 @@ wait "$live_verifier" 2>/dev/null || true
 [[ "$(yq -r '.stages[1].status' "$yaml")" == pending ]]
 _process_repo_locked "$repo" ""
 [[ "$(yq -r '.stages[0].status' "$yaml")" == completed && "$(yq -r '.stages[0].integration.state' "$yaml")" == merged ]]
-[[ "$(git -C "$repo" rev-parse dev)" == "$wip" ]]
+assert_landing "$wip"
 [[ "$(tail -n1 "$tmp/spawns")" == successor && "$(yq -r '.stages[1].status' "$yaml")" == in_progress ]]
 ctl recovery-report "$repo" --since 2026-01-01 | jq -e '
   length == 1 and .[0].route == "evidence" and .[0].next_verdict == "PASS" and
@@ -226,7 +233,7 @@ rm "$queue/pending"
 _process_repo_locked "$repo" ""
 _process_repo_locked "$repo" ""
 [[ "$(yq '.stages[0].integration.state' "$yaml")" == merged ]]
-[[ "$(git -C "$repo" rev-parse dev)" == "$candidate" ]]
+assert_landing "$candidate"
 fixture
 git -C "$repo" worktree remove "$work"
 rm "$report"

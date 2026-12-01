@@ -547,10 +547,11 @@ cannot delete the only ref that holds them. A clean worktree with nothing
 ahead of the base has nothing to preserve. A preservation error is loud but non-fatal: the tick
 leaves the worktree standing and completes the FAIL transition.
 
-A preserve stays inside its run worktree. The tick force-adds the paths a
-card's Deliverables section names so that ignored deliverables are kept,
-but it resolves each one to a physical path first and skips, with a log
-line, any that lands outside the worktree: a card quoting an absolute path
+A preserve stays inside its run worktree. The tick keeps an ignored file when
+the card names it or names an ignored directory containing it, such as
+`build/`. Naming an ordinary directory such as `scripts/` leaves its ignored
+`__pycache__` files out. The tick resolves each named path to a physical
+path and logs any it skips outside the worktree: a card quoting an absolute path
 or a bare slash in that section no longer sends the preserve walking the
 disk (`docs/lessons.md` gotcha 21).
 

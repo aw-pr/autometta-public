@@ -720,7 +720,9 @@ A verifier FAIL opens a loop when every failed criterion is classed
 `implementation` and the card supplies a valid allowance. This includes the
 implementation verdict the tick writes for a failed required contract check
 on the candidate. Each round uses the existing fixer, collection and
-reassessment checks. A fresh verifier PASS goes through ordinary landing.
+reassessment checks. A reassessed PASS lands as one commit on the dispatch base,
+with the stage subject, role trailers and landing facts. Preserved commits
+stay on their original `wip/` refs.
 
 `Fix rounds` is a whole number from 1 to 100. When absent, the tick uses the
 card's `Recovery attempts`, or 10 if that is absent. The ceiling applies to

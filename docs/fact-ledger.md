@@ -26,6 +26,11 @@ verifier envelope. Nothing else in the loop appends, and no worker should:
 a worker writes deliverables, and the ledger is a statement about work that
 has already been judged.
 
+In every fact and commit message it writes, the tick makes absolute paths
+inside the subscriber checkout or stage worktree repo-relative. Either root
+becomes `.`. Other paths under the home directory start with `~/`. The tick
+redacts evidence before shortening it and redacts spooled facts on landing.
+
 The tick reads a repair relation from a card metadata line when the card
 declares one,
 
