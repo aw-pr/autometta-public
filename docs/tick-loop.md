@@ -765,7 +765,13 @@ Unsuccessful stop reasons are evaluated in this order:
 A candidate refused by collection uses the round and leaves the next one
 to start from the preserved commit if the bounds permit. The tick calls
 `fix_loop_referee_handoff` for `class`, `dispute`, `no-progress` and
-`rounds-spent`. The hand-off parks those cases. An opening verdict parked on
+`rounds-spent`, which dispatches a referee (see Referee rulings in
+`docs/dispatch-contract.md`). While the referee runs, the loop stays open and
+nothing else is dispatched for the stage. A ruling whose next step is
+`reassess` arms the reassessment through the loop; one whose next step is
+`fix` starts the next fixer round with the referee's brief, within the loop's
+bounds. A `park` ruling, a refused ruling and a referee that writes no ruling
+stop the loop with the trigger as its reason. An opening verdict parked on
 `class` takes the ordinary failure path.
 
 The stage's attempt ledger records `fix_loop_opened`, `fix_collected` and
