@@ -631,7 +631,12 @@ pc_card_append_text() {
 pc_card_commit() {
   local repo_root="$1" card_path="$2" message="$3"
   local rel_path="${card_path#"$repo_root"/}"
-  if ! ( cd "$repo_root" && git add -- "$rel_path" && git commit --author="$PC_AGENT_IDENTITY" -m "$message" -m "$(pc_controller_trailers)" -- "$rel_path" ) >/dev/null 2>&1; then
+  if ! (
+    cd "$repo_root" || exit 1
+    # A path-limited commit handles a tracked card in Git's temporary index.
+    if [[ "${4:-}" != tracked ]]; then git add -- "$rel_path" || exit 1; fi
+    git commit --author="$PC_AGENT_IDENTITY" -m "$message" -m "$(pc_controller_trailers)" -- "$rel_path"
+  ) >/dev/null 2>&1; then
     log "card-append: ${rel_path} appended but could not be committed (unexpected branch, or a dirty index in ${repo_root}); left on disk for review"
     return 1
   fi
@@ -1104,7 +1109,7 @@ pc_record_fixed_round() {
   cp -p "$card" "$scratch/card.before" || return 1
   if pc_card_append_text "$card" "$appendix" &&
      python3 "$script_dir/lib/reassessment.py" check "$@" "$decision" >/dev/null &&
-     pc_card_commit "$repo" "$card" "$stage: record fixer round $round"; then
+     pc_card_commit "$repo" "$card" "$stage: record fixer round $round" tracked; then
     return 0
   fi
   cp -p "$scratch/card.before" "$card" || return 1
@@ -1114,6 +1119,7 @@ pc_record_fixed_round() {
 pc_record_fixer_collection() {
   local code="$1" repo="$2" stage="$3" round="$4" started="$5" identity="$6"
   local status="$7" result="$8" candidate="$9" accepted=false payload
+  case "$status" in dispute|blocked|missing) candidate="" ;; esac
   case "$status" in fixed|dispute|blocked) ;; *) status=none ;; esac
   [[ "$code" != 0 ]] || accepted=true
   payload="$(jq -nc --argjson round "$round" --arg fixer "$identity" --arg started "$started" \
@@ -1193,8 +1199,9 @@ pc_fix_collect_locked() (
   local -x GIT_CONFIG_COUNT=$((config_index + 1))
   local -x "GIT_CONFIG_KEY_${config_index}=core.hooksPath"
   local -x "GIT_CONFIG_VALUE_${config_index}=$hooks"
-  common="$(git -C "$work" rev-parse --path-format=absolute --git-common-dir)" || return 3
   expected="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)" || return 3
+  common="$(git -C "$work" rev-parse --path-format=absolute --git-common-dir)" ||
+    [[ "$status" == missing ]] || return 3
   if [[ ! "$common" -ef "$expected" || -L "$work" || ! "$(git -C "$work" rev-parse --show-toplevel)" -ef "$work" ||
         "$(git -C "$work" symbolic-ref -q --short HEAD)" != "$(run_branch_for_stage "$stage")" ||
         "$(git -C "$work" rev-parse HEAD)" != "$preserved" ]] || ! assert_run_worktree_state_link "$repo" "$stage"; then
@@ -1226,14 +1233,16 @@ pc_fix_collect_locked() (
       dispute|blocked)
         outcome=held; reference=held; collected="$status"
         note="$(jq -r '.blocked_reason // (.disputes[] | "Criterion " + .criterion + ": " + .claim + " (" + .evidence + ")")' "$scratch/envelope")" ;;
-      missing)
-        outcome=failed; code=1; reference=held; collected=none
-        note="no valid fixer envelope ($(jq -r .reason "$scratch/envelope")); inspect $log_path" ;;
+      missing) reference=held ;;
     esac
     if [[ -n "$reference" && -n "$candidate" ]]; then
       git -C "$repo" update-ref "refs/autometta/fixes/$stage/$reference-$round" "$candidate" "" || return 1
       git -C "$work" reset --hard "$preserved" >/dev/null || return 1
     fi
+  fi
+  if [[ "$status" == missing ]]; then
+    outcome=failed; code=1; collected=none
+    note="no valid fixer envelope ($(jq -r .reason "$scratch/envelope")); inspect $log_path"
   fi
   if [[ "${pc_tick_repair:-false}" == true ]]; then
     [[ "$timed_out" != true ]] || collected=none

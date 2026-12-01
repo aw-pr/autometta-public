@@ -205,7 +205,7 @@ The chat or tick holding the current repair claim in phase `fixing` can dispatch
 
 Each dispatch increments the stage's `fixer_round`. The current card's `Fix rounds` sets the limit, falling back to `Recovery attempts` or 10. The card's implementation attempt stays at its previous value. The fixer records a reproduction, defect class, sweep and passing result for each failed criterion, or returns a dispute with evidence or a reason it is blocked.
 
-The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed` until the claim holder arms reassessment for independent verification. The tick calls the same repair operations when it owns a round of the [fix loop](tick-loop.md#fix-loop). A landed fixer commit retains the fixer's authorship.
+The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed` until the claim holder arms reassessment for independent verification. The tick calls the same repair operations when it owns a round of the [fix loop](tick-loop.md#fix-loop). Reassessment accepts a fixer decision once, for the stage's latest round and on the fixer's own commit. Collection reports a fixer that exits without a valid envelope as failed whatever the run worktree holds. A landed fixer commit retains the fixer's authorship.
 
 ## Contract tests: freezing acceptance as executable assertions
 

@@ -83,7 +83,7 @@ zero. Fixer rounds have their own count.
 | `verdict` | `tick.sh` when it consumes the verifier artefact. Keyed by the report's SHA-256. |
 | `requeued` | `requeue-stage.sh` after the state reset. Keyed by UTC time and script PID. |
 | `reassessed` | `phat-controller reassess` after arming the stage. Keyed by the decision file's SHA-256. |
-| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. |
+| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. `candidate` is null for a dispute, a blocked round or a round with no valid envelope. |
 | `landed` | `tick.sh` after the PASS commit is available, before integration. Keyed by commit SHA. |
 
 Readers skip lines that do not parse. Event summaries skip event types they

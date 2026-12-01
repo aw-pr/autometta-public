@@ -533,7 +533,7 @@ Each stage also carries two fields derived from its runtime records.
 - `stage_totals` is null without stage cost rows. It reports `tokens`
   including cached input, `cost_usd_est`, `attempts` counted from worker
   cost rows, `fixer_rounds`, tokens `by_role`, `unread_rows` and
-  `unpriced_rows`.
+  `unpriced_rows`. The attempts summary excludes malformed cost rows and reports their count and first line number on stderr.
 
 `current_run.run_totals` aggregates dispatch spend over the run's stages
 with `stage_totals`. It reports the number of those `stages` and the sums of

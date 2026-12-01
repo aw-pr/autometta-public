@@ -202,7 +202,7 @@ main() {
     auth_role=verifier
   fi
   if ! quota_spawn_permits "$repo_root" "$family" "$card_path"; then
-    log_msg "worker ${stage_id} (${family}) not started: ${QUOTA_GATE_REASON}"
+    log_msg "$role ${stage_id} (${family}) not started: ${QUOTA_GATE_REASON}"
     log_msg "  no new card starts past its quota gate; AUTOMETTA_IGNORE_RESERVE=1 overrides only the legacy reserve"
     exit 4
   fi
@@ -217,7 +217,7 @@ main() {
   fi
   effort_argv_for_family "$family" "$effort"
   if [[ ${#AUTOMETTA_EFFORT_ARGV[@]} -gt 0 ]]; then
-    log_msg "worker effort: ${effort} (${stage_id})"
+    log_msg "$role effort: ${effort} (${stage_id})"
   fi
   local requires_gui codex_sandbox requires_network requires_agent_home
   if [[ "$role" == referee ]]; then
@@ -229,17 +229,17 @@ main() {
   fi
   codex_sandbox="$(resolve_codex_sandbox_for_card "$repo_root" "$requires_gui")"
   if [[ "$codex_sandbox" == "danger-full-access" ]]; then
-    log_msg "worker runs codex unsandboxed: card declares Requires GUI (${stage_id})"
+    log_msg "$role runs codex unsandboxed: card declares Requires GUI (${stage_id})"
   fi
   [[ "$role" != referee ]] || codex_sandbox=workspace-write
   codex_network_argv_for_card "$requires_network" "$codex_sandbox"
   codex_approval_argv
   if [[ ${#AUTOMETTA_CODEX_NETWORK_ARGV[@]} -gt 0 ]]; then
-    log_msg "worker keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
+    log_msg "$role keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
   fi
   codex_agent_home_argv_for_card "$requires_agent_home" "$codex_sandbox"
   if [[ ${#AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]} -gt 0 ]]; then
-    log_msg "worker may write the agent home dir: card declares Requires agent home (${stage_id})"
+    log_msg "$role may write the agent home dir: card declares Requires agent home (${stage_id})"
   fi
   if [[ "$role" == referee ]]; then
     local referee_dir
@@ -365,7 +365,7 @@ main() {
       ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} claude --model "$(claude_model_for_identity "$worker_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
       ;;
     *)
-      log_msg "unsupported worker family for identity: ${worker_identity}"
+      log_msg "unsupported $role family for identity: ${worker_identity}"
       exit 1
       ;;
   esac

@@ -8,6 +8,7 @@ from decimal import Decimal
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -30,20 +31,25 @@ def ledger_path(repo, stage):
     return Path(repo) / "state" / "uat" / stage / LEDGER_NAME
 
 
-def json_objects(lines):
-    for line in lines:
+def numbered_objects(lines):
+    for number, line in enumerate(lines, 1):
         try:
             row = json.loads(line)
         except (ValueError, UnicodeError):
             continue
         if isinstance(row, dict):
-            yield row
+            yield number, row
 
 
-def file_objects(path):
+def json_objects(lines):
+    for _, row in numbered_objects(lines):
+        yield row
+
+
+def file_objects(path, reader=json_objects):
     try:
         with path.open("rb") as stream:
-            yield from json_objects(stream)
+            yield from reader(stream)
     except FileNotFoundError:
         return
 
@@ -238,15 +244,35 @@ def recovery_ceiling(repo, stage, card):
         return None
 
 
+def valid_cost_row(row):
+    if not isinstance(row.get("stage_id"), str) or not isinstance(row.get("role"), (str, type(None))):
+        return False
+    for field in ("total_tokens", "cost_usd_est"):
+        value = row.get(field)
+        if value is None:
+            continue
+        if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
+            return False
+    return True
+
+
 def summarise(repo, stages, rows=None):
     if rows is None:
         rows = state_rows(repo)
     cards = {row["id"]: row.get("card") for row in rows}
     grouped = {stage: [] for stage in stages}
-    for row in cost_rows(repo):
+    malformed = 0
+    for number, row in file_objects(Path(repo) / "state" / "cost-log.jsonl", numbered_objects):
+        if not valid_cost_row(row):
+            if not malformed:
+                first = number
+            malformed += 1
+            continue
         stage = row.get("stage_id")
         if stage in grouped:
             grouped[stage].append(row)
+    if malformed:
+        print(f"skipped {malformed} malformed cost rows, first on line {first}", file=sys.stderr)
     summary = {}
     for stage, costs in grouped.items():
         ledger = None

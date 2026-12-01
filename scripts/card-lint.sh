@@ -212,9 +212,19 @@ def lint_card(argument):
     lines = read_card(card_path)
 
     sections = sections_from(lines)
-    prose = "\n".join(outside_fences(lines))
-    prose_without_code = without_inline_code(prose)
     findings = []
+    optional_field = re.compile(r"^- \*\*(Fixer|Referee|Referee effort|Fixer effort|Amendment authority):\*\*.*<<.*>>")
+    role_lines = lines.copy()
+    in_metadata = False
+    for index, line in enumerate(lines):
+        if line.startswith("## "):
+            in_metadata = line[3:].strip().startswith("Metadata")
+        match = optional_field.match(line) if in_metadata else None
+        if match:
+            findings.append(("placeholder", f"delete the {match[1]} line or fill it in"))
+            role_lines[index] = ""
+    prose = "\n".join(outside_fences(role_lines))
+    prose_without_code = without_inline_code(prose)
 
     if re.search(r"<<[^<>]+>>", prose_without_code):
         findings.append(("placeholder", "replace the remaining <<placeholder>> with the card's real value"))
@@ -227,13 +237,13 @@ def lint_card(argument):
 
     worker_identity = metadata_value(lines, "Worker")
     worker_family = family(worker_identity)
-    fixer = metadata_value(lines, "Fixer")
+    fixer = metadata_value(role_lines, "Fixer")
     if fixer and family(fixer) != worker_family:
         findings.append(("pairing", "choose a Fixer in the Worker family"))
-    referee = metadata_value(lines, "Referee")
+    referee = metadata_value(role_lines, "Referee")
     if referee and family(referee) == (family(fixer) if fixer else worker_family):
         findings.append(("pairing", "choose a Referee in the other family from the fixer"))
-    authority = metadata_value(lines, "Amendment authority")
+    authority = metadata_value(role_lines, "Amendment authority")
     if authority is not None and authority not in ("park", "decide-and-flag"):
         findings.append(("authority", "choose park or decide-and-flag for Amendment authority"))
     verifier_family = family(metadata_value(lines, "Verifier"))
@@ -248,7 +258,7 @@ def lint_card(argument):
     # xhigh and max multiply thinking tokens on every turn of a long run and
     # burned weekly quota on cards nobody had asked to run that hard.
     for role in ("Worker", "Verifier", "Fixer", "Referee"):
-        effort = (metadata_value(lines, f"{role} effort") or "").strip().lower()
+        effort = (metadata_value(role_lines, f"{role} effort") or "").strip().lower()
         if effort in ("xhigh", "max") and not (metadata_value(lines, "Effort approved") or "").strip():
             findings.append(("effort", f"lower {role} effort to high, or add '- **Effort approved:** <the operator's request>'"))
             break
@@ -256,13 +266,15 @@ def lint_card(argument):
     # Advisory only: the frontier tier lands high-complexity and UI work in
     # fewer attempts, and costs most when it is in a role that does not need it.
     for role in ("Worker", "Verifier", "Fixer"):
-        identity = metadata_value(lines, role) or ""
+        identity = metadata_value(role_lines, role) or ""
+        if role == "Fixer" and identity == worker_identity:
+            continue
         if re.search(r"fable|astra", identity, flags=re.IGNORECASE):
             if role == "Worker":
                 advice = (f"{identity} is the Worker; confirm the card is high-complexity or UI work "
                           "where the frontier tier lands in fewer attempts, and keep it if so")
             else:
-                advice = (f"{identity} is the Verifier; checking criteria is a reading task where a cheaper "
+                advice = (f"{identity} is the {role}; checking criteria is a reading task where a cheaper "
                           "cross-family model usually gets there sooner, unless judging this card needs the frontier tier")
             notes.setdefault(argument, []).append(("frontier-tier", advice))
 

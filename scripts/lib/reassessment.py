@@ -247,6 +247,24 @@ def check_referee_decision(repo, stage, card, state, row, decision, previous_car
     return current[:-len(section)]
 
 
+def fixer_round_refusal(current, history, expected_author, actual_author):
+    dispatch_round = ("stage_id", "run_id", "worker_started_at", "fixer_round")
+    for record in history:
+        if (record["decision_digest"] != current["decision_digest"] and
+                all(record[key] == current[key] for key in dispatch_round)):
+            return "spent"
+    if actual_author != expected_author:
+        return "author"
+    return None
+
+
+def fixer_round_record(decision, archive):
+    binding = decision["episode"]
+    return dict(stage_id=binding["stage"], run_id=binding["run"],
+                worker_started_at=binding["worker_started"], fixer_round=decision.get("fixer_round"),
+                decision_digest=archive.name)
+
+
 def validate_decision(repo, stage, card, state, row, decision, binding, archive):
     require(decision["episode"] == binding, "stale episode; inspect this failure again")
     check_deadline(decision)
@@ -293,6 +311,14 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
         require(route == "repair" and type(round_number) is int and
                 round_number == row.get("fixer_round") and
                 1 <= round_number <= fixer_round_limit(current), "invalid fixer round")
+        history = (fixer_round_record(contents(path), path.parent)
+                   for path in archive.parent.glob("*/decision.json")
+                   if re.fullmatch("[0-9a-f]{64}", path.parent.name))
+        author = git(repo, "show", "-s", "--format=%an <%ae>", candidate).decode().rstrip("\n")
+        refusal = fixer_round_refusal(fixer_round_record(decision, archive), history,
+                                      row.get("fixer_identity"), author)
+        require(refusal != "spent", "fixer round already spent in another verifier episode")
+        require(refusal != "author", "candidate author differs from the dispatched fixer")
         require(log_only, "append the fixer's Recovery log")
     else:
         limit = number(previous_card, "Recovery attempts", 3)
