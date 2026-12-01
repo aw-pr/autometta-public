@@ -216,6 +216,26 @@ if run_case base-tip-in-command; then
     command_line="$(printf '%s\n' "$prompt" | grep -m1 '^- Command: ')" || fail "base-tip-in-command: $shape stage: the prompt carries no required-check command"
     [[ "$command_line" == *" --base $tip"* ]] || fail "base-tip-in-command: $shape stage: the command carries no --base $tip: $command_line"
   done
+  classify_fixture refusing-reassessment
+  for item in "$root"/scripts/*; do
+    target="$classify_root/scripts/${item##*/}"
+    [[ -e "$target" ]] || ln -s "$item" "$target"
+  done
+  mkdir -p "$scratch/no-provider"
+  for program in op-fetch claude codex; do
+    printf '#!/bin/sh\nexit 97\n' > "$scratch/no-provider/$program"
+    chmod +x "$scratch/no-provider/$program"
+  done
+  for panel in 0 1; do
+    printf '20\n' > "$scratch/refuse"
+    : > "$scratch/stub.log"
+    rc=0
+    (cd "$repo" && PATH="$scratch/no-provider:$PATH" STUB_LOG="$scratch/stub.log" STUB_REFUSE_RUNS="$scratch/refuse" \
+      AUTOMETTA_DRY_RUN=1 AUTOMETTA_VERIFIER_PANEL="$panel" bash "$classify_root/scripts/spawn-verifier.sh" "$repo/$card" "$repo") >"$scratch/refusal.log" 2>&1 || rc=$?
+    want "reassessed refusal ordinary exit, panel=$panel" "$rc" 1
+    grep -F -- "--base $tip" "$scratch/stub.log" >/dev/null || fail "reassessed candidate check lacks its base (panel=$panel)"
+    if grep -qx BASE "$scratch/stub.log"; then fail "reassessed refusal ran the base checker (panel=$panel)"; fi
+  done
   printf 'PASS base-tip-in-command\n'
 fi
 if run_case small-files-hold; then
