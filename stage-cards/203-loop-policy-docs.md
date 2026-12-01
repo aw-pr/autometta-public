@@ -108,3 +108,7 @@ Worker writes `state/envelopes/203-loop-policy-docs.json`. Verifier writes `stat
 ## Family-specific notes
 
 None. The frozen test and the regressions need no network, no GUI and no write outside a temporary directory.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-01T08:43:31Z on base 499c81d57b6a9f2762a6c3ffc8b2a679315e360b. Fixed from f563c5290caa0ac910ce4ebeefbf1a29829fbf08 (wip/203-loop-policy-docs-attempt-1) in 7d5b7fae843f5463b32c44a256c2e62f201ac02a. Stale recovery ceiling in a secondary summary of current policy: the main recovery paragraph was updated but the skills list in CLAUDE.md kept the old default.. Evidence in state/uat/203-loop-policy-docs/fix/1/evidence.md.
