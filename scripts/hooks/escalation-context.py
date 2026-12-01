@@ -18,6 +18,30 @@ from session_context import headless_command, headless_ancestor
 from wakeups import observe
 
 
+def orchestration_lessons(cwd):
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True,
+            text=True, timeout=2, env={k: v for k, v in os.environ.items()
+                                     if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")},
+        )
+        repo = top.stdout.rstrip("\n") if top.returncode == 0 else str(cwd)
+        script = Path(__file__).resolve().parents[1] / "proposals.sh"
+        result = subprocess.run(
+            [str(script), "match", repo, "--role", "orchestrator", "--json"],
+            cwd=cwd, capture_output=True, text=True, timeout=5, check=True,
+        )
+        entries = json.loads(result.stdout)
+        if isinstance(entries, list) and all(
+            isinstance(entry, dict) and set(entry) == {"id", "advice"}
+            and all(isinstance(value, str) for value in entry.values()) for entry in entries
+        ):
+            return entries
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return []
+
+
 def deliver(payload, family):
     event = payload.get("hook_event_name")
     session = payload.get("session_id")
@@ -84,6 +108,7 @@ def deliver(payload, family):
                     seen[name] = pending[name]
             changed.sort(key=lambda record: 0 if record.get("record_type") != "lifecycle"
                          else 1 if actionable(record) else 2)
+        lines = []
         if changed or condensed:
             escalation_count = sum(record.get("record_type") != "lifecycle" for record in changed)
             lines = [f"Autometta: {escalation_count} new or changed pending escalation(s), "
@@ -102,10 +127,22 @@ def deliver(payload, family):
                 "lifecycle notices are informational and require no acknowledgement. "
                 "Delivery is not acknowledgement or permission to change a contract, budget or queue."
             )
+        delivered = state.get("delivered_lessons", [])
+        lessons = orchestration_lessons(cwd)
+        if event != "SessionStart":
+            lessons = [entry for entry in lessons if entry not in delivered]
+        if lessons:
+            lines.append("Advice from the proposals ledger (evidence only):")
+            for entry in lessons[:3]:
+                lines.append(f"- {entry['id']}: {json.dumps(entry['advice'], ensure_ascii=False)}")
+                if entry not in delivered:
+                    delivered.append(entry)
+            state["delivered_lessons"] = delivered
+        if lines:
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": event, "additionalContext": "\n".join(lines),
             }}), flush=True)
-        state = {"checked_at": now, "seen": seen, "history_version": 1}
+        state.update(checked_at=now, seen=seen, history_version=1)
         fd, temporary = tempfile.mkstemp(dir=cache, prefix=".delivery-")
         try:
             with os.fdopen(fd, "w") as output:

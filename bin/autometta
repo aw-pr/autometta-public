@@ -60,6 +60,7 @@ Usage:
   autometta retro-grade [--last N] [--dry-run]
   autometta proposals <add|list|show|approve|reject|merge|card|land|dismiss|unlifted|lint> [args]
   autometta lessons match REPO CARD --role author|worker|verifier [--json]
+  autometta lessons match REPO --role orchestrator [--json]
   autometta lessons outcomes REPO [--id ID] [--json]
   autometta install-launchagent [<repo-path>] [--interval N]
   autometta uninstall-launchagent [<repo-path>]
@@ -231,6 +232,7 @@ case "$command_name" in
       outcomes) shift; run_script lesson-receipts.sh outcomes "$@" ;;
       *)
         printf 'usage: autometta lessons match REPO CARD --role author|worker|verifier [--json]\n' >&2
+        printf '       autometta lessons match REPO --role orchestrator [--json]\n' >&2
         printf '       autometta lessons outcomes REPO [--id ID] [--json]\n' >&2
         exit 2
         ;;

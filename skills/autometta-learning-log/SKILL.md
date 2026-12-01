@@ -143,6 +143,23 @@ autometta proposals add --agent "$(agent-whoami --model '<model id>')" \
 The command prints the new id. Quote it wherever the lesson is mentioned:
 the yolo log entry, the ack note, the incident table, the hand-back.
 
+When the next orchestration chat should do something differently straight
+away, add `--advice "<one line>" --capability orchestration`. Put the action
+in the advice and the incident in `--change`. Every live orchestration chat
+for the repo picks up advice at its next prompt or eligible tool call, three
+lessons at a time. Add `--share-advice` to reach every repo's chats. Advice
+stops showing once the checkout contains the fix.
+
+For example, a Codex chat recording a missed wake could run:
+
+```sh
+autometta proposals add --agent "$(agent-whoami)" --repo emergence-lab \
+  --title "Report exhausted wake-up allowances" --kind script \
+  --target scripts/lib/wakeups.py --evidence P-20261201-555f \
+  --change "A run went over an hour without a progress wake. Show when the allowance resets." \
+  --advice "Check the routine wake-up allowance when progress wakes stop." --capability orchestration
+```
+
 ## Duplicates and recurrence
 
 Look before adding: `autometta proposals list` prints every open item's

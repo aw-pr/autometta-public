@@ -203,6 +203,18 @@ overlapping directories. Deeper matching paths rank first within the same
 class. Ties use the opening event's recorded time, newest first, then id
 ascending.
 
+`autometta lessons match REPO --role orchestrator [--json]` selects advice
+tagged exactly `orchestration`, regardless of path. Same-repo lessons come
+first, followed by lessons shared from other repos. Each group uses the
+opening time, newest first, then id ascending. Text uses the usual bounded
+block. JSON lists every distinct advice text in ranking order, with only
+`id` and `advice` for each entry.
+
+The hook shows the first three lessons at every session start. At each
+subsequent prompt or eligible tool call it shows up to three more, skipping
+each id and advice text pair already shown to that chat. An empty or failed
+lookup preserves the delivery history.
+
 Rejected, dismissed and merged-away proposals drop out of the lookup. Of
 duplicate advice texts, the best-ranked eligible record wins. A landed fix
 drops out when the checkout's HEAD contains the landing commit or the
