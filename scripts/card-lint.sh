@@ -193,12 +193,8 @@ def family(identity):
     return None
 
 
-def contract_test_finding(lines, root, card_relative):
-    test_file = metadata_value(lines, "Test file")
+def contract_test_finding(test_file, declared, root, card_relative):
     if test_file is None:
-        return None
-    test_file = test_file.strip().strip("`")
-    if test_file.lower() == "none":
         return None
     test_path = os.path.join(root, test_file)
     if not os.path.isfile(test_path):
@@ -215,7 +211,6 @@ def contract_test_finding(lines, root, card_relative):
     if marker.group(1) != card_relative:
         return f"change '{test_file}' BEGIN marker to card={card_relative}"
 
-    declared = metadata_value(lines, "Assertions digest")
     digest_match = re.search(r"sha256:[0-9a-f]{64}", declared or "")
     if digest_match is None:
         return f"record the digest from scripts/check-contract-test-gate.sh print {test_file}"
@@ -402,17 +397,22 @@ def lint_card(argument):
     if absolute_line is not None:
         findings.append(("absolute-path", "replace the absolute home-directory path with a repository-relative path"))
 
-    contract_finding = contract_test_finding(lines, root, card_relative)
+    test_file = None
+    declaration = subprocess.run([gate, "--read-declaration", card_path], capture_output=True, text=True)
+    if declaration.returncode == 0:
+        test_file, declared = json.loads(declaration.stdout)
+        contract_finding = contract_test_finding(test_file, declared, root, card_relative)
+    else:
+        contract_finding = declaration.stderr.strip()
     if contract_finding is not None:
         findings.append(("contract-test", contract_finding))
 
     metadata = outside_fences(section_with_prefix(sections, "Metadata") or [])
-    contract = outside_fences(section_with_prefix(sections, "Contract test") or [])
     return findings, {
         "checks": checks,
         "worker": metadata_value(metadata, "Worker"),
         "verifier": metadata_value(metadata, "Verifier"),
-        "test_file": metadata_value(contract, "Test file"),
+        "test_file": test_file,
         "inputs": outside_fences(inputs or []),
     }
 

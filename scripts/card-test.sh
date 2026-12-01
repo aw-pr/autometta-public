@@ -261,8 +261,8 @@ def check_card():
     tool_result("contract-gate", [scripts / "check-contract-test-gate.sh", "--verify-card", relative, "--base", base])
     if plan is None:
         return
-    test_file = re.sub(r"\s+\([^)]*\)\s*$", "", plan["test_file"] or "").strip("` ")
-    if test_file and not re.fullmatch(r"None\b.*", test_file, flags=re.I):
+    test_file = plan["test_file"]
+    if test_file:
         replay("frozen-test", "red", test_file=test_file)
     else:
         record("WARN", "frozen-test", "no frozen test named")
