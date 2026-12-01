@@ -1017,7 +1017,8 @@ Explicit zero or `action: off` disables that reserve. Before applying the
 reserve, the reader tries to refresh an absent, stale or malformed Claude
 snapshot, or one past a window reset, through Claude Code's `/usage` command.
 If the live read fails or is off (`AUTOMETTA_CLAUDE_LIVE_READ=0`), the prior
-reading determines admission. Under a hold reserve, a stale snapshot (older
+reading determines admission. It also determines admission during the five-minute
+back-off after failure (`AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS`). Under a hold reserve, a stale snapshot (older
 than `AI_QUOTA_STALE_SECONDS`), a malformed snapshot or a reader failure
 holds that card for the tick with a `reading unknown: <reason> ... held` log
 line and no pause, so dispatch resumes on the first tick with a fresh reading.

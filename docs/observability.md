@@ -362,15 +362,19 @@ past a window reset, the reader runs
 in an empty temporary directory. The command makes no model turn and the
 reader accesses no credential. A successful read publishes Autometta's own
 `claude.json`, replacing any link to an external publisher. A failed read
-keeps the previous reading. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
+keeps the previous reading and records the failure time in `claude-live-backoff.json`.
+The reader waits five minutes before retrying. Set
+`AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS` to change that interval in seconds
+or to zero to retry on the next read. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
 the live read or `AUTOMETTA_CLAUDE_BIN` to choose the executable.
 
 For Codex, the same reader may inspect local rollout JSONL because that source
 is not rate limited. It uses the newest local `rate_limits` event and exposes
 the same window shape. If the Claude live read fails or is off, an absent,
 malformed or stale snapshot is `unknown` with a reason. Missing Codex rollout
-evidence can also give an unknown reading. The logs and dashboards show the
-reason for an unknown reading. Under a hold reserve, a stale or malformed
+evidence can also give an unknown reading.
+Unknown is not zero utilisation: it is logged and displayed legibly.
+Under a hold reserve, a stale or malformed
 Claude snapshot or a failed reader holds that card for the tick without
 pausing the queue. An absent snapshot admits. Unknown
 Codex evidence holds new Codex cards under the default admission gate and

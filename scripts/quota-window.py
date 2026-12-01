@@ -90,11 +90,13 @@ def sanitise_windows(value: Any, *, allow_overage: bool = False) -> list[dict[st
     return result
 
 
+def quota_path(filename: str) -> Path:
+    directory = os.environ.get("AI_QUOTA_DIR", "~/.local/state/ai-quota")
+    return Path(os.path.expanduser(directory)) / filename
+
+
 def read_snapshot(family: str) -> dict[str, Any]:
-    quota_dir = Path(
-        os.path.expanduser(os.environ.get("AI_QUOTA_DIR", "~/.local/state/ai-quota"))
-    )
-    snapshot = quota_dir / f"{family}.json"
+    snapshot = quota_path(f"{family}.json")
     if not snapshot.is_file():
         return unknown(family, "snapshot absent")
     try:
@@ -126,6 +128,25 @@ def read_snapshot(family: str) -> dict[str, Any]:
     }
 
 
+def claude_backoff_seconds() -> int:
+    try:
+        seconds = int(os.environ.get("AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS", "300"))
+    except ValueError:
+        return 300
+    return seconds if seconds >= 0 else 300
+
+
+def claude_in_backoff(record: Path, seconds: int) -> bool:
+    if not seconds:
+        return False
+    try:
+        failed_at = json.loads(record.read_text(encoding="utf-8"))["failed_at"]
+        failed = datetime.strptime(failed_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return False
+    return 0 <= now_epoch() - failed.timestamp() < seconds
+
+
 def read_claude() -> dict[str, Any]:
     try:
         snapshot = read_snapshot("claude")
@@ -138,8 +159,19 @@ def read_claude() -> dict[str, Any]:
             for window in snapshot["windows"]
         ):
             return snapshot
-    live = read_claude_live()
-    if live is not None and publish_snapshot(live):
+    record = quota_path("claude-live-backoff.json")
+    seconds = claude_backoff_seconds()
+    if claude_in_backoff(record, seconds):
+        return snapshot
+    started, live = read_claude_live()
+    if live is None:
+        if started and seconds:
+            write_quota_json(record, {"failed_at": iso(now_epoch())})
+    elif publish_snapshot(live):
+        try:
+            record.unlink(missing_ok=True)
+        except OSError:
+            pass
         return live
     return snapshot
 
@@ -194,16 +226,16 @@ def claude_binary() -> str | None:
     return None
 
 
-def read_claude_live() -> dict[str, Any] | None:
+def read_claude_live() -> tuple[bool, dict[str, Any] | None]:
     if (
         "AI_QUOTA_NOW_EPOCH" in os.environ
         or os.environ.get("AUTOMETTA_CLAUDE_LIVE_READ") == "0"
         or os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1"
     ):
-        return None
+        return False, None
     binary = claude_binary()
     if binary is None:
-        return None
+        return False, None
     env = {key: os.environ[key] for key in os.environ
            if key not in {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}}
     try:
@@ -215,11 +247,13 @@ def read_claude_live() -> dict[str, Any] | None:
                 stderr=subprocess.DEVNULL, check=True, timeout=CLAUDE_LIVE_TIMEOUT_SECONDS,
             )
         payload = json.loads(reply.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
-        return None
+    except (subprocess.SubprocessError, ValueError, RecursionError):
+        return True, None
+    except OSError:
+        return False, None
     result = payload.get("result") if isinstance(payload, dict) else None
     if not isinstance(result, str):
-        return None
+        return True, None
 
     now = now_epoch()
     windows = {}
@@ -242,11 +276,11 @@ def read_claude_live() -> dict[str, Any] | None:
             "resets_at": claude_reset_time(match["reset"], now),
         }
     if not {"5-hour", "weekly"} <= windows.keys():
-        return None
+        return True, None
     sanitised = sanitise_windows(list(windows.values()), allow_overage=True)
     if sanitised is None:
-        return None
-    return {
+        return True, None
+    return True, {
         "family": "claude",
         "status": "known",
         "reason": None,
@@ -545,13 +579,19 @@ def codex_app_server_request(binary: str, method: str) -> dict[str, Any] | None:
 def publish_snapshot(reading: dict[str, Any]) -> bool:
     """Writes the reading in the shared ai-quota contract, so the next reader
     inside the staleness window reuses it instead of starting another server."""
-    quota_dir = Path(os.path.expanduser(os.environ.get("AI_QUOTA_DIR", "~/.local/state/ai-quota")))
     payload = {key: reading[key] for key in ("fetched_at", "source", "windows")}
     payload["observed_at"] = reading["fetched_at"]
+    return write_quota_json(quota_path(f"{reading['family']}.json"), payload)
+
+
+def write_quota_json(target: Path, payload: dict[str, Any]) -> bool:
     try:
-        quota_dir.mkdir(parents=True, exist_ok=True)
-        target = quota_dir / f"{reading['family']}.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
+        try:
+            tmp.unlink(missing_ok=True)
+        except IsADirectoryError:
+            shutil.rmtree(tmp)
         handle = tmp.open("x", encoding="utf-8")
         try:
             with handle:
