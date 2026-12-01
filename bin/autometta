@@ -30,6 +30,8 @@ Usage:
   autometta refresh-all-repos [--dry-run]
   autometta add-stage <repo-path> <stage-card-path>
   autometta status
+  autometta hold REPO [--at UTC | --on-next-pause]
+  autometta release REPO
   autometta prep-usage --since ISO [--until ISO] --source ROLE FAMILY FILE ...
   autometta attempts show <repo> <stage>
   autometta attempts backfill <repo> [<stage>] [--write]
@@ -210,6 +212,9 @@ case "$command_name" in
     ;;
   drain)
     run_script drain.sh "$@"
+    ;;
+  hold|release)
+    run_script hold.sh "$command_name" "$@"
     ;;
   check-deps)
     run_script check-deps.sh "$@"

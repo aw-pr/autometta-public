@@ -13,6 +13,13 @@
     "consecutive_failure_cap",
     "consecutive_failures"
   ],
+  "$defs": {
+    "utcSecond": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  },
   "properties": {
     "version": {
       "type": "integer",
@@ -128,6 +135,20 @@
     "dash_active_at": {
       "type": ["integer", "null"],
       "description": "Unix epoch seconds of the last tick where current_stage was non-null. Stamped by tick.sh's ensure_tmux_viewer, read by its idle-dash reaper to decide whether an autometta-<slug> tmux session has been idle (no in-flight stage) for more than AUTOMETTA_DASH_IDLE_HOURS (default 24). last_tick_at and tick_count advance on every tick regardless of dispatch, so state.yaml's own mtime is not a usable idle signal; this field is written only when a stage is genuinely in flight."
+    },
+    "operator_hold": {
+      "description": "An operator can hold worker and fixer starts immediately, at a UTC cutoff or at the next session pause. Only release removes the hold.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["state", "set_at", "at", "held_at", "cause", "pause_reason"],
+      "properties": {
+        "state": {"enum": ["held", "scheduled", "armed"]},
+        "set_at": {"$ref": "#/$defs/utcSecond"},
+        "at": {"description": "Cutoff supplied with --at.", "anyOf": [{"$ref": "#/$defs/utcSecond"}, {"type": "null"}]},
+        "held_at": {"description": "When the hold took effect.", "anyOf": [{"$ref": "#/$defs/utcSecond"}, {"type": "null"}]},
+        "cause": {"enum": ["operator", "cutoff", "pause", null]},
+        "pause_reason": {"description": "Provider refusal or reserve reason for a hold applied at a pause.", "type": ["string", "null"]}
+      }
     },
     "paused_until": {
       "type": ["integer", "null"],

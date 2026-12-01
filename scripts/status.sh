@@ -145,6 +145,13 @@ print_awaiting_integration() {
   ' "$state_file" 2>/dev/null || true
 }
 
+print_operator_hold() {
+  local detail
+  if detail="$(budget_hold_detail "$1" 2>/dev/null)" && [[ -n "$detail" ]]; then
+    printf '  operator hold: %s\n' "$detail"
+  fi
+}
+
 print_repo() {
   local subscriber_file="$1"
   local enabled repo_root repo_name state_file budget_file current_stage halted halt_reason tick_count failures status worker_pid verifier_pid pid_summary log_path
@@ -158,12 +165,14 @@ print_repo() {
   if [[ "$enabled" != "true" ]]; then
     if (( status_width < 80 )); then print_compact_repo "$repo_name" off - - - -
     else printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "off" "-" "-" "-" "-"; fi
+    print_operator_hold "$repo_root"
     return 0
   fi
 
   if [[ ! -f "$state_file" ]]; then
     if (( status_width < 80 )); then print_compact_repo "$repo_name" missing - - - "$state_file"
     else printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "missing" "-" "-" "-" "$state_file"; fi
+    print_operator_hold "$repo_root"
     return 0
   fi
 
@@ -217,6 +226,7 @@ print_repo() {
   else
     printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "on" "$current_stage" "$status" "ticks:${tick_count}/fail:${failures}" "$pid_summary $log_path"
   fi
+  print_operator_hold "$repo_root"
   local overrun
   if overrun="$(budget_overrun "$repo_root" --read-only)" && [[ -n "$overrun" ]]; then
     printf '  budget overrun: %s\n' "$overrun"

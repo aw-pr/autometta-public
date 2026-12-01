@@ -433,7 +433,7 @@ pc_picture_for_repo() {
     --argjson worktrees "$worktrees" \
     --argjson counters "$counters" \
     --argjson alert_statuses "$(alert_stage_statuses_json)" \
-    --argjson journal "$journal_tail" '
+    --argjson journal "$journal_tail" "$budget_hold_filters"'
     {
       repo: $repo,
       generated_at: $generated_at,
@@ -459,6 +459,8 @@ pc_picture_for_repo() {
         + (if $overrun != "" then
              [{stage_id: null, signal: "budget_overrun", detail: $overrun}]
            else [] end)
+        + [($budget | effective_hold | hold_detail) as $detail |
+             {stage_id:null, signal:"operator_hold", detail:$detail}]
         + (if (($budget.paused_until // null) != null) then
              [{stage_id: null, signal: "repo_paused",
                detail: ("paused_until=" + (($budget.paused_until) | tostring))}]
@@ -992,6 +994,7 @@ pc_referee_locked() (
 
 pc_fixer_dispatch_gate() {
   local repo="$1" yaml="$2" stage="$3"
+  operator_hold_dispatch_gate "$repo" "$stage" || return 3
   if budget_pause_active "$repo"; then
     log "repo paused"
     return 3

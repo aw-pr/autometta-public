@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+IFS=$'\n\t'
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/budget.sh"
+source "$script_dir/subscribers.sh"
+
+usage() {
+  printf '%s\n' 'Usage: autometta hold REPO [--at UTC | --on-next-pause]' \
+    '       autometta release REPO' >&2
+  exit 2
+}
+
+verb="${1:-}"
+repo="${2:-}"
+[[ -n "$repo" && "$repo" != -* ]] || usage
+shift 2
+state=held
+at=''
+case "$verb" in
+  hold)
+    if [[ $# == 1 && "$1" == --on-next-pause ]]; then
+      state=armed
+    elif [[ $# == 2 && "$1" == --at ]]; then
+      state=scheduled
+      at="$2"
+      [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z$ ]] || usage
+      if [[ ${#at} == 17 ]]; then at="${at%Z}:00Z"; fi
+      python3 -c 'from datetime import datetime; import sys; datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ")' \
+        "$at" 2>/dev/null || usage
+      [[ "$at" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]] || usage
+    else
+      [[ $# == 0 ]] || usage
+    fi
+    ;;
+  release) [[ $# == 0 ]] || usage ;;
+  *) usage ;;
+esac
+
+if ! budget_readable "$repo"; then
+  printf '%s: missing or unreadable budget: %s\n' "$verb" "$(budget_file "$repo")" >&2
+  exit 1
+fi
+deadline=$((SECONDS + 60))
+until acquire_repo_lock "$repo"; do
+  if (( SECONDS >= deadline )); then
+    printf '%s: timed out waiting for the tick lock on %s\n' "$verb" "$repo" >&2
+    exit 1
+  fi
+  sleep 1
+done
+trap 'release_repo_lock "$repo"' EXIT
+trap 'exit 1' HUP INT TERM
+budget_readable "$repo" || exit 1
+stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+[[ "$state" != scheduled || "$at" > "$stamp" ]] || usage
+if [[ "$verb" == release ]]; then
+  detail="$(budget_hold_detail "$repo")"
+  if jq -e 'has("operator_hold")' "$(budget_file "$repo")" >/dev/null; then
+    budget_release_hold "$repo"
+  fi
+  if [[ -n "$detail" ]]; then
+    printf 'released operator hold: %s\n' "$detail"
+  else
+    printf 'no operator hold on %s\n' "$repo"
+  fi
+elif budget_hold_in_force "$repo"; then
+  printf 'operator hold already in force: %s\n' "$(budget_hold_detail "$repo")"
+else
+  budget_set_hold "$repo" "$state" "$at" "$stamp"
+  printf 'operator hold: %s\n' "$(budget_hold_detail "$repo")"
+fi

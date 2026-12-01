@@ -138,6 +138,8 @@ to one backing script.
 | `autometta phat-controller recovery-report REPO --since DATE [--limit N]` | Show the first N recorded verifier failures from the given UTC time (default 10), the next route, recorded role spend, newly failing criteria and seconds to independent PASS. Collection starts with this version. Null means pending or unavailable. |
 | `autometta phat-controller <verb> [args]` | Run a queue-minder verb. The verbs inspect, preserve, rebrief, requeue, integrate, journal or escalate work under the guards in `scripts/phat-controller.sh`; `resume-to-verifier <repo> <stage-id> [--accept-partial]` sends a returned worker envelope on to its verifier without a fresh worker dispatch (the flag admits a `partial` envelope). There is no controller agent: the tick does the mechanical recovery and escalations go to the operator's orchestration chat (`docs/proposals/controller-retired.md`). `autometta warden ...` is the deprecated alias. |
 | `autometta drain start [--cap N\|--lift] [--hours H] [--repo PATH] [--reason TEXT]`, `autometta drain status`, `autometta drain end` | Start, inspect or end a bounded, self-expiring host-level drain that temporarily raises the effective token cap without editing repo budgets. |
+| `autometta hold REPO [--at UTC \| --on-next-pause]` | Hold new worker and fixer starts now, at a future UTC cutoff (`YYYY-MM-DDTHH:MM[:SS]Z`), or at the next session-reserve pause or provider limit refusal. |
+| `autometta release REPO` | Remove the repo's held, scheduled or armed operator hold. Existing budget and quota gates still apply. |
 | `autometta check-deps` | Verify required tooling is present: bash 3.2+, jq, git, codex, claude, python3, yq, agent-whoami, op-fetch and op are required; tmux is optional (attach viewer). Also refuses credential-bearing symlinks in the checkout. |
 | `autometta check-build` | Compare the installed build with the source checkout file by file and report which root the loaded fleet tick runs. |
 | `autometta dashboard [--repo <repo-path>] [--open] [--watch] [--serve] [--interval <secs>] [--port <port>]` | Regenerate the static dashboard under the controller home. `--repo` narrows it to one subscriber; `--open` opens it in the default browser; `--watch` regenerates `data.json` every `--interval` seconds (default 5) until interrupted; `--serve` is `--watch` plus a loopback http server on `--port` (default 8787) so the page polls by fetch. |
@@ -264,6 +266,8 @@ retaining the run worktree for operator review. On PASS, inspect
 needs integration into its base branch.
 
 ### Budget and halts
+
+A halt stops the repo at its budget check, a provider pause lasts until its reset, and an operator hold blocks new workers and fixers until release while running work can finish verification and landing.
 
 The budget file (`state/budget.json`) is the only safety. When a cap is hit the
 tick writes `halted: true` with one of these canonical `halt_reason` values:

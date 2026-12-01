@@ -622,6 +622,51 @@ budget_ensure_window() {
   fi
 }
 
+# Compare normalised UTC timestamps so a due cutoff takes effect between ticks.
+budget_hold_filters='
+  def effective_hold:
+    .operator_hold | if .state == "scheduled" and .at <= (now | todateiso8601)
+    then . + {state:"held", held_at:.at} else . end;
+  def hold_detail:
+    if .state == "held" then "held since " + .held_at
+    elif .state == "scheduled" then "cutoff at " + .at
+    elif .state == "armed" then "armed for the next pause"
+    else empty end;'
+
+budget_hold_detail() {
+  jq -r "$budget_hold_filters effective_hold | hold_detail" "$(budget_file "$1")"
+}
+
+budget_hold_in_force() {
+  jq -e "$budget_hold_filters effective_hold.state == \"held\"" "$(budget_file "$1")" >/dev/null
+}
+
+budget_apply_hold_cutoff() {
+  local repo="$1" due
+  due="$(jq -r "$budget_hold_filters
+    select(.operator_hold.state == \"scheduled\" and effective_hold.state == \"held\")
+    | .operator_hold.at" "$(budget_file "$repo")")" || return 1
+  if [[ -n "$due" ]]; then
+    budget_write_atomic "$repo" '.operator_hold |= (. + {state:"held", held_at:.at, cause:"cutoff"})' || return 1
+    printf '%s\n' "$due"
+  fi
+}
+
+budget_set_hold() {
+  local repo="$1" state="$2" at="$3" stamp="$4"
+  budget_write_atomic "$repo" "$budget_hold_filters"'
+    if effective_hold.state == "held" then . else
+      .operator_hold = {state:$state, set_at:$stamp, at:(if $state == "scheduled" then $at else null end),
+      held_at:(if $state == "held" then $stamp else null end),
+      cause:(if $state == "held" then "operator" else null end), pause_reason:null}
+    end
+  ' --arg state "$state" --arg stamp "$stamp" --arg at "$at"
+}
+
+budget_release_hold() {
+  budget_write_atomic "$1" 'del(.operator_hold)'
+}
+
 # budget_pause_until: suspend dispatch until an epoch second, because the
 # provider refused for a limit reason rather than because anything failed.
 #
@@ -637,8 +682,12 @@ budget_pause_until() {
     printf 'budget_pause_until: rejecting non-numeric epoch %q\n' "$until_epoch" >&2
     return 0
   fi
-  budget_write_atomic "$repo_root" \
-    ".paused_until = ${until_epoch} | .paused_reason = $(printf '%s' "$reason" | jq -Rs .)"
+  budget_write_atomic "$repo_root" '
+    .paused_until = ($until | tonumber) | .paused_reason = $reason
+    | if .operator_hold.state == "armed" and $session_pause then
+        .operator_hold += {state:"held", cause:"pause", held_at:(now | todateiso8601), pause_reason:$reason}
+      else . end
+  ' --arg until "$until_epoch" --arg reason "$reason" --argjson session_pause "${4:-true}"
 }
 
 # budget_pause_active: succeed (0) when dispatch is currently suspended.

@@ -292,21 +292,21 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
 
   tokens_spent=0; token_cap_total=0; halted=false; halt_reason=null
   consecutive_failures=0; consecutive_failure_cap=0
-  paused_until=null; paused_reason=null
-  # Eight fields off one file used to be eight jq invocations over a string
-  # the shell had already read. One pass emits them a line each instead; the
+  paused_until=null; paused_reason=null; operator_hold=null
+  # Read the budget fields together. One pass emits them a line each; the
   # nullable ones come through tojson, which never emits a bare newline, so a
   # line is a safe frame for them.
-  if [[ -f "$budget_path" ]] && budget_fields="$(jq -r '
+  if [[ -f "$budget_path" ]] && budget_fields="$(jq -r "$budget_hold_filters"'
     [(.tokens_spent // 0), (.token_cap_total // 0), (.halted // false),
      ((.halt_reason // null) | tojson), (.consecutive_failures // 0),
      (.consecutive_failure_cap // 0), ((.paused_until // null) | tojson),
-     ((.paused_reason // null) | tojson)] | .[]' "$budget_path" 2>/dev/null)"; then
+     ((.paused_reason // null) | tojson), (effective_hold | tojson)] | .[]' "$budget_path" 2>/dev/null)"; then
     {
       IFS= read -r tokens_spent; IFS= read -r token_cap_total
       IFS= read -r halted; IFS= read -r halt_reason
       IFS= read -r consecutive_failures; IFS= read -r consecutive_failure_cap
       IFS= read -r paused_until; IFS= read -r paused_reason
+      IFS= read -r operator_hold
     } <<<"$budget_fields"
   elif [[ -f "$budget_path" ]]; then
     append_state_error "budget.json unparseable"
@@ -888,6 +888,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     --argjson halt_reason "$halt_reason" --argjson consecutive_failures "${consecutive_failures:-0}" \
     --argjson consecutive_failure_cap "${consecutive_failure_cap:-0}" \
     --argjson paused_until "$paused_until" --argjson paused_reason "$paused_reason" \
+    --argjson operator_hold "$operator_hold" \
     --argjson last_tick_at "$last_tick_at" --argjson tick_count "${tick_count:-0}" \
     --argjson current_stage "$current_stage" --argjson run_started_at "$run_started_at" \
     --argjson verifier_attempt_cap 3 \
@@ -991,7 +992,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
      token_cap_total:$token_cap_total, effective_token_cap:$effective_token_cap, cap_source:$cap_source,
      halted:$halted, halt_reason:$halt_reason,
      consecutive_failures:$consecutive_failures, consecutive_failure_cap:$consecutive_failure_cap,
-     paused_until:$paused_until, paused_reason:$paused_reason,
+     paused_until:$paused_until, paused_reason:$paused_reason, operator_hold:$operator_hold,
      last_tick_at:$last_tick_at, tick_count:$tick_count, current_stage:$current_stage,
      run_started_at:$run_started_at, verifier_attempt_cap:$verifier_attempt_cap,
      current_run:$current_run,

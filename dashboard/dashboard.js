@@ -1172,12 +1172,20 @@
       var div = document.createElement("div");
       div.className = "repo-card" + (r.light === "red" ? " halted" : "");
       var pct = r.token_cap_total > 0 ? Math.round((r.tokens_spent / r.token_cap_total) * 100) : 0;
+      var hold = r.operator_hold || {};
+      var holdText = "";
+      if (hold.state === "held") holdText = "held since " + hold.held_at;
+      if (hold.state === "scheduled") {
+        holdText = (Date.parse(hold.at) <= Date.now() ? "held since " : "cutoff at ") + hold.at;
+      }
+      if (hold.state === "armed") holdText = "armed for the next pause";
       div.innerHTML =
         '<div class="name"><span class="status ' + esc(r.light) + '">' +
           esc(({ green: "ok", amber: "WARN", red: "FAIL" })[r.light] || "?") +
           "</span> " + esc(r.name) + "</div>" +
         '<div class="path">' + esc(r.repo_path) + "</div>" +
         '<div class="row"><span>rule</span><span>' + esc(r.light_reason) + "</span></div>" +
+        (holdText ? '<div class="row"><span>operator hold</span><span>' + esc(holdText) + "</span></div>" : "") +
         '<div class="row"><span>tokens spent</span><span>' + fmtInt(r.tokens_spent) + "</span></div>" +
         '<div class="row"><span>cap</span><span>' + fmtInt(r.token_cap_total) + " (" + pct + "%)</span></div>" +
         '<div class="row"><span>stages</span><span>' + r.stages.length + "</span></div>" +

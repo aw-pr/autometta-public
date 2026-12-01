@@ -320,6 +320,17 @@ def render_escalations(payload, width, now):
     rows = []
     if payload.get("halted"):
         rows.append(("HALTED", payload.get("halt_reason") or "unknown", None))
+    hold = payload.get("operator_hold") or {}
+    if hold.get("state") == "held":
+        rows.append(("HELD", "held since " + hold["held_at"], None))
+    elif hold.get("state") == "scheduled":
+        cutoff = parse_iso(hold["at"])
+        if cutoff is not None and cutoff <= now:
+            rows.append(("HELD", "held since " + hold["at"], None))
+        else:
+            rows.append(("HOLD", "cutoff at " + hold["at"], None))
+    elif hold.get("state") == "armed":
+        rows.append(("HOLD", "armed for the next pause", None))
     paused_until = payload.get("paused_until")
     if isinstance(paused_until, (int, float)) and paused_until > now:
         rows.append(("PAUSED", payload.get("paused_reason") or "provider limit",

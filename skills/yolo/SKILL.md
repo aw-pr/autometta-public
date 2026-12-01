@@ -47,11 +47,10 @@ This is the only time you may ask anything. Do all of it in one go.
      overnight window.
    - **Carry on into the next Claude session window?** Default yes: the
      queue stops at the ceiling, waits for the session to reset, starts
-     again, and you attend across the gap (see Session holds). The operator
-     may decline, and the first hold at the ceiling then ends your
-     attendance. Tell them before they decline that no does not yet keep the
-     queue stopped: the tick restarts dispatch at the reset whoever is
-     watching, until the per-repo hold in proposal `P-20261116-4c12` lands.
+     again, and you attend across the gap (see Session holds). A no means
+     you arm `autometta hold <repo> --on-next-pause` while the operator is
+     present. The first session hold ends attendance and keeps new starts
+     on hold until the operator releases the repo.
      Yes covers the session window only. A weekly or model-scoped limit,
      whose reset is days away, still ends the run.
    - **Codex ceiling:** default whatever the host already resolves:
@@ -74,6 +73,9 @@ This is the only time you may ask anything. Do all of it in one go.
    --cap N --hours H --repo <repo> --reason "yolo <date>"` for a token cap.
    Carry-over works only if the reserve holds: `action: hold`, and
    `claude_window: 5-hour` so a weekly window is not what stops the queue.
+   For a no, record `operator_hold` before and after running
+   `autometta hold <repo> --on-next-pause`. Confirm it is armed or already
+   in force before the operator leaves.
    Once the operator has gone the caps are fixed.
 4. **Check that events can reach you.**
    `scripts/install-escalation-hook.sh --check --family all` reports both
@@ -167,15 +169,15 @@ family or changes auth route. YOLO adds three things:
 
 ## Session holds
 
-The tick stops and restarts the queue; this skill only decides how you
-behave around it. Under a hold reserve the tick refuses new work that names
+Under a hold reserve the tick refuses new work that names
 a Claude worker or verifier once the session window reaches the ceiling,
-pauses the repo until the published reset, and dispatches again on the first
-tick after it. The signs are `paused_until` and `paused_reason` in
+and pauses the repo until the published reset. At the reset dispatch can
+resume subject to the operator hold and the usual gates. The signs are
+`paused_until` and `paused_reason` in
 `state/budget.json` and a tick log line `held in N% reserve on 5-hour ...
 paused until <time>`. A process already running finishes and may pass the
-ceiling; whatever is not yet dispatched, a verifier included, waits. None of
-this is a failure or an attempt, and there is nothing to clear.
+ceiling. A verifier awaiting dispatch waits for the pause to expire. The
+pause itself costs no attempt.
 
 A session that runs out altogether looks different. The provider refuses the
 worker in one line, the tick rewinds the stage untouched and pauses until the
@@ -224,12 +226,11 @@ With carry-over agreed:
 - If your own turn is refused at the limit, nothing is lost. The state and
   the log are on disk; read both again at your next turn before acting.
 
-With carry-over declined, the first session hold ends your attendance: hand
-back then. The reserve is a host rule, so the tick still restarts dispatch
-at the reset; say in the hand-back that the rest of the run is unattended
-and give the restart time. You have no verb that keeps one repo stopped, and
-you do not improvise one: no halt, no edit to `state/budget.json`, no change
-to the mandate.
+With carry-over declined, the tick applies the armed operator hold at the
+first session-reserve pause or provider limit refusal. Hand back then. The
+queue stays stopped for new workers and fixers across the reset. Running
+work can finish, verify and land under the usual gates. Record when the hold
+took effect and tell the operator how to lift it with `autometta release <repo>`.
 
 ## Halts
 
@@ -318,7 +319,8 @@ you (wake-up, backstop or not at all); and the proposal ids recorded. List every
 (`phat-controller referee-flags REPO --since UTC_START`) with the stage and its
 proof for the operator, and say which stages the fix loop repaired without a
 chat and which it parked. A stage the fix loop is still working is not yours
-to requeue.
+to requeue. Name any operator hold still held, scheduled or armed and give
+the release command in the hand-back.
 
 ### Snapshot attendance usage
 

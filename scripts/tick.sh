@@ -279,8 +279,10 @@ quota_gate_family_dispatch() {
     log "quota ${what} (${family}${model:+ model ${model}}): ${QUOTA_GATE_REASON} (${QUOTA_GATE_RESOLVED_WINDOW} schedule); no dispatch this tick"
     return 1
   fi
+  local session_pause=false
+  [[ "$QUOTA_GATE_WINDOW" != "5-hour" ]] || session_pause=true
   budget_pause_until "$repo_root" "$QUOTA_GATE_RESET" \
-    "quota reserve: ${family} ${QUOTA_GATE_WINDOW}${model:+ for ${model}}; resets at $(date -u -r "$QUOTA_GATE_RESET" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '%s' "$QUOTA_GATE_RESET")"
+    "quota reserve: ${family} ${QUOTA_GATE_WINDOW}${model:+ for ${model}}; resets at $(date -u -r "$QUOTA_GATE_RESET" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '%s' "$QUOTA_GATE_RESET")" "$session_pause"
   log "quota ${what} (${family}${model:+ model ${model}}): held in ${reserve}% reserve on ${QUOTA_GATE_WINDOW} (${QUOTA_GATE_RESOLVED_WINDOW} schedule); paused until $(date -r "$QUOTA_GATE_RESET" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || printf '%s' "$QUOTA_GATE_RESET")"
   return 1
 }
@@ -1620,6 +1622,7 @@ pipeline_try_dispatch_tail() {
     log "pipeline pair ${head_stage} + ${tail_stage} refused: tail ${tail_stage} declares serial dispatch"
     return 1
   fi
+  operator_hold_dispatch_gate "$repo_root" "$tail_stage" || return 1
   pipeline_pairing_disabled_refresh "$state_yaml" || true
   head_failures="$(state_json "$state_yaml" | jq -r --arg id "$head_stage" \
     '[.stages[] | select(.id == $id)][0].pairing_failures // 0')"
@@ -2140,6 +2143,7 @@ stacked_try_dispatch_tail() {
   [[ -z "$(fix_loop_stage "$state_yaml")" ]] || return 1
   tail="$(pipeline_adjacent_pending_stage "$state_yaml" "$head")"
   [[ -n "$tail" ]] && jq -e --arg id "$tail" 'any(.stages[]; .id == $id and .dispatch == "stacked")' <<<"$rows" >/dev/null || return 1
+  operator_hold_dispatch_gate "$repo_root" "$tail" || return 1
   snapshot="$(jq -r --arg id "$head" '.stages[] | select(.id == $id and .reassessment == null) | .stack_snapshot // empty' <<<"$rows")"
   base="$(jq -r --arg id "$head" '.stages[] | select(.id == $id) | .base_branch // empty' <<<"$rows")"
   if [[ -z "$snapshot" ]]; then
@@ -3974,7 +3978,14 @@ fix_loop_referee_handoff() {
   path="$repo/state/uat/$stage/referee/$(jq -r .referee_round <<<"$row")"
   if [[ "$next" == fix ]]; then
     jq -e '(.fixer_round // 0) < .fix_loop.rounds_limit' <<<"$row" >/dev/null || { echo park; return; }
-    pc_fixer_dispatch_gate "$repo" "$yaml" "$stage" >&2 || { echo open; return; }
+    if ! pc_fixer_dispatch_gate "$repo" "$yaml" "$stage" >&2; then
+      if [[ "${start_tick_kind:-work}" == idle ]]; then
+        echo held
+      else
+        echo open
+      fi
+      return
+    fi
   fi
   python3 -B "$script_dir/lib/repair_activity.py" tick-claim "$repo" "$stage" >&2 || { echo open; return; }
   rc=0
@@ -4039,6 +4050,7 @@ fix_loop_stop() {
       local handoff row
       handoff="$(fix_loop_referee_handoff "$repo" "$stage" "$reason")"
       case "$handoff" in
+        held) start_tick_kind=idle; return 0 ;;
         open) return 0 ;;
         allowance) reason=allowance ;;
       esac
@@ -4754,6 +4766,17 @@ consume_orphaned_verifier_artefacts() {
     | [.id, (.verifier_artefact // ""), (.verifier_pid // "")] | @tsv')
 }
 
+operator_hold_dispatch_gate() {
+  if budget_hold_in_force "$1"; then
+    log "operator hold: refusing start for $2"
+    # Reaping or an automatic requeue earlier in this fire still counts as work.
+    if [[ -n "${state_before_dispatch:-}" && "$(cksum < "$1/state/state.yaml")" == "$state_before_dispatch" ]]; then
+      start_tick_kind=idle
+    fi
+    return 1
+  fi
+}
+
 # Dispatch at most one eligible pending stage. This is shared by the ordinary
 # empty-queue path and the terminal landing path: one fire may advance two
 # different stages, but never makes two transitions on the same stage.
@@ -4777,6 +4800,7 @@ dispatch_pending_stage_if_available() {
   fi
 
   PENDING_STAGE_FOUND=true
+  operator_hold_dispatch_gate "$repo_root" "$next_stage" || return 0
   if ! validate_stage_id "$next_stage"; then
     log "rejecting malformed pending stage id ${next_stage} in ${repo_root}"
     budget_halt "$repo_root" "invalid-stage-id"
@@ -5233,6 +5257,12 @@ _process_repo_locked() {
 
   budget_ensure_window "$repo_root"
 
+  local due_cutoff
+  due_cutoff="$(budget_apply_hold_cutoff "$repo_root")" || return 1
+  if [[ -n "$due_cutoff" ]]; then
+    log "operator hold: cutoff reached at $due_cutoff for $repo_root"
+  fi
+
   local overrun
   if overrun="$(budget_overrun "$repo_root" --changes)" && [[ -n "$overrun" ]]; then
     log "budget overrun: ${repo_root}: ${overrun}. The repo halts at its next budget check and counters reset at the next UTC day."
@@ -5286,7 +5316,8 @@ _process_repo_locked() {
       ;;
   esac
 
-  local loop_stage loop_row
+  local loop_stage loop_row start_tick_kind=work state_before_dispatch
+  state_before_dispatch="$(cksum < "$state_yaml")"
   loop_stage="$(fix_loop_stage "$state_yaml")"
   if [[ -n "$loop_stage" ]]; then
     loop_row="$(fix_loop_row "$state_yaml" "$loop_stage")"
@@ -5302,7 +5333,7 @@ _process_repo_locked() {
         fi
       fi
       fix_loop_drive "$repo_root" "$state_yaml" "$loop_stage" "$loop_row" "$manifest_path"
-      budget_increment_tick "$repo_root" work
+      budget_increment_tick "$repo_root" "$start_tick_kind"
       commit_state_branch "$repo_root"
       return 0
     fi
@@ -5314,11 +5345,8 @@ _process_repo_locked() {
   # Work versus idle polling (card 37). A tick charges clock_ticks_used only
   # when it supervises a stage in flight or dispatches a queued one; a tick
   # that finds nothing to do charges idle_ticks_used, which halts nothing.
-  # Every early return below is a work path by construction -- each one has
-  # reaped, killed, stalled or observed an agent -- so they charge "work"
-  # explicitly. The single path that reaches the fall-through still holding
-  # "idle" is "no stage in flight and nothing pending", which is exactly the
-  # state that burned the fleet's whole allowance on 2026-08-23.
+  # A hold refusal sets start_tick_kind for paths that only tried a start.
+  # A landing still charges work when its same-tick successor is held.
   local tick_kind="idle"
 
   local current_stage
@@ -5414,7 +5442,7 @@ _process_repo_locked() {
         stacked_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" ||
           pipeline_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
         log "verifier ${verifier_pid} for ${current_stage} wrote its artefact but is still running; deferring consumption"
-        budget_increment_tick "$repo_root" work
+        budget_increment_tick "$repo_root" "$start_tick_kind"
         commit_state_branch "$repo_root"
         return 0
       fi
@@ -5786,7 +5814,7 @@ _process_repo_locked() {
         stacked_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" ||
           pipeline_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
         log "verifier ${verifier_pid} for ${current_stage} still running, skipping verifier dispatch"
-        budget_increment_tick "$repo_root" work
+        budget_increment_tick "$repo_root" "$start_tick_kind"
         commit_state_branch "$repo_root"
         return 0
       fi
@@ -5980,7 +6008,7 @@ _process_repo_locked() {
     fi
   else
     dispatch_pending_stage_if_available "$repo_root" "$state_yaml" "$manifest_path"
-    [[ "$PENDING_STAGE_FOUND" == "true" ]] && tick_kind="work"
+    [[ "$PENDING_STAGE_FOUND" == "true" ]] && tick_kind="$start_tick_kind"
   fi
 
   budget_increment_tick "$repo_root" "$tick_kind"
