@@ -99,7 +99,11 @@ def checkout():
         home = work / "home"
         controller = home / "controller"
         controller.mkdir(parents=True)
+        quota = home / "quota"
+        quota.mkdir()
         local_env = dict(env, HOME=str(home), AUTOMETTA_HOME=str(controller),
+                         AI_QUOTA_DIR=str(quota), AUTOMETTA_CODEX_LIVE_READ="0",
+                         AUTOMETTA_CLAUDE_LIVE_READ="0",
                          PHAT_CONTROLLER_HOME=str(controller), PWD=str(clone),
                          TMPDIR=str(work), XDG_CONFIG_HOME=str(home / "config"),
                          GIT_CONFIG_GLOBAL=str(home / ".gitconfig"))
