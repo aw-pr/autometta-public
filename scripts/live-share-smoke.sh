@@ -251,7 +251,7 @@ printf '== 9. the web stage table draws the share inside the status ==\n' >&2
 web="$(printf '%s' "$payload" | AUTOMETTA_DASHBOARD_JS="$script_dir/../dashboard/dashboard.js" node -e '
 const fs = require("fs"), vm = require("vm");
 const repo = JSON.parse(fs.readFileSync(0, "utf8"));
-const context = vm.createContext({ window: { location: { protocol: "http:" } }, document: {} });
+const context = vm.createContext({ window: { location: { protocol: "http:" } }, document: { getElementById: function () { return null; } } });
 const source = fs.readFileSync(process.env.AUTOMETTA_DASHBOARD_JS, "utf8");
 vm.runInContext(source.slice(0, source.lastIndexOf("  var first =")) + `
   window.captureStages = function (repos) {
