@@ -119,6 +119,15 @@ for (const dir of ['asc', 'desc']) {
 assert.equal(api.sortRows(pinnedRows.slice().reverse(), [])[0].pinned, true,
   'queue pinning also applies without a custom column sort');
 const renderedStages = api.captureStages(queueFixture);
+context.window.localStorage.setItem('autometta.activeQueue', '1');
+const activeOnly = (repos) => api.captureStages(repos).rows.map(row => row.key).join(',');
+const failed = (id, run_id) => ({id, status: 'verifier_failed', run_id});
+assert.equal(activeOnly([{name: 'lab', current_run: null, stages: [failed('117a', 'run-old'), failed('130a', undefined)]}]), '',
+  'a repo with no current run has nothing failed in its active queue');
+assert.equal(activeOnly([{name: 'cat', current_run: {id: 'run-now'}, stages: [
+  failed('18', 'run-now'), failed('9', 'run-old'), {id: '19', status: 'pending', run_id: 'run-now'}]}]),
+  'cat/18,cat/19', 'only the current run\'s failures sit in the active queue, ahead of pending work');
+context.window.localStorage.setItem('autometta.activeQueue', '0');
 const repairing = api.stageStatusCell({status: 'verifier_failed', repair_activity: {
   phase: 'fixing', label: 'Fixing failure', owner: '<Codex>', display: 'Fixing failure · <Codex> · 6m · updated 2m ago'
 }});

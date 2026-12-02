@@ -1529,8 +1529,10 @@
       rows = rows.filter(function (row) {
         var stage = row.stage;
         var run = byName[row.repo].current_run;
+        // A failure counts as queued only inside the repo's current run.
+        // A finished run leaves no current run, and its failures stay history.
         return bands[stage.status] != null &&
-          (bands[stage.status] !== 1 || !run || !run.id || !stage.run_id || run.id === stage.run_id);
+          (bands[stage.status] !== 1 || !!(run && run.id && stage.run_id === run.id));
       });
     }
     var cells = rows.map(function (row) {
