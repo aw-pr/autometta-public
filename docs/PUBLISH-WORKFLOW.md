@@ -146,6 +146,12 @@ leaving a local setting that the next policy refresh will undo.
 
 Run the `repo-publish-audit` skill before publishing if more than ten-ish commits have landed on `dev` since the last publish, after any `.gitignore` change, after any change to `scripts/git-hooks/*`, or after editing `.publish-guard.local`. A fast-forward exposes the **history** of the commits it brings, not just the current tree, so the audit covers the range `PUB/main..dev`, not only the working tree.
 
+## Open notes for the next publish
+
+Read these before a publish and raise each with the operator. Remove a note once it is settled.
+
+- **External dependency on the operator's own scripts directory (added 2026-12-02).** `scripts/fleet-spinup.sh` and `skills/autometta-fleet-run` start chats through launchers that are not part of this repo (`tcl`, `tclf`, `tcls`, `tcxs`, `tcxt`, `tcxl`, `tcxa`, found on `PATH`), and the skill also names `ta`, `pa` and `ags`. A public reader does not have them, so fleet spin-up fails for anyone else with "launcher is not on PATH". Before publishing, decide whether to publish those launchers, document the launcher contract as a prerequisite in `docs/setup.md`, or hold the fleet spin-up back from the public tree.
+
 ## History note (the first publish, done once)
 
 The public mirror was seeded once by an orphan-squash from older repositories whose early commit blobs carried operator home-dir paths. That one-time cleanup is finished. The pre-arm histories are archived in the tags `archive/dev-final`, `archive/main-legacy`, and `pre-rewrite-2026-05-27` (private only). Later private handoffs require curated replay above that shared seed. The current flow preserves published commits and strips private paths from new public commits. The orphan-squash is not part of routine publishing and should not be repeated.
