@@ -261,8 +261,13 @@ def summarise(repo, stages, rows=None):
         rows = state_rows(repo)
     cards = {row["id"]: row.get("card") for row in rows}
     grouped = {stage: [] for stage in stages}
-    malformed = 0
+    malformed = legacy = 0
     for number, row in file_objects(Path(repo) / "state" / "cost-log.jsonl", numbered_objects):
+        # Hand-written rows from before the tick logged spend use stage and
+        # tokens_total; they were never part of any stage's attempt cost.
+        if "stage_id" not in row and "stage" in row:
+            legacy += 1
+            continue
         if not valid_cost_row(row):
             if not malformed:
                 first = number
@@ -272,7 +277,9 @@ def summarise(repo, stages, rows=None):
         if stage in grouped:
             grouped[stage].append(row)
     if malformed:
-        print(f"skipped {malformed} malformed cost rows, first on line {first}", file=sys.stderr)
+        print(f"{Path(repo).name}: skipped {malformed} malformed cost rows, first on line {first}", file=sys.stderr)
+    if legacy:
+        print(f"{Path(repo).name}: ignored {legacy} pre-tick cost rows (stage, tokens_total)", file=sys.stderr)
     summary = {}
     for stage, costs in grouped.items():
         ledger = None
