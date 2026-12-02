@@ -94,6 +94,8 @@ today_epoch=$(( now_epoch - (now_epoch % 86400) ))
 
 build_check_max_age="${AUTOMETTA_BUILD_CHECK_MAX_AGE:-600}"
 [[ "$build_check_max_age" =~ ^[0-9]+$ ]] || build_check_max_age=600
+heartbeat_alive_max_age="${AUTOMETTA_HEARTBEAT_ALIVE_MAX_AGE:-600}"
+[[ "$heartbeat_alive_max_age" =~ ^[0-9]+$ ]] || heartbeat_alive_max_age=600
 
 # --repo prints one row and writes nothing, so the dashboard directory and the
 # scratch space belong to the fleet pass alone. Both were unconditional, which
@@ -354,6 +356,8 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     if $checked_epoch == 0 or ($now - $checked_epoch) > $max_age
     then $check + {status:"unreadable",stale:false}
     else $check end')"
+  # An over-age heartbeat vouches for no pid: a disabled repo stops beating,
+  # and its last list would otherwise keep a dead agent "live" for good.
   # The alive-pid list rides along so the agent pass below can test membership
   # in the shell rather than ask jq once per dead-looking pid. It sits before
   # the outlier policy because it is the one field that can come out empty,
@@ -361,9 +365,12 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
   {
     IFS= read -r heartbeat_checked_at; IFS= read -r heartbeat_baselines
     IFS= read -r heartbeat_alive_pids; IFS= read -r heartbeat_outlier_policy
-  } <<<"$(printf '%s' "$heartbeat_json" | jq -r '
+  } <<<"$(printf '%s' "$heartbeat_json" | jq -r \
+    --argjson now "$now_epoch" --argjson max_age "$heartbeat_alive_max_age" '
     [((.checked_at // null) | tojson), ((.baselines // {}) | tojson),
-     ([.entries[]? | select(.alive == true) | .pid | tostring] | join(",")),
+     ((try (.checked_at | fromdateiso8601) catch 0) as $checked_epoch |
+      if $checked_epoch == 0 or ($now - $checked_epoch) > $max_age then ""
+      else [.entries[]? | select(.alive == true) | .pid | tostring] | join(",") end),
      ((.outlier_policy // {}) | tojson)] | .[]')"
 
   # Stamp provenance is separate from file drift, which alone is a warning.
