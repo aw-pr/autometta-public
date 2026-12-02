@@ -922,8 +922,9 @@
   }
 
   function sortRows(rows, sorts, sortAcrossQueue) {
-    if (!sorts.length && !rows.some(function (row) { return row.pinned; })) return rows;
+    if (!sorts.length && !rows.some(function (row) { return row.pinned || row.queueBand != null; })) return rows;
     return rows.slice().sort(function (a, b) {
+      if (a.queueBand != null && a.queueBand !== b.queueBand) return a.queueBand - b.queueBand;
       if (!sortAcrossQueue && !!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
       for (var i = 0; i < sorts.length; i++) {
         var s = sorts[i], av = sortValue(rowCells(a)[s.col]), bv = sortValue(rowCells(b)[s.col]);
@@ -1513,6 +1514,25 @@
     var rows = stageOrder() === "repo" ? stageRowsByRepo(repos) : stageRowsByRecency(repos);
     var byName = Object.create(null);
     repos.forEach(function (r) { byName[r.name] = r; });
+    var toggle = document.getElementById("active-queue");
+    var activeQueue = storeGet("autometta.activeQueue") === "1";
+    if (toggle) {
+      toggle.checked = activeQueue;
+      toggle.onchange = function () {
+        storeSet("autometta.activeQueue", toggle.checked ? "1" : "0");
+        state.page.stages = 0;
+        renderAll();
+      };
+    }
+    var bands = { in_progress: 0, stalled: 1, failed: 1, verifier_failed: 1, pending: 2 };
+    if (activeQueue) {
+      rows = rows.filter(function (row) {
+        var stage = row.stage;
+        var run = byName[row.repo].current_run;
+        return bands[stage.status] != null &&
+          (bands[stage.status] !== 1 || !run || !run.id || !stage.run_id || run.id === stage.run_id);
+      });
+    }
     var cells = rows.map(function (row) {
       var s = row.stage;
       var cardPath = s.card || ("stage-cards/" + s.id + ".md");
@@ -1523,7 +1543,8 @@
         '<div class="card-path">' + esc(cardPath) + "</div>" +
         (s.status === "unqueued" ? unqueuedNote(s) : stageUsageDetails(byName[row.repo] || {}, s)) +
         '<pre class="card-text">' + esc(s.card_text || "card not read") + "</pre>";
-      return { cls: row.groupStart ? "group-start" : "", expand: expand, pinned: !!row.queuePos,
+      return { cls: row.groupStart ? "group-start" : "", expand: expand, pinned: !activeQueue && !!row.queuePos,
+               queueBand: activeQueue ? bands[s.status] : null,
                key: stageKey(row.repo, s.id), cells: [
         row.repo,
         { html: '<span class="caret">\u25b8</span> ' + esc(s.id), sort: s.id },
