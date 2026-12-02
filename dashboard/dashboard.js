@@ -601,6 +601,33 @@
     return out;
   }
 
+  var QUEUE_BANDS = { in_progress: 0, stalled: 1, failed: 1, verifier_failed: 1, pending: 2 };
+
+  function activeQueueOn() { return storeGet("autometta.activeQueue") === "1"; }
+
+  // A failure counts as queued only inside the repo's current run.
+  // A finished run leaves no current run, and its failures stay history.
+  function inActiveQueue(stage, repo) {
+    var band = QUEUE_BANDS[stage.status];
+    if (band == null) return false;
+    var run = repo && repo.current_run;
+    return band !== 1 || !!(run && run.id && stage.run_id === run.id);
+  }
+
+  // With the active queue on, the per-stage chart plots whole runs that the
+  // table lists, so the chart and the table never describe different repos.
+  function chartStages(stages, repos) {
+    if (!activeQueueOn()) return stages;
+    var byName = Object.create(null);
+    repos.forEach(function (r) { byName[r.name] = r; });
+    var runKey = function (row) { return row.repo + "\u0000" + (row.stage.run_id || "(no run)"); };
+    var wanted = Object.create(null);
+    stages.forEach(function (row) {
+      if (inActiveQueue(row.stage, byName[row.repo])) wanted[runKey(row)] = true;
+    });
+    return stages.filter(function (row) { return wanted[runKey(row)]; });
+  }
+
   // --- run scope (per-stage chart) -----------------------------------------
   //
   // The per-stage chart used to plot every stage that had spent anything,
@@ -1515,7 +1542,7 @@
     var byName = Object.create(null);
     repos.forEach(function (r) { byName[r.name] = r; });
     var toggle = document.getElementById("active-queue");
-    var activeQueue = storeGet("autometta.activeQueue") === "1";
+    var activeQueue = activeQueueOn();
     if (toggle) {
       toggle.checked = activeQueue;
       toggle.onchange = function () {
@@ -1524,16 +1551,9 @@
         renderAll();
       };
     }
-    var bands = { in_progress: 0, stalled: 1, failed: 1, verifier_failed: 1, pending: 2 };
+    var bands = QUEUE_BANDS;
     if (activeQueue) {
-      rows = rows.filter(function (row) {
-        var stage = row.stage;
-        var run = byName[row.repo].current_run;
-        // A failure counts as queued only inside the repo's current run.
-        // A finished run leaves no current run, and its failures stay history.
-        return bands[stage.status] != null &&
-          (bands[stage.status] !== 1 || !!(run && run.id && stage.run_id === run.id));
-      });
+      rows = rows.filter(function (row) { return inActiveQueue(row.stage, byName[row.repo]); });
     }
     var cells = rows.map(function (row) {
       var s = row.stage;
@@ -1773,7 +1793,8 @@
     // while every checkbox stayed as the reader had last clicked it.
     renderRepoFilter();
     renderRangeFilter();
-    renderRunsFilter(stages);
+    var runStages = chartStages(stages, repos);
+    renderRunsFilter(runStages);
     renderUnqueuedSwitch(repos);
 
     renderReposGrid(repos);
@@ -1785,7 +1806,7 @@
     renderStagesTable(repos);
     renderBurnTable(repos);
     drawReposChart(repos, stages);
-    drawStagesChart(stages);
+    drawStagesChart(runStages);
     drawModelsChart(stages);
     drawDaysChart(stages);
   }
