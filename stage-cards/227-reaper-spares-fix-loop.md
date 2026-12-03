@@ -20,7 +20,7 @@
 - **Dispatch:** serial
 - **Pairing rationale:** Operator decision, 3 December 2026 ("why dont we split model families like normal?"): cross-family pairing, Codex worker on the OpenAI subscription and Claude verifier, run from the autometta-batch clone. GPT-6.2 Astra is the frontier coding worker that card 205's tier check asks for on harness-core work, and this card reproduces a race between the reaper, the tick and a fixer before it fixes anything. Claude Opus 5.5 verifies because this card changes harness scripts, where the run-design default is a premium Claude verifier: a cheap tier that games a harness smoke games every later run.
 - **Open decisions:** none
-- **Cold read:** pending (one shared Codex cold read, model and effort pinned)
+- **Cold read:** Claude Sonnet 5.5, medium, read-only shared review on 3 December 2026.
 
 ## Surfacing concern
 
@@ -79,21 +79,27 @@ The reaper keeps every rule it has: `in_progress` and current stages, dirty tree
 ## Checks
 
 - red: bash scripts/reap-fix-loop-contract-smoke.sh
-- green: bash scripts/preserve-failed-work-smoke.sh && bash scripts/reassessment-smoke.sh && bash scripts/state-branch-smoke.sh && bash scripts/failed-stage-not-awaiting-contract-smoke.sh && bash scripts/fix-loop-contract-smoke.sh && bash scripts/fixer-role-contract-smoke.sh
+- green: bash scripts/preserve-failed-work-smoke.sh && bash scripts/reassessment-smoke.sh && bash scripts/state-branch-smoke.sh && bash scripts/failed-stage-not-awaiting-contract-smoke.sh
+- red: bash scripts/fixer-role-contract-smoke.sh
+- red: bash scripts/fix-loop-contract-smoke.sh
 
 ## Acceptance criteria
 
 The verifier will check each of these. Failure of any one is a failure of the stage.
 
 1. Both seats run `bash scripts/reap-fix-loop-contract-smoke.sh` and it exits 0. Baseline: red on `dev`, to be recorded by the orchestrator when the oracle is authored. The test runs the real `scripts/reap-worktrees.sh`, `scripts/requeue-stage.sh --worktree-only` and `scripts/lib/repair_activity.py` against fixture subscribers in temporary directories, with live and dead stand-in processes and no agent started. It asserts exactly these five cases: (open-loop) a `verifier_failed` stage with `fix_loop.state: open`, a clean tree and a run tip equal to its WIP pin keeps its worktree and run branch, the reaper prints `worktree held for open fix loop`, and `requeue-stage.sh --worktree-only` exits non-zero and removes neither; (live-agent) with the loop closed, a stage with a live registered `referee` entry (and, as a second fixture, a live registered `fixer` entry, and a third with only a live `referee_pid` on the row) keeps its worktree with the matching `held for live` line, while a registry entry whose pid is dead holds nothing and the worktree is reaped; (fresher-envelope) with the loop closed, nothing live and a `state/fixers/<stage>.json` newer than the WIP commit, the reaper writes `state/uat/<stage>/fix/<n>/envelope-before-reap.json` with the envelope's bytes and `refs/autometta/fixes/<stage>/reaped-<n>` at the run tip, prints `fixer envelope preserved`, then reaps; an envelope older than the WIP commit, or already copied under `state/uat/<stage>/fix/`, is not preserved again and the worktree is reaped as today; (closed-loop) a stage with a closed loop, no live agent and no fresher envelope is reaped with the same output as on the base, in `--dry-run` and for real; (worktree-only) `requeue-stage.sh --worktree-only` removes a closed-loop stage's worktree and branch and the full `requeue-stage.sh` still removes an open-loop stage's. Anything further is recorded in `additional_findings` as a follow-up and does not fail this criterion.
-2. Both seats run each listed regression offline and require exit 0: `bash scripts/preserve-failed-work-smoke.sh`, `bash scripts/reassessment-smoke.sh`, `bash scripts/state-branch-smoke.sh`, `bash scripts/failed-stage-not-awaiting-contract-smoke.sh`, `bash scripts/fix-loop-contract-smoke.sh`, `bash scripts/fixer-role-contract-smoke.sh`, `bash scripts/fix-collect-contract-smoke.sh`, `bash scripts/fix-loop-follow-ups-contract-smoke.sh`, `bash scripts/phat-controller-smoke.sh`. For each, use a fresh temporary user home and controller directory, set `PHAT_CONTROLLER_HOME` to that directory, unset `AUTOMETTA_HOME`, and set `AUTOMETTA_CLAUDE_LIVE_READ=0` and `AUTOMETTA_CODEX_LIVE_READ=0`. Baseline on the batch base: green, to be recorded by the orchestrator.
+2. Both seats run each listed regression offline and require exit 0: `bash scripts/preserve-failed-work-smoke.sh`, `bash scripts/reassessment-smoke.sh`, `bash scripts/state-branch-smoke.sh`, `bash scripts/failed-stage-not-awaiting-contract-smoke.sh`, `bash scripts/fix-loop-contract-smoke.sh`, `bash scripts/fixer-role-contract-smoke.sh`, `bash scripts/fix-collect-contract-smoke.sh`, `bash scripts/fix-loop-follow-ups-contract-smoke.sh`, `bash scripts/phat-controller-smoke.sh`. For each, use a fresh temporary user home and controller directory, set `PHAT_CONTROLLER_HOME` to that directory, unset `AUTOMETTA_HOME`, and set `AUTOMETTA_CLAUDE_LIVE_READ=0` and `AUTOMETTA_CODEX_LIVE_READ=0`. Preparation baseline on `584e397` in the offline Codex workspace-write seat: all nine listed regressions exited 0.
 3. Verifier judgement, from the Claude verifier seat. Baseline: not applicable. The verifier checks each of these cases and fails the stage on any of them. (a) Reading the diff: the open-loop and live-agent refusals are in `scripts/lib/repair_activity.py` ahead of the claim check, and `remove_worktree_and_branch` is reachable only through `housekeeping` or the full requeue. (b) The reaper still runs the existing guards in their existing order, and the preservation step runs only for a stage whose loop is not open and which has nothing live. (c) The first fixture of case (open-loop) reproduces the incident's shape (a `verifier_failed` stage, tip equal to the pin, clean tree) and is red on the base for that reason. (d) `docs/tick-loop.md` and `docs/observability.md` say what the Definitions say, with no claim the code does not keep. (e) The diff edits no file outside Deliverables 1 to 7 and adds no em dash, banned word or absolute path. The cases above are the whole of this criterion. Anything further the verifier finds is recorded in `additional_findings` on a `FOLLOW-UP:` line with its reproduction and does not fail the stage, unless it breaks one of these cases or another criterion.
+
+After the stage 228 amendment, the card 201 regression is red on this preparation base in a-pass and b-default: the old implementation still emits a ceiling of 10. Card 200 and 200a also change to red for a-own-limit, k-readers and c-cap. Compare with the same base and require no additional regression.
 
 ## Contract test
 
 - **Test file:** `scripts/reap-fix-loop-contract-smoke.sh`
-- **Assertions digest:** None
-- **Oracle proof:** Oracle to be authored by the orchestrator in the batch clone (autometta-oracle): digest, base red and case list pending.
+- **Assertions digest:** `sha256:7bc0ea9b6bd6211488a3f431ab611fa40569a6ff19bb55b22cbb457fde572071`
+- **Oracle proof:** Base `584e397` returned exit 1. The open-loop guard returned success, and the reaper removed the clean fixture worktree and run branch while its loop was open. The direct housekeeping call also removed it. Live fixer/referee holds and fresh-envelope preservation failed. The closed-loop, dead-process and full-requeue controls exercised the base behaviour.
+
+**Cold-read disposition.** The open-loop keep rule applies to stale trees as well. A collision with different saved evidence is a failed preservation write. Row-PID and collision fixtures exercise the live-agent and preservation requirements. Verify the PASS close/teardown order and eventual reaping from the tick diff.
 
 ## Out of scope
 
@@ -104,7 +110,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 
 ## Budget
 
-- **Preparation allowance:** 10% of the combined one-attempt estimate, including the pending cold read.
+- **Preparation allowance:** 10% of the combined one-attempt estimate, including the shared cold read.
 - **Worker wall-clock:** 60 minutes
 - **Verifier wall-clock:** 45 minutes
 - **Spend basis:** 4M cache-inclusive tokens for one worker and verifier attempt: one reproduction of an interleaving, about 60 lines across a Python helper and a bash script, two prose paragraphs, and a verifier that runs the frozen test and nine regressions.
