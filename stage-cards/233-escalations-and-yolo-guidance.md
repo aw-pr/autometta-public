@@ -21,7 +21,7 @@
 - **Recovery attempt:** 1
 - **Pairing rationale:** Operator decision, 3 December 2026 ("why dont we split model families like normal?"): cross-family pairing, Codex worker on the OpenAI subscription and Claude verifier, run from the autometta-batch clone. GPT-6.2 Sol is enough for the worker because the deliverable is wording in two skill files, fixed by a grep test over named key terms, with one rule in the escalations skill that the worker must quote from `scripts/lib/reassessment.py` rather than infer. Claude Sonnet 5.5 verifies because this is a prose card judged against a grep oracle and a reading of the named skills or template; checking criteria is a reading task and the cheaper Claude tier suffices.
 - **Open decisions:** none
-- **Cold read:** pending (one shared Codex cold read, model and effort pinned)
+- **Cold read:** Claude Sonnet 5.5, medium, read-only shared review on 3 December 2026.
 
 ## Surfacing concern
 
@@ -90,15 +90,19 @@ Prose in British English with no em dashes and none of the words `delve`, `lever
 
 The verifier will check each of these. Failure of any one is a failure of the stage.
 
-1. Both seats run `bash scripts/escalations-and-yolo-guidance-contract-smoke.sh` and it exits 0. Baseline: to be recorded at oracle authoring, red on the dispatch base with the first failing case named. The test has one case per deliverable 1 to 5, runnable alone with `bash scripts/escalations-and-yolo-guidance-contract-smoke.sh <case>`, and asserts the key terms below on the named surface, case-insensitively and in any order. Escalations skill: (1) inside the repair row only: `own branch`, `wip/`, `preserved commit`, `preservation ref does not match`, `recovery log`, `new`, `trailing`, `heading`; (2) `fix round`, `in flight`, `amend`, `fix-refused`, `collected`. Yolo skill: (3) `before arming`, `repair`, `failing reproduction`, `regression probe`, `preserved commit`, `already accepted`; (4) `never`, `oracle`, `red check`, `dispatch`, `autometta hold`, `before` and `queue`; (5) `fresh chat`, `compaction`, `multi-day`, `successor`, `second compaction`, `eight hours`, `caps`, `queue position`, `open items`, `lease`, `wakeups.sh enable`. A regression case holds the unchanged ten-attempt lines and the carry-over hold text.
+1. Both seats run `bash scripts/escalations-and-yolo-guidance-contract-smoke.sh` and it exits 0. Baseline: red on preparation revision `584e397`; see Oracle proof. The test has one case per deliverable 1 to 5, runnable alone with `bash scripts/escalations-and-yolo-guidance-contract-smoke.sh <case>`, and asserts the key terms below on the named surface, case-insensitively and in any order. Escalations skill: (1) inside the repair row only (the preservation-ref match applies on the first reassessment; later reassessments validate the saved archive): `own branch`, `wip/`, `preserved commit`, `preservation ref does not match`, `recovery log`, `new`, `trailing`, `heading`; (2) `fix round`, `in flight`, `amend`, `fix-refused`, `collected`. Yolo skill: (3) `before arming`, `repair`, `failing reproduction`, `regression probe`, `preserved commit`, `already accepted`; (4) `never`, `oracle`, `red check`, `dispatch`, `autometta hold`, `before` and `queue`; (5) `fresh chat`, `compaction`, `multi-day`, `successor`, `second compaction`, `eight hours`, `caps`, `queue position`, `open items`, `lease`, `wakeups.sh enable`. A regression case holds the unchanged ten-attempt lines and the carry-over hold text.
 2. Both seats run the regressions and each exits 0. Baseline: all four exit 0 on 3 December 2026 at c9fdd6c (0, 1, 0 and 5 seconds). Run each with `AUTOMETTA_HOME="$(mktemp -d)"`, `AUTOMETTA_CLAUDE_LIVE_READ=0` and `AUTOMETTA_CODEX_LIVE_READ=0`: `bash scripts/loop-policy-docs-contract-smoke.sh`, `bash scripts/card-template-smoke.sh`, `bash scripts/card-template-fields-smoke.sh`, `bash scripts/card-lint-smoke.sh`.
 3. Verifier judgement, from the Claude verifier seat, with fixtures of its own. Baseline: not applicable. This is a closed list of named cases and the stage fails on any of them; anything further goes in `additional_findings` as a `FOLLOW-UP:` line. (a) The Recovery log rule. The repair row states it as `scripts/lib/reassessment.py` lines 304 to 310 implement it: the verifier builds, in a temporary directory, one card that ends with a new `## Recovery log` section and one that has the entry added inside an existing Recovery log section, applies the `log_heading` and `log_only` expressions from the file to each appendix, and confirms the skill's statement predicts both outcomes. (b) Branch rule. The row says the child commit goes on a branch other than the `wip/` branch, and the reason named is the check at lines 286 to 287. (c) Placement. Deliverables 1 and 2 sit in the escalations skill, 3 to 5 in the yolo skill, and `git diff --stat` against the dispatch base shows those two files and nothing else outside `state/`. (d) Truth of names. Every command and state a deliverable names is found by `grep` on the base: `autometta hold`, `autometta release`, `fix-refused`, `wakeups.sh enable`, and the claim of how `enable` treats another session's registration matches `scripts/lib/wakeups.py`. (e) Style. The diff contains no em dash and none of the four banned words, uses British English, and carries no absolute home-directory path.
+
+**Preparation regression receipt.** Preparation baseline in the offline Codex workspace-write seat on `584e397`, with the approved preparatory test changes present: 4 green (all listed regressions).
 
 ## Contract test
 
 - **Test file:** `scripts/escalations-and-yolo-guidance-contract-smoke.sh`
-- **Assertions digest:** pending
-- **Oracle proof:** Oracle to be authored by the orchestrator in the batch clone (autometta-oracle): digest, base red and case list pending.
+- **Assertions digest:** `sha256:98cda712778ca003866ff8b16a5b2810233293077893e8f88fd736526a927cf9`
+- **Oracle proof:** Base `584e397` returned exit 1. FAIL: 233: 1: missing own branch
+
+**Cold-read disposition.** Qualify the preservation-ref check for first reassessment. Subsequent checks bind to the archived episode. The verifier must judge the new sentences and their placement, since existing words alone do not establish the new instructions.
 
 ## Out of scope
 
