@@ -20,7 +20,7 @@
 - **Dispatch:** serial
 - **Pairing rationale:** Operator decision, 3 December 2026 ("why dont we split model families like normal?"): cross-family pairing, Codex worker on the OpenAI subscription and Claude verifier, run from the autometta-batch clone. GPT-6.2 Sol is enough for this card because every rule it must encode is written out below as a table with the add-stage and reassessment line numbers beside it, so the worker translates a stated grammar and does not design one; it needs high effort for the number of rows. Claude Opus 5.5 verifies because this card changes harness scripts, where the run-design default is a premium Claude verifier: a cheap tier that games a harness smoke games every later run.
 - **Open decisions:** none
-- **Cold read:** pending (one shared Codex cold read, model and effort pinned)
+- **Cold read:** Claude Sonnet 5.5, medium, read-only shared review on 3 December 2026.
 
 ## Surfacing concern
 
@@ -78,7 +78,7 @@ Lint reads the whole card text, fences and comments included, because `add-stage
 | A12 | The entries contain a duplicate (92 to 97). | `refusing unparseable or duplicate Depends on line: <line>` |
 | A13 | More than one line anywhere begins `- **Dispatch` (249 to 252). | `refusing card with more than one Dispatch line` |
 | A14 | The Dispatch line is exactly stacked and the card has no Depends on (253 to 256). | `refusing card with "- **Dispatch:** stacked" and no Depends on` |
-| A15 | Dependency card and a Gate line that A2 to A4 accepted (258 to 261). | `refusing dependency card with Gate metadata; Depends on replaces legacy gates` |
+| A15 | Dependency card and a Gate line that A2 or A3 accepted (258 to 261). | `refusing dependency card with Gate metadata; Depends on replaces legacy gates` |
 | A16 | Dependency card, Dispatch exactly pipeline, no Path claims (262 to 266). | `refusing dependency card with "- **Dispatch:** pipeline" and no Path claims` |
 | A17 | Dependency card, Dispatch exactly pipeline with claims, or exactly stacked with or without claims. | none |
 | A18 | Dependency card, Dispatch neither exactly pipeline nor exactly stacked, and Path claims present (267 to 270). | `refusing dependency card with Path claims and no explicit pipeline or stacked dispatch` |
@@ -139,7 +139,7 @@ No new dependency; Python standard library only, and the lint stays one `python3
 
 - red: bash scripts/card-lint-gaps-contract-smoke.sh
 - green: bash scripts/card-lint-smoke.sh
-- green: bash scripts/card-check-contract-smoke.sh
+- red: bash scripts/card-check-contract-smoke.sh
 - green: bash scripts/card-template-fields-smoke.sh
 - green: bash scripts/reassessment-smoke.sh
 
@@ -148,15 +148,19 @@ No new dependency; Python standard library only, and the lint stays one `python3
 The verifier will check each of these. Failure of any one is a failure of the stage.
 
 1. Both seats run `bash scripts/card-lint-gaps-contract-smoke.sh` and it exits 0. Baseline: red on the dispatch base (to be recorded at oracle authoring; expected: the multi-missing, every admission refusal row that the base lint passes, and the Spend basis refusals fail; the accepted rows and S12 green as controls). The test runs the real `scripts/card-lint.sh` (strict, plain and `--json`), the real `scripts/add-stage.sh` against a disposable subscriber with a state file and the real `scripts/lib/reassessment.py`, in temporary directories, and asserts one case per table row: (inputs) I1 to I7, each as a fixture Inputs section, and the count and order of findings for three missing tokens beside one present; (admission) A1 to A22, each as a fixture card, where for a refusing row lint's `admission` message equals the add-stage stderr line for the same card byte for byte and for every other row lint reports no `admission` finding and add-stage does not refuse at the metadata stage; (spend-basis) S1 to S12, each as a fixture card, where lint's verdict equals whether `fix_loop_settings` raises on the same text and an accepted row's token count equals the table; (template) the template carries the key terms of deliverable 3 (`token figure`, `4M`, `exact path`, `index staging`, `stacked replay`, `base`) and exactly one line beginning `- **Spend basis:**`. The list is the whole of this criterion.
-2. Both seats run each listed regression offline and require exit 0: `bash scripts/card-lint-smoke.sh`, `bash scripts/card-check-contract-smoke.sh`, `bash scripts/card-template-fields-smoke.sh`, `bash scripts/card-template-smoke.sh`, `bash scripts/card-test-contract-smoke.sh`, `bash scripts/reassessment-smoke.sh`, `bash scripts/fix-loop-contract-smoke.sh`, `bash scripts/fix-loop-follow-ups-contract-smoke.sh`, `bash scripts/referee-contract-smoke.sh`, `bash scripts/tier-checks-contract-smoke.sh`, `bash scripts/shared-preflight-contract-smoke.sh`, `bash scripts/fixer-role-contract-smoke.sh`, `bash scripts/vendor-staleness-smoke.sh`. For each command, use a fresh temporary user home and controller directory, set `PHAT_CONTROLLER_HOME` to that directory, unset `AUTOMETTA_HOME`, and set `AUTOMETTA_CLAUDE_LIVE_READ=0` and `AUTOMETTA_CODEX_LIVE_READ=0`. Keep fixture temporary directories outside the checkout. Baseline: to be recorded on the dispatch base (card 224 landed) in the Codex workspace-write seat before dispatch; any command already red there is recorded as unchanged-from-base and judged only on its exit being no worse.
+2. Both seats run each listed regression offline and require exit 0: `bash scripts/card-lint-smoke.sh`, `bash scripts/card-check-contract-smoke.sh`, `bash scripts/card-template-fields-smoke.sh`, `bash scripts/card-template-smoke.sh`, `bash scripts/card-test-contract-smoke.sh`, `bash scripts/reassessment-smoke.sh`, `bash scripts/fix-loop-contract-smoke.sh`, `bash scripts/fix-loop-follow-ups-contract-smoke.sh`, `bash scripts/referee-contract-smoke.sh`, `bash scripts/tier-checks-contract-smoke.sh`, `bash scripts/shared-preflight-contract-smoke.sh`, `bash scripts/fixer-role-contract-smoke.sh`, `bash scripts/vendor-staleness-smoke.sh`. For each command, use a fresh temporary user home and controller directory, set `PHAT_CONTROLLER_HOME` to that directory, unset `AUTOMETTA_HOME`, and set `AUTOMETTA_CLAUDE_LIVE_READ=0` and `AUTOMETTA_CODEX_LIVE_READ=0`. Keep fixture temporary directories outside the checkout. Preparation baseline on `584e397` in the offline Codex workspace-write seat: eleven green. Two red: card-check-contract, case `11-prefixed`, accepted a prefixed digest; shared-preflight-contract, lint accepted Gate with Depends on. Repeat against the actual dispatch base after 224 lands. The prefixed digest is unchanged-from-base. The Gate/Depends on refusal is covered by A15.
 3. Both seats run `scripts/card-lint.sh --strict stage-cards/225-card-lint-gaps.md stage-cards/226-card-test-replay.md` and require that neither card reports an `admission` or `spend-basis` finding (the `inputs` and `contract-test` findings for files that exist only after the stage lands are expected until then and are not judged). Baseline: green for both on the base, because both cards were written to the rules above.
 4. Verifier judgement, from the Claude verifier seat. Baseline: not applicable. The verifier checks each of these cases and fails the stage on any of them. (a) Reading the diff: the order of evaluation of the admission rows matches the order in the Objective, the Spend basis rule exists once (in `reassessment.py`) and `card-lint.sh` calls it rather than copying it, and `fix_loop_settings` still produces the same values and messages. (b) The `inputs` check changes only from first-missing to every-missing; no other token rule moved. (c) The template's two comment additions say what deliverable 3 says and no more, and the template still has one `- **Spend basis:**` line. (d) The worker's envelope lists, for information, which landed cards under `stage-cards/` newly report an `admission` or `spend-basis` finding; the verifier checks the list was produced with the command in the envelope and does not fail the stage on its content. (e) The diff edits no file outside Deliverables 1 to 4 and adds no em dash, banned word or absolute path. The cases above are the whole of this criterion. Anything further the verifier finds is recorded in `additional_findings` on a `FOLLOW-UP:` line with its reproduction and does not fail the stage, unless it breaks one of these cases or another criterion.
+
+After the stage 228 amendment, the card 201 regression is red on this preparation base in a-pass and b-default: the old implementation still emits a ceiling of 10. Card 200 also changes to red for its a-own-limit and k-readers cases. Compare with the same base and require no additional regression.
 
 ## Contract test
 
 - **Test file:** `scripts/card-lint-gaps-contract-smoke.sh`
-- **Assertions digest:** None (to be recorded when the test is frozen)
-- **Oracle proof:** Oracle to be authored by the orchestrator in the batch clone (autometta-oracle): digest, base red and case list pending.
+- **Assertions digest:** `sha256:9189ed51194266d724cb330bdb264f98a1b9644e7f7d315b941fdb43d0dd6bf8`
+- **Oracle proof:** Base `584e397` returned exit 1. I1 returned only the first of three missing paths. Strict, plain and JSON reproduced it. Admission refusals and invalid Spend basis rows also lacked findings, and the template lacked the required guidance. The admission and parser controls passed.
+
+**Cold-read disposition.** The oracle now checks a vertical-tab boundary and fenced duplicate dispatch metadata. The admission comparison uses the real add-stage stderr. A15 controls the existing Gate/Depends on refusal gap.
 
 ## Out of scope
 
@@ -169,7 +173,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 
 ## Budget
 
-- **Preparation allowance:** 10% of the combined one-attempt estimate, including the pending cold read.
+- **Preparation allowance:** 10% of the combined one-attempt estimate, including the shared cold read.
 - **Worker wall-clock:** 60 minutes
 - **Verifier wall-clock:** 45 minutes
 - **Spend basis:** 6M cache-inclusive tokens for one worker and verifier attempt: three checks in one Python heredoc (about 120 lines), one extracted function, two template comments; the verifier runs the frozen test, thirteen regressions and reads the diff against three tables.
