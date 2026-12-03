@@ -19,7 +19,7 @@
 - **Dispatch:** serial
 - **Pairing rationale:** Operator decision, 3 December 2026 ("why dont we split model families like normal?"): cross-family pairing, Codex worker on the OpenAI subscription and Claude verifier, run from the autometta-batch clone. GPT-6.2 Sol is enough for a narrow fix to one awk function and one message, with an exact table of cases to follow. Claude Opus 5.5 verifies because this card changes harness scripts, where the run-design default is a premium Claude verifier: a cheap tier that games a harness smoke games every later run.
 - **Open decisions:** none
-- **Cold read:** pending (one shared Codex cold read, model and effort pinned)
+- **Cold read:** Claude Sonnet 5.5, medium, read-only shared review on 3 December 2026.
 
 ## Surfacing concern
 
@@ -98,7 +98,7 @@ No new dependency and no new verb or option. G1, G2, G5, G6 and G7 behave as on 
 The verifier will check each of these. Failure of any one is a failure of the stage.
 
 1. Both seats run `bash scripts/contract-gate-end-marker-contract-smoke.sh` and it exits 0. Baseline: red on the dispatch base (to be recorded at oracle authoring; expected failures on G3, G4, the staged and worktree gate cases and the card-lint message case, with G1, G2, G5, G6 and G7 green as controls). The test runs the real `scripts/check-contract-test-gate.sh` and `scripts/card-lint.sh` against fixture files and a fixture Git repository in temporary directories and asserts one case per grammar row: (g1) through (g7) as in the table above, each on `print`; (gate-staged) a staged `scripts/*-smoke.sh` fixture with an open block exits 1 with a warning naming the file and `AUTOMETTA-CONTRACT-END`, and the same fixture with its END restored exits 0; (gate-worktree) the same two outcomes under `--worktree`; (verify-card) `--verify-card` on a card whose named oracle has an open block exits 1 and the card with the END restored exits 0; (lint-message) `card-lint.sh` on a card whose test has an open block reports a `contract-test` finding that contains the gate's `AUTOMETTA-CONTRACT-END` message and not the text "replace Assertions digest"; (digest-stable) the frozen block of a fixture with its END as the last line digests the same as the base script computed for it. The list is the whole of this criterion.
-2. Both seats run each listed regression offline and require exit 0: `bash scripts/gate-smoke.sh`, `bash scripts/gate-consistency-smoke.sh`, `bash scripts/contract-optout-smoke.sh`, `bash scripts/card-lint-smoke.sh`, `bash scripts/card-check-contract-smoke.sh`, `bash scripts/card-test-contract-smoke.sh`, `bash scripts/referee-contract-smoke.sh`, `bash scripts/reassessment-smoke.sh`, `bash scripts/fix-collect-contract-smoke.sh`, `bash scripts/fix-loop-contract-smoke.sh`, `bash scripts/fix-loop-follow-ups-contract-smoke.sh`, `bash scripts/fixer-role-follow-ups-contract-smoke.sh`, `bash scripts/contract-gate-reliable-contract-smoke.sh`, `bash scripts/stacked-start-contract-smoke.sh`. For each command, use a fresh temporary user home and controller directory, set `PHAT_CONTROLLER_HOME` to that directory, unset `AUTOMETTA_HOME`, and set `AUTOMETTA_CLAUDE_LIVE_READ=0` and `AUTOMETTA_CODEX_LIVE_READ=0`. Keep fixture temporary directories outside the checkout. Baseline: to be recorded on the dispatch base in the Codex workspace-write seat before dispatch; any command already red there is recorded as unchanged-from-base and is judged only on its exit being no worse.
+2. Both seats run each listed regression offline and require exit 0: `bash scripts/gate-smoke.sh`, `bash scripts/gate-consistency-smoke.sh`, `bash scripts/contract-optout-smoke.sh`, `bash scripts/card-lint-smoke.sh`, `bash scripts/card-check-contract-smoke.sh`, `bash scripts/card-test-contract-smoke.sh`, `bash scripts/referee-contract-smoke.sh`, `bash scripts/reassessment-smoke.sh`, `bash scripts/fix-collect-contract-smoke.sh`, `bash scripts/fix-loop-contract-smoke.sh`, `bash scripts/fix-loop-follow-ups-contract-smoke.sh`, `bash scripts/fixer-role-follow-ups-contract-smoke.sh`, `bash scripts/contract-gate-reliable-contract-smoke.sh`, `bash scripts/stacked-start-contract-smoke.sh`. For each command, use a fresh temporary user home and controller directory, set `PHAT_CONTROLLER_HOME` to that directory, unset `AUTOMETTA_HOME`, and set `AUTOMETTA_CLAUDE_LIVE_READ=0` and `AUTOMETTA_CODEX_LIVE_READ=0`. Keep fixture temporary directories outside the checkout. Preparation baseline on `584e397` in the offline Codex workspace-write seat: thirteen green. The only red was card-check-contract, case `11-prefixed`, where strict lint accepted a prefixed digest. This is unchanged-from-base and is judged only on its exit being no worse.
 3. Both seats prove that no recorded digest moves. From the repository root, with `BASE=$(git merge-base HEAD dev)` and the base script written to a temporary file with `git show "$BASE:scripts/check-contract-test-gate.sh"`, run the following loop once with each script and require the two outputs to be byte-identical. The loop prints, for every stage card under `stage-cards/` with a `Test file:` line other than `None`, one tab-separated line of card, test path and either the output of `print`, `MISSING` (no such file) or `REFUSED` (non-zero exit):
 
 ```sh
@@ -113,11 +113,15 @@ done
    Baseline: green by construction (the two scripts are the same on the base). On the dispatch base the output has one line per card that names a test, with 14 `MISSING` or `REFUSED` lines (nine missing paths, five files with no BEGIN marker) that must stay `MISSING` or `REFUSED`; no line may change from a digest to `REFUSED`. Every frozen test under `scripts/` that carries a BEGIN marker already carries an END marker, so no digest may move.
 4. Verifier judgement, from the Claude verifier seat. Baseline: not applicable. The verifier checks each of these cases and fails the stage on any of them. (a) Reading the diff: `named_oracle` and every other verb are unchanged, and the new exit status of `extract_block` is checked after the existing 3 and 4 (G5 keeps precedence). (b) The caller table in the Objective is true of the diff: the worker's envelope cites, for `referee.py`, `verify-sdk.py`, `phat-controller.sh`, `card-test.sh`, `tick.sh` and `add-stage.sh`, the line it read and what the caller does with exit 1. (c) The `docs/dispatch-contract.md` sentence says no more than the Objective says. (d) The diff edits no file outside Deliverables 1 to 4 and adds no em dash, banned word or absolute path. The cases above are the whole of this criterion. Anything further the verifier finds is recorded in `additional_findings` on a `FOLLOW-UP:` line with its reproduction and does not fail the stage, unless it breaks one of these cases or another criterion.
 
+After the stage 228 amendment, the card 201 regression is red on this preparation base in a-pass and b-default: the old implementation still emits a ceiling of 10. Card 200a also changes to red for its c-cap case. Compare with the same base and require no additional regression.
+
 ## Contract test
 
 - **Test file:** `scripts/contract-gate-end-marker-contract-smoke.sh`
-- **Assertions digest:** None (to be recorded when the test is frozen)
-- **Oracle proof:** Oracle to be authored by the orchestrator in the batch clone (autometta-oracle): digest, base red and case list pending.
+- **Assertions digest:** `sha256:fe55469a142770e574a0384d4e958a984f89fc7258f68ed3ec977d7b04f08385`
+- **Oracle proof:** Base `584e397` returned exit 1. G3 and G4 emitted a digest and exit 0. Staged and worktree gates accepted an open block; --verify-card accepted an open additional candidate. Lint omitted the expected diagnostic. The closed-block and digest controls passed. The same oracle passed with a minimal correction in a disposable checkout. The whole-corpus comparison covered 147 declarations (nine missing, five refused); base and current gate output were byte-identical.
+
+**Cold-read disposition.** Only the new open-block gate diagnostic needs a path and END marker on one line. G5 print output retains the base bytes. The corpus check was run for 147 declarations, including nine missing and five refused. The standalone digest reference is pinned.
 
 ## Out of scope
 
@@ -128,7 +132,7 @@ done
 
 ## Budget
 
-- **Preparation allowance:** 10% of the combined one-attempt estimate, including the pending cold read.
+- **Preparation allowance:** 10% of the combined one-attempt estimate, including the shared cold read.
 - **Worker wall-clock:** 30 minutes
 - **Verifier wall-clock:** 30 minutes
 - **Spend basis:** 2M cache-inclusive tokens for one worker and verifier attempt: one awk status and one message in the gate, one message change in the lint, one doc sentence; the verifier runs the frozen test, fourteen regressions and the digest loop.
