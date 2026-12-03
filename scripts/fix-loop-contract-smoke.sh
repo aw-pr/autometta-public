@@ -264,8 +264,8 @@ case_a_pass() {
   [[ "$(field .fixer_round)" == 2 ]] || die "(a) fixer_round is $(field .fixer_round), not 2"
   git -C "$repo" show dev:output | grep -qx 'fix round 2' || die "(a) the landed output does not hold the second round's repair"
   awk -F'\t' '$1 != 0 || $2 != 0 { bad = 1 } END { exit bad }' "$case_dir/trace" || trace_fail "(a) a landed loop counted a failure or escalated"
-  ev_is fix_loop_opened 'length == 1 and .[0].rounds_limit == 10 and .[0].allowance_tokens == 3000000' \
-    || die "(a) fix_loop_opened is not one event with rounds_limit 10 and allowance_tokens 3000000: $(loop_events fix_loop_opened)"
+  ev_is fix_loop_opened 'length == 1 and .[0].rounds_limit == 9 and .[0].allowance_tokens == 3000000' \
+    || die "(a) fix_loop_opened is not one event with rounds_limit 9 and allowance_tokens 3000000: $(loop_events fix_loop_opened)"
   [[ "$(count_event fixer_round)" == 2 ]] || die "(a) the ledger holds $(count_event fixer_round) fixer_round events, not 2"
   loop_events fix_collected | jq -e 'length == 2 and ([.[].round] == [1,2]) and all(.[]; .outcome == "fixed" and (.candidate | test("^[0-9a-f]{40}$")))' >/dev/null \
     || die "(a) fix_collected is not two fixed rounds with candidate commits: $(loop_events fix_collected)"
@@ -297,9 +297,9 @@ case_b_rounds() {
 case_b_default() {
   verdicts I1 I2; export FIX_ROUND_BASE=9; meta="" extra='{"fixer_round":9}' fixture; drive 20
   quiet_while_open "(b-default)"
-  stopped "(b-default)" rounds-spent 1
-  ev_is fix_loop_opened '[.[].rounds_limit] == [10]' || die "(b-default) a card with neither line did not get rounds_limit 10"
-  [[ "$(count_event fixer_round)" == 1 && "$(field .fixer_round)" == 10 ]] || die "(b-default) the one round was not round 10"
+  stopped "(b-default)" rounds-spent 0
+  ev_is fix_loop_opened '[.[].rounds_limit] == [9]' || die "(b-default) a card with neither line did not get rounds_limit 9"
+  [[ "$(count_event fixer_round)" == 0 && "$(field .fixer_round)" == 9 ]] || die "(b-default) a tenth round was admitted"
 }
 
 case_c_allowance() {
