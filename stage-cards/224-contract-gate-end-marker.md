@@ -6,7 +6,7 @@
 - **Orchestrator:** GPT-6.2 Astra <gpt-6-2-astra@local>
 - **Original draft:** Claude Opus 5.5 <claude-opus-5-5@local>
 - **Worker:** GPT-6.2 Sol <gpt-6-2-sol@local>
-- **Verifier:** GPT-6.1 Sol <gpt-6-1-sol@local>
+- **Verifier:** Claude Opus 5.5 <claude-opus-5-5@local>
 - **Base branch:** dev
 - **Run branch:** autometta/224-contract-gate-end-marker
 - **Proposal:** P-20261203-237e
@@ -17,7 +17,7 @@
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
 - **Dispatch:** serial
-- **Pairing rationale:** Operator decision, 3 December 2026: this batch runs on the OpenAI subscription in the autometta-batch clone while the Claude weekly window is at 87%, so this is a same-family pairing. GPT-6.2 Sol is enough for a narrow fix to one awk function and one message, with an exact table of cases to follow. GPT-6.1 Sol verifies, because GPT-6.2 Sol verdicts ran 27 FAIL to 1 PASS in this repo (P-20261130-4abc). The cost is a verifier that shares the worker's family; the compensating control is one Claude Opus review of the whole batch diff before the clone's dev is merged into the main checkout.
+- **Pairing rationale:** Operator decision, 3 December 2026 ("why dont we split model families like normal?"): cross-family pairing, Codex worker on the OpenAI subscription and Claude verifier, run from the autometta-batch clone. GPT-6.2 Sol is enough for a narrow fix to one awk function and one message, with an exact table of cases to follow. Claude Opus 5.5 verifies because this card changes harness scripts, where the run-design default is a premium Claude verifier: a cheap tier that games a harness smoke games every later run.
 - **Open decisions:** none
 - **Cold read:** pending (one shared Codex cold read, model and effort pinned)
 
@@ -111,7 +111,7 @@ done
 ```
 
    Baseline: green by construction (the two scripts are the same on the base). On the dispatch base the output has one line per card that names a test, with 14 `MISSING` or `REFUSED` lines (nine missing paths, five files with no BEGIN marker) that must stay `MISSING` or `REFUSED`; no line may change from a digest to `REFUSED`. Every frozen test under `scripts/` that carries a BEGIN marker already carries an END marker, so no digest may move.
-4. Verifier judgement, from the Codex seat. Baseline: not applicable. The verifier checks each of these cases and fails the stage on any of them. (a) Reading the diff: `named_oracle` and every other verb are unchanged, and the new exit status of `extract_block` is checked after the existing 3 and 4 (G5 keeps precedence). (b) The caller table in the Objective is true of the diff: the worker's envelope cites, for `referee.py`, `verify-sdk.py`, `phat-controller.sh`, `card-test.sh`, `tick.sh` and `add-stage.sh`, the line it read and what the caller does with exit 1. (c) The `docs/dispatch-contract.md` sentence says no more than the Objective says. (d) The diff edits no file outside Deliverables 1 to 4 and adds no em dash, banned word or absolute path. The cases above are the whole of this criterion. Anything further the verifier finds is recorded in `additional_findings` on a `FOLLOW-UP:` line with its reproduction and does not fail the stage, unless it breaks one of these cases or another criterion.
+4. Verifier judgement, from the Claude verifier seat. Baseline: not applicable. The verifier checks each of these cases and fails the stage on any of them. (a) Reading the diff: `named_oracle` and every other verb are unchanged, and the new exit status of `extract_block` is checked after the existing 3 and 4 (G5 keeps precedence). (b) The caller table in the Objective is true of the diff: the worker's envelope cites, for `referee.py`, `verify-sdk.py`, `phat-controller.sh`, `card-test.sh`, `tick.sh` and `add-stage.sh`, the line it read and what the caller does with exit 1. (c) The `docs/dispatch-contract.md` sentence says no more than the Objective says. (d) The diff edits no file outside Deliverables 1 to 4 and adds no em dash, banned word or absolute path. The cases above are the whole of this criterion. Anything further the verifier finds is recorded in `additional_findings` on a `FOLLOW-UP:` line with its reproduction and does not fail the stage, unless it breaks one of these cases or another criterion.
 
 ## Contract test
 
@@ -139,4 +139,4 @@ Worker writes `state/envelopes/224-contract-gate-end-marker.json`. Verifier writ
 
 ## Family-specific notes
 
-The Sol worker and verifier use Codex workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`). The frozen test runs offline without a GUI: temporary directories and fixture Git repositories only, and no assumption about a `claude -p` or `codex exec` ancestor.
+The Sol worker uses Codex workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`); the Claude verifier runs through `claude -p` outside the worker sandbox, and judges with the same offline commands. The frozen test runs offline without a GUI: temporary directories and fixture Git repositories only, and no assumption about a `claude -p` or `codex exec` ancestor.
