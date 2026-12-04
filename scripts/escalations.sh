@@ -11,7 +11,7 @@ escalations_dir() {
 }
 
 escalation_write() (
-  local repo="$1" stage="$2" kind="$3" summary="$4" detail="${5:-}"
+  local repo="$1" stage="$2" kind="$3" summary="$4" detail="${5:-}" admission="${6:-}"
   local dir stamp created base path tmp envelope verifier suffix=1
   dir="$(escalations_dir)" || return 1
   mkdir -p "$dir/pending" "$dir/processed" || return 1
@@ -27,6 +27,9 @@ escalation_write() (
       '{repo:$repo, stage:$stage, kind:$kind, created:$created}
        | to_entries[] | "\(.key): \(.value | tojson)"' || return 1
     printf '%s\n\n%s\n' '---' "$summary"
+    if [[ -n "$admission" ]]; then
+      printf '\n%s\n' "$admission"
+    fi
     if [[ -n "$detail" ]]; then
       printf '\n'
       cat "$detail" || return 1
@@ -83,7 +86,7 @@ escalation_write() (
 
 escalations_scan() (
   local repo="$1" ledger="$1/state/escalated-episodes.json"
-  local stages='[]' halt='[]' episodes episode key stage kind summary tmp result=0
+  local stages='[]' halt='[]' episodes episode key stage kind summary admission tmp result=0
   [[ -d "$repo/state" ]] || return 0
   if [[ -f "$repo/state/state.yaml" ]]; then
     stages="$(yq -o=json '.' "$repo/state/state.yaml" | jq -c \
@@ -91,6 +94,10 @@ escalations_scan() (
       [.stages[]? | select(.fix_loop.state != "open")
        | select(.status as $status | $alerts | index($status))
        | {stage:.id, kind:.status, summary:("Stage " + .id + " entered " + .status),
+          admission:(if .status == "verifier_failed" and .fix_loop_admission then .fix_loop_admission |
+            "No fix loop opened: \(.rule). \(.detail)" + (if (.unclassified | length) > 0 then
+              " Unclassified criteria: \(.unclassified | join(", "))." else "" end)
+            else "" end),
           episode:[.id, .status, .started_at, .verifier_attempts, .stall_marker]}]')" \
       || { stages='[]'; result=1; }
   fi
@@ -116,7 +123,8 @@ escalations_scan() (
     stage="$(printf '%s\n' "$episode" | jq -r '.stage')" || return 1
     kind="$(printf '%s\n' "$episode" | jq -r '.kind')" || return 1
     summary="$(printf '%s\n' "$episode" | jq -r '.summary')" || return 1
-    escalation_write "$repo" "$stage" "$kind" "$summary" >/dev/null || return 1
+    admission="$(jq -r '.admission // empty' <<<"$episode")" || return 1
+    escalation_write "$repo" "$stage" "$kind" "$summary" "" "$admission" >/dev/null || return 1
     jq --argjson key "$key" '. + [$key]' "$ledger" > "$tmp" \
       && mv "$tmp" "$ledger" || return 1
   done < <(printf '%s\n' "$episodes" | jq -c '.[]')

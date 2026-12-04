@@ -265,7 +265,7 @@ opts in with `Dispatch: stacked` and declares `Depends on`.
 | --- | --- |
 | S1 | H must be current with explicit dispatch metadata, a live verifier and a snapshot from a worker that returned `pass`. H must be T's sole unlanded prerequisite. A pipeline pair, an outstanding order link on H or another active stacked dependant prevents a start. The effective token cap must cover spend plus twice the repo's p95 dispatch, then the quota, budget and network gates must pass in that order. Claims are optional. If all prerequisites have landed, T starts ordinarily from the base. |
 | S2 | The tick captures H's work when it reaps H's worker and before it starts H's verifier. A later fire cuts T from that snapshot while H stays current. The snapshot includes tracked changes and non-ignored untracked files. A private index keeps H's checkout and index intact. |
-| S3 | When H's verdict is consumed, T becomes current for worker supervision. T waits while H is awaiting integration and receives its first verifier attempt only after replay onto a base containing H's landed commit. Every verifier and landing route refuses a stage on its snapshot. |
+| S3 | When H's verdict is consumed, T becomes current for worker supervision. T waits while H is awaiting integration and receives its first verifier attempt only after replay onto a base containing H's landed commit. The visit that lands H rechecks a waiting T whose worker has returned. After a successful replay, T can start its first verifier in that visit if the dispatch gates admit it and the operator hold is clear. Every verifier and landing route refuses a stage on its snapshot. |
 | S4 | When H's verified tree matches the cut tree after omitting the automatic fact ledger entry, a disjoint replay records `landed-as-cut`. T's changes stay uncommitted on the landed base for verification. |
 | S5 | When H's verified tree differs, a disjoint replay records `rebased`. The check compares T's tracked and untracked changes with every path that moved between the cut and the base. Renames count under both names. Any overlap, replay conflict or missing input stalls T with its work preserved, without charging a failure or halting the repo. |
 | S6 | When H leaves verification without a PASS, a returned `pass` or `partial` from T is held. T's work is pinned to `wip/<T>-attempt-N` and T returns to `pending` with its attempt artefacts cleared. Only the diff from the cut to the pin belongs to T. An empty attempt needs no pin. T is eligible for an ordinary dispatch after its prerequisites land. |
@@ -306,7 +306,7 @@ the field existed are not backfilled.
 
 **Schema.** `schemas/budget.json` (JSON Schema draft 2020-12).
 
-**Operator hold.** Run `autometta hold REPO` to stop ordinary, same-tick successor, pipeline and stacked worker starts, and fixer starts. Add `--at YYYY-MM-DDTHH:MM[:SS]Z` for a future UTC cutoff, or `--on-next-pause` to arm the hold. The tick applies an armed hold in the same budget write as the next session-reserve pause or provider limit refusal. A stale quota reading alone leaves it armed. An elapsed cutoff takes effect immediately and the tick records the cutoff time on its next turn. Running work can finish, including verifier or panel dispatch, referee decisions, landing and merge-awaiting, subject to the usual budget and quota gates. A tick that only refuses a start on hold counts as idle. The record lives in `state/budget.json` under `operator_hold` and survives window resets and halt recovery. Only `autometta release REPO` lifts a hold in force.
+**Operator hold.** Run `autometta hold REPO` to stop ordinary, same-tick successor, pipeline and stacked worker starts, and fixer starts. Add `--at YYYY-MM-DDTHH:MM[:SS]Z` for a future UTC cutoff, or `--on-next-pause` to arm the hold. The tick applies an armed hold in the same budget write as the next session-reserve pause or provider limit refusal. A stale quota reading alone leaves it armed. An elapsed cutoff takes effect immediately and the tick records the cutoff time on its next turn. A replayed stacked dependant waits for release before its first verifier starts. Other running work can finish, including verifier or panel dispatch, referee decisions, landing and merge-awaiting, subject to the usual budget and quota gates. A tick that only refuses a start on hold counts as idle. The record lives in `state/budget.json` under `operator_hold` and survives window resets and halt recovery. Only `autometta release REPO` lifts a hold in force.
 
 **The budget window.** Each repo counts `tokens_spent`, `clock_ticks_used` and `idle_ticks_used` for one UTC calendar day, named by `window_started_at`. Dispatch tokens count on the day the tick reaps and charges the dispatch. On the first tick of a new day every repo resets all three counters. A halted or at-cap repo also records its closing breach, clears its halt and resets `consecutive_failures`. A healthy repo keeps its failure count. Caps, lifetime token spend, breach history, dispatch receipts and provider pauses survive the reset. If recorded tokens or work ticks reach the binding cap while the repo is unhalted, `autometta status` and the controller picture show the spend and cap. The tick logs the overrun before checking for a pause and reports again if the exhausted caps or their values change. The token report names the cap source. The next budget check enforces the halt.
 
@@ -740,6 +740,19 @@ required contract check on the candidate. Each round uses the existing fixer, co
 reassessment checks. A reassessed PASS lands as one commit on the dispatch base,
 with the stage subject, role trailers and landing facts. Preserved commits
 stay on their original `wip/` refs.
+
+When the tick declines to open a loop, the stage's `fix_loop_admission`
+records the UTC decision time (`decided_at`), the `rule`, a redacted one-line
+`detail` of up to 240 characters and the sorted string IDs of any
+`unclassified` criteria. The rules are `unclassified` for a missing or
+unknown failure class, `malformed-verdict` for an unreadable FAIL criteria
+list, `card-missing` for an absent card, `settings-invalid` for rejected
+settings, `ceiling-zero` for zero permitted rounds and `referee-declined`
+for a class hand-off that did not open. The episode's escalation includes
+`No fix loop opened: <rule>. <detail>` followed by
+`Unclassified criteria: <ids>.` when there are IDs to list. A fresh refusal
+replaces the record. Opening a loop or receiving a PASS clears it. A loop
+that opens and immediately stops records its stop in `fix_loop.reason`.
 
 `Fix rounds` defaults to the attempts left. The tick subtracts `Recovery attempt`
 (default 1) from `Recovery attempts` (default 10), with a minimum of 0. An explicit

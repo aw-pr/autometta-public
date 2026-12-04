@@ -266,6 +266,20 @@
           "fixer_started_at": {"type": ["string", "null"], "format": "date-time"},
           "fixer_round": {"type": "integer", "minimum": 1},
           "fixer_tokens": {"type": "integer", "minimum": 0},
+          "fix_loop_admission": {
+            "type": "object",
+            "required": ["decided_at", "rule", "detail", "unclassified"],
+            "additionalProperties": false,
+            "properties": {
+              "decided_at": {"type": "string"},
+              "rule": {
+                "enum": ["unclassified", "malformed-verdict", "card-missing", "settings-invalid",
+                         "ceiling-zero", "referee-declined"]
+              },
+              "detail": {"type": "string", "maxLength": 240},
+              "unclassified": {"type": "array", "items": {"type": "string"}}
+            }
+          },
           "fix_loop": {
             "type": "object",
             "required": ["state", "opened_at", "rounds_limit", "allowance_tokens", "spend_tokens", "reason"],

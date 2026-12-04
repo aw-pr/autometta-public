@@ -2169,6 +2169,28 @@ stacked_active_dependant() {
       and .dispatch_base_tip == .stacked.cut_commit and ($head == "" or .stacked.head == $head)) | .id) // empty'
 }
 
+# Verdict resolution makes the dependant current. Only revisit it for a head
+# consumed in this fire, once its worker has actually returned.
+stacked_returned_after_landing() {
+  local repo="$1" yaml="$2" tail worker verifier candidate
+  shift 2
+  candidate="$(state_json "$yaml" | jq -r --args '
+    .current_stage as $current
+    | [.stages[] | select(.status == "completed" and .integration.state == "merged")
+       | .id | select(IN($ARGS.positional[]))] as $landed
+    | .stages[] | select(.id == $current and .status == "in_progress" and
+        .stacked.cut_commit != null and .dispatch_base_tip == .stacked.cut_commit and
+        (.stacked.head | IN($landed[])))
+    | [.id, (.worker_pid // "-"), (.verifier_pid // "-")] | @tsv' "$@")" || return 1
+  [[ -n "$candidate" ]] || return 0
+  IFS=$'\t' read -r tail worker verifier <<<"$candidate"
+  if { [[ "$worker" == - ]] || ! kill -0 "$worker" 2>/dev/null; } &&
+     { [[ "$verifier" == - ]] || ! kill -0 "$verifier" 2>/dev/null; } &&
+     [[ -f "$(worker_envelope_path "$repo" "$tail")" ]]; then
+    printf '%s\n' "$tail"
+  fi
+}
+
 # Copy the index so staged paths remain known to add, even when ignored, but
 # take the content from the worktree just as the PASS commit does.
 stacked_worktree_tree() (
@@ -4014,6 +4036,7 @@ fix_loop_open() {
     "$(budget_file "$repo")")" || return 1
   state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |= (
     . as $row | ($settings.rounds_limit - (.fixer_round // 0) | if . > 0 then . else 0 end) as $left
+    | del(.fix_loop_admission)
     | .fix_loop = ($settings + {state:"open", opened_at:$opened, cost_offset:$offset, spend_tokens:0,
         reason:null, failure_streaks:$failures, prior_verifier_cap:($row |
           {cap:.verifier_attempt_cap, reason:.verifier_attempt_cap_reason})})
@@ -4152,6 +4175,15 @@ fix_loop_stop() {
   fix_loop_close "$repo" "$yaml" "$stage" "$reason" "$spent"
 }
 
+fix_loop_record_decline() {
+  local repo="$1" yaml="$2" stage="$3" rule="$4" detail="$5" unclassified="${6:-[]}"
+  detail="$(printf '%s' "$detail" | redact_stage_paths "$repo" "$stage")" || return 1
+  state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fix_loop_admission = {
+    decided_at:$now, rule:$rule, detail:($detail | gsub("\\s+"; " ") | gsub("^ | $"; "") | .[:240]),
+    unclassified:$ids}' --arg id "$stage" --arg rule "$rule" --arg detail "$detail" \
+    --argjson ids "$unclassified" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+
 # Returns 1 only when the ordinary FAIL path should count the verdict.
 fix_loop_on_fail() {
   local repo="$1" yaml="$2" stage="$3" artefact="$4" manifest="$5"
@@ -4160,33 +4192,53 @@ fix_loop_on_fail() {
   phase="$(jq -r '.fix_loop.state // ""' <<<"$row")" || return 2
   [[ "$phase" != closed ]] || return 1
   findings="$(jq -ce '
-    select(.overall == "FAIL") | [.criteria[]? | select(.verdict != "PASS")] |
+    def classified: .failure_class | IN("implementation","oracle","card","environment");
+    select(.overall == "FAIL") | (.criteria | type == "array") as $has_list |
+    [.criteria[]? | select(.verdict != "PASS")] |
     {implementation:(length > 0 and all(.[]; .verdict == "FAIL" and .failure_class == "implementation")),
-     classed:(all(.[]; .verdict == "FAIL" and (.failure_class | IN("implementation","oracle","card","environment")))
+     classed:(all(.[]; .verdict == "FAIL" and classified)
        and any(.[]; .failure_class | IN("oracle","card","environment"))),
+     unclassified:([.[] | select($has_list and .verdict == "FAIL" and (classified | not)) | .id]),
      ids:([.[].id | select(. != null) | tostring] | unique)}' "$artefact" 2>/dev/null)" ||
     findings='{"implementation":false,"ids":[]}'
   implementation="$(jq -r .implementation <<<"$findings")"
   failures="$(jq -nc --argjson row "$row" --argjson findings "$findings" '
     reduce $findings.ids[] as $id ({}; .[$id] = (($row.fix_loop.failure_streaks[$id] // 0) + 1))')" || return 2
   if [[ "$phase" != open ]]; then
-    [[ "$implementation" == true ]] || jq -e '.classed' <<<"$findings" >/dev/null || return 1
+    if [[ "$implementation" != true ]] && ! jq -e '.classed' <<<"$findings" >/dev/null; then
+      if jq -e '(.unclassified | length) > 0' <<<"$findings" >/dev/null; then
+        local unclassified
+        unclassified="$(jq -c '[.unclassified[] | values | tostring] | unique' <<<"$findings")" || return 2
+        fix_loop_record_decline "$repo" "$yaml" "$stage" unclassified "A failed criterion lacks a valid failure_class." "$unclassified" || return 2
+      else
+        fix_loop_record_decline "$repo" "$yaml" "$stage" malformed-verdict "Expected an overall FAIL with a readable list of failed criteria." || return 2
+      fi
+      return 1
+    fi
     card="$(stage_card_for_id "$repo" "$stage" "$manifest")"
     if [[ ! -f "$card" ]]; then
       log "fix loop for $stage: missing stage card"
+      fix_loop_record_decline "$repo" "$yaml" "$stage" card-missing "The stage card could not be found." || return 2
       return 1
     fi
     if ! settings="$(python3 -B "$script_dir/lib/reassessment.py" fix-loop-settings "$card" 2>&1)"; then
       log "fix loop for $stage: $settings"
+      fix_loop_record_decline "$repo" "$yaml" "$stage" settings-invalid "$settings" || return 2
       return 1
     fi
-    jq -e '.rounds_limit > 0' <<<"$settings" >/dev/null || return 1
+    if ! jq -e '.rounds_limit > 0' <<<"$settings" >/dev/null; then
+      fix_loop_record_decline "$repo" "$yaml" "$stage" ceiling-zero "The card allows zero fix rounds on this attempt." || return 2
+      return 1
+    fi
     if [[ "$implementation" != true ]]; then
       # Admission needs the preserved FAIL. Publish the loop and raise the
       # cap only once the referee starts, before a later fire can collect it.
       state_apply_json "$yaml" '(.stages[] | select(.id == $id)).status = "verifier_failed"' \
         --arg id "$stage" || return 2
-      [[ "$(fix_loop_referee_handoff "$repo" "$stage" class)" == open ]] || return 1
+      if [[ "$(fix_loop_referee_handoff "$repo" "$stage" class)" != open ]]; then
+        fix_loop_record_decline "$repo" "$yaml" "$stage" referee-declined "The class hand-off to the referee did not open." || return 2
+        return 1
+      fi
       fix_loop_open "$repo" "$yaml" "$stage" "$settings" "$failures" || return 2
       return 0
     fi
@@ -4418,6 +4470,10 @@ _process_verifier_artefact() {
 
   local loop_row loop_spent
   loop_row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
+  if jq -e 'has("fix_loop_admission")' <<<"$loop_row" >/dev/null; then
+    state_apply_json "$state_yaml" 'del((.stages[] | select(.id == $id)).fix_loop_admission)' \
+      --arg id "$stage_id" || return 1
+  fi
   if [[ "$(jq -r '.fix_loop.state // ""' <<<"$loop_row")" == open ]]; then
     loop_spent="$(fix_loop_spend "$repo_root" "$state_yaml" "$stage_id" "$loop_row")" ||
       loop_spent="$(jq -r '.fix_loop.spend_tokens' <<<"$loop_row")"
@@ -4935,11 +4991,11 @@ fail_attempt_on_contract_check() {
 # The displayed current stage is the normal fast path. When a pipeline pair,
 # restart or crash leaves another stage in progress, scan the recorded order
 # so a completed verifier cannot be orphaned by the single display pointer.
-VERIFIER_ARTEFACTS_CONSUMED=0
+CONSUMED_VERIFIER_STAGES=()
 consume_orphaned_verifier_artefacts() {
   local repo_root="$1" state_yaml="$2" manifest_path="$3"
   local stage_id artefact verifier_pid
-  VERIFIER_ARTEFACTS_CONSUMED=0
+  CONSUMED_VERIFIER_STAGES=()
 
   while IFS=$'\t' read -r stage_id artefact verifier_pid; do
     [[ -n "$stage_id" && -n "$artefact" ]] || continue
@@ -4947,7 +5003,7 @@ consume_orphaned_verifier_artefacts() {
     verifier_completion_ready "$repo_root/$artefact" "$verifier_pid" || continue
     log "stage ${stage_id} verifier artefact found by in-progress verdict scan; consuming"
     consume_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path"
-    VERIFIER_ARTEFACTS_CONSUMED=$((VERIFIER_ARTEFACTS_CONSUMED + 1))
+    CONSUMED_VERIFIER_STAGES+=("$stage_id")
   done < <(state_json "$state_yaml" | jq -r '
     .stages[] | select(.status == "in_progress")
     | [.id, (.verifier_artefact // ""), (.verifier_pid // "")] | @tsv')
@@ -5557,15 +5613,23 @@ _process_repo_locked() {
     '.stages[] | select(.status == "in_progress" and .id != $current) | .id' | head -n1)"
   if [[ -n "$in_progress_elsewhere" ]]; then
     consume_orphaned_verifier_artefacts "$repo_root" "$state_yaml" "$manifest_path"
-    if (( VERIFIER_ARTEFACTS_CONSUMED > 0 )); then
-      tick_kind="work"
+    if (( ${#CONSUMED_VERIFIER_STAGES[@]} > 0 )); then
       budget_increment_tick "$repo_root" work
       commit_state_branch "$repo_root"
-      return 0
+      current_stage="$(stacked_returned_after_landing "$repo_root" "$state_yaml" "${CONSUMED_VERIFIER_STAGES[@]}")" || return 1
+      [[ -n "$current_stage" ]] || return 0
     fi
   fi
 
-  if [[ "$current_stage" != "null" && -n "$current_stage" ]]; then
+  if [[ "$current_stage" == null || -z "$current_stage" ]]; then
+    dispatch_pending_stage_if_available "$repo_root" "$state_yaml" "$manifest_path"
+    [[ "$PENDING_STAGE_FOUND" == "true" ]] && tick_kind="$start_tick_kind"
+    budget_increment_tick "$repo_root" "$tick_kind"
+    commit_state_branch "$repo_root"
+    return
+  fi
+
+  while :; do
     tick_kind="work"
     if ! validate_stage_id "$current_stage"; then
       log "rejecting malformed current_stage id ${current_stage} in ${repo_root}"
@@ -5634,6 +5698,14 @@ _process_repo_locked() {
         return 0
       fi
       consume_verifier_artefact "$repo_root" "$state_yaml" "$current_stage" "$artefact" "$manifest_path"
+      local returned_dependant
+      returned_dependant="$(stacked_returned_after_landing "$repo_root" "$state_yaml" "$current_stage")" || return 1
+      if [[ -n "$returned_dependant" ]]; then
+        budget_increment_tick "$repo_root" work
+        commit_state_branch "$repo_root"
+        current_stage="$returned_dependant"
+        continue
+      fi
       # A completed stage is terminal for this fire. Its successor has not
       # yet transitioned, so it may take the ordinary pending dispatch path
       # now. FAIL and landing faults leave a non-completed status and return
@@ -6107,6 +6179,13 @@ _process_repo_locked() {
         commit_state_branch "$repo_root"
         return 0
       fi
+      if (( verifier_attempts == 0 )) && state_json "$state_yaml" | jq -e --arg id "$current_stage" \
+           'any(.stages[]; .id == $id and .stacked.rebased_onto != null)' >/dev/null &&
+         ! operator_hold_dispatch_gate "$repo_root" "$current_stage"; then
+        budget_increment_tick "$repo_root" "$start_tick_kind"
+        commit_state_branch "$repo_root"
+        return 0
+      fi
       # Completion paths in both prompts are relative to the run worktree.
       # Assert their shared-state boundary immediately before every verifier
       # spawn, before reserving an attempt or spending any tokens.
@@ -6193,13 +6272,10 @@ _process_repo_locked() {
       stacked_after_head_resolution "$state_yaml" "$current_stage"
       budget_record_failure "$repo_root"
     fi
-  else
-    dispatch_pending_stage_if_available "$repo_root" "$state_yaml" "$manifest_path"
-    [[ "$PENDING_STAGE_FOUND" == "true" ]] && tick_kind="$start_tick_kind"
-  fi
-
-  budget_increment_tick "$repo_root" "$tick_kind"
-  commit_state_branch "$repo_root"
+    budget_increment_tick "$repo_root" "$tick_kind"
+    commit_state_branch "$repo_root"
+    return
+  done
 }
 
 main() {
