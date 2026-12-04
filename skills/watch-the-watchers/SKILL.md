@@ -100,6 +100,7 @@ episode since the picture was taken.
 | `lease-ending`, `fleet-lease-ending` | the operator | Give the scopes and expiry times. Tell the operator to run `scripts/wakeups.sh renew` from a terminal or prompt the affected chat before expiry. Never renew a lease yourself. |
 | `delivery-latched` | the operator | Clearing it is `scripts/wakeups.sh acknowledge` after inspecting the native queue, which is theirs. Until then that chat is deaf: watch its repo. |
 | `wake-unclaimed` | that chat | It has held one wake for 15 minutes: a long turn, or a session that died without closing. Read its repo's row now. A second sighting is a deaf chat. |
+| `routine-wake-held` | that chat | An action is waiting. The `held routine wake:` line gives the reason for the routine hold, the event count and the age of the oldest event. |
 | `halted` | the repo chat | See Halts. Yours when the chat is deaf or gone, or the cause spans repos. |
 | `paused` | nobody | Waiting is free. Note the time once. |
 | `one-failure-from-halt` | the repo chat | Read the recent failures now, before the next one stops the repo. |

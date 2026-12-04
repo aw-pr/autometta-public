@@ -214,6 +214,77 @@ class WakeupTests(unittest.TestCase):
     def set_limits(self, chosen):
         (wakeups.directory() / "limits.json").write_text(json.dumps(chosen))
 
+    def test_chat_share_counts_only_matching_routine_attempts_in_the_last_day(self):
+        self.set_limits(dict(chat_routine_daily_cap=1))
+        older = self.now - wakeups.HOUR
+        self.state["attempts"] = [
+            dict(at=self.now - wakeups.DAY, session="chat"),
+            dict(at=older, session="chat", family="claude"),
+            dict(at=older, session="other", family="codex"),
+            {"at": older, "session": "chat", "class": "action"},
+        ]
+        jobs = wakeups.reserve_next(self.state, [self.event()], self.now, wakeups.limits(),
+                                   in_flush=False, ready=lambda owner: True)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(self.state["attempts"][-1]["family"], "codex")
+        self.owner["pending"] = None
+        now = self.now + wakeups.COOLDOWN
+        event = self.event(1, at=now - 20)
+        self.assertEqual(self.dispatch([event], now), [])
+        self.assertEqual(wakeups.held_routine(self.state, [event], now)[0]["reason"], "chat routine daily cap")
+
+    def test_held_broadcast_counts_once_and_uses_first_scope_with_a_held_event(self):
+        fleet = wakeups.register(self.state, "fleet", "codex", "chat", self.now - 100, self.socket_path)
+        fleet["error"] = "delivery failed"
+        broadcast = self.event(repo="fleet", kind="quota_window_cleared")
+        later = self.event(1, at=self.now - 15, repo=self.other)
+        before = json.dumps(self.state)
+        rows = wakeups.held_routine(self.state, [later, broadcast], self.now)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["scope"], rows[0]["events"], rows[0]["reason"]),
+                         (str(self.repo), 2, "delivery error latched"))
+        self.assertEqual(json.dumps(self.state), before)
+        self.owner["seen"][broadcast["id"]] = self.now
+        rows = wakeups.held_routine(self.state, [later, broadcast], self.now)
+        self.assertEqual((rows[0]["scope"], rows[0]["events"]), ("fleet", 2))
+
+    def test_held_reasons_follow_the_fleet_limits_in_priority_order(self):
+        event = self.event()
+        self.state["attempts"] = [dict(at=self.now - 200, session="chat", cards=[wakeups.card_key(event)])]
+        chosen = dict(hourly_cap=1, daily_cap=1, routine_hourly_cap=1, routine_daily_cap=1,
+                      chat_routine_daily_cap=1, card_hourly_cap=1, cooldown_seconds=201)
+        for key, reason in (("cooldown_seconds", "fleet cooldown"), ("hourly_cap", "fleet hourly cap"),
+                            ("daily_cap", "fleet daily cap"), ("routine_hourly_cap", "fleet routine hourly cap"),
+                            ("routine_daily_cap", "fleet routine daily cap"),
+                            ("chat_routine_daily_cap", "chat routine daily cap"), ("card_hourly_cap", "card hourly cap")):
+            with self.subTest(key=key):
+                self.set_limits(chosen)
+                self.assertEqual(wakeups.held_routine(self.state, [event], self.now)[0]["reason"], reason)
+                del chosen[key]
+        self.set_limits(chosen)
+        self.assertEqual(wakeups.held_routine(self.state, [event], self.now), [])
+
+    def test_held_cards_and_debounce_exclude_events_ready_for_reservation(self):
+        self.set_limits(dict(card_hourly_cap=1))
+        capped = self.event()
+        self.state["attempts"] = [dict(at=self.now - 200, cards=[wakeups.card_key(capped)])]
+        young = self.event(1, at=self.now - 3, stage="02-next")
+        mature = self.event(2, stage="03-ready")
+        held, = wakeups.held_routine(self.state, [capped, young], self.now)
+        self.assertEqual((held["events"], held["reason"]), (2, "debounce"))
+        held, = wakeups.held_routine(self.state, [capped, young, mature], self.now)
+        self.assertEqual((held["events"], held["reason"]), (1, "card hourly cap"))
+
+    def test_status_reports_unknown_when_the_event_store_cannot_be_read(self):
+        events = wakeups.home() / "lifecycle-events"
+        events.mkdir()
+        (events / "unreadable.json").write_text("{")
+        state_path = wakeups.directory() / "state.json"
+        before = state_path.read_bytes()
+        result = subprocess.check_output([wakeups.SCRIPTS / "wakeups.sh", "status"], text=True)
+        self.assertIsNone(json.loads(result)["held_routine"])
+        self.assertEqual(before, state_path.read_bytes())
+
     def test_operator_limits_replace_the_defaults_only_while_the_file_is_valid(self):
         defaults = {key: getattr(wakeups, name) for key, (name, _, _) in wakeups.LIMITS.items()}
         self.assertEqual(wakeups.limits(), defaults)
@@ -639,6 +710,22 @@ class WakeupPolicyTests(unittest.TestCase):
     def clear(self, state, repo):
         state["owners"][str(repo)]["pending"] = None
         wakeups.save(state)
+
+    def test_held_routine_reports_a_live_action_on_another_scope_of_the_chat(self):
+        routine, action = self.repos
+        self.routine(routine)
+        action_ids = self.block(action)
+        self.assertTrue(action_ids)
+        state = wakeups.load()
+        state["owners"][str(action)]["session"] = routine.name
+        state["owners"][str(action)]["error"] = "queue failed"
+        events = lifecycle_events.records(self.repos)
+        held, = wakeups.held_routine(state, events, self.now + 20)
+        self.assertEqual((held["scope"], held["reason"], held["action_waiting"]),
+                         (str(routine), "delivery error latched", True))
+        state["seen_actions"].update(dict.fromkeys(action_ids, self.now))
+        held, = wakeups.held_routine(state, events, self.now + 20)
+        self.assertFalse(held["action_waiting"])
 
     def test_mixed_history_action_wins_last_slot_and_hour_releases(self):
         routine, action = self.repos

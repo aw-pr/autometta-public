@@ -657,9 +657,9 @@ Safety counters and outstanding reservations live in
 writes. The defaults are fixed in `scripts/lib/wakeups.py`. An operator may set
 the rate bounds for one run with `scripts/wakeups.sh limits --set NAME=VALUE`
 (`hourly_cap`, `daily_cap`, `routine_hourly_cap`, `routine_daily_cap`,
-`card_hourly_cap`, `cooldown_seconds`, `per_flush`); each has an allowed range
-that the verb prints, a value outside it is refused, and a limits file that is
-malformed or out of range changes nothing. `scripts/wakeups.sh limits --clear`
+`chat_routine_daily_cap`, `card_hourly_cap`, `cooldown_seconds`, `per_flush`).
+The command prints each allowed range and refuses values outside it. A malformed
+or out-of-range limits file leaves the defaults in force. `scripts/wakeups.sh limits --clear`
 returns to the defaults. The outstanding-wake bound, digest size, freshness
 rules and standard lease duration are fixed. Every wake is a turn
 in a chat, so a wider bound spends that chat's provider window:
@@ -671,6 +671,7 @@ in a chat, so a wider bound spends that chat's provider window:
 | Reservations per tick | One, for one chat (`per_flush`) |
 | Fleet total | 15 per rolling hour and 72 per rolling 24 hours |
 | Routine within fleet total | Six per rolling hour and 24 per rolling 24 hours |
+| Routine within one chat | 24 per rolling 24 hours (`chat_routine_daily_cap`) |
 | Repeated routine card | At most four appearances per repo and card per rolling hour |
 | Digest | At most eight complete rows and 3,500 characters; outcomes first |
 | Routine event freshness | After registration and no older than 15 minutes |
@@ -685,11 +686,12 @@ For each skipped owner it prints `not renewed <scope>: <reason>`, reporting
 An outstanding wake remains pending. The command refuses to run when wake-ups
 are disabled or either `CLAUDECODE` or `CODEX_THREAD_ID` is set.
 
-Each digest consumes one reservation before native delivery. An action uses
-the fleet total. A routine digest uses both the fleet total and routine
-allowance, with one appearance per routine card row. Untyped historical
-reservations count towards both limits and keep their recorded card
-appearances. Action wakes can use all remaining fleet capacity. The broker
+Each digest consumes one reservation before native delivery. A chat shares its
+routine allowance across all scopes it owns. At its daily cap it yields routine
+wakes to other chats. The fleet totals remain a backstop across all chats.
+Each routine card row also uses one appearance for that card. Historical attempts
+without a family count against the matching session's share. Action wakes can
+use all remaining fleet capacity. The broker
 checks the exact episode against current state at reservation time so retries,
 cleared halts and completed integration resolve earlier decisions. An
 unresolved decision can wait across a capacity hold and restart. The broker
@@ -710,6 +712,9 @@ Use `scripts/wakeups.sh status` to inspect registration, reservations, pending
 delivery and errors. `class` identifies `action` or `routine` in the reservation
 and pending rows. Action reservations list their represented lifecycle event
 IDs. Historical rows without a class count as routine.
+Both `scripts/wakeups.sh status` and the fleet picture report `held_routine`
+with the reason, event count and age of the oldest held event for each chat.
+The fleet picture raises `routine-wake-held` when that chat also has an action waiting.
 `scripts/wakeups.sh disable` stops new reservations and
 Claude waiters; it cannot retract a message already handed to Codex. After
 reviewing an ambiguous delivery in the native queue, explicitly clear only that

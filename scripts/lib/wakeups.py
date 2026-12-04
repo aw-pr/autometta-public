@@ -1,6 +1,7 @@
 """Bounded lifecycle wake-ups through native Claude and Codex controls."""
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
@@ -15,7 +16,7 @@ import tempfile
 import time
 import uuid
 
-from lifecycle_events import (CATCHUP_SECONDS, QUOTA_CLEARED, QUEUE_SUCCESSOR, fleet_broadcast,
+from lifecycle_events import (CATCHUP_SECONDS, QUOTA_CLEARED, QUEUE_SUCCESSOR, RETENTION_SECONDS, fleet_broadcast,
                               home, live_wake_episode, read_wake_state, records)
 from session_context import codex_socket, interactive
 
@@ -35,6 +36,7 @@ HOURLY_CAP = 15
 DAILY_CAP = 72
 ROUTINE_HOURLY_CAP = 6
 ROUTINE_DAILY_CAP = 24
+CHAT_ROUTINE_DAILY_CAP = 24
 CARD_HOURLY_CAP = 4
 PER_FLUSH = 1
 MAX_ROWS = 8
@@ -50,6 +52,7 @@ ACTION_KINDS = {"stage_blocked", "run_blocked", "stage_awaiting_integration", "s
 LIMITS = {"hourly_cap": ("HOURLY_CAP", 1, 600), "daily_cap": ("DAILY_CAP", 1, 10000),
           "routine_hourly_cap": ("ROUTINE_HOURLY_CAP", 0, 600),
           "routine_daily_cap": ("ROUTINE_DAILY_CAP", 0, 10000),
+          "chat_routine_daily_cap": ("CHAT_ROUTINE_DAILY_CAP", 0, 10000),
           "card_hourly_cap": ("CARD_HOURLY_CAP", 1, 60), "cooldown_seconds": ("COOLDOWN", 10, 3600),
           "per_flush": ("PER_FLUSH", 1, 20)}
 
@@ -360,6 +363,104 @@ def chat_key(owner):
     return owner["family"], owner["session"]
 
 
+def chat_routine_count(attempts, family, session):
+    return sum(a.get("class") != "action" and a.get("session") == session
+               and a.get("family", family) == family for a in attempts)
+
+
+def held_card_batches(batches, card_counts, cap, now):
+    """Keep capped cards and batches whose oldest available event is still too young."""
+    held = {}
+    reason = "card hourly cap"
+    for scope, batch in batches.items():
+        available = [e for e in batch if card_counts[card_key(e)] < cap]
+        if available and now - min(map(timestamp, available)) < DEBOUNCE:
+            held[scope] = batch
+            reason = "debounce"
+        elif len(available) < len(batch):
+            held[scope] = [e for e in batch if card_counts[card_key(e)] >= cap]
+    return held, reason
+
+
+def held_routine(state, events, now):
+    if not state.get("enabled"):
+        return []
+    owners = {scope: owner for scope, owner in state["owners"].items() if live(owner, now)}
+    seen_actions = {key for key, sent in state.get("seen_actions", {}).items() if now - sent <= ACTION_MAX_AGE}
+    grouped = eligible_events(events, owners, owners, seen_actions, now)
+    if not grouped["routine"]:
+        return []
+
+    limit = limits()
+    day = [a for a in state["attempts"] if now - a["at"] < DAY]
+    hour = [a for a in day if now - a["at"] < HOUR]
+    routine_hour = [a for a in hour if a.get("class") != "action"]
+    routine_day = sum(a.get("class") != "action" for a in day)
+    card_counts = Counter(card for a in routine_hour for card in set(a.get("cards", ())))
+    fleet_cooling = any(now - a["at"] < limit["cooldown_seconds"] for a in hour)
+    fleet_cap = None
+    for used, key, label in ((len(hour), "hourly_cap", "fleet hourly cap"),
+                             (len(day), "daily_cap", "fleet daily cap"),
+                             (len(routine_hour), "routine_hourly_cap", "fleet routine hourly cap"),
+                             (routine_day, "routine_daily_cap", "fleet routine daily cap")):
+        if used >= limit[key]:
+            fleet_cap = label
+            break
+
+    chats = {}
+    for scope, owner in owners.items():
+        chats.setdefault(chat_key(owner), {})[scope] = owner
+    rows = []
+    for (family, session), members in chats.items():
+        batches = {s: grouped["routine"][s] for s in members if s in grouped["routine"]}
+        if not batches:
+            continue
+        if any(o.get("error") for o in members.values()):
+            reason = "delivery error latched"
+        elif any(o.get("pending") for o in members.values()):
+            reason = "outstanding batch"
+        elif fleet_cooling:
+            reason = "fleet cooldown"
+        elif any(now - o["last_sent"] < limit["cooldown_seconds"] for o in members.values()):
+            reason = "chat cooldown"
+        elif fleet_cap:
+            reason = fleet_cap
+        elif chat_routine_count(day, family, session) >= limit["chat_routine_daily_cap"]:
+            reason = "chat routine daily cap"
+        else:
+            batches, reason = held_card_batches(batches, card_counts, limit["card_hourly_cap"], now)
+            if not batches:
+                continue
+        # A broadcast may occur in several scope batches for the same chat.
+        distinct = {e["id"]: e for batch in batches.values() for e in batch}
+        waiting = any(s in grouped["action"] or (o.get("pending") or {}).get("class") == "action"
+                      for s, o in members.items())
+        rows.append(dict(scope=next(iter(batches)), family=family, session=session, events=len(distinct),
+                         oldest_age_seconds=int(now - min(map(timestamp, distinct.values()))),
+                         reason=reason, action_waiting=waiting))
+    return rows
+
+
+def read_held_routine(state, now, repo_paths=None):
+    try:
+        events = records(repos() if repo_paths is None else repo_paths)
+        # The broker skips unreadable records. Distinguish those from readable
+        # records for other repos before reporting that no wake is held.
+        source = home() / "lifecycle-events"
+        try:
+            paths = list(source.iterdir())
+        except FileNotFoundError:
+            paths = []
+        read = {Path(event["path"]) for event in events}
+        cutoff = time.time() - RETENTION_SECONDS
+        for path in paths:
+            if path.suffix == ".json" and path not in read and path.stat().st_mtime >= cutoff:
+                json.loads(path.read_text())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return held_routine(state, events, now)
+
+
 def dispatch(state, events, now, ready=lambda owner: True):
     """Reserve up to per_flush wakes, each for a different chat."""
     limit, jobs = limits(), []
@@ -412,6 +513,8 @@ def reserve_next(state, events, now, limit, in_flush, ready):
             if reservation_class == "action":
                 selected = list(grouped["action"].get(scope, {}).values())
             else:
+                if chat_routine_count(attempts, *chat_key(owner)) >= limit["chat_routine_daily_cap"]:
+                    continue
                 selected = [event for event in grouped["routine"].get(scope, [])
                             if sum(card_key(event) in a.get("cards", ())
                                    for a in routine_hour) < limit["card_hourly_cap"]]
@@ -432,7 +535,7 @@ def reserve(state, owner, scope, reservation_class, selected, same_chat, now):
     owner["pending"] = {"id": batch_id, "status": "ready" if owner["family"] == "claude" else "queued",
                         "created_at": now, "message": text, "class": reservation_class}
     owner["last_sent"] = now
-    attempt = {"at": now, "scope": scope, "session": owner["session"], "batch": batch_id,
+    attempt = {"at": now, "scope": scope, "session": owner["session"], "family": owner["family"], "batch": batch_id,
                "class": reservation_class, "cards": sorted({card_key(event) for event in represented})}
     if reservation_class == "action":
         if owner["family"] == "claude":
@@ -645,7 +748,8 @@ def main():
             pass
         return 0
     if args.command == "status":
-        print(json.dumps(load(), indent=2))
+        state = load()
+        print(json.dumps(dict(state, held_routine=read_held_routine(state, time.time())), indent=2))
         return 0
     with locked() as state:
         if args.command == "disable":
