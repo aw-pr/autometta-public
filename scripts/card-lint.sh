@@ -215,7 +215,9 @@ def contract_test_finding(test_file, declared, root, card_relative):
     if digest_match is None:
         return f"record the digest from scripts/check-contract-test-gate.sh print {test_file}"
     result = subprocess.run([gate, "print", test_path], capture_output=True, text=True)
-    recomputed = result.stdout.strip() if result.returncode == 0 else ""
+    if result.returncode != 0:
+        return result.stderr.strip()
+    recomputed = result.stdout.strip()
     if recomputed != digest_match.group(0):
         return f"replace Assertions digest with the output of scripts/check-contract-test-gate.sh print {test_file}"
     return None

@@ -40,12 +40,17 @@ die()  { warn "$*"; exit 1; }
 
 # Frozen block = lines strictly between the two markers, read from stdin.
 # Exit 3 if no BEGIN marker is present, exit 4 if more than one block.
+# Exit 5 if the block is still open at the end of the input.
 extract_block() {
   awk -v b="$MARKER_BEGIN" -v e="$MARKER_END" '
     index($0, b) { if (seen++) found_extra=1; inblk=1; next }
     index($0, e) { inblk=0; next }
     inblk        { print }
-    END          { if (!seen) exit 3; if (found_extra) exit 4 }
+    END          {
+      if (!seen) exit 3
+      if (found_extra) exit 4
+      if (inblk) exit 5
+    }
   '
 }
 
@@ -121,11 +126,12 @@ test_file_declarations() {
 # Digest the frozen block arriving on stdin. Uniform across print and gate so
 # the two always agree on the same bytes.
 digest_block() {
-  local block rc=0
+  local path="${1:-}" block rc=0
   block="$(extract_block)" || rc=$?
   case "$rc" in
     3) die "no $MARKER_BEGIN marker found" ;;
     4) die "more than one frozen block in file; one block per test" ;;
+    5) die "${path:+$path: }no $MARKER_END marker found after $MARKER_BEGIN" ;;
   esac
   printf '%s' "$block" | shasum -a 256 | awk '{print "sha256:" $1}'
 }
@@ -337,7 +343,7 @@ EOF
         violations=$((violations + 1)); continue
       fi
 
-      recomputed="$("$content" "$f" | digest_block)" || { violations=$((violations + 1)); continue; }
+      recomputed="$("$content" "$f" | digest_block "$f")" || { violations=$((violations + 1)); continue; }
       if ! "$content" "$card" >/dev/null 2>&1; then
         warn "$f: card $card does not exist"
         violations=$((violations + 1)); continue

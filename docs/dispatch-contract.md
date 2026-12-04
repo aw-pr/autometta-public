@@ -254,6 +254,8 @@ The digest is a fingerprint of the exact assertion lines between the markers. Be
 | `--worktree` | Changed candidates in the working tree and index, plus untracked candidates | Exit 2 |
 | `--verify-card <card>` | The supplied card's named oracle, then the worktree change gate | Exit 0 if the named check succeeds |
 
+`print` and the gates refuse a frozen block with no `AUTOMETTA-CONTRACT-END` marker after its BEGIN marker.
+
 Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` files. Other changed paths are skipped regardless of marker text. The combined command also checks the named oracle when it is unchanged or committed: the test must exist in the subscriber worktree, carry one complete block owned by the supplied card, and have a printed digest equal to the card's valid declaration. Explicit `None` cards remain valid, as do legacy prose cards without a Contract test section. For these no-oracle cards only, the change gate is not applicable outside a Git worktree or before HEAD exists. Malformed declarations, missing tests, wrong owners, digest mismatches and invalid unrelated changed candidates fail. Only the standalone worktree gate's exit 2 for an empty change set is accepted by the combined command; real checker errors fail.
 
 - **At verification (primary).** Use the checker shipped beside the effective verifier scripts, rather than assuming a subscriber has a current repo-local checker. Execute in the subscriber's run worktree with the actual stage card, quoting both paths:
