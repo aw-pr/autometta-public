@@ -15,6 +15,8 @@ import subprocess
 import sys
 import time
 
+from reassessment import field, fixer_round_limit
+
 
 LEDGER_NAME = "attempts.jsonl"
 LANDING_SUMMARY = ("commit", "total_tokens", "cost_usd_est", "unread_rows", "unpriced_rows")
@@ -226,20 +228,30 @@ def state_rows(repo):
     return (json.loads(result.stdout) or {}).get("stages") or []
 
 
-def recovery_ceiling(repo, stage, card):
-    from reassessment import field
-
+def read_card(repo, stage, card):
     fallback = Path(repo) / "stage-cards" / f"{stage}.md"
     path = Path(repo) / card if card else fallback
     try:
-        card_text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except FileNotFoundError:
         if path == fallback:
             return None
-        return recovery_ceiling(repo, stage, None)
+        return read_card(repo, stage, None)
+    except (OSError, ValueError):
+        return None
+
+
+def recovery_ceiling(card_text):
     try:
         value = field(card_text, "Recovery attempts")
         return int(value) if value.isascii() and value.isdecimal() else None
+    except ValueError:
+        return None
+
+
+def fixer_ceiling(card_text):
+    try:
+        return fixer_round_limit(card_text)
     except ValueError:
         return None
 
@@ -287,11 +299,13 @@ def summarise(repo, stages, rows=None):
             lines = list(read(repo, stage))
             verdicts = (row.get("verdict") for row in lines if row.get("event") == "verdict")
             landed = next((row for row in reversed(lines) if row.get("event") == "landed"), None)
+            card_text = read_card(repo, stage, cards.get(stage))
             ledger = {
                 "source": "backfill" if any(row.get("source") == "backfill" for row in lines) else "live",
                 "attempts": sum(row.get("event") == "worker_started" for row in lines),
-                "ceiling": recovery_ceiling(repo, stage, cards.get(stage)),
+                "ceiling": recovery_ceiling(card_text) if card_text is not None else None,
                 "fixer_rounds": sum(row.get("event") == "fixer_round" for row in lines),
+                "fixer_ceiling": fixer_ceiling(card_text) if card_text is not None else None,
                 "sequence": [VERDICTS[verdict] for verdict in verdicts if verdict in VERDICTS],
                 "landed": {field: landed.get(field) for field in LANDING_SUMMARY} if landed else None,
             }

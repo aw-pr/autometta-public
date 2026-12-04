@@ -120,13 +120,19 @@ with `j`/`k`; `o` pages that card read-only in a tmux window, and `O` opens it i
 the desktop's default viewer, which can usually write to it. The escalations
 panel title carries the pending count from `scripts/escalations.sh list`.
 
-The pinned card shows worker attempts used against the recovery ceiling
-(`?` if unknown), the last twelve verdicts and any fixer rounds from
-`attempts_ledger`. An ellipsis marks earlier verdicts. It also shows
-cache-inclusive tokens, estimated cost in USD and the attempts covered by
-`stage_totals`. `verifier runs` counts verifier dispatches against the
-verifier cap (three by default). The attempt count above it tracks worker
-dispatches against the card's `Recovery attempts` ceiling.
+The pinned card shows `attempts_ledger.attempts` against
+`attempts_ledger.ceiling` (`?` if unknown) with up to the last twelve
+verdicts. An ellipsis marks earlier verdicts. The separate **Fix loops**
+field shows `attempts_ledger.fixer_rounds` against
+`attempts_ledger.fixer_ceiling` (`?` if unknown). Card 228 defines that
+effective ceiling as the card's `Fix rounds` limit bounded by the recovery
+attempts left after counting the current attempt. A dash (`-`) means no
+fix loop has opened. The web dashboard sorts its **Fix loops** column
+numerically by `fixer_rounds` within each side of the queue boundary.
+
+The pinned card also shows cache-inclusive tokens, estimated cost in USD
+and the attempts covered by `stage_totals`. `verifier runs` counts verifier
+dispatches against the verifier cap (three by default).
 
 The **This run** panel shows cache-inclusive tokens, estimated cost, attempts
 and any fixer rounds from `current_run.run_totals`. In both totals, tokens
@@ -230,13 +236,17 @@ It answers one question, "do I need to intervene?", in five sections:
   running dispatch's live share (`40% of typical`, amber from 200%, red when
   the heartbeat flags a token outlier), the acting family and identity,
   elapsed against the card's declared wall-clock budget, tokens spent on the
-  stage so far, and, while verifying, the attempt count against the cap.
+  stage so far, and the ledger's worker attempts and fix loops in separate
+  fields with the same counts and ceilings as the pinned card. While
+  verifying, `verifier runs` shows `verifier_attempts` against
+  `verifier_attempt_cap`. For a stage without a ledger, the ticker shows
+  the verifier count as `attempt` while verifying.
   Elapsed against budget is real time spent, not work done, and never clamps
   at 99% or 100%; a stage past its budget reads `OVER BUDGET` with the true
   percentage. The live share is spend against a typical dispatch, not work
   done either, and half of all dispatches pass 100%. A narrow pane drops the
-  token count first, then the live share. When nothing is live, it reads
-  `idle`.
+  token count first, then the live share, verifier runs, fix loops and
+  worker attempts in that order. When nothing is live, it reads `idle`.
 - `NEXT`: a counts line (stages done, outstanding, and how many of those are
   escalated), then the next few queued stages with the family that will
   work each.

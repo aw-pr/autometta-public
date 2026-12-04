@@ -527,9 +527,13 @@ The per-stage `tokens` / `worker_tokens` / `verifier_tokens` fields are
 Each stage also carries two fields derived from its runtime records.
 
 - `attempts_ledger` is null without a stage ledger. It reports the
-  `source` (live or backfill), worker starts as `attempts`, the card's
-  `ceiling` or null, `fixer_rounds`, the ordered verdict `sequence` as
-  `P` and `F`, and the latest `landed` commit and spend figures or null.
+  `source` (live or backfill), worker starts as `attempts`, the recovery
+  `ceiling` or null, and fix rounds used as `fixer_rounds`. Its
+  `fixer_ceiling` is the effective `Fix rounds` limit from card 228, bounded
+  by the recovery attempts left after counting the current attempt. The
+  ceiling is null if the card is unreadable or the limit is invalid. The
+  ledger also reports the ordered verdict `sequence` as `P` and `F`, and
+  the latest `landed` commit and spend figures or null.
 - `stage_totals` is null without stage cost rows. It reports `tokens`
   including cached input, `cost_usd_est`, `attempts` counted from worker
   cost rows, `fixer_rounds`, tokens `by_role`, `unread_rows` and
@@ -540,14 +544,20 @@ with `stage_totals`. It reports the number of those `stages` and the sums of
 `attempts`, `fixer_rounds`, `tokens`, `cost_usd_est`, `unread_rows` and
 `unpriced_rows`. A stage or run with no priced dispatches has null cost.
 
-The stages table's **Attempts** column reads `attempts_ledger`. It shows
-worker attempts used against the recovery ceiling (`?` if the ceiling is
-unknown), up to the last twelve verdicts, and any fixer rounds. An ellipsis
-marks an earlier part of the verdict sequence. The column sorts numerically
+The stages table's **Attempts** column shows `attempts_ledger.attempts`
+against `attempts_ledger.ceiling` (`?` if unknown), and up to the last
+twelve verdicts. An ellipsis marks an earlier part of the verdict sequence.
+The column sorts numerically
 by `attempts_ledger.attempts`, using zero for a stage without a ledger. As
 the primary sort it orders all matching stages together, including queued
 stages. The `backfill` marker appears when `attempts_ledger.source` is
 `backfill` and its tooltip says the ledger was rebuilt from the cost log.
+
+The adjacent **Fix loops** column shows `attempts_ledger.fixer_rounds`
+against `attempts_ledger.fixer_ceiling` (`?` if unknown). A dash (`-`)
+means no fix loop has opened. A stage without a ledger has an empty cell
+and sorts as zero. The column sorts numerically by `fixer_rounds` and keeps
+queued stages on their side of the queue boundary.
 
 Below the existing **Total tokens** figure, `stage_totals` supplies the
 cache-inclusive tokens, estimated cost in USD and worker attempts covered.

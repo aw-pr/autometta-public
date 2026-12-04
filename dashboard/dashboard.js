@@ -14,7 +14,8 @@
 
   // Keep the column IDs used by saved sorts and widths when inserting a column.
   var STAGE_ATTEMPTS_COL = 8;
-  var STAGE_COLUMN_ORDER = [0, 1, 2, STAGE_ATTEMPTS_COL, 3, 4, 5, 6, 7];
+  var STAGE_FIX_LOOPS_COL = 9;
+  var STAGE_COLUMN_ORDER = [0, 1, 2, STAGE_ATTEMPTS_COL, STAGE_FIX_LOOPS_COL, 3, 4, 5, 6, 7];
 
   // Ranges slice the token charts by stage completion date. 0 means no cutoff.
   var RANGE_CHOICES = [
@@ -802,6 +803,7 @@
     }).join("") + "</tr>";
     if (filters) {
       html += '<tr class="filter-row">' + columns.map(function (i) {
+        if (columnOrder && i === STAGE_FIX_LOOPS_COL) return "<th></th>";
         return '<th><input type="search" data-filter-col="' + i + '" placeholder="filter" value="' +
           esc(filters[i] || "") + '" /></th>';
       }).join("") + "</tr>";
@@ -948,11 +950,15 @@
     return text;
   }
 
-  function sortRows(rows, sorts, sortAcrossQueue) {
+  function sortRows(rows, sorts, sortAcrossQueue, pinPending) {
     if (!sorts.length && !rows.some(function (row) { return row.pinned || row.queueBand != null; })) return rows;
     return rows.slice().sort(function (a, b) {
       if (a.queueBand != null && a.queueBand !== b.queueBand) return a.queueBand - b.queueBand;
-      if (!sortAcrossQueue && !!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+      if (!sortAcrossQueue) {
+        var aPinned = !!(a.pinned || (pinPending && a.pendingWithoutQueue));
+        var bPinned = !!(b.pinned || (pinPending && b.pendingWithoutQueue));
+        if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      }
       for (var i = 0; i < sorts.length; i++) {
         var s = sorts[i], av = sortValue(rowCells(a)[s.col]), bv = sortValue(rowCells(b)[s.col]);
         // Unknown figures stay last in either direction.
@@ -1090,8 +1096,9 @@
     var filters = state.filters[key] || (state.filters[key] = Object.create(null));
     var sorts = sortsFor(key);
     var columnOrder = key === "stages" ? STAGE_COLUMN_ORDER : null;
-    var sortAcrossQueue = columnOrder && sorts.length && sorts[0].col === STAGE_ATTEMPTS_COL;
-    var rows = sortRows(filterRows(allRows, filters), sorts, sortAcrossQueue);
+    var primaryStageSort = columnOrder && sorts.length ? sorts[0].col : null;
+    var rows = sortRows(filterRows(allRows, filters), sorts,
+      primaryStageSort === STAGE_ATTEMPTS_COL, primaryStageSort === STAGE_FIX_LOOPS_COL);
     state.rowOrder[key] = rows.map(function (row) { return row && row.key; });
 
     // Redrawing replaces the inputs, so a poll landing mid-keystroke would
@@ -1530,10 +1537,17 @@
       html += ' <div class="attempt-sequence">' + (sequence.length > 12 ? '… ' : '') +
         esc(sequence.slice(-12).join(' ')) + '</div>';
     }
-    if (ledger.fixer_rounds > 0) {
-      html += ' <div class="attempt-fixer">' + countLabel(ledger.fixer_rounds, 'fixer round') + '</div>';
-    }
     return { html: html, sort: ledger.attempts, cls: "attempts-cell" };
+  }
+
+  function stageFixLoopsCell(ledger) {
+    var rounds = ledger ? ledger.fixer_rounds : 0;
+    var text = "";
+    if (ledger) {
+      var ceiling = ledger.fixer_ceiling == null ? "?" : fmtInt(ledger.fixer_ceiling);
+      text = rounds > 0 ? fmtInt(rounds) + "/" + ceiling : "-";
+    }
+    return { html: text, sort: rounds, cls: "fix-loops-cell" };
   }
 
   function renderStagesTable(repos) {
@@ -1565,7 +1579,9 @@
         '<div class="card-path">' + esc(cardPath) + "</div>" +
         (s.status === "unqueued" ? unqueuedNote(s) : stageUsageDetails(byName[row.repo] || {}, s)) +
         '<pre class="card-text">' + esc(s.card_text || "card not read") + "</pre>";
+      // Older snapshots can give a pending status without a queue position.
       return { cls: row.groupStart ? "group-start" : "", expand: expand, pinned: !activeQueue && !!row.queuePos,
+               pendingWithoutQueue: !activeQueue && byName[row.repo].queue == null && s.status === "pending",
                queueBand: activeQueue ? bands[s.status] : null,
                key: stageKey(row.repo, s.id), cells: [
         row.repo,
@@ -1576,12 +1592,13 @@
         stageUsageTotal(byName[row.repo] || {}, s),
         s.started_at || "",
         s.completed_at || "",
-        stageAttemptsCell(s.attempts_ledger)
+        stageAttemptsCell(s.attempts_ledger),
+        stageFixLoopsCell(s.attempts_ledger)
       ] };
     });
     renderPagedTable("stages-table-wrap",
       ["Repo", "Stage", "Status", "Worker", "Verifier",
-       "Total tokens", "Started", "Completed", "Attempts"],
+       "Total tokens", "Started", "Completed", "Attempts", "Fix loops"],
       cells, "stages", null);
   }
 

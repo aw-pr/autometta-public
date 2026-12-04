@@ -370,7 +370,8 @@ pre.card-text {
 .stage-heading h2, .stage-heading #stage-order, .stage-heading #stage-unqueued { margin: 0; }
 
 #panel-stages { min-width: 0; }
-.attempts-cell, .attempt-totals, .attempt-role-totals { font-variant-numeric: tabular-nums; }
+.attempts-cell, .fix-loops-cell, .attempt-totals, .attempt-role-totals { font-variant-numeric: tabular-nums; }
+.fix-loops-cell { white-space: nowrap; }
 .attempt-chip {
   display: inline-block;
   padding: .1rem .4rem;
@@ -379,7 +380,7 @@ pre.card-text {
   color: var(--text);
   white-space: nowrap;
 }
-.attempt-backfill, .attempt-fixer { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+.attempt-backfill { color: var(--muted); font-size: .78rem; white-space: nowrap; }
 .attempt-sequence { letter-spacing: .04em; }
 .attempt-totals, .attempt-role-totals { display: flex; flex-wrap: wrap; gap: .15rem .65rem; }
 .attempt-totals { color: var(--text); }
@@ -394,6 +395,14 @@ pre.card-text {
 #stages-table-wrap { resize: vertical; overflow: auto; min-height: 180px; }
 #stages-table-wrap th { position: relative; }
 #stages-table-wrap td { overflow-wrap: anywhere; }
+#stages-table-wrap .status { overflow-wrap: normal; }
 #stages-table-wrap .role-cell { min-width: 0; width: auto; }
+#stages-table-wrap .usage-total-cell { min-width: 14rem; }
+#stages-table-wrap .usage-total-cell .role-usage { flex-wrap: wrap; }
 .column-resize { position: absolute; right: 0; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
 .column-resize:hover { background: var(--accent); }
+
+@media (max-width: 600px) {
+  #stages-table-wrap th, #stages-table-wrap td { padding-inline: .3rem; }
+  #stages-table-wrap .filter-row input { min-width: 0; }
+}
