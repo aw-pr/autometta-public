@@ -92,6 +92,16 @@ exemption for a card with executable acceptance.
    - Every "do not change X" constraint gets a regression assertion (card
      148 had none and failed on it).
    - Each case exercises the surface named by its criterion or constraint.
+   - For each “never” or “does not” constraint, list every level or state
+     it covers and freeze a case that measures each one. Record any
+     uncovered level or state as a gap on the card.
+   - If the card states its grammar in a table, freeze one assertion per row.
+   - For a case that captures replay or animation frames, bind each frame
+     to a measured playback position. Record the observed round and cycle
+     at capture and defer expensive decoding until after capture.
+   - For a refusal test that expects a worktree to be left alone, compare
+     worktree status before and after refusal. Include a control in which
+     the status changes.
    - For a checker (a lint, a gate), assert precision as well as recall:
      each bad fixture trips exactly one check, and a good fixture trips
      none.
@@ -116,6 +126,11 @@ exemption for a card with executable acceptance.
    imply that a reference passed when it did not. Keep reference behaviour out
    of the dispatch baseline unless it is deliberately delivered as a separate
    implementation change.
+
+   Before freezing a case that loops through many settled page loads or
+   otherwise takes a long time, time a green-path run against a passing
+   build or a stub, or require an explicit timeout sized to the loop.
+   A red-only run can exit before exercising the green path's duration.
 
 7. **Digest and record.** `scripts/check-contract-test-gate.sh print
    <<test-file>>` prints the digest. The card's Contract test section
@@ -149,6 +164,12 @@ numeric bound reproduce the reference at the production interface precision,
 seeds and units. For a fixture validate it against the production schema
 before exercising the assertion. An implementation-specific expectation needs
 a requirement that calls for that implementation.
+
+After amending an oracle or its fixture, run the literal command declared
+on the card and exercise the post-dispatch assertions with the production
+parser used by the harness. When the declared check has a timeout, cover
+both termination outcomes: the check finishes in time and the check is
+cut off.
 
 An orchestrator may re-freeze a demonstrated test defect within the agreed
 criteria. A new tolerance, narrower coverage, changed reference behaviour or

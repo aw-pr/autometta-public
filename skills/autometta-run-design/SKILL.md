@@ -156,6 +156,11 @@ worker families and cross-family verification, the tail worker can sit on the
 head verifier's provider, and the provider-window reserve gate holds that
 overlap where headroom is thin. Provider settings do not change.
 
+When a card re-pins a regression by changing an existing frozen test's
+expected result, include every card that runs that regression in the batch
+dependency check. Each of those cards declares `Depends on` for the card
+that re-pinned it.
+
 **Mechanical status.** The bounded pipeline mechanism exists. Queue insertion
 parses each card's `Path claims:` line, and the tick may overlap worker N+1
 with verifier N only after checking claims, alternating families and two-p95

@@ -106,6 +106,10 @@ or run and compare `cost_usd_est` in USD where prices are available. Record
 incomplete usage or missing prices alongside the known subtotal. See
 [Session receipts](../../docs/cost-log.md#session-receipts).
 
+When preparing several cards, stagger the drafting sessions and read the
+shared `autometta prep-usage` receipt early enough to narrow the remaining
+work.
+
 ## Recovery limit
 
 Record `Recovery attempts: 10` for a normal stage: initial attempt plus at most
@@ -193,8 +197,21 @@ card explicitly exercises. Workers and verifiers get fresh advice at dispatch.
 
 ## 2. The oracle
 
+For a card that changes a card-text parser or governs work admission,
+state the grammar in a table on the card before queueing. Specify the
+section in scope, accepted fence forms and how to handle duplicate fields,
+whitespace and missing fields so the verifier has a rule for each case.
+
 If the card earns a contract test, run `autometta-oracle` now; the answers
 above are its input.
+
+Run every frozen contract in the repo on the baseline and record the
+full-suite result on the card at authoring time. Include every frozen
+contract in the green regression gate or name each excluded contract on
+the card and explain why it is red or irrelevant on the base.
+
+Before recording any claimed exit code for a checker or gate, verify it
+by running the installed checker or gate on the base.
 
 ## 3. Cold read by the other family
 
@@ -208,6 +225,7 @@ read-only sandbox:
     source op-refs.sh
     auth_pairs="$(REPO_ROOT="$PWD" scripts/auth-route.sh codex)"
     op-fetch $auth_pairs -- codex exec -C "$PWD" --sandbox read-only \
+      -m gpt-6.1-sol -c model_reasoning_effort=medium \
       "$(cat cold-read-prompt.txt)" </dev/null
 
 (add `--pass CODEX_HOME` when codex is in api mode). From a Codex seat,
