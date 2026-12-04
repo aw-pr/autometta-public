@@ -4180,6 +4180,7 @@ fix_loop_on_fail() {
       log "fix loop for $stage: $settings"
       return 1
     fi
+    jq -e '.rounds_limit > 0' <<<"$settings" >/dev/null || return 1
     if [[ "$implementation" != true ]]; then
       # Admission needs the preserved FAIL. Publish the loop and raise the
       # cap only once the referee starts, before a later fire can collect it.

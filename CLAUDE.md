@@ -28,7 +28,8 @@ recovery that used to need an agent) and the operator's orchestration chat,
 plus the worker and the verifier it dispatches, and two more dispatched roles:
 a fixer and a referee. Before a stage fails, the tick runs a bounded fix loop:
 a verifier FAIL whose failed criteria are all implementation defects goes to a
-fixer, then to a fresh verifier, for up to `Fix rounds` rounds (default 10)
+fixer, then to a fresh verifier, for up to `Fix rounds` rounds (defaulting
+to the attempts left after counting the current worker attempt)
 inside a `Loop allowance` of spend. A referee rules on what the loop cannot
 settle, with an `Amendment authority` that defaults to `decide-and-flag`. The
 orchestration chat's work is what the loop leaves: escalations, and decisions

@@ -235,7 +235,7 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
               | if $prior.cap == null then del(.verifier_attempt_cap, .verifier_attempt_cap_reason)
                 else .verifier_attempt_cap = $prior.cap | .verifier_attempt_cap_reason = $prior.reason end
             else . end
-          | del(.reassessment, .fixer_pid, .fixer_identity, .fixer_started_at, .fixer_round, .fixer_tokens, .fix_loop,
+          | del(.reassessment, .fixer_pid, .fixer_identity, .fixer_started_at, .fixer_tokens, .fix_loop,
                 .referee_pid, .referee_started_at, .referee_trigger)
           | .verifier_attempts = 0
           | .completed_at = null

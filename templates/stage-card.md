@@ -39,7 +39,7 @@ limits override this default. Diagnose and repair before requeue; preserve
 failed evidence and append actual dispatches to a Recovery log. Existing
 budget/quota gates remain binding. See skills/autometta-escalations.
 Optional fix loop lines, omitted unless a card needs to change a default:
-`Fix rounds` (10 when absent, falling back to Recovery attempts), `Loop
+`Fix rounds` (defaults to attempts left, so attempt 1 of 10 allows 9 rounds), `Loop
 allowance` (three times the leading figure in Spend basis when absent) and
 `Amendment authority` (decide-and-flag when absent; park records a proposed
 amendment for the operator instead of applying it). -->

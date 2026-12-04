@@ -219,7 +219,8 @@ all ten fit, and existing budgets remain binding. The escalation chat
 diagnoses and repairs each failure through the standard recovery policy;
 no automatic blind rerun or new model polling loop is created.
 
-Spend sizing counts the fix loop. A card's `Fix rounds` (default 10) and
+Spend sizing counts the fix loop. A card's `Fix rounds` (defaulting to the
+attempts left after counting the current worker attempt) and
 `Loop allowance` (default three times the leading figure in its `Spend basis`)
 bound its worst case beyond the first attempt, and `Amendment authority`
 (default `decide-and-flag`) decides whether a referee may change a frozen test

@@ -1343,13 +1343,13 @@ pc_reassessment_locked() (
     [[ "$(git -C "$repo" rev-parse --verify "$pin")" == "$candidate" ]] || return 3
   fi
   local panel_dir="$repo/state/verifiers/$stage.panel"
-  if [[ -d "$panel_dir" ]]; then
-    [[ ! -e "$repo/$archive/panel" ]] || return 3
-    mv "$panel_dir" "$repo/$archive/panel" || return 1
-  fi
   report="$repo/state/verifiers/$stage.json"
   if [[ -f "$report" ]]; then
     cmp -s "$report" "$repo/$archive/verifier.json" || return 3
+    if [[ -d "$panel_dir" ]]; then
+      [[ ! -e "$repo/$archive/panel" ]] || return 3
+      mv "$panel_dir" "$repo/$archive/panel" || return 1
+    fi
     rm "$report" || return 1
   fi
   state_apply_json "$yaml" '

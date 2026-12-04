@@ -203,7 +203,7 @@ This concentrates the commit decision at the one point where the verifier verdic
 
 The chat or tick holding the current repair claim in phase `fixing` can dispatch a fixer on the preserved commit. The fixer uses the worker's family, sandbox and auth route. It may edit the implementation within the card's deliverables. Git metadata, the card and frozen assertion blocks are outside its write authority.
 
-Each dispatch increments the stage's `fixer_round`. The current card's `Fix rounds` sets the limit, falling back to `Recovery attempts` or 10. The card's implementation attempt stays at its previous value. The fixer records a reproduction, defect class, sweep and passing result for each failed criterion, or returns a dispute with evidence or a reason it is blocked.
+Each dispatch increments the stage's cumulative `fixer_round`, which survives a requeue. The ceiling defaults to `Recovery attempts` (default 10) minus `Recovery attempt` (default 1), with a minimum of 0. An explicit `Fix rounds` from 0 to 100 can lower that ceiling. At 0 the FAIL goes straight to escalation. The card's implementation attempt stays at its previous value. The fixer records a reproduction, defect class, sweep and passing result for each failed criterion, or returns a dispute with evidence or a reason it is blocked.
 
 The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed` until the claim holder arms reassessment for independent verification. The tick calls the same repair operations when it owns a round of the [fix loop](tick-loop.md#fix-loop). Reassessment accepts a fixer decision once, for the stage's latest round and on the fixer's own commit. Collection reports a fixer that exits without a valid envelope as failed whatever the run worktree holds. A landed fixer commit retains the fixer's authorship.
 
@@ -606,8 +606,9 @@ A stricter existing operator limit wins.
 Before the chat is involved, the tick runs a bounded fix loop
 (`docs/tick-loop.md`, Fix loop). When every failed criterion is an
 implementation defect, a fixer repairs the preserved candidate and a fresh
-verifier judges it, for up to `Fix rounds` rounds (default 10) inside a `Loop
-allowance` of spend. Cases the loop cannot settle go to a referee, whose
+verifier judges it inside a `Loop allowance` of spend. The `Fix rounds` ceiling
+defaults to the attempts left after counting the current worker attempt.
+Cases the loop cannot settle go to a referee, whose
 `Amendment authority` defaults to `decide-and-flag`. The chat works what the
 loop leaves behind.
 

@@ -734,16 +734,19 @@ then ack. It replaces the phat-controller skill's autonomous role.
 ## Fix loop
 
 A verifier FAIL opens a loop when every failed criterion is classed
-`implementation` and the card supplies a valid allowance. This includes the
-implementation verdict the tick writes for a failed required contract check
-on the candidate. Each round uses the existing fixer, collection and
+`implementation`, the round ceiling is positive and the card supplies a valid
+allowance. This includes the implementation verdict the tick writes for a failed
+required contract check on the candidate. Each round uses the existing fixer, collection and
 reassessment checks. A reassessed PASS lands as one commit on the dispatch base,
 with the stage subject, role trailers and landing facts. Preserved commits
 stay on their original `wip/` refs.
 
-`Fix rounds` is a whole number from 1 to 100. When absent, the tick uses the
-card's `Recovery attempts`, or 10 if that is absent. The ceiling applies to
-the stage's cumulative `fixer_round`. The tick adds the rounds remaining to
+`Fix rounds` defaults to the attempts left. The tick subtracts `Recovery attempt`
+(default 1) from `Recovery attempts` (default 10), with a minimum of 0. An explicit
+whole number from 0 to 100 is capped at the attempts left. A ceiling of 0
+sends the FAIL straight to ordinary escalation without a fixer or referee.
+The stage's `fixer_round` is cumulative. Requeue keeps it, so each round
+already run counts towards the ceiling. The tick adds the rounds remaining to
 the verifier attempt cap, preserving the existing slack for missing reports.
 
 `Loop allowance` is a whole number of cache-inclusive tokens or a figure
@@ -795,6 +798,12 @@ least one is classed as oracle, card or environment, the tick dispatches the
 referee with trigger `class`. Successful dispatch opens the loop. A dispatch
 refusal takes the ordinary failure path. A chat cannot call the referee while
 the loop is open.
+
+Both `recovery-plan` and `reassess` use the live verifier report first. If it
+is missing, they read the stage's recorded reassessment archive or a receipt
+under `state/uat/<stage>/reassessments/` whose decision matches the dispatch
+base and preserved commit. The newest matching `decision.json` by modification
+time supplies the archived report and its digest.
 
 The stage's attempt ledger records `fix_loop_opened`, `fix_collected` and
 `fix_loop_closed` alongside the existing `fixer_round` and `verdict`

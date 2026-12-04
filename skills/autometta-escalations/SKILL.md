@@ -27,8 +27,8 @@ authority: inspect, diagnose, repair, preserve evidence and requeue without
 asking again for an ordinary repair. The tick is not a blind model-fixer loop,
 but it does run a bounded fix loop of its own (`docs/tick-loop.md`, Fix loop):
 on a verifier FAIL whose failed criteria are all implementation defects it
-dispatches a fixer and a fresh verifier for up to `Fix rounds` rounds (default
-10) inside a `Loop allowance`.
+dispatches a fixer and a fresh verifier for up to `Fix rounds` rounds (defaulting
+to the attempts left after counting the current worker attempt) inside a `Loop allowance`.
 
 An episode the fix loop is working is not an escalation to act on; leave it,
 and do not requeue or repair it from the chat. What reaches the chat is what
