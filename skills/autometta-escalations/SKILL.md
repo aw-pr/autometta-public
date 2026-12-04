@@ -31,8 +31,11 @@ dispatches a fixer and a fresh verifier for up to `Fix rounds` rounds (defaultin
 to the attempts left after counting the current worker attempt) inside a `Loop allowance`.
 
 An episode the fix loop is working is not an escalation to act on; leave it,
-and do not requeue or repair it from the chat. What reaches the chat is what
-the loop leaves, in three forms:
+and do not requeue or repair it from the chat. Amend a card only before a fix
+round is dispatched or after it is collected. If you amend the card while a
+fix round is in flight, the tick refuses the round's reassessment because the
+card changed and closes the loop as `fix-refused`. What reaches the chat is
+what the loop leaves, in three forms:
 
 - **A stage that left the loop** (stop reasons such as `allowance`,
   `rounds-spent`, `no-progress`, `class`, `dispute`, `blocked`, `no-envelope`,
@@ -118,7 +121,7 @@ If the plan is stale, read the new episode before acting on it.
 | Diagnosis | Action within authority |
 | --- | --- |
 | Evidence handoff, verifier environment or verifier exit without a report | Fix the handoff or reproduce the environment fault. Choose `evidence` with the identical preserved commit. A timeout alone does not establish a transient fault. Keep both observations. |
-| One reproducible implementation defect with a bounded fix | Reproduce it on the preserved commit, make one child commit, demonstrate the repaired behaviour, increment the primary card's `Recovery attempt` and record the repair. Choose `repair`. The repair consumes an implementation attempt even with no worker dispatch. |
+| One reproducible implementation defect with a bounded fix | Reproduce it on the preserved commit, make one child commit on its own branch and demonstrate the repaired behaviour. Keep `wip/<stage>-attempt-N` pointing at the preserved commit. On the first `reassess`, moving that ref causes `preservation ref does not match`. Later reassessments validate the saved archive. Increment the primary card's `Recovery attempt`. With that counter line set aside, the card may differ from the preserved dispatch's card only by an appendix that begins with a blank line and a new trailing `## Recovery log` heading and has no `#` or `##` heading after it. An entry added inside an existing Recovery log section is refused. Choose `repair`. The repair consumes an implementation attempt even with no worker dispatch. |
 | Bounded implementation repair delegated to a fixer | Use `fix` under the current fixing claim, collect the round with `fix-collect` and request independent verification through `reassess` with the returned decision. |
 | Frozen test rejects a valid case | Use the disputed-test procedure in `autometta-oracle`. Choose `oracle` for an orchestrator-owned correction to the named test and its digest. |
 | Several defects, an uncertain repair scope, or missing implementation | Give a worker a diagnosed re-brief starting from the preserved work, using `autometta-requeue` and the existing attempt allowance. |

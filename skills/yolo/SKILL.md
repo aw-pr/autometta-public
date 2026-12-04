@@ -128,9 +128,13 @@ down a tier as `autometta-requeue` describes; it never steps up, changes
 family or changes auth route. YOLO adds three things:
 
 - **Choose the recovery route autonomously.** For every failed verifier, use
-  the decision table and JSON form in `autometta-escalations`. Claim the
-  episode when investigation starts and mark it
-  fixing when editing begins. Refresh at work checkpoints. Release when
+  the decision table and JSON form in `autometta-escalations`. Before arming
+  an orchestrator repair through the claim and `fixing` steps, rerun the
+  failing reproduction on the preserved commit and run a regression probe
+  of cases it already accepted. Cite both in the repair evidence and rerun
+  both on the repair candidate before requesting reassessment. Claim the
+  episode before editing and mark it `fixing` when editing begins. Refresh at
+  work checkpoints. Release when
   parking or reaching the mandate cutoff. An unattended claim can be taken
   over after reconciling its episode and previous owner's work. No claim
   extends the run mandate or wake-up lease. Within the
@@ -156,6 +160,11 @@ family or changes auth route. YOLO adds three things:
   evidence. Open the envelope, the verifier artefact, the logs and the
   current state, and re-check the episode before any mutation: the tick or
   another chat may have moved it.
+- **Keep red checks clear of dispatch.** Never run a card's oracle or red
+  check while the tick could dispatch that card. Run it before the card enters
+  the queue or with the repo held using `autometta hold <repo>`. Confirm the
+  hold is in force and skip the check if the card is already in flight. Lift
+  a hold set for the check with `autometta release <repo>` when finished.
 - **Classify as the escalations skill does.** If the evidence does not settle
   the class, park. A guess costs a dispatch and one of its attempts.
 - **Prefer what git can undo.** A re-brief, a preserved branch and a requeue
@@ -343,6 +352,26 @@ proof for the operator, and say which stages the fix loop repaired without a
 chat and which it parked. A stage the fix loop is still working is not yours
 to requeue. Name any operator hold still held, scheduled or armed and give
 the release command in the hand-back.
+
+### Hand over a long attendance
+
+For a multi-day attendance, hand over to a fresh chat at the second
+compaction or after eight hours of attendance in this chat, whichever comes
+first. Write the hand-back summary so far and give the successor a start
+prompt with the run log, caps, UTC stop time, queue position, open items and
+lease mechanics from step 4 under Before the operator leaves. The successor
+inherits the existing standing authority and stop time.
+
+The predecessor stops its timers and ends its session so its wake-up
+registration closes. From the fresh chat, the successor registers its own
+wake-ups for the repo with `scripts/wakeups.sh enable` as in step 4, using its
+own session ID and the original `--lease-until` stop time. Explicit `enable`
+can replace another session's registration if it is closed, expired or has
+no outstanding wake. It refuses to replace a live owner with an outstanding
+wake until the owner closes or the wake is acknowledged. Follow the hard
+stop on replacing a live owner after the operator leaves. Confirm the
+successor's ownership and expiry in `scripts/wakeups.sh status`, then arm its
+backstop if available.
 
 ### Snapshot attendance usage
 
