@@ -19,7 +19,8 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
-python3 -I - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$@" <<'PY'
+python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$script_dir/lib/reassessment.py" "$@" <<'PY'
+import importlib.util
 import json
 import os
 import re
@@ -30,13 +31,17 @@ import sys
 strict = sys.argv[1] == "true"
 json_output = sys.argv[2] == "true"
 gate = sys.argv[3]
-card_arguments = sys.argv[4:]
+card_arguments = sys.argv[5:]
 started_from = os.path.realpath(os.getcwd())
 
 for argument in card_arguments:
     if not os.path.isfile(argument):
         print(f"card-lint: no such card: {argument}", file=sys.stderr)
         sys.exit(2)
+
+reassessment_spec = importlib.util.spec_from_file_location("reassessment", sys.argv[4])
+reassessment = importlib.util.module_from_spec(reassessment_spec)
+reassessment_spec.loader.exec_module(reassessment)
 
 
 def repository_root(card_path):
@@ -180,6 +185,70 @@ def path_tokens(lines):
             yield token
 
 
+def admission_finding(lines, argument):
+    # Match add-stage.sh's first refusal using the whole card, including fences and comments.
+    stage_id_pattern = r"[0-9]{2,}[a-z]*-[a-z0-9-]+"
+    gate_line = next((line for line in lines if line.startswith("- **Gate")), None)
+    if gate_line is not None and not re.fullmatch(
+        rf"- \*\*Gate:\*\* (?:queue-empty|stage-completed: {stage_id_pattern})(?:\.(?:\s.*)?)?",
+        gate_line,
+    ):
+        return f"refusing unparseable Gate line: {gate_line}"
+
+    claims_line = next((line for line in lines if line.startswith("- **Path claims")), None)
+    if claims_line is not None:
+        match = re.fullmatch(r"- \*\*Path claims:\*\* (.+)", claims_line)
+        if match is None:
+            return f"refusing unparseable Path claims line: {claims_line}"
+        for entry in match[1].split(","):
+            claim = entry.strip().rstrip("/")
+            if (
+                not re.fullmatch(r"[A-Za-z0-9._/-]+", claim)
+                or claim.startswith("/")
+                or "//" in claim
+                or any(segment in (".", "..") for segment in claim.split("/"))
+            ):
+                return f"refusing unparseable Path claims line: {claims_line}"
+
+    depends_lines = [line for line in lines if line.startswith("- **Depends on:")]
+    if len(depends_lines) > 1:
+        return f"refusing duplicate Depends on metadata lines in {argument}"
+    if depends_lines:
+        depends_line = depends_lines[0]
+        match = re.fullmatch(r"- \*\*Depends on:\*\* (.+)", depends_line)
+        if match is None:
+            return f"refusing unparseable Depends on line: {depends_line}"
+        dependencies = [entry.strip() for entry in match[1].split(",")]
+        if any(not re.fullmatch(stage_id_pattern, dependency) for dependency in dependencies):
+            return f"refusing unparseable Depends on line: {depends_line}"
+        if len(set(dependencies)) != len(dependencies):
+            return f"refusing unparseable or duplicate Depends on line: {depends_line}"
+
+    dispatch_lines = [line for line in lines if line.startswith("- **Dispatch")]
+    if len(dispatch_lines) > 1:
+        return "refusing card with more than one Dispatch line"
+    dispatch = dispatch_lines[0] if dispatch_lines else None
+    serial = "- **Dispatch:** serial"
+    pipeline = "- **Dispatch:** pipeline"
+    stacked = "- **Dispatch:** stacked"
+    if dispatch == stacked and not depends_lines:
+        return f'refusing card with "{stacked}" and no Depends on'
+    if depends_lines:
+        if gate_line is not None:
+            return "refusing dependency card with Gate metadata; Depends on replaces legacy gates"
+        if dispatch == pipeline:
+            if claims_line is None:
+                return f'refusing dependency card with "{pipeline}" and no Path claims'
+        elif dispatch != stacked:
+            if claims_line is not None:
+                return "refusing dependency card with Path claims and no explicit pipeline or stacked dispatch"
+            if dispatch != serial:
+                return "refusing dependency card without explicit serial, pipeline or stacked dispatch"
+    elif claims_line is None and dispatch != serial:
+        return f'refusing card without a dispatch declaration: add "- **Path claims:** path/to/file" or "{serial}"'
+    return None
+
+
 def family(identity):
     if identity is None:
         return None
@@ -225,8 +294,8 @@ def contract_test_finding(test_file, declared, root, card_relative):
 
 def read_card(argument):
     try:
-        with open(argument, encoding="utf-8") as handle:
-            return handle.read().splitlines()
+        with open(argument, encoding="utf-8", newline="") as handle:
+            return handle.read()
     except (OSError, UnicodeDecodeError):
         print(f"card-lint: cannot read card: {argument}", file=sys.stderr)
         sys.exit(2)
@@ -239,7 +308,8 @@ def lint_card(argument):
     card_path = os.path.realpath(argument)
     root = repository_root(card_path)
     card_relative = os.path.relpath(card_path, root)
-    lines = read_card(card_path)
+    card = read_card(card_path)
+    lines = card.removesuffix("\n").split("\n")
 
     sections = sections_from(lines)
     findings = []
@@ -345,12 +415,19 @@ def lint_card(argument):
 
     inputs = section_with_prefix(sections, "Inputs")
     if inputs is not None:
-        missing_input = next(
-            (token for token in path_tokens(inputs) if not os.path.exists(os.path.join(root, token))),
-            None,
+        for token in dict.fromkeys(path_tokens(inputs)):
+            if not os.path.exists(os.path.join(root, token)):
+                findings.append(("inputs", f"add the input '{token}' under the repository root or correct its path"))
+
+    admission = admission_finding(lines, argument)
+    if admission is not None:
+        findings.append(("admission", admission))
+    try:
+        reassessment.spend_basis_tokens(card)
+    except ValueError as exc:
+        findings.append(
+            ("spend-basis", f"{exc}; begin Spend basis with a token figure such as 4M or 1.5M, then the reasoning")
         )
-        if missing_input is not None:
-            findings.append(("inputs", f"add the input '{missing_input}' under the repository root or correct its path"))
 
     claims_value = metadata_value(lines, "Path claims")
     deliverables = section_with_prefix(sections, "Deliverables") or []

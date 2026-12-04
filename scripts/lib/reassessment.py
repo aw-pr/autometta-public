@@ -101,15 +101,20 @@ def token_figure(value, label):
     return int(tokens)
 
 
+def spend_basis_tokens(card):
+    basis = loop_field(card, "Spend basis")
+    if basis is None:
+        return None
+    figure = (basis.split(maxsplit=1) or [""])[0]
+    if figure.startswith("`") and figure.endswith("`"):
+        figure = figure[1:-1]
+    return token_figure(figure, "Spend basis")
+
+
 def fix_loop_settings(card):
     limit = fixer_round_limit(card)
     allowance = loop_field(card, "Loop allowance")
-    basis = loop_field(card, "Spend basis")
-    if basis is not None:
-        figure = (basis.split(maxsplit=1) or [""])[0]
-        if figure.startswith("`") and figure.endswith("`"):
-            figure = figure[1:-1]
-        basis = token_figure(figure, "Spend basis")
+    basis = spend_basis_tokens(card)
     if allowance is not None:
         allowance = token_figure(allowance, "Loop allowance")
     else:

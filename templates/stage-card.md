@@ -150,7 +150,11 @@ Keep explanations with the criteria. A red check must run and fail for the inten
 The verifier will check each of these. Failure of any one is a failure of the stage.
 
 <!--
-Each criterion names the seat that judges it and the command that produces its evidence. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion. -->
+Each criterion names the seat that judges it and the command that produces its evidence. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion.
+A criterion proving a new file names its exact path and compares its content
+with the base using a hash or byte comparison. Stacked replay stages files, so
+use index staging only when staging itself is a deliverable. Record the status
+before and after replay. -->
 
 <<numbered-list-of-acceptance-criteria>>
 
@@ -173,7 +177,12 @@ Oracle proof records the assertion that fails on the base and why. Add positive 
 
 - **Worker wall-clock:** <<worker-wall-clock-budget>>
 - **Verifier wall-clock:** <<verifier-wall-clock-budget>>
-- **Spend basis:** <<spend-basis>>
+<!--
+Spend basis must begin with a token figure the fix loop can parse, followed by
+the reasoning. Use digits with a trailing `M` and an optional decimal point,
+such as `4M` or `1.5M`. A prose opening such as `About 4M` or `One attempt is`
+stops the fix loop opening. Only one line may begin `- **Spend basis:**`. -->
+- **Spend basis:** <<token figure first, such as 4M, then the reasoning>>
 
 ## Dispatch envelope
 
