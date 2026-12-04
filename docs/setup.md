@@ -198,8 +198,10 @@ the source with files or relative links that stay inside `node_modules`. For a
 copy error, check source permissions and free space. The tick logs the cause
 and leaves the stage pending without consuming a worker attempt. A complete
 copy is moved into place in one step and excluded through Git's local
-`info/exclude`. The verifier uses the same run worktree. The check and copy use
-local files. The existing network and provider gates still apply to dispatch.
+`info/exclude`. The verifier uses the same run worktree. With `local-copy`,
+`autometta card-test` gives each replay clone the same private dependency copy.
+The check and copy use local files. The existing network and provider gates
+still apply to dispatch.
 
 ### Acceptance environment
 

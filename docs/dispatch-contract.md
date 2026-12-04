@@ -315,9 +315,13 @@ An empty or absent section earns a lint NOTE.
 
 Commit the card and test on the intended dispatch base, then run
 `autometta card-test REPO CARD`. It checks the committed bytes against HEAD,
-runs strict lint and the named contract gate, and expects the frozen test to
+runs strict lint and the named contract gate, and expects a runnable frozen test to
 fail on that base. It runs each declared command in a fresh local clone with
-a disposable home. Checks run as trusted host shell commands. When either
+a disposable home. Each disposable checkout gets a fresh, private `TMPDIR`
+at most 24 bytes long. With `Worktree dependencies: local-copy`, each replay
+clone gets the same private copy of `node_modules` as a run worktree. A frozen
+test with no replay runner earns a WARN, and its red proof rests on the card's
+red Checks. Checks run as trusted host shell commands. When either
 seat is Codex, the command also runs under the workspace sandbox. An
 unavailable sandbox earns a WARN. Each check has a 600-second timeout,
 adjustable with `--timeout SECS`.

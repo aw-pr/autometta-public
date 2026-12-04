@@ -10,10 +10,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 scripts = Path(sys.argv[1])
 parser = argparse.ArgumentParser(prog="autometta card-test", allow_abbrev=False)
@@ -84,16 +86,32 @@ class SandboxUnavailable(Exception):
 
 
 @contextmanager
-def checkout():
+def short_tmpdir(protected):
+    error = "no short temporary directory outside the repository and controller homes"
+    if any(Path("/tmp").resolve().is_relative_to(path) for path in protected):
+        raise ReplayError(error)
+    try:
+        directory = tempfile.mkdtemp(prefix="ac-", dir="/tmp")
+    except OSError as exc:
+        raise ReplayError(error) from exc
+    try:
+        if any(Path(directory).resolve().is_relative_to(path) for path in protected):
+            raise ReplayError(error)
+        yield directory
+    finally:
+        shutil.rmtree(directory)
+
+
+@contextmanager
+def checkout(*, dependencies=False):
     # A caller may keep TMPDIR inside the subscriber or its controller home.
     protected = [repo] + [Path(os.environ[k]).resolve() for k in ("AUTOMETTA_HOME", "PHAT_CONTROLLER_HOME")
                          if os.environ.get(k)]
     tmp_root = Path(tempfile.gettempdir()).resolve()
     if any(tmp_root.is_relative_to(path) for path in protected):
         tmp_root = Path("/tmp").resolve()
-    if any(tmp_root.is_relative_to(path) for path in protected):
-        raise ReplayError("no temporary directory outside the repository and controller homes")
-    with tempfile.TemporaryDirectory(prefix="autometta-card-test-", dir=tmp_root) as tmp:
+    with short_tmpdir(protected) as tmpdir, \
+            tempfile.TemporaryDirectory(prefix="autometta-card-test-", dir=tmp_root) as tmp:
         work = Path(tmp).resolve()
         clone = work / "repo"
         home = work / "home"
@@ -105,7 +123,7 @@ def checkout():
                          AI_QUOTA_DIR=str(quota), AUTOMETTA_CODEX_LIVE_READ="0",
                          AUTOMETTA_CLAUDE_LIVE_READ="0",
                          PHAT_CONTROLLER_HOME=str(controller), PWD=str(clone),
-                         TMPDIR=str(work), XDG_CONFIG_HOME=str(home / "config"),
+                         TMPDIR=tmpdir, XDG_CONFIG_HOME=str(home / "config"),
                          GIT_CONFIG_GLOBAL=str(home / ".gitconfig"))
         # A transport clone has its own object database, even when the
         # subscriber uses linked worktrees or alternates.
@@ -117,15 +135,33 @@ def checkout():
             proc = git(where, *argv, git_env=local_env)
             if proc.returncode:
                 raise ReplayError(proc.stderr.decode(errors="replace").strip() or "clone setup failed")
-        yield clone, local_env
+        deadline = None
+        if dependencies:
+            deadline = time.monotonic() + args.timeout
+            rc, detail = run(
+                ["bash", "-c", '''
+source "$1" || exit $?
+mode=$(worktree_dependency_mode "$2") || exit $?
+if [[ -n "$mode" ]]; then
+    source_dir=$(worktree_dependency_source "$3") || exit $?
+    provision_worktree_dependencies "$source_dir" "$4"
+fi
+''', "card-test", str(scripts / "worktree-readiness.sh"), relative, str(repo), str(clone)],
+                clone, local_env, capture=True, deadline=deadline)
+            if rc:
+                raise ReplayError(detail or "could not provision worktree dependencies")
+        yield clone, local_env, deadline
 
 
-def run(argv, clone, local_env, capture=False, start_marker=None):
+def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None):
     with tempfile.TemporaryFile() as log:
+        timeout = args.timeout if deadline is None else deadline - time.monotonic()
+        if timeout <= 0:
+            raise ReplayError(f"timed out after {args.timeout} seconds")
         proc = subprocess.Popen(argv, cwd=clone, env=local_env, stdin=subprocess.DEVNULL,
                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            rc = proc.wait(timeout=args.timeout)
+            rc = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             raise ReplayError(f"timed out after {args.timeout} seconds")
         finally:
@@ -148,7 +184,7 @@ def run(argv, clone, local_env, capture=False, start_marker=None):
 
 def tool_result(check, argv, *, lint=False):
     try:
-        with checkout() as (clone, local_env):
+        with checkout() as (clone, local_env, _):
             rc, output = run(argv, clone, local_env, capture=True)
         if lint:
             plan = json.loads(output)
@@ -167,13 +203,13 @@ def tool_result(check, argv, *, lint=False):
 
 def replay(check, colour, command=None, *, test_file=None, sandbox=False):
     try:
-        with checkout() as (clone, local_env):
+        with checkout(dependencies=True) as (clone, local_env, deadline):
             if test_file is not None:
                 path = (clone / test_file).resolve()
                 if Path(test_file).is_absolute() or not path.is_relative_to(clone) or not path.is_file():
                     raise ReplayError(f"invalid frozen test path: {test_file}")
                 if path.suffix == ".sh":
-                    syntax, detail = run(["bash", "-n", str(path)], clone, local_env)
+                    syntax, detail = run(["bash", "-n", str(path)], clone, local_env, deadline=deadline)
                     if syntax:
                         raise ReplayError(f"invalid frozen shell test: {detail}")
                     argv = ["bash", str(path)]
@@ -183,11 +219,16 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False):
                     except (SyntaxError, ValueError) as exc:
                         raise ReplayError(f"invalid frozen Python test: {exc}") from exc
                     argv = ["python3", str(path)]
-                else:
+                elif os.access(path, os.X_OK):
                     argv = [str(path)]
+                else:
+                    record("WARN", check,
+                           f"{test_file} has no replay runner (only .sh, .py or an executable file are run); "
+                           "its red proof rests on the card's red Checks")
+                    return
             else:
                 argv = ["bash", "-c", command]
-                syntax, detail = run(["bash", "-n", "-c", command], clone, local_env)
+                syntax, detail = run(["bash", "-n", "-c", command], clone, local_env, deadline=deadline)
                 if syntax:
                     raise ReplayError(f"invalid shell command: {detail}")
             if sandbox:
@@ -198,11 +239,12 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False):
                 seat = [codex, "sandbox", "-P", ":workspace", "-C", str(clone), "--",
                         "bash", "-c", wrapper, "card-test", marker, *argv]
                 try:
-                    rc, detail = run(seat, clone, local_env, start_marker=(marker + "\n").encode())
+                    rc, detail = run(seat, clone, local_env, start_marker=(marker + "\n").encode(),
+                                     deadline=deadline)
                 except (FileNotFoundError, PermissionError) as exc:
                     raise SandboxUnavailable(str(exc))
             else:
-                rc, detail = run(argv, clone, local_env)
+                rc, detail = run(argv, clone, local_env, deadline=deadline)
         if rc in (126, 127) or rc < 0:
             raise ReplayError(f"could not complete command (exit {rc}): {detail}")
         matched = (rc == 0) == (colour == "green")
@@ -226,7 +268,7 @@ def check_inputs(rows):
     identifier = r"`[a-zA-Z_]\w*`"
     row = re.compile(r"- `([^`]+)` \((" + identifier + r"(?:,\s*" + identifier + r")*)\)")
     missing = False
-    with checkout() as (clone, _):
+    with checkout() as (clone, _, _):
         for line in rows:
             match = row.fullmatch(line)
             if not match:
