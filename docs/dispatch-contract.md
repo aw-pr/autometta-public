@@ -209,7 +209,9 @@ The fixer checks overall scope with `git diff <dispatch base> --` and the repair
 
 The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed` until the claim holder arms reassessment for independent verification. The tick calls the same repair operations when it owns a round of the [fix loop](tick-loop.md#fix-loop). Reassessment accepts a fixer decision once, for the stage's latest round and on the fixer's own commit. Collection reports a fixer that exits without a valid envelope as failed whatever the run worktree holds. A landed fixer commit retains the fixer's authorship.
 
-The collector routes a valid receipt by its declared status and leaves the original receipt intact. For `dispute`, it holds any candidate under the round's held ref and reports the dispute claim and evidence. Supporting `criteria` remain in the receipt for diagnosis. Only an accepted `fixed` receipt produces the repair decision used to arm reassessment.
+To preserve historical evidence, a `dispute` receipt may include `notes`, `validation`, or both. Each field, when present, contains 1 to 20 entries. Each note is a string of 1 to 4000 characters. Each validation record has exactly two fields, `command` and `observed`, each a string of 1 to 4000 characters. These fields are permitted only on disputes.
+
+The collector routes a valid receipt by its declared status and leaves the original receipt intact. For `dispute`, it holds any candidate under the round's held ref and reports the dispute claim and evidence. Supporting `criteria`, `notes` and `validation` remain in the receipt for diagnosis. Only an accepted `fixed` receipt produces the repair decision used to arm reassessment.
 
 ## Contract tests: freezing acceptance as executable assertions
 
