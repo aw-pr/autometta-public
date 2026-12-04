@@ -389,9 +389,10 @@ quota_gate_role_dispatch() {
 }
 
 repair_worktree_available() {
-  local repo="$1" stage="$2"
-  [[ ! -e "$repo/state/repair-claims/$stage.json" ]] ||
-    python3 "$script_dir/lib/repair_activity.py" check-housekeeping "$repo" "$stage"
+  local repo="$1" stage="$2" mode="${3:-check-unclaimed}"
+  if [[ "$mode" == check-housekeeping || -e "$repo/state/repair-claims/$stage.json" ]]; then
+    python3 "$script_dir/lib/repair_activity.py" "$mode" "$repo" "$stage"
+  fi
 }
 
 # repair_mode: the unattended, every-subscriber form of requeue-stage.sh.

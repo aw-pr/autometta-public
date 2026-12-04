@@ -18,12 +18,10 @@
 # tree, which this script refused to touch rather than discard; that no
 # longer applies since dispatch never touches repo_root.)
 #
-# --worktree-only removes the run worktree and run branch and does nothing
-# else: no state reset, no halt clearing, no envelope purge. It exists so
-# every caller that needs a stage's worktree gone -- a re-queue, tick.sh's
-# teardown after an ff-merge, tick.sh re-cutting a stale one at dispatch,
-# and reap-worktrees.sh collecting one nobody came back for -- shares this
-# one implementation rather than four copies of the same four git commands.
+# --worktree-only removes only the run worktree and run branch. It refuses
+# removal during an open fix loop or while a fixer or referee is live.
+# Requeue, teardown after an ff-merge, re-cutting a stale worktree and
+# routine reaping share the same removal implementation.
 #
 # --force is required to re-queue a superseded stage. superseded records an
 # operator's decision that the card should not run, so putting it back in the
@@ -53,7 +51,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$script_dir/budget.sh"
 IFS=$' \t\n'
 
-usage() { sed -n '2,44p' "$0"; exit 2; }
+usage() { sed -n '2,/^# Example:/p' "$0"; exit 2; }
 
 original_args=("$@")
 worktree_only=false
@@ -83,8 +81,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     "$script_dir/requeue-stage.sh" "${original_args[@]}"
 fi
 
-# Removing a worktree needs neither yq nor jq, and --worktree-only is called
-# from housekeeping paths that must not fail a tick over a missing tool.
+# The full reset also edits state and budget after the ownership check.
 if [ "$worktree_only" = false ]; then
   for tool in yq jq; do
     command -v "$tool" >/dev/null 2>&1 || { echo "requeue: $tool is required" >&2; exit 1; }

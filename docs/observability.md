@@ -527,24 +527,32 @@ above any plausible stage turnaround.
 
 Stale run worktrees (`<repo>-run-<stage>`) are swept by
 `scripts/reap-worktrees.sh`, which `sweep_repo_retention` calls after every
-tick. Card 33 recorded that nothing collected a worktree left behind by a
-stage that neither completed nor was re-queued; card 39 is that reaper.
+tick. A hold message names the open fix loop, live fixer or live referee
+that still needs the worktree. A live PID on the stage row or in a matching
+active-agent registration holds it even when the loop is closed.
 
-It removes a worktree only when its stage is finished with it, and the
-removal itself goes through `requeue-stage.sh --worktree-only` so there is
-one implementation of it rather than four. It leaves standing, and reports:
+Before removal, `fixer envelope preserved` reports that the reaper saved
+`state/fixers/<stage>.json` under
+`state/uat/<stage>/fix/<round>/envelope-before-reap.json` and pinned the
+run tip at `refs/autometta/fixes/<stage>/reaped-<round>`. This applies
+when the envelope is newer than the committer time of `wip_commit` and
+its bytes are absent from the stage's fix archive. A failed write leaves
+the worktree standing and the reaper reports the reason.
+
+The reaper uses `requeue-stage.sh --worktree-only` for removal. Its other
+keep rules include the following.
 
 | Condition | Why it stays |
 |---|---|
-| stage is `in_progress` | a live worker owns the tree |
-| uncommitted work, other than the known `state/` symlink | on a verifier FAIL the worker's diff is uncommitted by design, and it is the whole of what the operator inspects |
-| run branch holds commits not on the base branch | the stage passed but base had moved, so this is the only local copy of that commit; recorded as `integration.state: awaiting` |
+| stage is current or `in_progress` | dispatch still owns the tree |
+| uncommitted work, other than the known `state/` symlink | removing the tree could discard those changes |
+| run branch has commits outside base without a matching WIP pin | those commits still need the branch. A completed stage is recorded as `integration.state: awaiting` |
+| failed or stalled stage's pinned run tip is its reassessment candidate | further verification uses that checkout |
 | no such stage in `state.yaml` | something else made it |
 
-A reported worktree is reported again on every tick until someone deals with
-it. `autometta status` prints an `awaiting integration` line for each stage
-in the third case, which is the one that needs a person rather than a
-deletion. Run the reaper by hand with `--dry-run` to see what it would do.
+`autometta status` prints an `awaiting integration` line for completed
+stages that still need to land. Run the reaper by hand with `--dry-run` to
+see what it would do.
 
 ## Design constraints
 
