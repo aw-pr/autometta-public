@@ -222,6 +222,12 @@ autometta tui /path/to/target-repo
 autometta dashboard --open
 ```
 
+For one view across every chat and run on the machine, [Cat Herdr](https://github.com/aw-pr/cat-herdr) is a separate terminal dashboard for Claude Code and Codex sessions in tmux. Once it finds Autometta's home directory it adds the live and finished runs with their stage cards, alerts and notices, and it needs no configuration here.
+
+![Cat Herdr listing two chats above an Autometta run unfolded into its stage cards](docs/images/cat-herdr-runs.png)
+
+*Cat Herdr with demo sessions and a demo run.*
+
 After updating this checkout, rerun `scripts/install-homebrew-local.sh`, then `autometta --version` and `autometta check-build`. Pulling source or `brew update` alone does not refresh the installed toolchain. See [deployment](docs/deployment.md) for subscriber refresh and build provenance.
 
 ## Documentation
