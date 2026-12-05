@@ -6,14 +6,14 @@ description: >-
   parallelism plan. Use when the operator asks to "design a run", "plan the
   batch", "queue up a batch", or hands over a set of goals to turn into
   cards. This is the planning half; queueing and minding the live queue
-  belong to add-stage.sh and the phat-controller skill.
+  belong to add-stage.sh and the autometta-escalations skill.
 ---
 
 # Designing a run
 
 A run is designed once, before the first card is queued. Everything below is
 decided here and written down (in the cards and in the queue order), so the
-tick and the controller execute a plan rather than improvising one.
+tick and the orchestration chat execute a plan rather than improvising one.
 
 ## 1. Decompose into cards
 

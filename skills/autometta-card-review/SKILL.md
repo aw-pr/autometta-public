@@ -8,7 +8,7 @@ description: >-
   "review the card", "grill the card", "check the queued cards", or when
   autometta-run-design hands over one card from a batch. Not for planning
   or sizing a batch (autometta-run-design), writing the frozen test
-  (autometta-oracle) or minding a live queue (phat-controller).
+  (autometta-oracle) or minding a live queue (autometta-escalations).
 ---
 
 # Card interview and readiness review
@@ -39,7 +39,7 @@ attempt; it must not become a second implementation before the worker starts.
 
 - Record a preparation allowance alongside the worker/verifier estimate.
   Include authoring, test harness work, reference experiments, cold reads and
-  controller sessions. Compare like units: cached-inclusive tokens with the
+  orchestration chat sessions. Compare like units: cached-inclusive tokens with the
   same token measure, or provider cost with cost. Report cached input separately;
   a dashboard prediction and a historical token estimate are not interchangeable.
 - Default checkpoint: 10% of the expected cost of one worker/verifier attempt.
