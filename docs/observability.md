@@ -56,7 +56,7 @@ For the whole fleet on one screen:
 scripts/fleet-watch.sh
 ```
 
-It prints one row per enabled subscriber (the stage in flight, queue depth, blocked stages, consecutive failures, spend and tick counters against their caps, any halt or pause, the wake-up owner and its lease, waiting escalations), then the quota windows with the age of each reading, then a list of signals. It reads state and writes nothing. A signal is an observation, such as `queue-empty`, `no-live-owner` or `escalation-waiting`; it never names an action. `--json` prints the same picture as data. `--since-digest <digest>` prints one line when the signals that wait for someone are unchanged, which keeps a master chat's check-in cheap (`skills/watch-the-watchers`). Signals that resolve themselves, such as a pause or a session window at its line, are marked `~` and left out of the digest. The picture also lists the last few Claude session windows from the tick's own log: the peak each reached, what was left unused at its reset, how long it sat at or over the line where new cards stop, and the holds and provider limit exits inside it. That is the evidence for moving `window_reserve.percent`. `scripts/fleet-watch-smoke.sh` covers it against a fixture fleet.
+It prints one row per enabled subscriber (the stage in flight, queue depth, blocked stages, consecutive failures, spend and tick counters against their caps, any halt or pause, the wake-up owner and its lease, waiting escalations), then the quota windows with the age of each reading, then a list of signals. It reads state and writes nothing. A signal is an observation, such as `queue-empty`, `no-live-owner` or `escalation-waiting`; it never names an action. `--json` prints the same picture as data. `--since-digest <digest>` prints one line when the signals that wait for someone are unchanged, which keeps a master chat's check-in cheap (`skills/watch-the-watchers`). Signals that resolve themselves, such as a pause or a session window at its line, are marked `~` and left out of the digest. A routine wake held back for a chat prints as a `held routine wake:` line, and raises the signal `routine-wake-held` when that chat also has an action waiting. The picture also lists the last few Claude session windows from the tick's own log: the peak each reached, what was left unused at its reset, how long it sat at or over the line where new cards stop, and the holds and provider limit exits inside it. That is the evidence for moving `window_reserve.percent`. `scripts/fleet-watch-smoke.sh` covers it against a fixture fleet.
 
 To summarise a run at its finish or halt boundary, `scripts/run-summary.sh REPO RUN_ID finished|halted` prints one JSON summary to stdout and writes nothing (see `docs/tick-loop.md`, "Portable run summary").
 
@@ -256,7 +256,10 @@ It answers one question, "do I need to intervene?", in five sections:
   renderer in the tree shares) with its preserved `wip_branch` pin. A
   re-queued stage is back to `pending` and so is correctly absent. A live
   `token-outlier` heartbeat flag also appears here with the current token
-  figure and its multiple of that role's median. The whole section, header
+  figure and its multiple of that role's median. An operator hold
+  (`autometta hold`) appears as `HELD` once it is in force and as `HOLD`
+  while it is scheduled for a later cutoff or armed for the next pause. The
+  whole section, header
   included, renders nothing when there is nothing outstanding.
 - `SPEND AND LOSS`: tokens and estimated cost spent today, lost today
   (non-pass dispatch spend), lost over the last seven days, and the

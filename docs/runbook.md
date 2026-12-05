@@ -140,7 +140,9 @@ editing the checkout does not update it; until you refresh deliberately, run
 
 4. If a dependent card is still pending, ask why before touching state. The
    graph names each blocking parent and its reason. A failed parent, a
-   budget halt and a quota admission hold are different stops. A quota hold
+   budget halt, a quota admission hold and an operator hold are different
+   stops. An operator hold shows in `autometta status` as `operator hold:`
+   and ends only with `autometta release REPO`. A quota hold
    can lift when a fresh reading permits dispatch; a latched budget halt needs
    its cause resolved. See
    [inspecting a stopped run](dependency-graph.md#inspecting-a-stopped-run).
