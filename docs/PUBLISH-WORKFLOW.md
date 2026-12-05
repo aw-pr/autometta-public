@@ -102,7 +102,7 @@ Other guard keys:
 | `publishguard.privatefile` | `HANDOFF.md` | Repeatable. A path that must not be in any tree pushed to PUB; the push is rejected if it is. |
 | `publishguard.historymode` | `preserve` | `preserve` or `squash`; informational in the hook, surfaced in its error text. `install-guards.sh` seeds it. |
 
-`scripts/install-guards.sh` reads these and writes the `git publish` alias (`push PRIV publish && PUBLISH_GUARD_OK=1 push PUB publish:main`). The alias only completes on a `direct` boundary; under `pr` its second push is the one the hook rejects, so use the "Normal publish" recipe instead. If `publicmatch` or `publicremote` are unset, the alias is left inert and the pre-push hook is a no-op on all remotes. That is the correct state on a fresh clone before the operator has set the public-remote details.
+`scripts/install-guards.sh` reads these and writes two aliases. `git publish-pr` pushes `publish` to PRIV, pushes it to PUB as the PR source and prints the `gh pr create` command to run next. `git publish` is the same PR flow under the default `pr` boundary; under `direct` it is the sentinel push (`push PRIV publish && PUBLISH_GUARD_OK=1 push PUB publish:main`). Neither alias runs `gh`, and under `pr` neither pushes public `main`. The "Normal publish" recipe above is the same flow written out. If `publicmatch` or `publicremote` are unset, no alias is written and the pre-push hook is a no-op on all remotes. That is the correct state on a fresh clone before the operator has set the public-remote details.
 
 ## What is private, and how
 
@@ -111,11 +111,14 @@ Other guard keys:
   and runtime contents under `state/`. Tracked state README/marker files describe
   the contract; they are not live runtime snapshots.
 - **Tracked private records:** `HANDOFF.md`, `RUNBOOK.md`, `runs/` and `archive/`
-  remain portable on the private working line. Declare these file or directory
-  paths with repeatable `publishguard.privatefile` settings. The replay helper
-  strips them; the pre-push guard rejects their presence in the candidate tree.
+  remain portable on the private working line. So do the proposals ledger
+  (`memory/proposals.jsonl`), whose evidence points at runs in private
+  repositories, and the review notes under `docs/reviews/`. Declare these file
+  or directory paths with repeatable `publishguard.privatefile` settings. The
+  replay helper strips them; the pre-push guard rejects their presence in the
+  candidate tree.
 - **Public review material:** `stage-cards/`, templates, smoke tests, design
-  notes and shared `memory/` are part of the public project. Keep actual home
+  notes and the rest of shared `memory/` are part of the public project. Keep actual home
   paths, credentials and private service references out of them. Test fixtures
   and configuration examples must use placeholders.
 
@@ -128,7 +131,7 @@ leaving a local setting that the next policy refresh will undo.
 ## Fresh-clone setup (one time)
 
 1. `bash scripts/install-guards.sh` - installs every hook in `scripts/git-hooks/` and seeds a toothless `.publish-guard.local` from the example. The gate stays inert until step 2.
-2. Set the `publishguard.*` keys above, then re-run `bash scripts/install-guards.sh` to write the `git publish` alias.
+2. Set the `publishguard.*` keys above, then re-run `bash scripts/install-guards.sh` to write the `git publish` and `git publish-pr` aliases.
 3. Edit `.publish-guard.local` with your real home-dir patterns, username, and email. Never commit it.
 4. Add the remotes if they are missing:
    ```sh
