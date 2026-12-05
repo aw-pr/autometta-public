@@ -44,7 +44,7 @@ another model-driven controller loop.
 
 ## Commands
 
-Print the current controller status:
+Print the current status of every subscriber:
 
 ```sh
 autometta status

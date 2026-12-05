@@ -367,7 +367,7 @@ cat state/state.yaml
 cat state/budget.json
 ```
 
-Check the controller at a glance:
+Check every subscriber at a glance:
 
 ```sh
 autometta status

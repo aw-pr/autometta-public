@@ -118,11 +118,14 @@ to one backing script.
 | `autometta --version` | Print the resolved build SHA, root, resolution origin and checkout/installed state. In a checkout it uses Git; an installed build uses its `VERSION` stamp. This is distinct from the latest release tag. |
 | `autometta init-host` | One-time host setup: create the Autometta home (`~/.autometta` by default) and its subdirectories. |
 | `autometta init [repo-path]` | Run `init-host`, subscribe the repo and ensure a tmux viewer. Defaults to the current directory. On macOS subscription installs or refreshes the fleet LaunchAgent too. Review generated setup and commit files intended to be tracked; honour existing ignore rules and keep `.autometta.local.yaml` local. Check auth and budget before queueing. |
-| `autometta subscribe [repo-path]` | Subscribe a repo to the controller without the full init flow. Defaults to the current directory. |
+| `autometta subscribe [repo-path]` | Subscribe a repo to the fleet tick without the full init flow. Defaults to the current directory. |
 | `autometta refresh-repo <repo-path> [--dry-run] [--adopt]` | Refresh one subscriber's vendored dispatch contract from the resolved Autometta root. It refuses dirty vendored paths and in-flight work; `--adopt` creates the vendor stamp for a first refresh. |
 | `autometta refresh-all-repos [--dry-run]` | Refresh the vendored dispatch contract across every enabled subscriber, naming every skip or refusal. |
-| `autometta add-stage <repo-path> <stage-card-path>` | Append a stage to a subscribed repo's `state.yaml` from a stage card. It inherits the active `run_id` from the most recent pending or in-progress stage, or starts a new UTC timestamped run when none is active; historic rows are not backfilled. |
-| `autometta status` | Per-repo table: enabled flag, current stage, status, budget (ticks/failures), and the live process plus log path. Any stage whose run branch is still waiting to be merged into its base branch gets an `awaiting integration` line under the repo's row, naming the branch to merge. Reads each subscriber's `state.yaml` and `budget.json`. Requires `yq` and `jq`. `scripts/status.sh --repo <path>` narrows the table to one subscriber; the tmux status pane uses it so an attached dash shows the repo you attached to. |
+| `autometta card-test REPO CARD [--timeout SECS]` | Test a committed card before it is queued. It replays the card in a disposable clone with a disposable home: strict lint, the contract gate, the frozen test on the dispatch base (which must fail there) and each declared check. A FAIL exits 1. The receipt is `state/card-tests/<stage-id>.json`. See [the dispatch contract](docs/dispatch-contract.md#card-lint). |
+| `autometta add-stage <repo-path> <stage-card-path>` | Append a stage to a subscribed repo's `state.yaml` from a stage card. It inherits the active `run_id` from the most recent pending or in-progress stage, or starts a new UTC timestamped run when none is active; historic rows are not backfilled. It warns when the card has no fresh passing `card-test` receipt and ends the preparation meter if one was started for this card; neither blocks the insertion. |
+| `autometta prep-start CARD --checkpoint TOKENS [--source ROLE FAMILY FILE ...]`, `autometta prep-stop`, `autometta prep-usage --since ISO [--until ISO] --source ROLE FAMILY FILE ...` | Measure what card preparation costs. `prep-start` begins a meter for one card in the target repo and tells the authoring chat when measured tokens reach 50% and 100% of the checkpoint. `prep-stop` ends it, as does inserting that card. `prep-usage` prints the receipt for a period. See [the cost log](docs/cost-log.md#preparation-meter). |
+| `autometta attempts show <repo> <stage>`, `autometta attempts backfill <repo> [<stage>] [--write]` | Read a stage's attempt ledger: every attempt, fixer round and the dispatch total. `backfill` previews events derived from the cost log for stages that have no ledger, and `--write` saves them. See [observability](docs/observability.md). |
+| `autometta status` | Per-repo table: enabled flag, current stage, status, budget (ticks/failures), and the live process plus log path. Any stage whose run branch is still waiting to be merged into its base branch gets an `awaiting integration` line under the repo's row, naming the branch to merge. Reads each subscriber's `state.yaml` and `budget.json`. An `operator hold:` line appears while a hold is held, scheduled or armed, and a `budget overrun:` line when recorded spend or work ticks have reached a binding cap. Requires `yq` and `jq`. `scripts/status.sh --repo <path>` narrows the table to one subscriber; the tmux status pane uses it so an attached dash shows the repo you attached to. |
 | `autometta graph [--repo <repo-path>] [--json]` | Read-only dependency readiness, blockers and landed-code evidence. See [the dependency guide](docs/dependency-graph.md). |
 | `autometta attach [repo-path] [--dry-run]` | Open or refresh the tmux viewer (`autometta-<repo>`). An ordinary subscriber gets `tui`, `repo` (full-window repo ticker) and `log` windows. The `autometta-autometta` control-plane session opens `tui`, `repo`, `status`, `fleet` and `log`, but still lands on the repo-scoped page. An interactive attach replaces an existing viewer so ticker changes take effect; `--dry-run` prints the commands and `--ensure` (used by `init`) creates only when absent. A separate job refreshes fleet `data.json` every 120 seconds. Orphaned viewers whose subscriber is disabled or gone are reported. |
 | `autometta tui [repo-path]` | Open the full-screen terminal UI for one repo, defaulting to the current directory. It polls the shared per-repo dashboard aggregate every five seconds. |
@@ -148,6 +151,7 @@ to one backing script.
 | `autometta wake <enable\|disable\|status\|acknowledge\|renew> [options]` | Manage optional native idle wake-ups for orchestration chats. Use `enable --lease-until <UTC time>` with a chat session to set its end up to seven days ahead, or `renew` from an operator terminal to renew all live owners without a delivery error. See [the wake-up contract](docs/tick-loop.md#bounded-native-idle-wake-ups) for leases, caps and delivery requirements. |
 | `autometta retro-grade [--last N] [--dry-run]` | Build and optionally submit an Anthropic Message Batch that re-runs the current verifier rubric over recent completed stages. |
 | `autometta proposals <verb> [args]` | The harness proposals ledger, `memory/proposals.jsonl`. `add` records a suggested harness change with its evidence; `list` shows open items; `approve`, `reject`, `merge`, `card` and `land` record the weekly review's decisions and the card and commit that followed; `unlifted` lists verifier `HARNESS:` lines across the subscriber registry that no proposal cites yet, and `dismiss` records one as outside the harness; `lint` gates the file. Every write needs the recording agent's identity (`--agent` or `$AUTOMETTA_AGENT`). See [learning log](docs/learning-log.md). |
+| `autometta lessons match REPO CARD --role author\|worker\|verifier [--json]`, `autometta lessons match REPO --role orchestrator [--json]`, `autometta lessons outcomes REPO [--id ID] [--json]` | Read advice from the proposals ledger. `match` ranks the lessons relevant to a card's paths and capability tags, or the lessons tagged for orchestration chats. `outcomes` lists which lessons each dispatch was shown and the verdict that followed. Both are read-only. See [learning log](docs/learning-log.md). |
 | `autometta install-launchagent [<repo-path>] [--interval N]` | macOS: install one fleet LaunchAgent, `com.autometta.tick.fleet`, once per machine. Subscribing a repo re-runs this idempotent installer; it removes legacy tick agents. The interval is in seconds (default 300). |
 | `autometta uninstall-launchagent [<repo-path>]` | macOS: without a repo, remove `com.autometta.tick.fleet`. With a repo, remove only its legacy tick agent and leave the fleet agent unaffected; the repo need not exist. A repo named `fleet` is refused. |
 | `autometta uninstall-launchagent-phat-controller` | macOS: unload and remove the retired phat-controller LaunchAgent. Safe to run when none is installed. |
@@ -232,7 +236,8 @@ autometta install-launchagent /path/to/target-repo --interval 120
 ```
 
 On Linux, use cron per `docs/setup.md`. Then walk away and inspect in the
-morning with `autometta status`, `state/state.yaml`, and the controller log.
+morning with `autometta status`, `state/state.yaml`, and the tick log
+(`$AUTOMETTA_HOME/log/tick-YYYY-MM-DD.log`).
 
 ### State lifecycle
 
@@ -279,9 +284,9 @@ tick writes `halted: true` with one of these canonical `halt_reason` values:
   `idle_tick_cap` is set.
 - `idle-tick-cap` - idle ticks used reached `idle_tick_cap`, where one is set.
 - `failure-cap` - consecutive failures reached `consecutive_failure_cap`.
-- `dirty-working-tree` - tree was not clean when the tick tried to advance
-  state (note: a worker is allowed to leave the tree dirty while
-  `current_stage` is non-null; the halt only fires otherwise).
+- `dirty-working-tree` - retired. Dispatch runs in a sibling worktree, so the
+  tick no longer halts on the shared tree. A budget file that still records
+  it is historical, and the reason clears at the next window.
 - `yq-missing` - the `yq` binary was not on PATH.
 - `invalid-stage-id` - a stage id failed the id-format validator.
 - `state-corrupt` - the top-of-tick integrity guard found `state.yaml`
@@ -477,8 +482,9 @@ current run, live agents, escalations (with the pending count from
 completed card outcomes and the fourteen-day spend view.
 
 Use `[` and `]` to change page, `j`/`k` or the arrow keys to move, and Enter to
-pin a card. On the run page, `1` to `4` select a panel and Tab cycles them.
-`q` quits.
+pin a card. On the run page, `0` to `4` focus a panel (`0` is the card detail)
+and Tab cycles them. On the history page `1` and `2` switch page, and Esc
+returns to the run page. `q` quits.
 
 The TUI polls `scripts/aggregate-dashboard.sh --repo <path>` asynchronously
 every five seconds, so a slow read never freezes keyboard input and every
