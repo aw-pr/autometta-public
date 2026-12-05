@@ -307,7 +307,13 @@ unfilled placeholders, unresolved decisions, unexplained same-family pairings,
 missing budgets or required headings, missing inputs, unclaimed deliverables,
 absolute home-directory paths, and invalid contract-test declarations. Its
 default mode warns and exits successfully; `--strict` refuses any card with a
-finding. Run a new card through `scripts/card-lint.sh --strict <card>` before
+finding. It reports every missing input, not only the first. It applies the
+admission rules of `add-stage`, so an unparseable Gate, Path claims, Depends
+on or Dispatch line is a lint finding before it is a queue refusal. It
+refuses a Spend basis that does not begin with a token figure such as `4M`
+or `1.5M`, which the fix loop could not parse. `card-lint.sh [--strict]
+--json <card>` prints the findings and the card's declared checks as JSON.
+Run a new card through `scripts/card-lint.sh --strict <card>` before
 queueing. Obtain one independent cross-family cold read by default and record
 any authorised pairing exception on the card.
 
@@ -532,14 +538,15 @@ clears it at the start of the next run window regardless of reason (see
 tick" (return code 2; caller must preserve the recorded reason rather
 than overwrite it).
 
-**`budget_ensure_window` is the only thing that clears a halt.** Nothing
-else in the loop unlatches one, by design: two clearing paths in one file
-is how a halt stops meaning anything, and the budget file is the only
-safety the design has. An operator clears a halt by editing
-`state/budget.json`, or `scripts/requeue-stage.sh` clears a `failure-cap`
-halt as part of re-queueing (and refuses, non-zero, if a spend cap is
-still blown). A halt whose cause is no longer true is not re-tested
-mid-window; it holds until the window rolls.
+**`budget_ensure_window` is the only thing in the tick that clears a
+halt.** Nothing else in the loop unlatches one, by design: two clearing
+paths in one file is how a halt stops meaning anything, and the budget file
+is the only safety the design has. An operator clears a halt with
+`autometta tick --reset-halt` (add `--reset-tokens` for a token breach), and
+`scripts/requeue-stage.sh` clears one as part of re-queueing. It refuses
+with exit 3, leaving the halt latched, while a spend cap is still exhausted.
+Do not edit `state/budget.json` by hand. A halt whose cause is no longer
+true is not re-tested mid-window; it holds until the window rolls.
 
 The rc-2 log line is rate-limited rather than emitted every tick.
 `budget_should_log_halt` (`scripts/budget.sh`) allows one line per

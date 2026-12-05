@@ -215,7 +215,11 @@ remain serial; new cards should declare that choice and pass
 `scripts/card-lint.sh --strict` before queueing. `add-stage` validates claims
 and the format of a named contract test's digest, but does not run card lint
 or prove the digest matches the file. Use the contract gate and card lint for
-that check. Claims are a dispatch precondition,
+that check. Strict lint applies the same admission rules, so a card that
+passes it is not refused here for its Gate, Path claims, Depends on or
+Dispatch line. `add-stage` also warns when the card has no fresh passing
+`autometta card-test` receipt, and ends the preparation meter if one was
+started for this card. Neither blocks the insertion. Claims are a dispatch precondition,
 not a landing guarantee: after N passes, the tick checks both actual diffs and
 escalates rather than rebasing on any file overlap or conflict.
 

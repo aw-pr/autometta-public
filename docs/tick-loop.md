@@ -442,7 +442,7 @@ The tick terminates the recorded worker wrapper and every descendant with TERM, 
 
 The next tick respects `consecutive_failure_cap` and halts the loop if exceeded.
 
-**Automatic retry.** After the budget, halt and pause checks, the tick retries a `stalled` worker once if its pid is absent or dead and neither `state/envelopes/<id>.json` nor `state/handoffs/<id>.json` exists. An empty stall marker qualifies; `dispatch_configuration_fault:*`, `run_worktree_failed`, `dispatch_base_tip_unresolved` and `card_missing` do not. It first calls `preserve_failed_work`, aborting on preservation failure, then `requeue-stage.sh --keep-budget` and records `auto_retries: 1` (absent means 0). This leaves budget and failure counters untouched; the pending stage still passes every ordinary dispatch gate, including quota reserve and schedule stop. An operator requeue resets `auto_retries` to 0. Before a mechanical retry, the tick checks card metadata `Recovery attempt` against `Recovery attempts` (defaults1 and3 for older cards); exhausted or malformed explicit values hold the retry. The orchestration chat advances the recorded attempt when authorising a repaired dispatch. This per-attempt field is not the recovery allowance: the standard policy records ten total worker attempts on the card, including mechanical retries, and preserves that count across requeues. A verifier FAIL on implementation criteria is repaired inside the tick's bounded [fix loop](#fix-loop) rather than restarted blindly; what the loop leaves is diagnosed and repaired by the orchestration chat on failure hooks, under existing limits. A second death, worker FAIL, verifier failure, deterministic fault or halt stays in its alert status and goes to the escalation folder for a decision.
+**Automatic retry.** After the budget, halt and pause checks, the tick retries a `stalled` worker once if its pid is absent or dead and neither `state/envelopes/<id>.json` nor `state/handoffs/<id>.json` exists. An empty stall marker qualifies; `dispatch_configuration_fault:*`, `run_worktree_failed`, `dispatch_base_tip_unresolved` and `card_missing` do not. It first calls `preserve_failed_work`, aborting on preservation failure, then `requeue-stage.sh --keep-budget` and records `auto_retries: 1` (absent means 0). This leaves budget and failure counters untouched; the pending stage still passes every ordinary dispatch gate, including quota reserve and schedule stop. An operator requeue resets `auto_retries` to 0. Before a mechanical retry, the tick checks card metadata `Recovery attempt` against `Recovery attempts` (defaults 1 and 3 for older cards); exhausted or malformed explicit values hold the retry. The orchestration chat advances the recorded attempt when authorising a repaired dispatch. This per-attempt field is not the recovery allowance: the standard policy records ten total worker attempts on the card, including mechanical retries, and preserves that count across requeues. A verifier FAIL on implementation criteria is repaired inside the tick's bounded [fix loop](#fix-loop) rather than restarted blindly; what the loop leaves is diagnosed and repaired by the orchestration chat on failure hooks, under existing limits. A second death, worker FAIL, verifier failure, deterministic fault or halt stays in its alert status and goes to the escalation folder for a decision.
 
 **Provider-limit refusal.** A worker that exits with no envelope and a log matching a provider limit pattern is treated as an instant refusal, rewound to `pending` with nothing counted, only if the log was last written within `USAGE_LIMIT_INSTANT_SECONDS` (60) of `started_at`. A later exit has its work pinned on `wip/<stage>-attempt-N` before the stage is rewound, and after `USAGE_LIMIT_MAX_REWINDS` (2) such rewinds the exit takes the ordinary missing-envelope path. See [gotcha 23](./lessons.md#headless-gotcha-23-a-limit-match-mid-run-rewound-the-stage-and-lost-the-work) for the account.
 
@@ -653,8 +653,9 @@ unmarked landings and quota-clear broadcasts use routine capacity.
   wake waiting behind it, subject to the same fleet cooldown and rate caps.
 
 Safety counters and outstanding reservations live in
-`$AUTOMETTA_HOME/wakeups/state.json`, protected by a non-blocking lock and atomic
-writes. The defaults are fixed in `scripts/lib/wakeups.py`. An operator may set
+`$AUTOMETTA_HOME/wakeups/state.json`, protected by a lock and atomic
+writes. Most paths give up on a busy lock rather than wait; the Claude idle
+listener waits for it. The defaults are fixed in `scripts/lib/wakeups.py`. An operator may set
 the rate bounds for one run with `scripts/wakeups.sh limits --set NAME=VALUE`
 (`hourly_cap`, `daily_cap`, `routine_hourly_cap`, `routine_daily_cap`,
 `chat_routine_daily_cap`, `card_hourly_cap`, `cooldown_seconds`, `per_flush`).
@@ -720,8 +721,8 @@ Claude waiters; it cannot retract a message already handed to Codex. After
 reviewing an ambiguous delivery in the native queue, explicitly clear only that
 reservation with `scripts/wakeups.sh acknowledge --session <id> --batch <id>`.
 This does not acknowledge an escalation or reset rate counters. Never clear a
-reservation or raise limits solely because a wake-up asks you to. The CLI also
-exposes these commands as `autometta wake` after the next Homebrew rebuild.
+reservation or raise limits solely because a wake-up asks you to. The CLI
+exposes the same commands as `autometta wake`.
 
 Install through mcp-hub as usual, then restart existing chats and complete the
 native hook trust review. Both families retain informational hook delivery if
