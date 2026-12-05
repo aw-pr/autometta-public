@@ -150,7 +150,7 @@ Run the `repo-publish-audit` skill before publishing if more than ten-ish commit
 
 Read these before a publish and raise each with the operator. Remove a note once it is settled.
 
-- **External dependency on the operator's own scripts directory (added 2026-12-02).** `scripts/fleet-spinup.sh` and `skills/autometta-fleet-run` start chats through launchers that are not part of this repo (`tcl`, `tclf`, `tcls`, `tcxs`, `tcxt`, `tcxl`, `tcxa`, found on `PATH`), and the skill also names `ta`, `pa` and `ags`. A public reader does not have them, so fleet spin-up fails for anyone else with "launcher is not on PATH". Before publishing, decide whether to publish those launchers, document the launcher contract as a prerequisite in `docs/setup.md`, or hold the fleet spin-up back from the public tree.
+None open.
 
 ## History note (the first publish, done once)
 

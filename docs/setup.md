@@ -89,6 +89,54 @@ The host remains off until enabled. Use
 exposes the same controls as `autometta wake` once this revision is installed.
 See [Escalations](tick-loop.md#escalations) for scope and delivery semantics.
 
+### Optional: launchers for fleet start-up
+
+`scripts/fleet-spinup.sh` and the `autometta-fleet-run` skill start one
+orchestration chat per subscriber. They do not start `claude` or `codex`
+themselves. Each chat is started by a launcher command found on `PATH`, and
+the launchers are the operator's own scripts. They are not part of this repo,
+`autometta check-deps` does not look for them, and nothing else in Autometta
+needs them. Without one, the plan stops with `launcher <name> is not on PATH`
+and exit 2 before anything is launched.
+
+To use fleet start-up, supply launchers that meet this contract. It is all the
+script relies on:
+
+- A launcher is called from the subscriber's repo root as
+  `<launcher> <name>-orch --no-attach -e <effort> <prompt>`.
+- It starts a durable interactive chat in a detached tmux session, in that
+  directory, with the prompt as the chat's first message. The launcher decides
+  the model. The prompt names a brief file, so nothing is typed into a pane.
+- It names the session `<name>-orch-<suffix>`, where the suffix is the
+  launcher's own name without its first character: `tcl` called for `my-repo`
+  gives `my-repo-orch-cl`. The plan looks for that session to decide whether a
+  chat already exists.
+- It exits 0 within 180 seconds and prints the session name as its last line
+  of output. With no output the script assumes the name above. A non-zero
+  exit is reported as `failed`, with the launcher's stderr as the reason.
+- The session still exists after `AUTOMETTA_FLEET_SETTLE_SECONDS` (default 8).
+  Otherwise the row is reported as `died`.
+
+The model names an operator can say map to these launcher names:
+
+| Family | Model | Launcher |
+| --- | --- | --- |
+| `claude` | `opus` (the default) | `tcl` |
+| `claude` | `fable` | `tclf` |
+| `claude` | `sonnet` | `tcls` |
+| `codex` | `sol` | `tcxs` |
+| `codex` | `terra` | `tcxt` |
+| `codex` | `luna` | `tcxl` |
+| `codex` | `astra` (the Codex default) | `tcxa` |
+
+Put scripts with those names on `PATH`, or name your own. Any other value of
+`--model`, given together with `--family`, is taken as a launcher name.
+`AUTOMETTA_FLEET_CLAUDE_LAUNCHER` and `AUTOMETTA_FLEET_CODEX_LAUNCHER` change
+the launcher used when no model is named. A Codex launcher has to start a
+socket-backed session for native idle wake-ups to reach the chat. The skill
+also mentions `ta`, `pa` and `ags` for attaching to a started session; they
+are the operator's shortcuts, and `tmux attach -t <session>` does the same job.
+
 ## 3. Per-repo subscription
 
 Subscribe one repository to the tick loop:
