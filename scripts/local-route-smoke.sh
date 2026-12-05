@@ -66,6 +66,7 @@ argv_is() {
 autometta_root="$(autometta_self_root "$script_dir")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+export AUTOMETTA_HOME="$tmp/controller-home" PHAT_CONTROLLER_HOME="$tmp/controller-home"
 
 # Directories that hold the tools every scenario needs (yq, jq, python3, git,
 # core utils), deliberately excluding /usr/local/bin so the real ollama
@@ -485,7 +486,6 @@ cat >"$attr_repo/state/budget.json" <<JSON
 JSON
 
 (
-  export PHAT_CONTROLLER_HOME="$attribution_home"
   # shellcheck source=./tick.sh
   source "$autometta_root/scripts/tick.sh"
   wt="$(ensure_run_worktree "$attr_repo" 60-attribution-fixture dev)"

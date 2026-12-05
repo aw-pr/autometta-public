@@ -248,6 +248,27 @@ jq -c 'select((.usage_status // "legacy") != "recorded")' state/cost-log.jsonl
 jq -r 'select(.role=="verifier") | "\(.stage_id) hit=\(.cache_hit_rate)"' state/cost-log.jsonl
 ```
 
+### Preparation meter
+
+Run `autometta prep-start CARD --checkpoint TOKENS` in the target repository
+at the start of authoring. Use a positive cache-inclusive token count, normally
+10% of the estimate for one worker and verifier attempt. The command prints
+the UTC start for the full receipt. One card can be active per repository.
+
+The meter reads the eligible parent chat's transcript and, for Claude, its
+sibling `<transcript-stem>/subagents/agent-*.jsonl` files. Repeat
+`--source ROLE FAMILY FILE` at start for additional `preparation` or
+`cold-read` files from `claude` or `codex`, including separately located
+Codex child transcripts. Each chat receives the card, measured tokens and
+checkpoint at the first eligible hook at or above 50% and 100%. A jump across
+both produces two lines. Missing or incomplete readings defer delivery.
+Known tokens still count when a price is unavailable.
+
+Take the full receipt at checkpoint and admission. The operator's checkpoint
+decision, budget and admission rules still apply. Run `autometta prep-stop`
+to end the interval explicitly. Insertion of the active card also ends it.
+A failed insertion or insertion of a different card leaves measurement active.
+
 ### Session receipts
 
 `autometta prep-usage` reads explicit Claude and Codex JSONL transcript files

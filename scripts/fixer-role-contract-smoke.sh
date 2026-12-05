@@ -200,15 +200,13 @@ case_a_restore() {
 
 case_a_own_limit() {
   fixture 10; take_claim
+  expect_refusal "(a-own-limit) no worker attempts remain"
+  grep -Fq 'fixer round limit reached' "$out" || die "(a-own-limit) missing ceiling refusal"
+  case_name="${case_name}-2"; mkdir -p "$scratch/$case_name"
+  fixture; set_field '.fixer_round = 8'; take_claim
   local rc=0
   run_fix || rc=$?
-  [[ "$rc" == 0 && "$(field .fixer_round)" == 1 ]] || die "fix refused a stage whose implementation attempts are spent: $(tail -n 1 "$out")"
-  kill "$(field .fixer_pid)" 2>/dev/null || true
-  case_name="${case_name}-2"; mkdir -p "$scratch/$case_name"; rm -f "$FIXER_CAPTURE_DIR"/*
-  fixture; set_field '.fixer_round = 9'; take_claim
-  rc=0
-  run_fix || rc=$?
-  [[ "$rc" == 0 && "$(field .fixer_round)" == 10 ]] || die "fix refused round 10 of 10: $(tail -n 1 "$out")"
+  [[ "$rc" == 0 && "$(field .fixer_round)" == 9 ]] || die "fix refused the ninth available round: $(tail -n 1 "$out")"
 }
 
 case_b_status() { fixture; set_field '.status = "stalled" | del(.verifier_artefact)'; rm "$repo/state/verifiers/$stage.json"; take_claim; expect_refusal "(b) stalled stage"; }
@@ -312,8 +310,9 @@ case_k_readers() {
   kill "$p" 2>/dev/null || true
   set_field '.fixer_pid = null | .fixer_round = 1 | .fixer_identity = "x" | .fixer_started_at = null | .fixer_tokens = 5'
   "$root/scripts/requeue-stage.sh" --keep-budget "$repo" "$stage" >/dev/null 2>&1 || die "(k) requeue-stage.sh failed"
-  [[ "$(yq -o=json '.stages[0] | [.fixer_pid, .fixer_round, .fixer_identity, .fixer_started_at, .fixer_tokens] | map(select(. != null)) | length' "$yaml")" == 0 ]] \
-    || die "(k) requeue-stage.sh left fixer properties on the stage"
+  [[ "$(yq -o=json '.stages[0] | [.fixer_pid, .fixer_identity, .fixer_started_at, .fixer_tokens] | map(select(. != null)) | length' "$yaml")" == 0 ]] \
+    || die "(k) requeue-stage.sh left live fixer properties on the stage"
+  [[ "$(field .fixer_round)" == 1 ]] || die "(k) requeue lost the cumulative fixer round"
 }
 
 case_l_family() {

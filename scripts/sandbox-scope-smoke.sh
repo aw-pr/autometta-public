@@ -11,7 +11,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixture="$(mktemp -d)"
 fixture="$(cd "$fixture" && pwd -P)"
 trap 'chmod -R u+w "$fixture" 2>/dev/null || true; rm -rf "$fixture"' EXIT
-export PHAT_CONTROLLER_HOME="$fixture/controller"
+export AUTOMETTA_HOME="$fixture/controller" PHAT_CONTROLLER_HOME="$fixture/controller"
 mkdir -p "$PHAT_CONTROLLER_HOME/log"
 # tick.sh resolves its controller paths while it is sourced; it also sources
 # models.sh through cost-log.sh.

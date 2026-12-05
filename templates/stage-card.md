@@ -39,7 +39,7 @@ limits override this default. Diagnose and repair before requeue; preserve
 failed evidence and append actual dispatches to a Recovery log. Existing
 budget/quota gates remain binding. See skills/autometta-escalations.
 Optional fix loop lines, omitted unless a card needs to change a default:
-`Fix rounds` (10 when absent, falling back to Recovery attempts), `Loop
+`Fix rounds` (defaults to attempts left, so attempt 1 of 10 allows 9 rounds), `Loop
 allowance` (three times the leading figure in Spend basis when absent) and
 `Amendment authority` (decide-and-flag when absent; park records a proposed
 amendment for the operator instead of applying it). -->
@@ -137,12 +137,24 @@ All files listed here must be created or modified. Paths are relative to repo ro
 its acceptance value, operator-approved range and units, and the regression
 command that must still pass. See “Tuning after landing” in docs/dispatch-contract.md. -->
 
+<!-- Replace the examples below with literal commands and the exit expected on the dispatch base.
+Keep explanations with the criteria. A red check must run and fail for the intended reason. -->
+
+## Checks
+
+- red: bash scripts/example-contract-smoke.sh
+- green: bash scripts/example-regression-smoke.sh
+
 ## Acceptance criteria
 
 The verifier will check each of these. Failure of any one is a failure of the stage.
 
 <!--
-Each criterion names the seat that judges it and the command that produces its evidence. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion. -->
+Each criterion names the seat that judges it and the command that produces its evidence. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion.
+A criterion proving a new file names its exact path and compares its content
+with the base using a hash or byte comparison. Stacked replay stages files, so
+use index staging only when staging itself is a deliverable. Record the status
+before and after replay. -->
 
 <<numbered-list-of-acceptance-criteria>>
 
@@ -154,8 +166,8 @@ Required for any stage with executable acceptance (see the autometta-oracle skil
 - **Test file:** <<contract-test-path-or-None>>
 - **Assertions digest:** <<sha256-of-frozen-block-or-None>>
 <!--
-Oracle proof: which assertion fails today on the base and why, and that a throwaway reference passed every assertion, or why that step was skipped. -->
-- **Oracle proof:** <<fails-today-at-and-reference-result>>
+Oracle proof records the assertion that fails on the base and why. Add positive proof if a named risk on the card calls for it. -->
+- **Oracle proof:** <<base-assertion-and-observed-failure>>
 
 ## Out of scope
 
@@ -165,7 +177,12 @@ Oracle proof: which assertion fails today on the base and why, and that a throwa
 
 - **Worker wall-clock:** <<worker-wall-clock-budget>>
 - **Verifier wall-clock:** <<verifier-wall-clock-budget>>
-- **Spend basis:** <<spend-basis>>
+<!--
+Spend basis must begin with a token figure the fix loop can parse, followed by
+the reasoning. Use digits with a trailing `M` and an optional decimal point,
+such as `4M` or `1.5M`. A prose opening such as `About 4M` or `One attempt is`
+stops the fix loop opening. Only one line may begin `- **Spend basis:**`. -->
+- **Spend basis:** <<token figure first, such as 4M, then the reasoning>>
 
 ## Dispatch envelope
 

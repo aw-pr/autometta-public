@@ -2,8 +2,9 @@
 # AUTOMETTA-CONTRACT-NONE reason=regression for the operator-authorised recovery policy
 set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$script_dir/tick.sh"
 tmp="$(mktemp -d)"
+export AUTOMETTA_HOME="$tmp/controller" PHAT_CONTROLLER_HOME="$tmp/controller"
+source "$script_dir/tick.sh"
 trap 'rm -rf "$tmp"' EXIT
 card="$tmp/card.md"
 fail() { echo "FAIL: recovery policy: $1" >&2; exit 1; }

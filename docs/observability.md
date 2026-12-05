@@ -44,7 +44,7 @@ another model-driven controller loop.
 
 ## Commands
 
-Print the current controller status:
+Print the current status of every subscriber:
 
 ```sh
 autometta status
@@ -56,7 +56,7 @@ For the whole fleet on one screen:
 scripts/fleet-watch.sh
 ```
 
-It prints one row per enabled subscriber (the stage in flight, queue depth, blocked stages, consecutive failures, spend and tick counters against their caps, any halt or pause, the wake-up owner and its lease, waiting escalations), then the quota windows with the age of each reading, then a list of signals. It reads state and writes nothing. A signal is an observation, such as `queue-empty`, `no-live-owner` or `escalation-waiting`; it never names an action. `--json` prints the same picture as data. `--since-digest <digest>` prints one line when the signals that wait for someone are unchanged, which keeps a master chat's check-in cheap (`skills/watch-the-watchers`). Signals that resolve themselves, such as a pause or a session window at its line, are marked `~` and left out of the digest. The picture also lists the last few Claude session windows from the tick's own log: the peak each reached, what was left unused at its reset, how long it sat at or over the line where new cards stop, and the holds and provider limit exits inside it. That is the evidence for moving `window_reserve.percent`. `scripts/fleet-watch-smoke.sh` covers it against a fixture fleet.
+It prints one row per enabled subscriber (the stage in flight, queue depth, blocked stages, consecutive failures, spend and tick counters against their caps, any halt or pause, the wake-up owner and its lease, waiting escalations), then the quota windows with the age of each reading, then a list of signals. It reads state and writes nothing. A signal is an observation, such as `queue-empty`, `no-live-owner` or `escalation-waiting`; it never names an action. `--json` prints the same picture as data. `--since-digest <digest>` prints one line when the signals that wait for someone are unchanged, which keeps a master chat's check-in cheap (`skills/watch-the-watchers`). Signals that resolve themselves, such as a pause or a session window at its line, are marked `~` and left out of the digest. A routine wake held back for a chat prints as a `held routine wake:` line, and raises the signal `routine-wake-held` when that chat also has an action waiting. The picture also lists the last few Claude session windows from the tick's own log: the peak each reached, what was left unused at its reset, how long it sat at or over the line where new cards stop, and the holds and provider limit exits inside it. That is the evidence for moving `window_reserve.percent`. `scripts/fleet-watch-smoke.sh` covers it against a fixture fleet.
 
 To summarise a run at its finish or halt boundary, `scripts/run-summary.sh REPO RUN_ID finished|halted` prints one JSON summary to stdout and writes nothing (see `docs/tick-loop.md`, "Portable run summary").
 
@@ -83,7 +83,7 @@ zero. Fixer rounds have their own count.
 | `verdict` | `tick.sh` when it consumes the verifier artefact. Keyed by the report's SHA-256. |
 | `requeued` | `requeue-stage.sh` after the state reset. Keyed by UTC time and script PID. |
 | `reassessed` | `phat-controller reassess` after arming the stage. Keyed by the decision file's SHA-256. |
-| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. |
+| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. `candidate` is null for a dispute, a blocked round or a round with no valid envelope. |
 | `landed` | `tick.sh` after the PASS commit is available, before integration. Keyed by commit SHA. |
 
 Readers skip lines that do not parse. Event summaries skip event types they
@@ -120,13 +120,19 @@ with `j`/`k`; `o` pages that card read-only in a tmux window, and `O` opens it i
 the desktop's default viewer, which can usually write to it. The escalations
 panel title carries the pending count from `scripts/escalations.sh list`.
 
-The pinned card shows worker attempts used against the recovery ceiling
-(`?` if unknown), the last twelve verdicts and any fixer rounds from
-`attempts_ledger`. An ellipsis marks earlier verdicts. It also shows
-cache-inclusive tokens, estimated cost in USD and the attempts covered by
-`stage_totals`. `verifier runs` counts verifier dispatches against the
-verifier cap (three by default). The attempt count above it tracks worker
-dispatches against the card's `Recovery attempts` ceiling.
+The pinned card shows `attempts_ledger.attempts` against
+`attempts_ledger.ceiling` (`?` if unknown) with up to the last twelve
+verdicts. An ellipsis marks earlier verdicts. The separate **Fix loops**
+field shows `attempts_ledger.fixer_rounds` against
+`attempts_ledger.fixer_ceiling` (`?` if unknown). Card 228 defines that
+effective ceiling as the card's `Fix rounds` limit bounded by the recovery
+attempts left after counting the current attempt. A dash (`-`) means no
+fix loop has opened. The web dashboard sorts its **Fix loops** column
+numerically by `fixer_rounds` within each side of the queue boundary.
+
+The pinned card also shows cache-inclusive tokens, estimated cost in USD
+and the attempts covered by `stage_totals`. `verifier runs` counts verifier
+dispatches against the verifier cap (three by default).
 
 The **This run** panel shows cache-inclusive tokens, estimated cost, attempts
 and any fixer rounds from `current_run.run_totals`. In both totals, tokens
@@ -230,13 +236,17 @@ It answers one question, "do I need to intervene?", in five sections:
   running dispatch's live share (`40% of typical`, amber from 200%, red when
   the heartbeat flags a token outlier), the acting family and identity,
   elapsed against the card's declared wall-clock budget, tokens spent on the
-  stage so far, and, while verifying, the attempt count against the cap.
+  stage so far, and the ledger's worker attempts and fix loops in separate
+  fields with the same counts and ceilings as the pinned card. While
+  verifying, `verifier runs` shows `verifier_attempts` against
+  `verifier_attempt_cap`. For a stage without a ledger, the ticker shows
+  the verifier count as `attempt` while verifying.
   Elapsed against budget is real time spent, not work done, and never clamps
   at 99% or 100%; a stage past its budget reads `OVER BUDGET` with the true
   percentage. The live share is spend against a typical dispatch, not work
   done either, and half of all dispatches pass 100%. A narrow pane drops the
-  token count first, then the live share. When nothing is live, it reads
-  `idle`.
+  token count first, then the live share, verifier runs, fix loops and
+  worker attempts in that order. When nothing is live, it reads `idle`.
 - `NEXT`: a counts line (stages done, outstanding, and how many of those are
   escalated), then the next few queued stages with the family that will
   work each.
@@ -246,7 +256,10 @@ It answers one question, "do I need to intervene?", in five sections:
   renderer in the tree shares) with its preserved `wip_branch` pin. A
   re-queued stage is back to `pending` and so is correctly absent. A live
   `token-outlier` heartbeat flag also appears here with the current token
-  figure and its multiple of that role's median. The whole section, header
+  figure and its multiple of that role's median. An operator hold
+  (`autometta hold`) appears as `HELD` once it is in force and as `HOLD`
+  while it is scheduled for a later cutoff or armed for the next pause. The
+  whole section, header
   included, renders nothing when there is nothing outstanding.
 - `SPEND AND LOSS`: tokens and estimated cost spent today, lost today
   (non-pass dispatch spend), lost over the last seven days, and the
@@ -362,15 +375,19 @@ past a window reset, the reader runs
 in an empty temporary directory. The command makes no model turn and the
 reader accesses no credential. A successful read publishes Autometta's own
 `claude.json`, replacing any link to an external publisher. A failed read
-keeps the previous reading. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
+keeps the previous reading and records the failure time in `claude-live-backoff.json`.
+The reader waits five minutes before retrying. Set
+`AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS` to change that interval in seconds
+or to zero to retry on the next read. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
 the live read or `AUTOMETTA_CLAUDE_BIN` to choose the executable.
 
 For Codex, the same reader may inspect local rollout JSONL because that source
 is not rate limited. It uses the newest local `rate_limits` event and exposes
 the same window shape. If the Claude live read fails or is off, an absent,
 malformed or stale snapshot is `unknown` with a reason. Missing Codex rollout
-evidence can also give an unknown reading. The logs and dashboards show the
-reason for an unknown reading. Under a hold reserve, a stale or malformed
+evidence can also give an unknown reading.
+Unknown is not zero utilisation: it is logged and displayed legibly.
+Under a hold reserve, a stale or malformed
 Claude snapshot or a failed reader holds that card for the tick without
 pausing the queue. An absent snapshot admits. Unknown
 Codex evidence holds new Codex cards under the default admission gate and
@@ -523,24 +540,32 @@ above any plausible stage turnaround.
 
 Stale run worktrees (`<repo>-run-<stage>`) are swept by
 `scripts/reap-worktrees.sh`, which `sweep_repo_retention` calls after every
-tick. Card 33 recorded that nothing collected a worktree left behind by a
-stage that neither completed nor was re-queued; card 39 is that reaper.
+tick. A hold message names the open fix loop, live fixer or live referee
+that still needs the worktree. A live PID on the stage row or in a matching
+active-agent registration holds it even when the loop is closed.
 
-It removes a worktree only when its stage is finished with it, and the
-removal itself goes through `requeue-stage.sh --worktree-only` so there is
-one implementation of it rather than four. It leaves standing, and reports:
+Before removal, `fixer envelope preserved` reports that the reaper saved
+`state/fixers/<stage>.json` under
+`state/uat/<stage>/fix/<round>/envelope-before-reap.json` and pinned the
+run tip at `refs/autometta/fixes/<stage>/reaped-<round>`. This applies
+when the envelope is newer than the committer time of `wip_commit` and
+its bytes are absent from the stage's fix archive. A failed write leaves
+the worktree standing and the reaper reports the reason.
+
+The reaper uses `requeue-stage.sh --worktree-only` for removal. Its other
+keep rules include the following.
 
 | Condition | Why it stays |
 |---|---|
-| stage is `in_progress` | a live worker owns the tree |
-| uncommitted work, other than the known `state/` symlink | on a verifier FAIL the worker's diff is uncommitted by design, and it is the whole of what the operator inspects |
-| run branch holds commits not on the base branch | the stage passed but base had moved, so this is the only local copy of that commit; recorded as `integration.state: awaiting` |
+| stage is current or `in_progress` | dispatch still owns the tree |
+| uncommitted work, other than the known `state/` symlink | removing the tree could discard those changes |
+| run branch has commits outside base without a matching WIP pin | those commits still need the branch. A completed stage is recorded as `integration.state: awaiting` |
+| failed or stalled stage's pinned run tip is its reassessment candidate | further verification uses that checkout |
 | no such stage in `state.yaml` | something else made it |
 
-A reported worktree is reported again on every tick until someone deals with
-it. `autometta status` prints an `awaiting integration` line for each stage
-in the third case, which is the one that needs a person rather than a
-deletion. Run the reaper by hand with `--dry-run` to see what it would do.
+`autometta status` prints an `awaiting integration` line for completed
+stages that still need to land. Run the reaper by hand with `--dry-run` to
+see what it would do.
 
 ## Design constraints
 

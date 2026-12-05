@@ -266,6 +266,20 @@
           "fixer_started_at": {"type": ["string", "null"], "format": "date-time"},
           "fixer_round": {"type": "integer", "minimum": 1},
           "fixer_tokens": {"type": "integer", "minimum": 0},
+          "fix_loop_admission": {
+            "type": "object",
+            "required": ["decided_at", "rule", "detail", "unclassified"],
+            "additionalProperties": false,
+            "properties": {
+              "decided_at": {"type": "string"},
+              "rule": {
+                "enum": ["unclassified", "malformed-verdict", "card-missing", "settings-invalid",
+                         "ceiling-zero", "referee-declined"]
+              },
+              "detail": {"type": "string", "maxLength": 240},
+              "unclassified": {"type": "array", "items": {"type": "string"}}
+            }
+          },
           "fix_loop": {
             "type": "object",
             "required": ["state", "opened_at", "rounds_limit", "allowance_tokens", "spend_tokens", "reason"],
@@ -411,7 +425,7 @@
               "head": {
                 "type": ["string", "null"],
                 "pattern": "^[0-9a-f]{7,40}$",
-                "description": "Run branch tip at the time the record was written."
+                "description": "Run tip recorded for integration. After a mechanical rebase this retains the verified pre-rebase tip. For an awaiting record without a rebased_tip, merge-awaiting lands only head."
               },
               "pushed": {
                 "type": ["boolean", "null"],
@@ -419,12 +433,12 @@
               },
               "rebased": {
                 "type": ["boolean", "null"],
-                "description": "True when tick.sh mechanically rebased a file-disjoint verified run branch before fast-forwarding it. Null for an ordinary fast-forward or a parked branch."
+                "description": "True after a mechanical disjoint rebase, including when the subsequent fast-forward failed and the stage is awaiting integration. Null without a rebase."
               },
               "rebased_tip": {
                 "type": ["string", "null"],
                 "pattern": "^[0-9a-f]{7,40}$",
-                "description": "Tip of the mechanically rebased run branch. integration.head retains the pre-rebase verified tip."
+                "description": "Tip after a mechanical rebase. An awaiting record carries this tip if the subsequent fast-forward failed. When present, this is the only tip merge-awaiting lands."
               },
               "recorded_at": {
                 "type": ["string", "null"],

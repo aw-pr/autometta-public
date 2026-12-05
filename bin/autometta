@@ -29,7 +29,14 @@ Usage:
   autometta refresh-repo <repo-path> [--dry-run] [--adopt]
   autometta refresh-all-repos [--dry-run]
   autometta add-stage <repo-path> <stage-card-path>
+  autometta card-test REPO CARD [--timeout SECS]
   autometta status
+  autometta hold REPO [--at UTC | --on-next-pause]
+  autometta release REPO
+  autometta prep-start CARD --checkpoint TOKENS [--source ROLE FAMILY FILE ...]
+    Parent and Claude subagent usage triggers notices at 50% and 100%.
+    Repeat --source for extra preparation or cold-read files (claude or codex).
+  autometta prep-stop                            # also stops on insertion of the active card
   autometta prep-usage --since ISO [--until ISO] --source ROLE FAMILY FILE ...
   autometta attempts show <repo> <stage>
   autometta attempts backfill <repo> [<stage>] [--write]
@@ -38,7 +45,7 @@ Usage:
   autometta tui [repo-path]
   autometta detach [repo-path|--all]
   autometta tick [--repair|--reset-halt [--reset-tokens]]
-  autometta wake <enable|disable|status|acknowledge> [options]
+  autometta wake <enable|disable|status|acknowledge|renew> [options]  (enable accepts --lease-until UTC)
   autometta phat-controller <verb> [args]   # picture | preserve |
                                             # rebrief | propose-amendment |
                                             # requeue | repair-activity | recovery-plan | recovery-report | fix | fix-collect | referee | referee-flags | reassess | resume-to-verifier |
@@ -60,6 +67,7 @@ Usage:
   autometta retro-grade [--last N] [--dry-run]
   autometta proposals <add|list|show|approve|reject|merge|card|land|dismiss|unlifted|lint> [args]
   autometta lessons match REPO CARD --role author|worker|verifier [--json]
+  autometta lessons match REPO --role orchestrator [--json]
   autometta lessons outcomes REPO [--id ID] [--json]
   autometta install-launchagent [<repo-path>] [--interval N]
   autometta uninstall-launchagent [<repo-path>]
@@ -159,6 +167,9 @@ case "$command_name" in
   refresh-all-repos)
     run_script refresh-all-repos.sh "$@"
     ;;
+  card-test)
+    run_script card-test.sh "$@"
+    ;;
   add-stage)
     if [[ $# -ne 2 ]]; then
       printf 'usage: autometta add-stage <repo-path> <stage-card-path>\n' >&2
@@ -168,6 +179,9 @@ case "$command_name" in
     ;;
   status)
     run_script status.sh "$@"
+    ;;
+  prep-start|prep-stop)
+    exec python3 -B "$autometta_root/scripts/lib/prep-meter.py" "$command_name" "$@"
     ;;
   prep-usage)
     exec python3 -B "$autometta_root/scripts/lib/prep-usage.py" "$@"
@@ -210,6 +224,9 @@ case "$command_name" in
   drain)
     run_script drain.sh "$@"
     ;;
+  hold|release)
+    run_script hold.sh "$command_name" "$@"
+    ;;
   check-deps)
     run_script check-deps.sh "$@"
     ;;
@@ -231,6 +248,7 @@ case "$command_name" in
       outcomes) shift; run_script lesson-receipts.sh outcomes "$@" ;;
       *)
         printf 'usage: autometta lessons match REPO CARD --role author|worker|verifier [--json]\n' >&2
+        printf '       autometta lessons match REPO --role orchestrator [--json]\n' >&2
         printf '       autometta lessons outcomes REPO [--id ID] [--json]\n' >&2
         exit 2
         ;;

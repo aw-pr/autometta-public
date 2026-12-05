@@ -2,19 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://autometta.local/schemas/budget.json",
   "title": "Autometta per-repo budget file",
-  "description": "Per-repo failure budget for the autometta pass-2 autonomous loop. Stored at state/budget.json in the repo it governs. Read on every tick; any cap exhaustion halts the loop for this repo without retry. Per memory/decision-failure-budget-clock-tick.md, the clock-tick count is the primary safety; token and wall-clock caps are secondary belt-and-braces.",
+  "description": "Per-repo budget for one UTC calendar day. Reaching the resolved token cap, work tick cap, optional idle tick cap or consecutive failure cap halts the repo at its next budget check.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "version",
     "tokens_spent",
-    "wall_clock_cap_seconds",
-    "wall_clock_elapsed_seconds",
     "clock_tick_cap",
     "clock_ticks_used",
     "consecutive_failure_cap",
     "consecutive_failures"
   ],
+  "$defs": {
+    "utcSecond": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  },
   "properties": {
     "version": {
       "type": "integer",
@@ -31,20 +36,10 @@
       "minimum": 0,
       "description": "Tokens consumed so far. Updated by tick.sh after each dispatched process returns and reports usage."
     },
-    "wall_clock_cap_seconds": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "Hard cap on cumulative wall-clock seconds spent inside dispatched processes. Tick halts when wall_clock_elapsed_seconds >= cap."
-    },
-    "wall_clock_elapsed_seconds": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "Cumulative wall-clock seconds spent in dispatched processes so far."
-    },
     "clock_tick_cap": {
       "type": "integer",
       "minimum": 1,
-      "description": "Primary safety. Maximum number of WORK ticks the controller may consume on this repo. Halt when clock_ticks_used >= cap. Bounds wall-clock independent of how expensive individual workers were. It does not bound polling: see idle_tick_cap."
+      "description": "Maximum work ticks per UTC day. The repo halts when clock_ticks_used reaches this cap."
     },
     "clock_ticks_used": {
       "type": "integer",
@@ -54,7 +49,7 @@
     "idle_ticks_used": {
       "type": "integer",
       "minimum": 0,
-      "description": "Number of ticks that found nothing to do -- no stage in flight and nothing pending. An odometer, not a cap: it answers how much of the window went on polling an empty queue, and halts nothing unless idle_tick_cap is set. Zeroed at the window boundary alongside the other counters. Absent on a budget file predating this field; treat as zero."
+      "description": "Idle polling ticks in this UTC day. The count defaults to zero and only binds when idle_tick_cap is set."
     },
     "idle_tick_cap": {
       "type": ["integer", "null"],
@@ -83,7 +78,16 @@
     },
     "halt_reason": {
       "type": ["string", "null"],
-      "description": "Which cap exhausted. One of: token-cap | wall-clock-cap | tick-cap | idle-tick-cap | failure-cap, or an operational reason (yq-missing, state-corrupt, invalid-stage-id, operator-*). The first hit only; see halt_reasons for the full set. Null until halted is true."
+      "description": "First exhausted cap (token-cap, tick-cap, idle-tick-cap or failure-cap), or an operational halt reason. Null when clear."
+    },
+    "overrun_reported": {
+      "type": "object",
+      "properties": {
+        "token-cap": { "type": "integer" },
+        "tick-cap": { "type": "integer" }
+      },
+      "additionalProperties": false,
+      "description": "Binding values of the exhausted spend caps last reported by the tick. Cleared when the overrun ends or the UTC day changes."
     },
     "halt_reasons": {
       "type": ["array", "null"],
@@ -106,8 +110,6 @@
           "window_started_at": { "type": ["string", "null"] },
           "tokens_spent": { "type": "integer" },
           "token_cap_total": { "type": "integer", "description": "The cap that actually bound at the moment of the breach, after resolution: a drain, this repo's own cap, the host default, or the floor." },
-          "wall_clock_elapsed_seconds": { "type": "integer" },
-          "wall_clock_cap_seconds": { "type": "integer" },
           "clock_ticks_used": { "type": "integer" },
           "clock_tick_cap": { "type": "integer" },
           "idle_ticks_used": { "type": "integer" },
@@ -134,6 +136,20 @@
       "type": ["integer", "null"],
       "description": "Unix epoch seconds of the last tick where current_stage was non-null. Stamped by tick.sh's ensure_tmux_viewer, read by its idle-dash reaper to decide whether an autometta-<slug> tmux session has been idle (no in-flight stage) for more than AUTOMETTA_DASH_IDLE_HOURS (default 24). last_tick_at and tick_count advance on every tick regardless of dispatch, so state.yaml's own mtime is not a usable idle signal; this field is written only when a stage is genuinely in flight."
     },
+    "operator_hold": {
+      "description": "An operator can hold worker and fixer starts immediately, at a UTC cutoff or at the next session pause. Only release removes the hold.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["state", "set_at", "at", "held_at", "cause", "pause_reason"],
+      "properties": {
+        "state": {"enum": ["held", "scheduled", "armed"]},
+        "set_at": {"$ref": "#/$defs/utcSecond"},
+        "at": {"description": "Cutoff supplied with --at.", "anyOf": [{"$ref": "#/$defs/utcSecond"}, {"type": "null"}]},
+        "held_at": {"description": "When the hold took effect.", "anyOf": [{"$ref": "#/$defs/utcSecond"}, {"type": "null"}]},
+        "cause": {"enum": ["operator", "cutoff", "pause", null]},
+        "pause_reason": {"description": "Provider refusal or reserve reason for a hold applied at a pause.", "type": ["string", "null"]}
+      }
+    },
     "paused_until": {
       "type": ["integer", "null"],
       "minimum": 0,
@@ -146,7 +162,7 @@
     "window_started_at": {
       "type": ["string", "null"],
       "format": "date",
-      "description": "UTC calendar date (YYYY-MM-DD) of the current run window. tick.sh compares this to today's date at the start of every tick; a mismatch means a new window has begun, so a halted-or-at-cap budget is auto-reset (all counters zeroed, caps unchanged, halted cleared) instead of staying terminal across windows. consecutive_failures resets only at this boundary -- the failure cap still halts mid-window. Null on a budget file predating this field; treated as always-a-new-window until first written."
+      "description": "UTC date of the window. At the first tick with a missing or different date, every repo resets token, work tick and idle tick counters. A halted or at-cap repo also records its breach and clears its halt and consecutive failures."
     }
   }
 }

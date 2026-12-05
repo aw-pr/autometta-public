@@ -187,6 +187,19 @@ YAML
     > "$fixture/halted/state/budget.json"
   printf '{"stages":[]}\n' > "$fixture/halted/state/state.yaml"
 
+  # --- ghost: a dead pid the last heartbeat saw alive, two days ago. A repo
+  # whose tick is disabled stops beating, and that old list must not keep the
+  # agent on screen.
+  make_repo ghost
+  printf '{"tokens_spent":0,"token_cap_total":1000000,"halted":false,"halt_reason":null,"consecutive_failures":0,"consecutive_failure_cap":3}\n' \
+    > "$fixture/ghost/state/budget.json"
+  printf 'stages:\n  - id: stage-ghost\n    status: in_progress\n' > "$fixture/ghost/state/state.yaml"
+  ghost_pid=999998
+  printf '{"pid":%s,"role":"worker","family":"codex","identity":"worker <worker@local>","stage_id":"stage-ghost","log_path":"","budget_seconds":3600,"started_at":"%s"}\n' \
+    "$ghost_pid" "$(iso_at "$(( now - 172800 ))")" > "$fixture/ghost/state/active-agents/$ghost_pid.json"
+  printf '{"checked_at":"%s","entries":[{"pid":%s,"alive":true}]}\n' \
+    "$(iso_at "$(( now - 172800 ))")" "$ghost_pid" > "$fixture/ghost/state/heartbeat.json"
+
   # --- bulk: the shape target. Sixty cards and a long cost log ---------------
   make_repo bulk
   bulk_index=0
@@ -300,6 +313,8 @@ check "elapsed mirrors elapsed_seconds" \
   "$(eq 'true' "$(jq_live '.agents[0].elapsed == .agents[0].elapsed_seconds')")"
 check "the agent log size is read" \
   "$(eq 'true' "$(jq_live '.agents[0].log_bytes > 0')")"
+check "an over-age heartbeat keeps no dead pid live" \
+  "$(eq '0' "$(walk ghost | jq -r '.agents | length')")"
 check "active_agents is the same list" \
   "$(eq 'true' "$(jq_live '.agents == .active_agents')")"
 # stage-beta escalates on the live agent's token-outlier flag and stage-delta

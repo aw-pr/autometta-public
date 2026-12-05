@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-from wakeups import limits as wake_limits
+from wakeups import read_held_routine, limits as wake_limits
 from repair_activity import activity_text, current_view
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -317,6 +317,11 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
     return row
 
 
+def scope_name(scope, repos):
+    return next((row["name"] for row in repos if os.path.realpath(row["repo"]) == scope),
+                Path(scope).name)
+
+
 def fleet_picture(args):
     home = controller_home()
     now = float(args.now) if args.now else time.time()
@@ -350,6 +355,11 @@ def fleet_picture(args):
                     routine_hour=sum(a.get("class") != "action" for a in hour),
                     routine_day=sum(a.get("class") != "action" for a in attempts))
     wake_use["limits"] = wake_limits()
+    wake_use["held_routine"] = read_held_routine(wakes, now, [repo for _, repo in enabled])
+    for held in wake_use["held_routine"] or []:
+        if held["action_waiting"]:
+            signals.append(dict(scope=scope_name(held["scope"], rows), signal="routine-wake-held",
+                                subject=held["session"], watch=True))
     if (wake_use["day"] * 6 >= wake_use["limits"]["daily_cap"] * 5
             or wake_use["hour"] * 5 >= wake_use["limits"]["hourly_cap"] * 4):
         signal("wake-allowance-low", watch=False)
@@ -409,6 +419,13 @@ def render(picture):
                f"{wakes['day']}/{wakes['limits']['daily_cap']} day "
                f"(routine {wakes['routine_hour']}/{wakes['limits']['routine_hourly_cap']}, "
                f"{wakes['routine_day']}/{wakes['limits']['routine_daily_cap']})")
+    if wakes["held_routine"] is None:
+        out.append("held routine wakes unavailable")
+    for held in wakes["held_routine"] or []:
+        name = scope_name(held["scope"], picture["repos"])
+        waiting = " (action waiting)" if held["action_waiting"] else ""
+        out.append(f"held routine wake: {name} {held['family']} {held['reason']}, "
+                   f"{held['events']} events, oldest {span(held['oldest_age_seconds'])}{waiting}")
     quota_text = []
     for window in picture["quota"]:
         used = "?" if window["used"] is None else f"{window['used']:.0f}%"

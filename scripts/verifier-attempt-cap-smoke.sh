@@ -2,8 +2,9 @@
 # AUTOMETTA-CONTRACT-NONE reason=regression suite; no stage card freezes it
 set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$script_dir/tick.sh"
 test_dir="$(mktemp -d)"
+export AUTOMETTA_HOME="$test_dir/controller" PHAT_CONTROLLER_HOME="$test_dir/controller"
+source "$script_dir/tick.sh"
 trap 'rm -rf "$test_dir"' EXIT
 state_file="$test_dir/state.yaml"
 printf '%s\n' '{"stages":[{"id":"ordinary","verifier_attempts":3},{"id":"approved","verifier_attempts":3,"verifier_attempt_cap":4,"verifier_attempt_cap_reason":"owner approved one additional dispatch"}]}' > "$state_file"

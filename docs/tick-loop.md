@@ -24,7 +24,7 @@ A tick is a single non-interactive invocation of `autometta tick`, which delegat
 
 1. Reads the current `state/state.yaml` of the repo it is operating on.
 2. Reads the current `state/budget.json` of the same repo.
-3. Checks the budget. If any of `token_cap_total`, `wall_clock_cap_seconds`, `clock_tick_cap`, or `consecutive_failure_cap` is exhausted, the tick latches the halt in `state/budget.json` (`halted: true`, `halt_reason`) and exits without dispatching.
+3. Checks the budget. If the repo has reached its resolved token cap, `clock_tick_cap`, optional `idle_tick_cap` or `consecutive_failure_cap`, the tick latches the halt in `state/budget.json` (`halted: true`, `halt_reason`) and exits without dispatching.
 4. Selects one queue transition per stage to make. Normally this is serial:
    advance the `current_stage`, or claim the next `pending` stage when none is
    in flight. When a verifier lands stage N, that stage is terminal and the
@@ -265,7 +265,7 @@ opts in with `Dispatch: stacked` and declares `Depends on`.
 | --- | --- |
 | S1 | H must be current with explicit dispatch metadata, a live verifier and a snapshot from a worker that returned `pass`. H must be T's sole unlanded prerequisite. A pipeline pair, an outstanding order link on H or another active stacked dependant prevents a start. The effective token cap must cover spend plus twice the repo's p95 dispatch, then the quota, budget and network gates must pass in that order. Claims are optional. If all prerequisites have landed, T starts ordinarily from the base. |
 | S2 | The tick captures H's work when it reaps H's worker and before it starts H's verifier. A later fire cuts T from that snapshot while H stays current. The snapshot includes tracked changes and non-ignored untracked files. A private index keeps H's checkout and index intact. |
-| S3 | When H's verdict is consumed, T becomes current for worker supervision. T waits while H is awaiting integration and receives its first verifier attempt only after replay onto a base containing H's landed commit. Every verifier and landing route refuses a stage on its snapshot. |
+| S3 | When H's verdict is consumed, T becomes current for worker supervision. T waits while H is awaiting integration and receives its first verifier attempt only after replay onto a base containing H's landed commit. The visit that lands H rechecks a waiting T whose worker has returned. After a successful replay, T can start its first verifier in that visit if the dispatch gates admit it and the operator hold is clear. Every verifier and landing route refuses a stage on its snapshot. |
 | S4 | When H's verified tree matches the cut tree after omitting the automatic fact ledger entry, a disjoint replay records `landed-as-cut`. T's changes stay uncommitted on the landed base for verification. |
 | S5 | When H's verified tree differs, a disjoint replay records `rebased`. The check compares T's tracked and untracked changes with every path that moved between the cut and the base. Renames count under both names. Any overlap, replay conflict or missing input stalls T with its work preserved, without charging a failure or halting the repo. |
 | S6 | When H leaves verification without a PASS, a returned `pass` or `partial` from T is held. T's work is pinned to `wip/<T>-attempt-N` and T returns to `pending` with its attempt artefacts cleared. Only the diff from the cut to the pin belongs to T. An empty attempt needs no pin. T is eligible for an ordinary dispatch after its prerequisites land. |
@@ -306,29 +306,28 @@ the field existed are not backfilled.
 
 **Schema.** `schemas/budget.json` (JSON Schema draft 2020-12).
 
-**Failure budget model.** Per [`decision-failure-budget-clock-tick`](../memory/decision-failure-budget-clock-tick.md), the budget is enforced via a clock-tick count, in addition to the pre-existing token and wall-clock caps. Concretely:
+**Operator hold.** Run `autometta hold REPO` to stop ordinary, same-tick successor, pipeline and stacked worker starts, and fixer starts. Add `--at YYYY-MM-DDTHH:MM[:SS]Z` for a future UTC cutoff, or `--on-next-pause` to arm the hold. The tick applies an armed hold in the same budget write as the next session-reserve pause or provider limit refusal. A stale quota reading alone leaves it armed. An elapsed cutoff takes effect immediately and the tick records the cutoff time on its next turn. A replayed stacked dependant waits for release before its first verifier starts. Other running work can finish, including verifier or panel dispatch, referee decisions, landing and merge-awaiting, subject to the usual budget and quota gates. A tick that only refuses a start on hold counts as idle. The record lives in `state/budget.json` under `operator_hold` and survives window resets and halt recovery. Only `autometta release REPO` lifts a hold in force.
 
-- `token_cap_total` / `tokens_spent`: token spend for the current run window across all workers and verifiers dispatched by this controller for this repo. Hard stop when `tokens_spent >= token_cap_total`. Despite the field name this is a per-window figure, not a lifetime one: `budget_ensure_window` zeroes it at a UTC day boundary. `lifetime_tokens_spent` is the lifetime figure and nothing resets it.
-- `wall_clock_cap_seconds` / `wall_clock_elapsed_seconds`: cumulative wall-clock time spent inside dispatched processes. Hard stop when elapsed exceeds cap.
-- `clock_tick_cap` / `clock_ticks_used`: number of **work** ticks the controller is allowed to consume for this repo. Hard stop when `clock_ticks_used >= clock_tick_cap`. This is the primary safety; it bounds wall-clock independent of how expensive individual workers were. A work tick is one that supervised a stage in flight, reaped or killed an agent, transitioned a stage, or dispatched a queued one.
-- `idle_tick_cap` / `idle_ticks_used`: ticks that found nothing to do. Absent by default, and an absent cap never binds. It is an odometer for "how much of this window went on polling an empty queue", not a safety.
-- `consecutive_failure_cap` / `consecutive_failures`: number of back-to-back verifier-FAIL signals tolerated before the loop halts for the repo. Resets on a verifier PASS, and on a re-queue of a failed stage.
+**The budget window.** Each repo counts `tokens_spent`, `clock_ticks_used` and `idle_ticks_used` for one UTC calendar day, named by `window_started_at`. Dispatch tokens count on the day the tick reaps and charges the dispatch. On the first tick of a new day every repo resets all three counters. A halted or at-cap repo also records its closing breach, clears its halt and resets `consecutive_failures`. A healthy repo keeps its failure count. Caps, lifetime token spend, breach history, dispatch receipts and provider pauses survive the reset. If recorded tokens or work ticks reach the binding cap while the repo is unhalted, `autometta status` and the controller picture show the spend and cap. The tick logs the overrun before checking for a pause and reports again if the exhausted caps or their values change. The token report names the cap source. The next budget check enforces the halt.
 
-Any cap exhaustion writes a stall marker and exits the tick cleanly; the loop does not silently retry. This is the "budget files, not retries" belief from `docs/philosophy.md`.
+- `tokens_spent` halts the repo when it reaches the effective token cap. An active drain overrides the repo cap, followed in priority by the host default and the floor.
+- `clock_ticks_used` counts work ticks and halts the repo at `clock_tick_cap`. A work tick supervises a stage, reaps or kills an agent, transitions a stage or dispatches one.
+- `idle_ticks_used` counts ticks with nothing to do. It halts the repo at `idle_tick_cap` when the operator sets one.
+- `consecutive_failures` halts the repo at `consecutive_failure_cap`. A verifier PASS resets the count.
 
 **Work is not polling.** The tick counter used to advance on the unconditional fall-through at the end of the per-repo tick as well as on the early returns above it, so it advanced whether or not an agent was dispatched. A repo with an empty queue therefore reached its cap on a fixed schedule regardless of what it did. On 2026-08-23 five of six enabled subscribers were halted on `tick-cap` having spent zero tokens and zero wall-clock seconds; `aegis-guardrails` holds one stage, that stage is `completed`, and it burned 400 ticks establishing there was nothing to dispatch. The window then reset at midnight, the fleet spent the day's allowance through the small hours, and every subscriber was halted before the evening window opened. A cap whose only reachable effect is to halt an idle repo is worse than no cap: it converts "nothing to do" into "cannot work when there is". Idle polling is now counted separately in `idle_ticks_used` and bounded only if an operator sets `idle_tick_cap`.
 
-**Clearing a halt.** `tick.sh --reset-halt` clears the halt flag *and* the counters that produce a halt: `clock_ticks_used`, `idle_ticks_used`, `consecutive_failures`. It leaves `tokens_spent` and `wall_clock_elapsed_seconds` alone unless `--reset-tokens` is passed as well, because a polling artefact can be zeroed freely but real spend against a real cap is a decision to make explicitly. While a spend cap is still over it clears the counters but keeps the halt latched, re-stamped to whichever cap is actually still breached, and says so: unlatching a live spend breach is manufacturing budget, not recovery, which is the same line `requeue-stage.sh` draws. It writes a `breaches[]` record before clearing, for the same reason the window reset does. Before 2026-08-23 it cleared only `halted`, `halt_reason` and `halted_at`, so a tick-capped repo re-halted on the very next tick: all seven subscribers were reported reset and all seven were back to `halted: true, halt_reason: tick-cap` within one tick interval, still reading 400/400. A recovery command that leaves the machine in the state it was rescued from is worse than none, because it reports success.
+**Clearing a halt.** `tick.sh --reset-halt` records any current breach, then clears both tick counters and the consecutive failure count. If token spend still reaches the effective cap, the halt stays latched on `token-cap`. Adding `--reset-tokens` also clears the window's token spend.
 
-**Where the caps are enforced.** Two places, and the distinction is load-bearing. `budget_check_caps` runs once at the top of each tick and decides whether the tick does anything at all. `budget_gate_dispatch` runs immediately before *every* worker and verifier spawn and decides whether that spawn happens. Only the second one binds: a tick reaps finished agents and charges their tokens partway through its own run, so the top-of-tick read is stale by one dispatch by the time a spawn is reached. Enforcing only at the top of the tick is what let `emergence-lab-gpu` spend 149,752,682 tokens against a 1,000,000 cap on 2026-08-15 (gotcha 13 in [`lessons.md`](./lessons.md)). Any new dispatch path must call `budget_gate_dispatch` or it is outside the only safety in the design.
+**Where the caps are enforced.** After the window and pause checks, `budget_check_caps` halts the repo if a cap has been reached. The tick may then reap an agent and charge its tokens during the same turn. `budget_gate_dispatch` checks the updated counters immediately before a worker, verifier, fixer or referee dispatch. Every dispatch path must pass this gate.
 
 A `state/budget.json` that is missing, empty or not a JSON object refuses that repo's dispatch on every fire: the tick never dispatches against a budget it cannot read. The file is left as found, not repaired or recreated, and the tick logs `budget-integrity: <path> is missing, empty or not a JSON object; dispatch refused (manual recovery required)`. It is a per-fire refusal, not a latched halt: nothing is written to `halted` or `halt_reason`, and the repo resumes once the file is restored. A failure in one repo's fire is logged and the fleet fire continues with the next subscriber.
 
 Each dispatch is charged once. `budget_record_dispatch_charge` writes a per-dispatch receipt under `dispatch_charges` in `budget.json` in the same replacement that adds the tokens, and skips the charge if the receipt already exists, so a replayed or interrupted dispatch cannot be charged twice. The window reset does not touch the receipts.
 
-**What a cap can and cannot promise.** Token and wall-clock spend are measured after the fact, per dispatched process, so the guarantee is "stops within one dispatch's spend of the cap", never "stops at the cap". On the incident repo the mean dispatch cost 4,830,731 tokens and the largest 19,019,631, so a 1,000,000-token cap could only ever stop at roughly 5.7x itself. Set a cap you can afford to exceed by one worker or one verifier, whichever is dearer. The clock-tick cap has no such slack, which is why it is the primary safety.
+**What a cap can and cannot promise.** The tick charges tokens when it reaps a dispatch. Work already in flight can therefore take spend above the cap. The next budget check stops further dispatch. Lowering the cap or ending a drain can also leave previously charged spend above the new limit.
 
-**Breach retention.** `budget_ensure_window` deliberately resets a halted-or-at-cap budget at a UTC day boundary so a new day can resume a repo that halted for a real reason. Because that reset zeroes exactly the counters that evidence a breach, `budget_record_breach` writes an append-only `breaches[]` entry (counters, caps and reasons as they stood) before the reset touches anything, and again whenever a cap halts the loop. `halt_reasons` records every cap that was over, not just the first one tested. Without these a 149x overrun reads as a healthy repo the next morning.
+**Breach retention.** A cap halt records the counters, binding caps and reasons in `breaches[]`. When a halted or at-cap repo crosses a UTC day boundary, the reset appends its closing record before zeroing the counters in the same write. The most recent 50 entries are retained by default. `halt_reasons` lists every cap reached at the check.
 
 **Per-repo, filesystem state.** Budget is per-repo, kept in the repo's own `state/budget.json`. The controller does not aggregate budgets across repos; one runaway repo cannot exhaust another's.
 
@@ -443,7 +442,7 @@ The tick terminates the recorded worker wrapper and every descendant with TERM, 
 
 The next tick respects `consecutive_failure_cap` and halts the loop if exceeded.
 
-**Automatic retry.** After the budget, halt and pause checks, the tick retries a `stalled` worker once if its pid is absent or dead and neither `state/envelopes/<id>.json` nor `state/handoffs/<id>.json` exists. An empty stall marker qualifies; `dispatch_configuration_fault:*`, `run_worktree_failed`, `dispatch_base_tip_unresolved` and `card_missing` do not. It first calls `preserve_failed_work`, aborting on preservation failure, then `requeue-stage.sh --keep-budget` and records `auto_retries: 1` (absent means 0). This leaves budget and failure counters untouched; the pending stage still passes every ordinary dispatch gate, including quota reserve and schedule stop. An operator requeue resets `auto_retries` to 0. Before a mechanical retry, the tick checks card metadata `Recovery attempt` against `Recovery attempts` (defaults1 and3 for older cards); exhausted or malformed explicit values hold the retry. The orchestration chat advances the recorded attempt when authorising a repaired dispatch. This per-attempt field is not the recovery allowance: the standard policy records ten total worker attempts on the card, including mechanical retries, and preserves that count across requeues. A verifier FAIL on implementation criteria is repaired inside the tick's bounded [fix loop](#fix-loop) rather than restarted blindly; what the loop leaves is diagnosed and repaired by the orchestration chat on failure hooks, under existing limits. A second death, worker FAIL, verifier failure, deterministic fault or halt stays in its alert status and goes to the escalation folder for a decision.
+**Automatic retry.** After the budget, halt and pause checks, the tick retries a `stalled` worker once if its pid is absent or dead and neither `state/envelopes/<id>.json` nor `state/handoffs/<id>.json` exists. An empty stall marker qualifies; `dispatch_configuration_fault:*`, `run_worktree_failed`, `dispatch_base_tip_unresolved` and `card_missing` do not. It first calls `preserve_failed_work`, aborting on preservation failure, then `requeue-stage.sh --keep-budget` and records `auto_retries: 1` (absent means 0). This leaves budget and failure counters untouched; the pending stage still passes every ordinary dispatch gate, including quota reserve and schedule stop. An operator requeue resets `auto_retries` to 0. Before a mechanical retry, the tick checks card metadata `Recovery attempt` against `Recovery attempts` (defaults 1 and 3 for older cards); exhausted or malformed explicit values hold the retry. The orchestration chat advances the recorded attempt when authorising a repaired dispatch. This per-attempt field is not the recovery allowance: the standard policy records ten total worker attempts on the card, including mechanical retries, and preserves that count across requeues. A verifier FAIL on implementation criteria is repaired inside the tick's bounded [fix loop](#fix-loop) rather than restarted blindly; what the loop leaves is diagnosed and repaired by the orchestration chat on failure hooks, under existing limits. A second death, worker FAIL, verifier failure, deterministic fault or halt stays in its alert status and goes to the escalation folder for a decision.
 
 **Provider-limit refusal.** A worker that exits with no envelope and a log matching a provider limit pattern is treated as an instant refusal, rewound to `pending` with nothing counted, only if the log was last written within `USAGE_LIMIT_INSTANT_SECONDS` (60) of `started_at`. A later exit has its work pinned on `wip/<stage>-attempt-N` before the stage is rewound, and after `USAGE_LIMIT_MAX_REWINDS` (2) such rewinds the exit takes the ordinary missing-envelope path. See [gotcha 23](./lessons.md#headless-gotcha-23-a-limit-match-mid-run-rewound-the-stage-and-lost-the-work) for the account.
 
@@ -451,7 +450,7 @@ The next tick respects `consecutive_failure_cap` and halts the loop if exceeded.
 
 **Dispatch configuration fault.** A worker or verifier that exits within two seconds, writes no completion artefact, leaves only a tiny log (at most 512 bytes), and reports a recognised CLI usage, missing-executable, or auth-route error has not attempted its role. The tick marks the stage `stalled`, records `dispatch_configuration_fault:<role>` on the stage, and halts the repo with `dispatch-configuration-fault` so an operator fixes the command or credentials. For a verifier, the attempt reserved before spawn is returned. The halt prevents an uncounted fault from looping forever. A crash or genuine verification failure that does not satisfy the full conjunction retains its attempt and follows the existing retry cap of three.
 
-A verifier spawn that stops at the required contract check is a configuration fault only when the fault is not the candidate's. `scripts/verify-sdk.py --contract-context` runs the checker in the run worktree against the stage's recorded `dispatch_base_tip` (`--base`), and when it refuses, runs it once more in a throwaway detached clone of that commit, removed afterwards and never registered as a worktree. When the candidate is refused and the base tree passes (exit 0 or 2), `scripts/spawn-verifier.sh` and `scripts/spawn-verifier-panel.sh` exit 65 (EX_DATAERR, `CONTRACT_CHECK_REFUSED_STATUS` in `scripts/tick.sh`). On that status the tick writes `state/verifiers/<stage-id>.json` itself: identity `Autometta tick contract gate`, one FAIL entry numbered after the card's last acceptance criterion, with the checker's command, its exit status, the checked test path and its output as evidence, `failure_class: implementation`, and `breaks` naming the Contract test. It returns the reserved attempt, stamps completion, and settles the verdict as any FAIL: work preserved on its `wip/` ref (a change already committed on the run branch is pinned at the run tip, and a path the tick cannot read, such as an unrelated mode-000 file, is left out and named in the tick log while every readable change is still preserved), `verifier_failed`, one count towards the failure cap, the recovery observation, and the pipeline pair resolved. No verifier starts, no tokens are booked, and the verifier log is not read. The repo goes on, and `reassess` admits the stage although no verifier attempt was consumed, because its completion receipt names attempt 0 and matches the FAIL. Status 65 leaves `--contract-context` by that one path. With a base tip it returns only 0, 1 or 65, so a checker that itself exits 65, 128 or any other status is reported as 1. Each spawn script reserves 65 for that path: any other command in the spawn that exits 65 leaves the script as 1, and the tick also needs the classifier's own line that the refusal is the candidate's before it treats 65 as a refusal. Every other spawn failure still halts as above. With a base tip, which the tick passes for every stage that has a recorded `dispatch_base_tip` and carries no `reassessment` record, a run is the checker's own verdict only when the checker starts and writes nothing to stderr but its own `contract-gate:` lines, in either tree and at every exit status; a blank or whitespace-only line, a traceback, or a `cat:` or `fatal:` line is not one of them. In the candidate tree that verdict is a pass at exit 0 and a refusal at exit 1. Every other candidate run halts: a checker that cannot start, is ended by a signal or exits with any other status (git ending it with git's own status included), and a pass or a refusal beside a line that is not the checker's own, such as a `cat:` permission error from an unrelated stage card it could not read. The base run passes only when it starts, exits 0 or 2 and writes nothing to stderr beside its own `contract-gate:` lines. Without a base tip, which includes a stage carrying a `reassessment` record, the same stderr rule applies to the candidate run, so a line that is not the checker's own halts; otherwise `--contract-context` returns the checker's exit status, any refusal halts, and a clean pass dispatches the verifier. The line is the checker's own verdict. `--contract-context` does not inspect the tree to second-guess it, so a fault the checker itself reports as a refusal, such as an input it could not read and reports as absent, or a failed `git` call it turns into one of its own messages, is the candidate's refusal when the base tree passes. A base tree that fails the check too, a base copy that cannot be made, a refusal at a stage with no recorded `dispatch_base_tip`, a failed reassessment handoff, and a stage carrying a `reassessment` record, whose candidate already passed this check when it was reassessed, halt as well.
+A verifier spawn that stops at the required contract check is a configuration fault only when the fault is not the candidate's. `scripts/verify-sdk.py --contract-context` runs the checker in the run worktree against the stage's recorded `dispatch_base_tip` (`--base`) whenever the stage records one, including on reassessment. A refusal triggers up to two repeats, three candidate runs in all. A later pass ends the repeats and the receipt records the pass and the earlier refusal. A fault on any run stops the check. After three consecutive refusals, a stage with a recorded base and no reassessment runs the checker once in a throwaway detached clone of that commit, removed afterwards and never registered as a worktree. When the candidate is refused and the base tree passes (exit 0 or 2), `scripts/spawn-verifier.sh` and `scripts/spawn-verifier-panel.sh` exit 65 (EX_DATAERR, `CONTRACT_CHECK_REFUSED_STATUS` in `scripts/tick.sh`). On that status the tick writes `state/verifiers/<stage-id>.json` itself: identity `Autometta tick contract gate`, one FAIL entry numbered after the card's last acceptance criterion, with the checker's command, its exit status, the checked test path and its output as evidence, `failure_class: implementation`, and `breaks` naming the Contract test. It returns the reserved attempt, stamps completion, and settles the verdict as any FAIL: work preserved on its `wip/` ref (a change already committed on the run branch is pinned at the run tip, and a path the tick cannot read, such as an unrelated mode-000 file, is left out and named in the tick log while every readable change is still preserved), `verifier_failed`, one count towards the failure cap, the recovery observation, and the pipeline pair resolved. No verifier starts, no tokens are booked, and the verifier log is not read. The repo goes on, and `reassess` admits the stage although no verifier attempt was consumed, because its completion receipt names attempt 0 and matches the FAIL. Status 65 leaves `--contract-context` by that one path. With a base tip it returns only 0, 1 or 65, so a checker that itself exits 65, 128 or any other status is reported as 1. Each spawn script reserves 65 for that path: any other command in the spawn that exits 65 leaves the script as 1, and the tick also needs the classifier's own line that the refusal is the candidate's before it treats 65 as a refusal. Every other spawn failure still halts as above. With a base tip, a run is the checker's own verdict only when the checker starts and writes nothing to stderr but its own `contract-gate:` lines, in either tree and at every exit status; a blank or whitespace-only line, a traceback, or a `cat:` or `fatal:` line is not one of them. In the candidate tree that verdict is a pass at exit 0 and a refusal at exit 1. Every other candidate run halts: a checker that cannot start, is ended by a signal or exits with any other status (git ending it with git's own status included), and a pass or a refusal beside a line that is not the checker's own, such as a `cat:` permission error from an unrelated stage card it could not read. The base run passes only when it starts, exits 0 or 2 and writes nothing to stderr beside its own `contract-gate:` lines. A reassessed stage uses its base only to widen the candidate check. It skips base-tree classification. On reassessment or without a base tip, the same stderr rule applies to the candidate run, so a line that is not the checker's own halts; otherwise `--contract-context` returns the checker's exit status, a steady refusal halts, and a clean pass dispatches the verifier. The line is the checker's own verdict. `--contract-context` does not inspect the tree to second-guess it, so a fault the checker itself reports as a refusal, such as an input it could not read and reports as absent, or a failed `git` call it turns into one of its own messages, is the candidate's refusal when the base tree passes. A base tree that fails the check too, a base copy that cannot be made, a refusal at a stage with no recorded `dispatch_base_tip`, a failed reassessment handoff, and a stage carrying a `reassessment` record, whose candidate already passed this check when it was reassessed, halt as well.
 
 **Network preflight, and deferral against halt.** Two rules came out of the 2026-09-03 evening watch, when the machine's resolvers stopped answering at about 22:35 and one outage cost a 50-minute worker, two dispatches that died at launch, and a stale quota read.
 
@@ -605,6 +604,14 @@ Explicit registration accepts `claude|codex` and `--session <id>`; Codex require
 the owning local server's socket, discovered from its process ancestry or
 provided with `--socket <path>`. There is no fallback to another daemon.
 
+To match an agreed stop time, add `--lease-until <UTC time>` to the chat's
+`enable` command. Supply a future ISO 8601 timestamp ending in `Z` or
+`+00:00`, at most 7 days ahead. The owner records that exact expiry. A human
+prompt or re-registration by the same session grants the standard 12 hours
+and preserves a later operator-set end. Start every scheduled check-in prompt
+with `[AUTOMETTA_CHECKIN]` so it cannot register a chat or renew its lease.
+An unmarked check-in counts as a human prompt.
+
 The broker runs once at the end of the existing fleet tick. Worker and verifier
 starts and finishes, stalled or failed stages, integration outcomes and run
 completion or halts qualify. The first event waits ten seconds for batching.
@@ -627,8 +634,10 @@ unmarked landings and quota-clear broadcasts use routine capacity.
 - **Claude Code:** native
   [`asyncRewake`](https://code.claude.com/docs/en/hooks#command-hook-fields)
   hooks arm one bounded waiter at SessionStart, UserPromptSubmit and Stop. The
-  session owns the process; a file lock excludes duplicate waiters. The broker
-  reserves one reminder, the waiter claims it durably and exits 2 with the
+  session owns the process. The broker checks the waiter’s lock before
+  reserving a reminder. If a waiter exits during an extended lease, delivery
+  resumes when the next waiter arms. After a hook upgrade, each running
+  waiter keeps its original timeout. A waiter claims its reminder and exits 2 with the
   reminder on stderr. Claude resumes without needing a prompt. Stop arms the
   next waiter. The same Stop boundary cannot acknowledge its own new reminder.
   This uses no preview channel, additional MCP server or daemon. Ordinary async
@@ -644,15 +653,16 @@ unmarked landings and quota-clear broadcasts use routine capacity.
   wake waiting behind it, subject to the same fleet cooldown and rate caps.
 
 Safety counters and outstanding reservations live in
-`$AUTOMETTA_HOME/wakeups/state.json`, protected by a non-blocking lock and atomic
-writes. The defaults are fixed in `scripts/lib/wakeups.py`. An operator may set
+`$AUTOMETTA_HOME/wakeups/state.json`, protected by a lock and atomic
+writes. Most paths give up on a busy lock rather than wait; the Claude idle
+listener waits for it. The defaults are fixed in `scripts/lib/wakeups.py`. An operator may set
 the rate bounds for one run with `scripts/wakeups.sh limits --set NAME=VALUE`
 (`hourly_cap`, `daily_cap`, `routine_hourly_cap`, `routine_daily_cap`,
-`card_hourly_cap`, `cooldown_seconds`, `per_flush`); each has an allowed range
-that the verb prints, a value outside it is refused, and a limits file that is
-malformed or out of range changes nothing. `scripts/wakeups.sh limits --clear`
-returns to the defaults. One wake outstanding per chat, the digest size, the
-freshness rules and the 12-hour lease are not settable. Every wake is a turn
+`chat_routine_daily_cap`, `card_hourly_cap`, `cooldown_seconds`, `per_flush`).
+The command prints each allowed range and refuses values outside it. A malformed
+or out-of-range limits file leaves the defaults in force. `scripts/wakeups.sh limits --clear`
+returns to the defaults. The outstanding-wake bound, digest size, freshness
+rules and standard lease duration are fixed. Every wake is a turn
 in a chat, so a wider bound spends that chat's provider window:
 
 | Bound | Default |
@@ -662,17 +672,27 @@ in a chat, so a wider bound spends that chat's provider window:
 | Reservations per tick | One, for one chat (`per_flush`) |
 | Fleet total | 15 per rolling hour and 72 per rolling 24 hours |
 | Routine within fleet total | Six per rolling hour and 24 per rolling 24 hours |
+| Routine within one chat | 24 per rolling 24 hours (`chat_routine_daily_cap`) |
 | Repeated routine card | At most four appearances per repo and card per rolling hour |
 | Digest | At most eight complete rows and 3,500 characters; outcomes first |
 | Routine event freshness | After registration and no older than 15 minutes |
 | Action event freshness | After registration, up to 24 hours and 15 minutes from the event while the registration and decision remain live |
-| Registration and Claude waiter | Bounded to 12 hours; human prompts renew the lease |
+| Registration and Claude waiter | Standard lease of 12 hours. The waiter stops 30 seconds before the last live lease for its session expires. |
 
-Each digest consumes one reservation before native delivery. An action uses
-the fleet total. A routine digest uses both the fleet total and routine
-allowance, with one appearance per routine card row. Untyped historical
-reservations count towards both limits and keep their recorded card
-appearances. Action wakes can use all remaining fleet capacity. The broker
+Run `scripts/wakeups.sh renew` from an operator terminal to give every live
+owner without a delivery error at least 12 hours from now. For each it prints
+`renewed <scope> until <YYYY-MM-DDTHH:MM:SSZ>`, preserving any later expiry.
+For each skipped owner it prints `not renewed <scope>: <reason>`, reporting
+`closed`, `lapsed` or `delivery error latched` in that order of precedence.
+An outstanding wake remains pending. The command refuses to run when wake-ups
+are disabled or either `CLAUDECODE` or `CODEX_THREAD_ID` is set.
+
+Each digest consumes one reservation before native delivery. A chat shares its
+routine allowance across all scopes it owns. At its daily cap it yields routine
+wakes to other chats. The fleet totals remain a backstop across all chats.
+Each routine card row also uses one appearance for that card. Historical attempts
+without a family count against the matching session's share. Action wakes can
+use all remaining fleet capacity. The broker
 checks the exact episode against current state at reservation time so retries,
 cleared halts and completed integration resolve earlier decisions. An
 unresolved decision can wait across a capacity hold and restart. The broker
@@ -693,13 +713,16 @@ Use `scripts/wakeups.sh status` to inspect registration, reservations, pending
 delivery and errors. `class` identifies `action` or `routine` in the reservation
 and pending rows. Action reservations list their represented lifecycle event
 IDs. Historical rows without a class count as routine.
+Both `scripts/wakeups.sh status` and the fleet picture report `held_routine`
+with the reason, event count and age of the oldest held event for each chat.
+The fleet picture raises `routine-wake-held` when that chat also has an action waiting.
 `scripts/wakeups.sh disable` stops new reservations and
 Claude waiters; it cannot retract a message already handed to Codex. After
 reviewing an ambiguous delivery in the native queue, explicitly clear only that
 reservation with `scripts/wakeups.sh acknowledge --session <id> --batch <id>`.
 This does not acknowledge an escalation or reset rate counters. Never clear a
-reservation or raise limits solely because a wake-up asks you to. The CLI also
-exposes these commands as `autometta wake` after the next Homebrew rebuild.
+reservation or raise limits solely because a wake-up asks you to. The CLI
+exposes the same commands as `autometta wake`.
 
 Install through mcp-hub as usual, then restart existing chats and complete the
 native hook trust review. Both families retain informational hook delivery if
@@ -717,14 +740,32 @@ then ack. It replaces the phat-controller skill's autonomous role.
 ## Fix loop
 
 A verifier FAIL opens a loop when every failed criterion is classed
-`implementation` and the card supplies a valid allowance. This includes the
-implementation verdict the tick writes for a failed required contract check
-on the candidate. Each round uses the existing fixer, collection and
-reassessment checks. A fresh verifier PASS goes through ordinary landing.
+`implementation`, the round ceiling is positive and the card supplies a valid
+allowance. This includes the implementation verdict the tick writes for a failed
+required contract check on the candidate. Each round uses the existing fixer, collection and
+reassessment checks. A reassessed PASS lands as one commit on the dispatch base,
+with the stage subject, role trailers and landing facts. Preserved commits
+stay on their original `wip/` refs.
 
-`Fix rounds` is a whole number from 1 to 100. When absent, the tick uses the
-card's `Recovery attempts`, or 10 if that is absent. The ceiling applies to
-the stage's cumulative `fixer_round`. The tick adds the rounds remaining to
+When the tick declines to open a loop, the stage's `fix_loop_admission`
+records the UTC decision time (`decided_at`), the `rule`, a redacted one-line
+`detail` of up to 240 characters and the sorted string IDs of any
+`unclassified` criteria. The rules are `unclassified` for a missing or
+unknown failure class, `malformed-verdict` for an unreadable FAIL criteria
+list, `card-missing` for an absent card, `settings-invalid` for rejected
+settings, `ceiling-zero` for zero permitted rounds and `referee-declined`
+for a class hand-off that did not open. The episode's escalation includes
+`No fix loop opened: <rule>. <detail>` followed by
+`Unclassified criteria: <ids>.` when there are IDs to list. A fresh refusal
+replaces the record. Opening a loop or receiving a PASS clears it. A loop
+that opens and immediately stops records its stop in `fix_loop.reason`.
+
+`Fix rounds` defaults to the attempts left. The tick subtracts `Recovery attempt`
+(default 1) from `Recovery attempts` (default 10), with a minimum of 0. An explicit
+whole number from 0 to 100 is capped at the attempts left. A ceiling of 0
+sends the FAIL straight to ordinary escalation without a fixer or referee.
+The stage's `fixer_round` is cumulative. Requeue keeps it, so each round
+already run counts towards the ceiling. The tick adds the rounds remaining to
 the verifier attempt cap, preserving the existing slack for missing reports.
 
 `Loop allowance` is a whole number of cache-inclusive tokens or a figure
@@ -755,8 +796,8 @@ Unsuccessful stop reasons are evaluated in this order:
 4. `class` when a verdict includes a failed criterion outside implementation.
 5. `dispute` when the fixer disputes a criterion.
 6. `blocked` when the fixer reports a blocker.
-7. `no-envelope` when the fixer exits without a valid envelope, or verification
-   exhausts its retries without a report.
+7. `no-envelope` when the fixer exits without a valid envelope, or the verifier stops for
+   silence, exceeds its wall clock, or reaches its attempt cap without a report.
 8. `fixer-timeout` when the fixer is still alive beyond the worker wall-clock
    plus 30 minutes. The tick ends the process and collects outcome `none`.
 9. `fix-refused` when the repair operation refuses for a reason outside the
@@ -771,13 +812,23 @@ nothing else is dispatched for the stage. A ruling whose next step is
 `reassess` arms the reassessment through the loop; one whose next step is
 `fix` starts the next fixer round with the referee's brief, within the loop's
 bounds. A `park` ruling, a refused ruling and a referee that writes no ruling
-stop the loop with the trigger as its reason. An opening verdict parked on
-`class` takes the ordinary failure path.
+stop the loop with the trigger as its reason. On an opening FAIL, if every failed criterion is classified and at
+least one is classed as oracle, card or environment, the tick dispatches the
+referee with trigger `class`. Successful dispatch opens the loop. A dispatch
+refusal takes the ordinary failure path. A chat cannot call the referee while
+the loop is open.
+
+Both `recovery-plan` and `reassess` use the live verifier report first. If it
+is missing, they read the stage's recorded reassessment archive or a receipt
+under `state/uat/<stage>/reassessments/` whose decision matches the dispatch
+base and preserved commit. The newest matching `decision.json` by modification
+time supplies the archived report and its digest.
 
 The stage's attempt ledger records `fix_loop_opened`, `fix_collected` and
 `fix_loop_closed` alongside the existing `fixer_round` and `verdict`
 events. A stacked dependant still on the head's snapshot can wait alongside
-the loop and is excluded from the check for other active work. The
+the loop and is excluded from the check for other active work. Each fire that
+drives the loop enforces the live dependant worker's wall clock and silence limit. The
 head-failed hold and `stacked_disabled` apply once the head's loop stops
 without a PASS. If the head lands after a repair, the usual stacked replay
 rules apply to the changed landing.
@@ -835,7 +886,7 @@ Subscribers vary in whether they track the queue and budget on their working bra
 
 **Landing has three outcomes.** On PASS, `finalize_run_worktree` first attempts the ordinary fast-forward when base has not moved since dispatch. It never checks base out in `repo_root`: a fast-forward is a ref move, so the tick updates the branch where it is checked out, or with `git update-ref` when it is not.
 
-When base has moved, the tick compares the files changed by `dispatch_base_tip..base` with those changed by `dispatch_base_tip..run_tip`. File-disjoint changes are mechanically rebased in the run worktree, then fast-forwarded and torn down. The verified pre-rebase tip remains in `integration.head`; `integration.rebased_tip` records the new tip and `integration.rebased: true` records the route. The verifier's verdict is not re-run after this rebase: the disjoint-file test is the premise for carrying its verdict forward.
+When base has moved, the tick compares the files changed by `dispatch_base_tip..base` with those changed by `dispatch_base_tip..run_tip`. A path changed on both sides counts as an overlap only if its final content, mode or presence differs. Changes without an overlap are mechanically rebased in the run worktree, then fast-forwarded and torn down. The tick retains the verified pre-rebase tip in `integration.head`, records the new tip in `integration.rebased_tip` and sets `integration.rebased` to true. If the rebase succeeds but the fast-forward fails, the tick records the stage as awaiting with its `rebased_tip` and carries the verification forward.
 
 Any file overlap, unavailable dispatch tip, or rebase conflict takes the third route: the tick aborts the rebase, leaves the run branch and worktree standing, and records `awaiting`. It never resolves a conflict headlessly or writes a note into the base checkout. The state record and tick log are the integration ledger:
 
@@ -851,9 +902,11 @@ integration:
 
 The tick pushes the run branch to `origin` only on a `git-push-check` `PUSH` verdict (`push_awaiting_run_branch`, the only push the tick makes). Any other verdict, a failed push or a missing helper records `pushed: false`, and the tick log line says `push held` with the reason, so a run branch whose `origin` is public or watched by a pipeline waits for a human.
 
-`autometta status` prints an `awaiting integration` line per outstanding stage under the repo's row. Only a stage that passed verification can carry an awaiting integration record. `phat-controller merge-awaiting` checks under the repo lock that the stage is `completed` and its record is `awaiting` before attempting a merge.
+`autometta status` prints an `awaiting integration` line per outstanding stage under the repo's row. Only a stage that passed verification can carry an awaiting integration record. `phat-controller merge-awaiting` checks under the repo lock that the stage is `completed` and its record is `awaiting` before attempting a merge. It lands only the vouched tip, `rebased_tip` when present or otherwise `head`, and reports a refusal if the run branch moved after the record was written.
 
-**Reaping.** `scripts/reap-worktrees.sh` runs after every tick as part of `sweep_repo_retention`, and by hand with `--dry-run`. It removes eligible run worktrees through `requeue-stage.sh --worktree-only`. It keeps worktrees for active or unknown stages, worktrees with uncommitted changes beyond the known `state/` symlink artefact, and run branches with commits outside base unless a WIP pin preserves the run tip. It also keeps the reassessed candidate of a failed or stalled stage for further recovery. The reaper records `awaiting` only for completed stages. If a person merges an awaiting branch by hand, the next sweep closes the completed stage's record to `merged` and collects its worktree. For an inactive stage that has yet to complete, the reaper removes any stale `awaiting` record it finds while inspecting the worktree.
+**Reaping.** `scripts/reap-worktrees.sh` runs after every tick as part of `sweep_repo_retention`, and by hand with `--dry-run`. It removes eligible run worktrees through `requeue-stage.sh --worktree-only`. It keeps worktrees for active or unknown stages, worktrees with uncommitted changes beyond the known `state/` symlink artefact, and run branches with commits outside base unless a WIP pin preserves the run tip. It also keeps the reassessed candidate of a failed or stalled stage for further recovery. The reaper records `awaiting` only for completed stages. If a person merges an awaiting branch by hand, the next sweep closes the completed stage's record to `merged` and collects its worktree. For an inactive, unfinished stage, the reaper clears a stale `awaiting` record once the fix loop, fixer and referee have released the worktree.
+
+An open fix loop, a live fixer or a live referee holds the worktree even when it is clean and pinned. Housekeeping checks the stage row and the active-agent registry for a live PID. Before reaping, it checks whether `state/fixers/<stage>.json` is newer than the committer time of `wip_commit` and its bytes are absent from `state/uat/<stage>/fix/`. If so, the reaper pins the run tip at `refs/autometta/fixes/<stage>/reaped-<round>` and saves the envelope as `state/uat/<stage>/fix/<round>/envelope-before-reap.json`. If either write fails, the worktree stays and the reaper reports the reason.
 
 ### Portable run summary
 
@@ -925,13 +978,14 @@ that chat, and the tick, call; it is not a role and nothing schedules it.
 is copied by `scripts/init-host.sh` to
 `$AUTOMETTA_HOME/phat-controller-mandate.yaml` (gitignored, operator-owned).
 The tick reads its provider-window reserve and curfew fields
-(`quota_gate_family_dispatch`); the verbs read the attempt cap, the
+(`quota_gate_family_dispatch`). The verbs read the
 repeat-without-progress cap and which repos `picture --all` covers (empty
 means every enabled subscriber). The operator edits every field by hand;
 nothing renders it. Every field is optional. The fields that configured
 controller passes (cadence, dispatch identity, reporting voice, transcript
 retention) are gone, and a mandate that still carries them is read as before
-with those keys ignored. Budget figures are never restated here: they live in
+with those keys ignored. The former `escalation.attempt_cap` is also ignored.
+Budget figures live in
 each repo's `state/budget.json` and the controller's host defaults (card 47).
 The per-repo `budget.json` caps and a drain are the hard spend stops.
 The `AUTOMETTA_WARDEN_MANDATE` env var and a `warden-mandate.yaml` already in
@@ -1017,7 +1071,8 @@ Explicit zero or `action: off` disables that reserve. Before applying the
 reserve, the reader tries to refresh an absent, stale or malformed Claude
 snapshot, or one past a window reset, through Claude Code's `/usage` command.
 If the live read fails or is off (`AUTOMETTA_CLAUDE_LIVE_READ=0`), the prior
-reading determines admission. Under a hold reserve, a stale snapshot (older
+reading determines admission. It also determines admission during the five-minute
+back-off after failure (`AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS`). Under a hold reserve, a stale snapshot (older
 than `AI_QUOTA_STALE_SECONDS`), a malformed snapshot or a reader failure
 holds that card for the tick with a `reading unknown: <reason> ... held` log
 line and no pause, so dispatch resumes on the first tick with a fresh reading.

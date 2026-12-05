@@ -49,12 +49,18 @@ choices and exceptions rather than extending this runbook.
 
 5. Write a small, independently verifiable stage card using the
    [stage-card template](../templates/stage-card.md). Settle open decisions,
-   run each acceptance command on the base, and freeze any executable oracle
-   with its digest before queueing. The
+   freeze one case per criterion and testable constraint, then record the
+   base red and digest. Fill in `## Checks` with literal commands and their
+   expected red or green outcomes. Obtain one independent cross-family cold
+   read by default and record any authorised pairing exception. A larger
+   test, reference implementation, code map or conventions survey needs a
+   named risk on the card first. The
    [card-review](../skills/autometta-card-review/SKILL.md) and
    [oracle](../skills/autometta-oracle/SKILL.md) skills own that preparation.
    Run `scripts/card-lint.sh --strict <stage-card-path>` from the Autometta
-   checkout; `add-stage` does not run it for you. Give
+   checkout, commit the card and oracle on the base, then run
+   `autometta card-test REPO CARD`. Inspect any FAIL and any WARN about
+   an unavailable seat. The receipt is advisory at queue insertion. Give
    adjacent cards disjoint path claims only when they may safely pipeline; the
    queue rules are in [setup](setup.md#queueing-path-claims).
 
@@ -134,7 +140,9 @@ editing the checkout does not update it; until you refresh deliberately, run
 
 4. If a dependent card is still pending, ask why before touching state. The
    graph names each blocking parent and its reason. A failed parent, a
-   budget halt and a quota admission hold are different stops. A quota hold
+   budget halt, a quota admission hold and an operator hold are different
+   stops. An operator hold shows in `autometta status` as `operator hold:`
+   and ends only with `autometta release REPO`. A quota hold
    can lift when a fresh reading permits dispatch; a latched budget halt needs
    its cause resolved. See
    [inspecting a stopped run](dependency-graph.md#inspecting-a-stopped-run).

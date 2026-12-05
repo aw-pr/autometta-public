@@ -131,6 +131,31 @@ extract_stage_id() {
   printf '%s\n' "$base"
 }
 
+fresh_card_test() {
+  python3 -I - "$@" <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+repo, card = (Path(arg).resolve() for arg in sys.argv[1:3])
+stage = sys.argv[3]
+receipt = json.loads((repo / "state" / "card-tests" / (stage + ".json")).read_bytes())
+head = subprocess.check_output(["git", "-C", repo, "rev-parse", "--verify", "HEAD"],
+                               env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+valid = (receipt["stage_id"] == stage and receipt["card"] == card.relative_to(repo).as_posix()
+         and receipt["base_commit"] == head.decode().strip()
+         and receipt["card_sha256"] == hashlib.sha256(card.read_bytes()).hexdigest()
+         and isinstance(receipt["checked_at"], str)
+         and isinstance(receipt["results"], list) and receipt["results"]
+         and all(row["status"] in ("PASS", "WARN") and isinstance(row["check"], str)
+                 and isinstance(row["reason"], str) for row in receipt["results"]))
+sys.exit(0 if valid else 1)
+PY
+}
+
 validate_contract_test() {
   local card_path="$1"
   local test_file assertions_digest
@@ -309,6 +334,10 @@ main() {
       + (if strenv(LANDING_ACTION) != "" then {"landing_action": "queue-successor"} else {} end)
       + ((strenv(DEPENDS_ON_JSON) | from_json) as $depends
          | if ($depends | length) > 0 then {"depends_on": $depends} else {} end))]' "$state_path"
+  if ! fresh_card_test "$repo_root" "$stage_card_path" "$stage_id" 2>/dev/null; then
+    log_msg "WARN card-test: ${stage_id} has no fresh passing receipt"
+  fi
+  python3 -B "$script_dir/lib/prep-meter.py" complete "$repo_root" "$stage_id" || log_msg "could not close preparation meter"
   log_msg "added: ${stage_id}"
   if [[ "$locked_by_controller" == false ]]; then
     release_repo_lock "$repo_root"

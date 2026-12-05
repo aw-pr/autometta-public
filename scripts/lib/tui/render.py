@@ -1243,8 +1243,10 @@ def detail_lines(state, inner_width, inner_height=None, compact=False):
         sequence = ledger["sequence"]
         if sequence:
             fields.append(("… " if len(sequence) > 12 else "") + " ".join(sequence[-12:]))
-        if ledger["fixer_rounds"] > 0:
-            fields.append(count_label(ledger["fixer_rounds"], "fixer round"))
+        rounds = ledger["fixer_rounds"]
+        fix_ceiling = ledger.get("fixer_ceiling")
+        fix_loops = "{:,}/{}".format(rounds, "?" if fix_ceiling is None else format(fix_ceiling, ","))
+        fields.append("fix loops " + (fix_loops if rounds > 0 else "-"))
         lines.extend(accounting_lines(fields, inner_width))
     totals = stage.get("stage_totals")
     if totals is not None:

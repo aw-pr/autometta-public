@@ -14,7 +14,8 @@
 
   // Keep the column IDs used by saved sorts and widths when inserting a column.
   var STAGE_ATTEMPTS_COL = 8;
-  var STAGE_COLUMN_ORDER = [0, 1, 2, STAGE_ATTEMPTS_COL, 3, 4, 5, 6, 7];
+  var STAGE_FIX_LOOPS_COL = 9;
+  var STAGE_COLUMN_ORDER = [0, 1, 2, STAGE_ATTEMPTS_COL, STAGE_FIX_LOOPS_COL, 3, 4, 5, 6, 7];
 
   // Ranges slice the token charts by stage completion date. 0 means no cutoff.
   var RANGE_CHOICES = [
@@ -601,6 +602,33 @@
     return out;
   }
 
+  var QUEUE_BANDS = { in_progress: 0, stalled: 1, failed: 1, verifier_failed: 1, pending: 2 };
+
+  function activeQueueOn() { return storeGet("autometta.activeQueue") === "1"; }
+
+  // A failure counts as queued only inside the repo's current run.
+  // A finished run leaves no current run, and its failures stay history.
+  function inActiveQueue(stage, repo) {
+    var band = QUEUE_BANDS[stage.status];
+    if (band == null) return false;
+    var run = repo && repo.current_run;
+    return band !== 1 || !!(run && run.id && stage.run_id === run.id);
+  }
+
+  // With the active queue on, the per-stage chart plots whole runs that the
+  // table lists, so the chart and the table never describe different repos.
+  function chartStages(stages, repos) {
+    if (!activeQueueOn()) return stages;
+    var byName = Object.create(null);
+    repos.forEach(function (r) { byName[r.name] = r; });
+    var runKey = function (row) { return row.repo + "\u0000" + (row.stage.run_id || "(no run)"); };
+    var wanted = Object.create(null);
+    stages.forEach(function (row) {
+      if (inActiveQueue(row.stage, byName[row.repo])) wanted[runKey(row)] = true;
+    });
+    return stages.filter(function (row) { return wanted[runKey(row)]; });
+  }
+
   // --- run scope (per-stage chart) -----------------------------------------
   //
   // The per-stage chart used to plot every stage that had spent anything,
@@ -775,6 +803,7 @@
     }).join("") + "</tr>";
     if (filters) {
       html += '<tr class="filter-row">' + columns.map(function (i) {
+        if (columnOrder && i === STAGE_FIX_LOOPS_COL) return "<th></th>";
         return '<th><input type="search" data-filter-col="' + i + '" placeholder="filter" value="' +
           esc(filters[i] || "") + '" /></th>';
       }).join("") + "</tr>";
@@ -921,10 +950,15 @@
     return text;
   }
 
-  function sortRows(rows, sorts, sortAcrossQueue) {
-    if (!sorts.length && !rows.some(function (row) { return row.pinned; })) return rows;
+  function sortRows(rows, sorts, sortAcrossQueue, pinPending) {
+    if (!sorts.length && !rows.some(function (row) { return row.pinned || row.queueBand != null; })) return rows;
     return rows.slice().sort(function (a, b) {
-      if (!sortAcrossQueue && !!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+      if (a.queueBand != null && a.queueBand !== b.queueBand) return a.queueBand - b.queueBand;
+      if (!sortAcrossQueue) {
+        var aPinned = !!(a.pinned || (pinPending && a.pendingWithoutQueue));
+        var bPinned = !!(b.pinned || (pinPending && b.pendingWithoutQueue));
+        if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      }
       for (var i = 0; i < sorts.length; i++) {
         var s = sorts[i], av = sortValue(rowCells(a)[s.col]), bv = sortValue(rowCells(b)[s.col]);
         // Unknown figures stay last in either direction.
@@ -1062,8 +1096,9 @@
     var filters = state.filters[key] || (state.filters[key] = Object.create(null));
     var sorts = sortsFor(key);
     var columnOrder = key === "stages" ? STAGE_COLUMN_ORDER : null;
-    var sortAcrossQueue = columnOrder && sorts.length && sorts[0].col === STAGE_ATTEMPTS_COL;
-    var rows = sortRows(filterRows(allRows, filters), sorts, sortAcrossQueue);
+    var primaryStageSort = columnOrder && sorts.length ? sorts[0].col : null;
+    var rows = sortRows(filterRows(allRows, filters), sorts,
+      primaryStageSort === STAGE_ATTEMPTS_COL, primaryStageSort === STAGE_FIX_LOOPS_COL);
     state.rowOrder[key] = rows.map(function (row) { return row && row.key; });
 
     // Redrawing replaces the inputs, so a poll landing mid-keystroke would
@@ -1172,12 +1207,20 @@
       var div = document.createElement("div");
       div.className = "repo-card" + (r.light === "red" ? " halted" : "");
       var pct = r.token_cap_total > 0 ? Math.round((r.tokens_spent / r.token_cap_total) * 100) : 0;
+      var hold = r.operator_hold || {};
+      var holdText = "";
+      if (hold.state === "held") holdText = "held since " + hold.held_at;
+      if (hold.state === "scheduled") {
+        holdText = (Date.parse(hold.at) <= Date.now() ? "held since " : "cutoff at ") + hold.at;
+      }
+      if (hold.state === "armed") holdText = "armed for the next pause";
       div.innerHTML =
         '<div class="name"><span class="status ' + esc(r.light) + '">' +
           esc(({ green: "ok", amber: "WARN", red: "FAIL" })[r.light] || "?") +
           "</span> " + esc(r.name) + "</div>" +
         '<div class="path">' + esc(r.repo_path) + "</div>" +
         '<div class="row"><span>rule</span><span>' + esc(r.light_reason) + "</span></div>" +
+        (holdText ? '<div class="row"><span>operator hold</span><span>' + esc(holdText) + "</span></div>" : "") +
         '<div class="row"><span>tokens spent</span><span>' + fmtInt(r.tokens_spent) + "</span></div>" +
         '<div class="row"><span>cap</span><span>' + fmtInt(r.token_cap_total) + " (" + pct + "%)</span></div>" +
         '<div class="row"><span>stages</span><span>' + r.stages.length + "</span></div>" +
@@ -1494,10 +1537,17 @@
       html += ' <div class="attempt-sequence">' + (sequence.length > 12 ? '… ' : '') +
         esc(sequence.slice(-12).join(' ')) + '</div>';
     }
-    if (ledger.fixer_rounds > 0) {
-      html += ' <div class="attempt-fixer">' + countLabel(ledger.fixer_rounds, 'fixer round') + '</div>';
-    }
     return { html: html, sort: ledger.attempts, cls: "attempts-cell" };
+  }
+
+  function stageFixLoopsCell(ledger) {
+    var rounds = ledger ? ledger.fixer_rounds : 0;
+    var text = "";
+    if (ledger) {
+      var ceiling = ledger.fixer_ceiling == null ? "?" : fmtInt(ledger.fixer_ceiling);
+      text = rounds > 0 ? fmtInt(rounds) + "/" + ceiling : "-";
+    }
+    return { html: text, sort: rounds, cls: "fix-loops-cell" };
   }
 
   function renderStagesTable(repos) {
@@ -1505,6 +1555,20 @@
     var rows = stageOrder() === "repo" ? stageRowsByRepo(repos) : stageRowsByRecency(repos);
     var byName = Object.create(null);
     repos.forEach(function (r) { byName[r.name] = r; });
+    var toggle = document.getElementById("active-queue");
+    var activeQueue = activeQueueOn();
+    if (toggle) {
+      toggle.checked = activeQueue;
+      toggle.onchange = function () {
+        storeSet("autometta.activeQueue", toggle.checked ? "1" : "0");
+        state.page.stages = 0;
+        renderAll();
+      };
+    }
+    var bands = QUEUE_BANDS;
+    if (activeQueue) {
+      rows = rows.filter(function (row) { return inActiveQueue(row.stage, byName[row.repo]); });
+    }
     var cells = rows.map(function (row) {
       var s = row.stage;
       var cardPath = s.card || ("stage-cards/" + s.id + ".md");
@@ -1515,7 +1579,10 @@
         '<div class="card-path">' + esc(cardPath) + "</div>" +
         (s.status === "unqueued" ? unqueuedNote(s) : stageUsageDetails(byName[row.repo] || {}, s)) +
         '<pre class="card-text">' + esc(s.card_text || "card not read") + "</pre>";
-      return { cls: row.groupStart ? "group-start" : "", expand: expand, pinned: !!row.queuePos,
+      // Older snapshots can give a pending status without a queue position.
+      return { cls: row.groupStart ? "group-start" : "", expand: expand, pinned: !activeQueue && !!row.queuePos,
+               pendingWithoutQueue: !activeQueue && byName[row.repo].queue == null && s.status === "pending",
+               queueBand: activeQueue ? bands[s.status] : null,
                key: stageKey(row.repo, s.id), cells: [
         row.repo,
         { html: '<span class="caret">\u25b8</span> ' + esc(s.id), sort: s.id },
@@ -1525,12 +1592,13 @@
         stageUsageTotal(byName[row.repo] || {}, s),
         s.started_at || "",
         s.completed_at || "",
-        stageAttemptsCell(s.attempts_ledger)
+        stageAttemptsCell(s.attempts_ledger),
+        stageFixLoopsCell(s.attempts_ledger)
       ] };
     });
     renderPagedTable("stages-table-wrap",
       ["Repo", "Stage", "Status", "Worker", "Verifier",
-       "Total tokens", "Started", "Completed", "Attempts"],
+       "Total tokens", "Started", "Completed", "Attempts", "Fix loops"],
       cells, "stages", null);
   }
 
@@ -1742,7 +1810,8 @@
     // while every checkbox stayed as the reader had last clicked it.
     renderRepoFilter();
     renderRangeFilter();
-    renderRunsFilter(stages);
+    var runStages = chartStages(stages, repos);
+    renderRunsFilter(runStages);
     renderUnqueuedSwitch(repos);
 
     renderReposGrid(repos);
@@ -1754,7 +1823,7 @@
     renderStagesTable(repos);
     renderBurnTable(repos);
     drawReposChart(repos, stages);
-    drawStagesChart(stages);
+    drawStagesChart(runStages);
     drawModelsChart(stages);
     drawDaysChart(stages);
   }

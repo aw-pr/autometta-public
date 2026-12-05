@@ -6,14 +6,14 @@ description: >-
   parallelism plan. Use when the operator asks to "design a run", "plan the
   batch", "queue up a batch", or hands over a set of goals to turn into
   cards. This is the planning half; queueing and minding the live queue
-  belong to add-stage.sh and the phat-controller skill.
+  belong to add-stage.sh and the autometta-escalations skill.
 ---
 
 # Designing a run
 
 A run is designed once, before the first card is queued. Everything below is
 decided here and written down (in the cards and in the queue order), so the
-tick and the controller execute a plan rather than improvising one.
+tick and the orchestration chat execute a plan rather than improvising one.
 
 ## 1. Decompose into cards
 
@@ -21,6 +21,14 @@ One observable outcome per card, in the shape of `templates/stage-card.md`.
 Before writing a criterion, name the seat that will judge it and the command
 that produces its evidence (lessons gotcha 16). Never let a smoke supply the
 value it is testing.
+
+Plan one frozen case per criterion and testable constraint. Record the base
+red and digest, fill in `## Checks` with the expected outcome of each command,
+and run strict lint. Commit the card and oracle, then run
+`autometta card-test REPO CARD`. Review its advisory receipt before queueing.
+Allow for one independent cross-family cold read by default and record any
+authorised pairing exception. A larger test, reference implementation, code
+map or conventions survey needs a named risk on the card first.
 
 **Instrumentation and alarm cards dispatch first.** The 2026-08-25 run
 queued the outlier alarm behind the heavy refactor it should have been
@@ -148,6 +156,11 @@ worker families and cross-family verification, the tail worker can sit on the
 head verifier's provider, and the provider-window reserve gate holds that
 overlap where headroom is thin. Provider settings do not change.
 
+When a card re-pins a regression by changing an existing frozen test's
+expected result, include every card that runs that regression in the batch
+dependency check. Each of those cards declares `Depends on` for the card
+that re-pinned it.
+
 **Mechanical status.** The bounded pipeline mechanism exists. Queue insertion
 parses each card's `Path claims:` line, and the tick may overlap worker N+1
 with verifier N only after checking claims, alternating families and two-p95
@@ -211,7 +224,8 @@ all ten fit, and existing budgets remain binding. The escalation chat
 diagnoses and repairs each failure through the standard recovery policy;
 no automatic blind rerun or new model polling loop is created.
 
-Spend sizing counts the fix loop. A card's `Fix rounds` (default 10) and
+Spend sizing counts the fix loop. A card's `Fix rounds` (defaulting to the
+attempts left after counting the current worker attempt) and
 `Loop allowance` (default three times the leading figure in its `Spend basis`)
 bound its worst case beyond the first attempt, and `Amendment authority`
 (default `decide-and-flag`) decides whether a referee may change a frozen test

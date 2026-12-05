@@ -27,12 +27,15 @@ authority: inspect, diagnose, repair, preserve evidence and requeue without
 asking again for an ordinary repair. The tick is not a blind model-fixer loop,
 but it does run a bounded fix loop of its own (`docs/tick-loop.md`, Fix loop):
 on a verifier FAIL whose failed criteria are all implementation defects it
-dispatches a fixer and a fresh verifier for up to `Fix rounds` rounds (default
-10) inside a `Loop allowance`.
+dispatches a fixer and a fresh verifier for up to `Fix rounds` rounds (defaulting
+to the attempts left after counting the current worker attempt) inside a `Loop allowance`.
 
 An episode the fix loop is working is not an escalation to act on; leave it,
-and do not requeue or repair it from the chat. What reaches the chat is what
-the loop leaves, in three forms:
+and do not requeue or repair it from the chat. Amend a card only before a fix
+round is dispatched or after it is collected. If you amend the card while a
+fix round is in flight, the tick refuses the round's reassessment because the
+card changed and closes the loop as `fix-refused`. What reaches the chat is
+what the loop leaves, in four forms:
 
 - **A stage that left the loop** (stop reasons such as `allowance`,
   `rounds-spent`, `no-progress`, `class`, `dispute`, `blocked`, `no-envelope`,
@@ -48,9 +51,17 @@ the loop leaves, in three forms:
   `state/referee-flags.jsonl` (`phat-controller referee-flags REPO`). Check it
   against the proof it carries and list it for the operator; do not undo or
   extend it alone.
+- **A FAIL that never opened a loop**: the escalation says
+  `No fix loop opened: <rule>. <detail>`, and the stage's `fix_loop_admission`
+  records the rule and the IDs of any unclassified criteria. `unclassified`
+  and `malformed-verdict` are about the verdict, `card-missing` and
+  `settings-invalid` about the card, `ceiling-zero` means no round was
+  permitted, and `referee-declined` means a class hand-off did not open
+  (`docs/tick-loop.md`, Fix loop). Diagnose from the rule and work the stage
+  under the recovery policy below.
 
 Before each requeue, reconcile live state, set `Recovery attempt` to the next
-actual worker attempt (initial value1), and append a `Recovery log` entry to
+actual worker attempt (initial value 1), and append a `Recovery log` entry to
 the card: attempt number, dispatch timestamp/base, outcome, preserved evidence
 and WIP reference, diagnosis, repair commit and next-attempt number. Count orchestrator implementation repair commits and all
 worker dispatches, including mechanical dead-worker retries, using this log,
@@ -118,7 +129,7 @@ If the plan is stale, read the new episode before acting on it.
 | Diagnosis | Action within authority |
 | --- | --- |
 | Evidence handoff, verifier environment or verifier exit without a report | Fix the handoff or reproduce the environment fault. Choose `evidence` with the identical preserved commit. A timeout alone does not establish a transient fault. Keep both observations. |
-| One reproducible implementation defect with a bounded fix | Reproduce it on the preserved commit, make one child commit, demonstrate the repaired behaviour, increment the primary card's `Recovery attempt` and record the repair. Choose `repair`. The repair consumes an implementation attempt even with no worker dispatch. |
+| One reproducible implementation defect with a bounded fix | Reproduce it on the preserved commit, make one child commit on its own branch and demonstrate the repaired behaviour. Keep `wip/<stage>-attempt-N` pointing at the preserved commit. On the first `reassess`, moving that ref causes `preservation ref does not match`. Later reassessments validate the saved archive. Increment the primary card's `Recovery attempt`. With that counter line set aside, the card may differ from the preserved dispatch's card only by an appendix that begins with a blank line and a new trailing `## Recovery log` heading and has no `#` or `##` heading after it. An entry added inside an existing Recovery log section is refused. Choose `repair`. The repair consumes an implementation attempt even with no worker dispatch. |
 | Bounded implementation repair delegated to a fixer | Use `fix` under the current fixing claim, collect the round with `fix-collect` and request independent verification through `reassess` with the returned decision. |
 | Frozen test rejects a valid case | Use the disputed-test procedure in `autometta-oracle`. Choose `oracle` for an orchestrator-owned correction to the named test and its digest. |
 | Several defects, an uncertain repair scope, or missing implementation | Give a worker a diagnosed re-brief starting from the preserved work, using `autometta-requeue` and the existing attempt allowance. |

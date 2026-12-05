@@ -54,6 +54,22 @@
         "$ref": "#/$defs/dispute"
       }
     },
+    "notes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "validation": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/command"
+      }
+    },
     "blocked_reason": {
       "$ref": "#/$defs/text"
     }
@@ -65,6 +81,8 @@
           "const": "fixed"
         },
         "disputes": false,
+        "notes": false,
+        "validation": false,
         "blocked_reason": false
       },
       "required": [
@@ -76,7 +94,6 @@
         "status": {
           "const": "dispute"
         },
-        "criteria": false,
         "blocked_reason": false
       },
       "required": [
@@ -89,7 +106,9 @@
           "const": "blocked"
         },
         "criteria": false,
-        "disputes": false
+        "disputes": false,
+        "notes": false,
+        "validation": false
       },
       "required": [
         "blocked_reason"

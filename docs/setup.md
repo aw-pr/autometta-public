@@ -81,10 +81,61 @@ one outstanding message per chat and a 120-second fleet cooldown. The rolling
 fleet caps are 15/hour and 72/day, of which routine wakes may use up to six/hour
 and 24/day. Confirmed actions get priority and can wait past the 15-minute
 routine expiry while the decision and registration remain live. Add `--fleet`
-for a fleet fallback. The host remains off until enabled. Use
+for a fleet fallback. With a chat session, `enable --lease-until <UTC time>`
+sets the expiry up to seven days ahead, and `scripts/wakeups.sh renew` from
+an operator terminal renews all live owners without a delivery error.
+The host remains off until enabled. Use
 `scripts/wakeups.sh disable` to turn it off. The CLI
 exposes the same controls as `autometta wake` once this revision is installed.
 See [Escalations](tick-loop.md#escalations) for scope and delivery semantics.
+
+### Optional: launchers for fleet start-up
+
+`scripts/fleet-spinup.sh` and the `autometta-fleet-run` skill start one
+orchestration chat per subscriber. They do not start `claude` or `codex`
+themselves. Each chat is started by a launcher command found on `PATH`, and
+the launchers are the operator's own scripts. They are not part of this repo,
+`autometta check-deps` does not look for them, and nothing else in Autometta
+needs them. Without one, the plan stops with `launcher <name> is not on PATH`
+and exit 2 before anything is launched.
+
+To use fleet start-up, supply launchers that meet this contract. It is all the
+script relies on:
+
+- A launcher is called from the subscriber's repo root as
+  `<launcher> <name>-orch --no-attach -e <effort> <prompt>`.
+- It starts a durable interactive chat in a detached tmux session, in that
+  directory, with the prompt as the chat's first message. The launcher decides
+  the model. The prompt names a brief file, so nothing is typed into a pane.
+- It names the session `<name>-orch-<suffix>`, where the suffix is the
+  launcher's own name without its first character: `tcl` called for `my-repo`
+  gives `my-repo-orch-cl`. The plan looks for that session to decide whether a
+  chat already exists.
+- It exits 0 within 180 seconds and prints the session name as its last line
+  of output. With no output the script assumes the name above. A non-zero
+  exit is reported as `failed`, with the launcher's stderr as the reason.
+- The session still exists after `AUTOMETTA_FLEET_SETTLE_SECONDS` (default 8).
+  Otherwise the row is reported as `died`.
+
+The model names an operator can say map to these launcher names:
+
+| Family | Model | Launcher |
+| --- | --- | --- |
+| `claude` | `opus` (the default) | `tcl` |
+| `claude` | `fable` | `tclf` |
+| `claude` | `sonnet` | `tcls` |
+| `codex` | `sol` | `tcxs` |
+| `codex` | `terra` | `tcxt` |
+| `codex` | `luna` | `tcxl` |
+| `codex` | `astra` (the Codex default) | `tcxa` |
+
+Put scripts with those names on `PATH`, or name your own. Any other value of
+`--model`, given together with `--family`, is taken as a launcher name.
+`AUTOMETTA_FLEET_CLAUDE_LAUNCHER` and `AUTOMETTA_FLEET_CODEX_LAUNCHER` change
+the launcher used when no model is named. A Codex launcher has to start a
+socket-backed session for native idle wake-ups to reach the chat. The skill
+also mentions `ta`, `pa` and `ags` for attaching to a started session; they
+are the operator's shortcuts, and `tmux attach -t <session>` does the same job.
 
 ## 3. Per-repo subscription
 
@@ -164,7 +215,11 @@ remain serial; new cards should declare that choice and pass
 `scripts/card-lint.sh --strict` before queueing. `add-stage` validates claims
 and the format of a named contract test's digest, but does not run card lint
 or prove the digest matches the file. Use the contract gate and card lint for
-that check. Claims are a dispatch precondition,
+that check. Strict lint applies the same admission rules, so a card that
+passes it is not refused here for its Gate, Path claims, Depends on or
+Dispatch line. `add-stage` also warns when the card has no fresh passing
+`autometta card-test` receipt, and ends the preparation meter if one was
+started for this card. Neither blocks the insertion. Claims are a dispatch precondition,
 not a landing guarantee: after N passes, the tick checks both actual diffs and
 escalates rather than rebasing on any file overlap or conflict.
 
@@ -195,8 +250,10 @@ the source with files or relative links that stay inside `node_modules`. For a
 copy error, check source permissions and free space. The tick logs the cause
 and leaves the stage pending without consuming a worker attempt. A complete
 copy is moved into place in one step and excluded through Git's local
-`info/exclude`. The verifier uses the same run worktree. The check and copy use
-local files. The existing network and provider gates still apply to dispatch.
+`info/exclude`. The verifier uses the same run worktree. With `local-copy`,
+`autometta card-test` gives each replay clone the same private dependency copy.
+The check and copy use local files. The existing network and provider gates
+still apply to dispatch.
 
 ### Acceptance environment
 
@@ -314,7 +371,7 @@ cat state/state.yaml
 cat state/budget.json
 ```
 
-Check the controller at a glance:
+Check every subscriber at a glance:
 
 ```sh
 autometta status

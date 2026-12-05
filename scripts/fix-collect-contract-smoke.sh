@@ -207,8 +207,9 @@ case_c_cap() {
   fixture 10 10; fixer_ran fixed; echo 'right' >>"$work/output"; cp "$card" "$scratch/$case_name/card.before"
   local rc=0
   collect || rc=$?
-  [[ "$rc" == 0 ]] || die "(c-cap) a fixer round was refused at Recovery attempt 10 of 10: $(tail -n 1 "$out")"
-  accepted 10
+  [[ "$rc" != 0 ]] || die "(c-cap) accepted a fixer round at attempt 10 of 10"
+  grep -Fq 'invalid fixer round' "$out" || die "(c-cap) refusal did not identify the round: $(tail -n 1 "$out")"
+  [[ "$(field .reassessment)" == null ]] || die "(c-cap) the exhausted round armed reassessment"
 }
 case_c_raised() {
   fixture 3 3; fixer_ran fixed; echo 'right' >>"$work/output"

@@ -11,7 +11,7 @@
 # and nothing renders this file: edit the fields by hand. Every field is
 # optional, and a missing one takes the default stated beside it.
 #
-# Budget figures (token caps, wall-clock caps, drain state) live in each
+# Budget figures (token caps, tick caps, drain state) live in each
 # repo's state/budget.json and the controller's host defaults (card 47); this
 # file never restates them.
 
@@ -85,9 +85,6 @@ window_reserve:
   # timezone: local
 
 escalation:
-  # A verifier_failed stage at or above this many verifier_attempts is a
-  # repeated failure.
-  attempt_cap: 3
   # How many times the same verb may be applied to the same stage while it
   # stays stuck before a blocking escalation replaces a third attempt.
   # Tracked per stage in <repo>/state/phat-controller-state.json; the counter

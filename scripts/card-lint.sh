@@ -3,9 +3,14 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 strict=false
+json=false
 
 if [[ "${1:-}" == "--strict" ]]; then
   strict=true
+  shift
+fi
+if [[ "${1:-}" == "--json" ]]; then
+  json=true
   shift
 fi
 
@@ -14,7 +19,9 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
-python3 -I - "$strict" "$script_dir/check-contract-test-gate.sh" "$@" <<'PY'
+python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$script_dir/lib/reassessment.py" "$@" <<'PY'
+import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -22,14 +29,19 @@ import sys
 
 
 strict = sys.argv[1] == "true"
-gate = sys.argv[2]
-card_arguments = sys.argv[3:]
+json_output = sys.argv[2] == "true"
+gate = sys.argv[3]
+card_arguments = sys.argv[5:]
 started_from = os.path.realpath(os.getcwd())
 
 for argument in card_arguments:
     if not os.path.isfile(argument):
         print(f"card-lint: no such card: {argument}", file=sys.stderr)
         sys.exit(2)
+
+reassessment_spec = importlib.util.spec_from_file_location("reassessment", sys.argv[4])
+reassessment = importlib.util.module_from_spec(reassessment_spec)
+reassessment_spec.loader.exec_module(reassessment)
 
 
 def repository_root(card_path):
@@ -47,20 +59,46 @@ def repository_root(card_path):
 def sections_from(lines):
     sections = {}
     current = None
+    fence = ""
+    comment = False
     for line in lines:
-        if line.startswith("## "):
+        if not fence and not comment and line.startswith("# "):
+            current = None
+        elif not fence and not comment and line.startswith("## "):
             current = line[3:].strip()
-            sections.setdefault(current, [])
+            sections.setdefault(current, []).append([])
         elif current is not None:
-            sections[current].append(line)
+            sections[current][-1].append(line)
+        if fence:
+            if re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line):
+                fence = ""
+        elif not comment and (marker := re.match(r" {0,3}(`{3,}|~{3,})", line)):
+            fence = marker[1]
+        elif "<!--" in line or "-->" in line:
+            comment = line.rfind("<!--") > line.rfind("-->")
     return sections
 
 
 def section_with_prefix(sections, prefix):
-    for heading, body in sections.items():
+    for heading, bodies in sections.items():
         if heading.startswith(prefix):
-            return body
+            return [line for body in bodies for line in body]
     return None
+
+
+def declared_checks(sections):
+    bodies = sections.get("Checks", [])
+    if len(bodies) > 1:
+        return [], "combine duplicate Checks sections"
+    checks = []
+    for line in bodies[0] if bodies else []:
+        if not line.strip():
+            continue
+        row = re.fullmatch(r"- (red|green): (.+)", line)
+        if not row or not row[2].strip() or re.fullmatch(r"`+.*`+", row[2].strip()):
+            return [], f"expected '- red: COMMAND' or '- green: COMMAND', found {line!r}"
+        checks.append((row[1], row[2]))
+    return checks, None
 
 
 def outside_fences(lines):
@@ -147,6 +185,70 @@ def path_tokens(lines):
             yield token
 
 
+def admission_finding(lines, argument):
+    # Match add-stage.sh's first refusal using the whole card, including fences and comments.
+    stage_id_pattern = r"[0-9]{2,}[a-z]*-[a-z0-9-]+"
+    gate_line = next((line for line in lines if line.startswith("- **Gate")), None)
+    if gate_line is not None and not re.fullmatch(
+        rf"- \*\*Gate:\*\* (?:queue-empty|stage-completed: {stage_id_pattern})(?:\.(?:\s.*)?)?",
+        gate_line,
+    ):
+        return f"refusing unparseable Gate line: {gate_line}"
+
+    claims_line = next((line for line in lines if line.startswith("- **Path claims")), None)
+    if claims_line is not None:
+        match = re.fullmatch(r"- \*\*Path claims:\*\* (.+)", claims_line)
+        if match is None:
+            return f"refusing unparseable Path claims line: {claims_line}"
+        for entry in match[1].split(","):
+            claim = entry.strip().rstrip("/")
+            if (
+                not re.fullmatch(r"[A-Za-z0-9._/-]+", claim)
+                or claim.startswith("/")
+                or "//" in claim
+                or any(segment in (".", "..") for segment in claim.split("/"))
+            ):
+                return f"refusing unparseable Path claims line: {claims_line}"
+
+    depends_lines = [line for line in lines if line.startswith("- **Depends on:")]
+    if len(depends_lines) > 1:
+        return f"refusing duplicate Depends on metadata lines in {argument}"
+    if depends_lines:
+        depends_line = depends_lines[0]
+        match = re.fullmatch(r"- \*\*Depends on:\*\* (.+)", depends_line)
+        if match is None:
+            return f"refusing unparseable Depends on line: {depends_line}"
+        dependencies = [entry.strip() for entry in match[1].split(",")]
+        if any(not re.fullmatch(stage_id_pattern, dependency) for dependency in dependencies):
+            return f"refusing unparseable Depends on line: {depends_line}"
+        if len(set(dependencies)) != len(dependencies):
+            return f"refusing unparseable or duplicate Depends on line: {depends_line}"
+
+    dispatch_lines = [line for line in lines if line.startswith("- **Dispatch")]
+    if len(dispatch_lines) > 1:
+        return "refusing card with more than one Dispatch line"
+    dispatch = dispatch_lines[0] if dispatch_lines else None
+    serial = "- **Dispatch:** serial"
+    pipeline = "- **Dispatch:** pipeline"
+    stacked = "- **Dispatch:** stacked"
+    if dispatch == stacked and not depends_lines:
+        return f'refusing card with "{stacked}" and no Depends on'
+    if depends_lines:
+        if gate_line is not None:
+            return "refusing dependency card with Gate metadata; Depends on replaces legacy gates"
+        if dispatch == pipeline:
+            if claims_line is None:
+                return f'refusing dependency card with "{pipeline}" and no Path claims'
+        elif dispatch != stacked:
+            if claims_line is not None:
+                return "refusing dependency card with Path claims and no explicit pipeline or stacked dispatch"
+            if dispatch != serial:
+                return "refusing dependency card without explicit serial, pipeline or stacked dispatch"
+    elif claims_line is None and dispatch != serial:
+        return f'refusing card without a dispatch declaration: add "- **Path claims:** path/to/file" or "{serial}"'
+    return None
+
+
 def family(identity):
     if identity is None:
         return None
@@ -160,12 +262,8 @@ def family(identity):
     return None
 
 
-def contract_test_finding(lines, root, card_relative):
-    test_file = metadata_value(lines, "Test file")
+def contract_test_finding(test_file, declared, root, card_relative):
     if test_file is None:
-        return None
-    test_file = test_file.strip().strip("`")
-    if test_file.lower() == "none":
         return None
     test_path = os.path.join(root, test_file)
     if not os.path.isfile(test_path):
@@ -182,12 +280,13 @@ def contract_test_finding(lines, root, card_relative):
     if marker.group(1) != card_relative:
         return f"change '{test_file}' BEGIN marker to card={card_relative}"
 
-    declared = metadata_value(lines, "Assertions digest")
     digest_match = re.search(r"sha256:[0-9a-f]{64}", declared or "")
     if digest_match is None:
         return f"record the digest from scripts/check-contract-test-gate.sh print {test_file}"
     result = subprocess.run([gate, "print", test_path], capture_output=True, text=True)
-    recomputed = result.stdout.strip() if result.returncode == 0 else ""
+    if result.returncode != 0:
+        return result.stderr.strip()
+    recomputed = result.stdout.strip()
     if recomputed != digest_match.group(0):
         return f"replace Assertions digest with the output of scripts/check-contract-test-gate.sh print {test_file}"
     return None
@@ -195,8 +294,8 @@ def contract_test_finding(lines, root, card_relative):
 
 def read_card(argument):
     try:
-        with open(argument, encoding="utf-8") as handle:
-            return handle.read().splitlines()
+        with open(argument, encoding="utf-8", newline="") as handle:
+            return handle.read()
     except (OSError, UnicodeDecodeError):
         print(f"card-lint: cannot read card: {argument}", file=sys.stderr)
         sys.exit(2)
@@ -209,12 +308,28 @@ def lint_card(argument):
     card_path = os.path.realpath(argument)
     root = repository_root(card_path)
     card_relative = os.path.relpath(card_path, root)
-    lines = read_card(card_path)
+    card = read_card(card_path)
+    lines = card.removesuffix("\n").split("\n")
 
     sections = sections_from(lines)
-    prose = "\n".join(outside_fences(lines))
-    prose_without_code = without_inline_code(prose)
     findings = []
+    checks, checks_error = declared_checks(sections)
+    if checks_error:
+        findings.append(("checks", checks_error))
+    elif not checks:
+        notes.setdefault(argument, []).append(("checks", "no checks declared"))
+    optional_field = re.compile(r"^- \*\*(Fixer|Referee|Referee effort|Fixer effort|Amendment authority):\*\*.*<<.*>>")
+    role_lines = lines.copy()
+    in_metadata = False
+    for index, line in enumerate(lines):
+        if line.startswith("## "):
+            in_metadata = line[3:].strip().startswith("Metadata")
+        match = optional_field.match(line) if in_metadata else None
+        if match:
+            findings.append(("placeholder", f"delete the {match[1]} line or fill it in"))
+            role_lines[index] = ""
+    prose = "\n".join(outside_fences(role_lines))
+    prose_without_code = without_inline_code(prose)
 
     if re.search(r"<<[^<>]+>>", prose_without_code):
         findings.append(("placeholder", "replace the remaining <<placeholder>> with the card's real value"))
@@ -227,13 +342,13 @@ def lint_card(argument):
 
     worker_identity = metadata_value(lines, "Worker")
     worker_family = family(worker_identity)
-    fixer = metadata_value(lines, "Fixer")
+    fixer = metadata_value(role_lines, "Fixer")
     if fixer and family(fixer) != worker_family:
         findings.append(("pairing", "choose a Fixer in the Worker family"))
-    referee = metadata_value(lines, "Referee")
+    referee = metadata_value(role_lines, "Referee")
     if referee and family(referee) == (family(fixer) if fixer else worker_family):
         findings.append(("pairing", "choose a Referee in the other family from the fixer"))
-    authority = metadata_value(lines, "Amendment authority")
+    authority = metadata_value(role_lines, "Amendment authority")
     if authority is not None and authority not in ("park", "decide-and-flag"):
         findings.append(("authority", "choose park or decide-and-flag for Amendment authority"))
     verifier_family = family(metadata_value(lines, "Verifier"))
@@ -248,7 +363,7 @@ def lint_card(argument):
     # xhigh and max multiply thinking tokens on every turn of a long run and
     # burned weekly quota on cards nobody had asked to run that hard.
     for role in ("Worker", "Verifier", "Fixer", "Referee"):
-        effort = (metadata_value(lines, f"{role} effort") or "").strip().lower()
+        effort = (metadata_value(role_lines, f"{role} effort") or "").strip().lower()
         if effort in ("xhigh", "max") and not (metadata_value(lines, "Effort approved") or "").strip():
             findings.append(("effort", f"lower {role} effort to high, or add '- **Effort approved:** <the operator's request>'"))
             break
@@ -256,13 +371,15 @@ def lint_card(argument):
     # Advisory only: the frontier tier lands high-complexity and UI work in
     # fewer attempts, and costs most when it is in a role that does not need it.
     for role in ("Worker", "Verifier", "Fixer"):
-        identity = metadata_value(lines, role) or ""
+        identity = metadata_value(role_lines, role) or ""
+        if role == "Fixer" and identity == worker_identity:
+            continue
         if re.search(r"fable|astra", identity, flags=re.IGNORECASE):
             if role == "Worker":
                 advice = (f"{identity} is the Worker; confirm the card is high-complexity or UI work "
                           "where the frontier tier lands in fewer attempts, and keep it if so")
             else:
-                advice = (f"{identity} is the Verifier; checking criteria is a reading task where a cheaper "
+                advice = (f"{identity} is the {role}; checking criteria is a reading task where a cheaper "
                           "cross-family model usually gets there sooner, unless judging this card needs the frontier tier")
             notes.setdefault(argument, []).append(("frontier-tier", advice))
 
@@ -298,12 +415,19 @@ def lint_card(argument):
 
     inputs = section_with_prefix(sections, "Inputs")
     if inputs is not None:
-        missing_input = next(
-            (token for token in path_tokens(inputs) if not os.path.exists(os.path.join(root, token))),
-            None,
+        for token in dict.fromkeys(path_tokens(inputs)):
+            if not os.path.exists(os.path.join(root, token)):
+                findings.append(("inputs", f"add the input '{token}' under the repository root or correct its path"))
+
+    admission = admission_finding(lines, argument)
+    if admission is not None:
+        findings.append(("admission", admission))
+    try:
+        reassessment.spend_basis_tokens(card)
+    except ValueError as exc:
+        findings.append(
+            ("spend-basis", f"{exc}; begin Spend basis with a token figure such as 4M or 1.5M, then the reasoning")
         )
-        if missing_input is not None:
-            findings.append(("inputs", f"add the input '{missing_input}' under the repository root or correct its path"))
 
     claims_value = metadata_value(lines, "Path claims")
     deliverables = section_with_prefix(sections, "Deliverables") or []
@@ -352,19 +476,38 @@ def lint_card(argument):
     if absolute_line is not None:
         findings.append(("absolute-path", "replace the absolute home-directory path with a repository-relative path"))
 
-    contract_finding = contract_test_finding(lines, root, card_relative)
+    test_file = None
+    declaration = subprocess.run([gate, "--read-declaration", card_path], capture_output=True, text=True)
+    if declaration.returncode == 0:
+        test_file, declared = json.loads(declaration.stdout)
+        contract_finding = contract_test_finding(test_file, declared, root, card_relative)
+    else:
+        contract_finding = declaration.stderr.strip()
     if contract_finding is not None:
         findings.append(("contract-test", contract_finding))
 
-    return findings
+    metadata = outside_fences(section_with_prefix(sections, "Metadata") or [])
+    return findings, {
+        "checks": checks,
+        "worker": metadata_value(metadata, "Worker"),
+        "verifier": metadata_value(metadata, "Verifier"),
+        "test_file": test_file,
+        "inputs": outside_fences(inputs or []),
+    }
 
 
 any_findings = False
 level = "ERROR" if strict else "WARN"
 for card_argument in card_arguments:
-    card_findings = lint_card(card_argument)
+    card_findings, plan = lint_card(card_argument)
+    if json_output:
+        print(json.dumps(dict(plan, findings=card_findings, notes=notes.get(card_argument, []))))
+        any_findings |= bool(card_findings)
+        continue
     for check, message in notes.get(card_argument, []):
-        print(f"card-lint: NOTE {card_argument}: {check}: {message}")
+        # Keep the established stdout used by consumers of model advice.
+        stream = sys.stderr if check == "checks" else sys.stdout
+        print(f"card-lint: NOTE {card_argument}: {check}: {message}", file=stream)
     if not card_findings:
         print(f"card-lint: OK {card_argument}")
         continue
