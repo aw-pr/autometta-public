@@ -158,7 +158,7 @@ Since v1.1.0, in v1.2.0:
 Since v1.2.0, on the working line and not yet tagged:
 
 - **An operator hold.** `autometta hold REPO` stops one repo from starting new work now, at a set UTC time or at the next pause, and lets running work finish. `autometta release REPO` lifts it.
-- **A budget that means one day.** The budget file counts tokens and ticks for one UTC calendar day and enforces what it says. The wall-clock cap is gone.
+- **A budget that means one day.** The budget file counts tokens and ticks for one UTC calendar day and enforces what it says. The budget file's wall-clock cap is gone; a stage's own time limit is unchanged.
 - **Test the card before dispatch.** `autometta card-test` replays a committed card in a disposable clone: strict lint, the contract gate, the frozen test proven red on its base, and every declared check. A preparation meter tells the authoring chat what a card has cost against a checkpoint. Card lint applies the same admission rules as the queue.
 - **Fix-loop follow-ups.** The round ceiling counts the attempts already spent. The reaper leaves a run worktree alone while its fix loop is open. The tick says why no fix loop opened, and a fixer's disputed evidence is kept. The dashboard shows overall attempts and fix-loop rounds as two columns, and an Active queue filter cuts the stage table down to the current run's work.
 - **Wake-up leases.** The operator sets how long a wake-up lease lasts and one verb renews every live owner. Each chat has its own routine wake allowance, and a held routine wake shows in the fleet picture.
