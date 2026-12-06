@@ -83,3 +83,7 @@ Report the Check results, changed paths and digest. The independent verifier own
 ## Family-specific notes
 
 Both seats run local fixture commands from the worktree. Use the macOS host for the process-exit smoke. No live provider is needed.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-06T12:30:56Z on base 0528fea917a83f5f7bdafe58ebf83e23fcb73608. Fixed from 0ec8b371d6c2096ec11cc2248496b9277031fd0c (wip/236-effective-role-preflight-attempt-1) in 863f64406ff00d25a63d17b6f5ed0f30f8f96c19. Loss of actionable diagnostics in the legacy family-only auth check during the role-preflight refactor.. Evidence in state/uat/236-effective-role-preflight/fix/1/evidence.md.
