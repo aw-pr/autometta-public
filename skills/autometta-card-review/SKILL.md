@@ -69,13 +69,26 @@ attempt; it must not become a second implementation before the worker starts.
 
 ### Snapshot preparation usage
 
-In the target repo, start the meter with a positive cache-inclusive token
-checkpoint. Use 10% of the estimated tokens for one worker and verifier
-attempt when a comparable estimate exists.
+Before drafting the card or its test, start the meter in the target repo
+with a positive cache-inclusive token checkpoint. Use 10% of the estimated
+tokens for one worker and verifier attempt when a comparable estimate exists.
+
+Use the configured scripts root reported by `autometta --version` to find
+the checkout launcher. The command on `PATH` can report the root even when
+it predates `prep-start`. Run this from the target repo with `card` and
+`checkpoint_tokens` set.
 
 ```sh
-autometta prep-start "$card" --checkpoint "$checkpoint_tokens" \
-  --source cold-read claude "$review_transcript"
+prep_autometta() (
+  prep_version=$(autometta --version) || exit 1
+  prep_root=$(printf '%s\n' "$prep_version" | sed -n 's/^  root:   //p')
+  if [ -z "$prep_root" ] || [ ! -x "$prep_root/bin/autometta" ]; then
+    printf '%s\n' 'Configure the Autometta scripts root to a checkout with bin/autometta.' >&2
+    exit 1
+  fi
+  AUTOMETTA_ROOT="$prep_root" "$prep_root/bin/autometta" "$@"
+)
+prep_autometta prep-start "$card" --checkpoint "$checkpoint_tokens"
 ```
 
 The eligible parent hook supplies its transcript and includes Claude's
@@ -86,7 +99,8 @@ at 50% and 100%, with both lines together if usage jumps across both.
 An incomplete reading defers delivery until usage is available. A missing
 price still permits a token notice. The operator decides how to proceed at
 the checkpoint. Budget and admission rules continue to apply. Successful
-insertion of this card ends the meter, or run `autometta prep-stop` in the repo.
+insertion of this card ends the meter, or run `prep_autometta prep-stop` from
+the same target repo using the function above.
 
 Record the UTC start and explicit transcript paths against the card or run
 when authoring starts. At the preparation checkpoint and again at admission,

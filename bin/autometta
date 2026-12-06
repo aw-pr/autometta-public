@@ -133,6 +133,7 @@ case "$command_name" in
       printf '  sha:    unknown (no git checkout and no VERSION file)\n'
       printf '  state:  unknown\n'
     fi
+    printf '  launcher: %s\n' "$(autometta_root_sha "$self_root")"
     ;;
   init-host)
     run_script init-host.sh "$@"
