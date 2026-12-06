@@ -110,12 +110,20 @@ exemption for a card with executable acceptance.
      replacement; on macOS `mktemp -d` lives under `/var`, which git
      reports as `/private/var`.
 
-5. **Prove red on the base.** Run the test on the base branch, before any
-   implementation. Record which assertion fails first and why. A test that
-   passes on the base tests nothing. A test that fails for a different
-   reason than the card intends (a missing module, an environment gap) is
-   a baseline finding: record it on the card as unchanged-from-base, do
-   not make it a criterion.
+5. **Prove red on the base.** Run the literal test command on the pinned
+   base revision before any implementation. Record the command and base SHA,
+   the actual red (exit status, first failing assertion and observed reason),
+   and any environment gap as distinct evidence. A test that passes on the
+   base tests nothing. A missing module or another environment gap that stops
+   the test is a baseline finding. Record it on the card as unchanged-from-base
+   and keep it separate from the intended product assertion.
+
+   For each fixture that drives a real script, record a witness for each case
+   showing that execution reached the path the assertion measures. Cite the
+   production output or state that demonstrates reachability, or identify a
+   separate navigation or control probe and record its command and observed
+   result. When an earlier red prevents later cases from running, collect those
+   witnesses separately. Keep the witnesses with the oracle proof evidence.
 
 6. **Scale positive proof to the recorded risk.** Base red and assertion review
    are the default proof. When the card names a risk that needs a positive
@@ -181,6 +189,7 @@ also has implementation defects, account for each before independent acceptance.
 - Every criterion and constraint maps to a frozen assertion or an explicitly
   authorised supplemental evidence gate with a seat and command.
 - The test fails on the base at a named assertion for the card's reason.
+- Each real-script fixture case has a recorded reachability witness.
 - Test, digest and Oracle proof are on the card, in one commit with the
   test.
 - Scratch work is clearly labelled and separated from the dispatch baseline;

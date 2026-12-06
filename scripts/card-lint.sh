@@ -318,6 +318,12 @@ def lint_card(argument):
         findings.append(("checks", checks_error))
     elif not checks:
         notes.setdefault(argument, []).append(("checks", "no checks declared"))
+    elif any(re.match(r"\s*git\s+diff\s+--name-only\s+dev(?=$|\s|[;&|])", command)
+             for _, command in checks):
+        findings.append((
+            "scope-base",
+            "use the recorded dispatch SHA as the scope diff base, or the dev/HEAD merge base if it still identifies the fork point",
+        ))
     optional_field = re.compile(r"^- \*\*(Fixer|Referee|Referee effort|Fixer effort|Amendment authority):\*\*.*<<.*>>")
     role_lines = lines.copy()
     in_metadata = False

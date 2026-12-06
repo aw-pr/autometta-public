@@ -148,7 +148,12 @@ enough that its diff fits one sentence:
    (autometta-run-design section 2; P-20261130-4abc).
 3. **Baseline.** Fill in `## Checks` with each literal command and the red
    or green result expected on the base. Use the card-test replay below for
-   host and Codex evidence. For a seat-specific requirement, probe
+   host and Codex evidence. Pin the planning revision by commit SHA and run
+   every literal acceptance command as written on that revision. Record the
+   command, SHA, seat, environment, exit status and observed passed, failed
+   and skipped counts where the command reports them. Include any explicit
+   environment settings needed to reproduce a stated count. For a
+   seat-specific requirement, probe
    required socket operations, including localhost bind. Specify a bind-capable
    seat when transport itself is under test, or name the offline fixture that
    exercises the assertion. Record a denied bind as a capability gap.
@@ -162,6 +167,11 @@ enough that its diff fits one sentence:
    grep its consumers and read them. Each file the worker must touch is a
    numbered Deliverable inside Path claims. Card 113's first attempt spent
    822k tokens finding one unclaimed schema.
+   For the candidate scope check, prefer the recorded dispatch SHA
+   (`git diff --name-only "$dispatch_base" HEAD`). Use the merge base of
+   `dev` and `HEAD` only as a fallback and only while it still identifies
+   the original fork point. Strict lint flags a direct scope diff against
+   the moving `dev` tip in Checks.
 6. **Out of scope.** Name what the worker will plausibly touch and must not.
 7. **Size.** The work fits one fresh context window and the card's
    wall-clock band; otherwise split it along a vertical slice.
