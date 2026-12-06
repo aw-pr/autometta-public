@@ -5647,6 +5647,7 @@ _process_repo_locked() {
   esac
 
   local loop_stage loop_row start_tick_kind=work state_before_dispatch
+  local collecting_reassessment=false current_stage
   state_before_dispatch="$(cksum < "$state_yaml")"
   loop_stage="$(fix_loop_stage "$state_yaml")"
   if [[ -n "$loop_stage" ]]; then
@@ -5663,14 +5664,28 @@ _process_repo_locked() {
         fi
       fi
       fix_loop_drive "$repo_root" "$state_yaml" "$loop_stage" "$loop_row" "$manifest_path"
-      budget_increment_tick "$repo_root" "$start_tick_kind"
-      commit_state_branch "$repo_root"
-      return 0
+      # Only an armed reassessment of this stage can continue. Its prior
+      # verifier artefact has been archived and neither role needs reaping.
+      loop_row="$(state_json "$state_yaml" | jq -c --arg id "$loop_stage" '
+        select(.current_stage == $id) | .stages[]
+        | select(.id == $id and .status == "in_progress" and .reassessment.candidate != null
+          and .worker_pid == null and .verifier_pid == null and .verifier_artefact == null
+          and .verifier_started_at == null)')" || return 1
+      if [[ -z "$loop_row" ]]; then
+        budget_increment_tick "$repo_root" "$start_tick_kind"
+        commit_state_branch "$repo_root"
+        return 0
+      fi
+      collecting_reassessment=true
+      current_stage="$loop_stage"
     fi
   fi
 
-  pipeline_release_tails_of_failed_heads "$state_yaml"
-  auto_retry_dead_workers "$repo_root" "$state_yaml"
+  if [[ "$collecting_reassessment" == false ]]; then
+    pipeline_release_tails_of_failed_heads "$state_yaml"
+    auto_retry_dead_workers "$repo_root" "$state_yaml"
+    current_stage="$(state_json "$state_yaml" | jq -r '.current_stage')"
+  fi
 
   # Work versus idle polling (card 37). A tick charges clock_ticks_used only
   # when it supervises a stage in flight or dispatches a queued one; a tick
@@ -5679,8 +5694,6 @@ _process_repo_locked() {
   # A landing still charges work when its same-tick successor is held.
   local tick_kind="idle"
 
-  local current_stage
-  current_stage="$(state_json "$state_yaml" | jq -r '.current_stage')"
   if [[ "$current_stage" == null || -z "$current_stage" ]]; then
     local stacked_head
     stacked_head="$(state_json "$state_yaml" | jq -r '
@@ -5695,9 +5708,11 @@ _process_repo_locked() {
   # Keep the single current-stage path below unchanged when it is the only
   # in-progress stage. A second in-progress stage means current_stage is no
   # longer a complete representation of verdicts that may be ready.
-  local in_progress_elsewhere
-  in_progress_elsewhere="$(state_json "$state_yaml" | jq -r --arg current "$current_stage" \
-    '.stages[] | select(.status == "in_progress" and .id != $current) | .id' | head -n1)"
+  local in_progress_elsewhere=""
+  if [[ "$collecting_reassessment" == false ]]; then
+    in_progress_elsewhere="$(state_json "$state_yaml" | jq -r --arg current "$current_stage" \
+      '.stages[] | select(.status == "in_progress" and .id != $current) | .id' | head -n1)"
+  fi
   if [[ -n "$in_progress_elsewhere" ]]; then
     consume_orphaned_verifier_artefacts "$repo_root" "$state_yaml" "$manifest_path"
     if (( ${#CONSUMED_VERIFIER_STAGES[@]} > 0 )); then
@@ -6302,46 +6317,35 @@ _process_repo_locked() {
         commit_state_branch "$repo_root"
         return 0
       fi
-      if (( verifier_attempts == 0 )) && state_json "$state_yaml" | jq -e --arg id "$current_stage" \
-           'any(.stages[]; .id == $id and .stacked.rebased_onto != null)' >/dev/null &&
+      if state_json "$state_yaml" | jq -e --arg id "$current_stage" --argjson attempts "$verifier_attempts" '
+           any(.stages[]; .id == $id and
+             (.reassessment != null or ($attempts == 0 and .stacked.rebased_onto != null)))' >/dev/null &&
          ! operator_hold_dispatch_gate "$repo_root" "$current_stage"; then
         budget_increment_tick "$repo_root" "$start_tick_kind"
         commit_state_branch "$repo_root"
         return 0
       fi
-      # Completion paths in both prompts are relative to the run worktree.
-      # Assert their shared-state boundary immediately before every verifier
-      # spawn, before reserving an attempt or spending any tokens.
+      # Completion paths are relative to the run worktree. Check its state
+      # link before reserving an attempt, and read the budget again after
+      # accounting for any role collected during this visit.
+      local verifier_dispatch_ready=false
       if ! guard_run_worktree_state_before_dispatch "$repo_root" "$current_stage" verifier; then
-        commit_state_branch "$repo_root"
-        return 0
-      fi
-      # Cap check at the point of spend, not at the top of the tick. By here
-      # this tick may already have reaped a worker and charged its tokens
-      # (budget_account_tokens_from_log, above), so the budget read at line
-      # ~710 is stale by one dispatch. Verifiers are the expensive half on
-      # emergence-lab-gpu -- three of the five largest runs in the incident
-      # were verifier dispatches, the largest 18.1M tokens against a
-      # 1,000,000 cap.
-      if ! quota_gate_role_dispatch "$repo_root" "$state_yaml" "$current_stage" verifier; then
+        : # The guard records the dispatch configuration fault.
+      elif ! quota_gate_role_dispatch "$repo_root" "$state_yaml" "$current_stage" verifier; then
         log "not dispatching verifier for ${current_stage}: provider-window reserve held"
-        commit_state_branch "$repo_root"
-        return 0
-      fi
-      if ! budget_gate_dispatch "$repo_root" "verifier dispatch for ${current_stage}"; then
+      elif ! budget_gate_dispatch "$repo_root" "verifier dispatch for ${current_stage}"; then
         log "not dispatching verifier for ${current_stage}: budget gate refused"
-        commit_state_branch "$repo_root"
-        return 0
-      fi
-      # Last gate before the attempt is reserved: no attempt, no failure, no
-      # state movement, so the stage is dispatched unchanged next fire.
-      if ! network_preflight_ok; then
+      elif ! network_preflight_ok; then
         log "dispatch deferred: network preflight failed (${NETWORK_PREFLIGHT_REASON}); verifier for ${current_stage} stays pending"
-        commit_state_branch "$repo_root"
-        return 0
-      fi
-      if ! guard_reassessment "$repo_root" "$state_yaml" "$current_stage" "$card_path" dispatch; then
+      elif ! guard_reassessment "$repo_root" "$state_yaml" "$current_stage" "$card_path" dispatch; then
         fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$current_stage" fix-refused
+      else
+        verifier_dispatch_ready=true
+      fi
+      if [[ "$verifier_dispatch_ready" != true ]]; then
+        if [[ "$collecting_reassessment" == true ]]; then
+          budget_increment_tick "$repo_root" work
+        fi
         commit_state_branch "$repo_root"
         return 0
       fi
@@ -6383,6 +6387,9 @@ _process_repo_locked() {
         halt_dispatch_configuration_fault "$repo_root" "$current_stage" verifier true "" "$route_fault" "$card_path" || return 1
         pipeline_after_member_failure "$state_yaml" "$current_stage"
         log "stage ${current_stage} halted: verifier dispatch command failed before an agent started (dispatch-configuration-fault, exit ${verifier_spawn_rc}); reserved attempt returned"
+        if [[ "$collecting_reassessment" == true ]]; then
+          budget_increment_tick "$repo_root" work
+        fi
         commit_state_branch "$repo_root"
         return 0
       fi

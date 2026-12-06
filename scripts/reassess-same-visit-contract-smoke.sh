@@ -85,7 +85,7 @@ quota_gate_role_dispatch() { [[ ! -f "$FIX_CASE_DIR/quota-refuse" ]] || return 1
 network_preflight_ok() { [[ ! -f "$FIX_CASE_DIR/network-refuse" ]] || { NETWORK_PREFLIGHT_REASON=fixture; return 1; }; }
 # Isolate a refusal at dispatch from limits that stop collection itself.
 budget_gate_dispatch() {
-  [[ ! -e "$FIX_CASE_DIR/budget-refuse" || "$(field '.reassessment.candidate // empty')" == "" ]]
+  [[ ! -e "$FIX_CASE_DIR/budget-refuse" || "$(field '.reassessment.candidate // ""')" == "" ]]
 }
 budget_ensure_window() { return 0; }
 commit_state_branch() { return 0; }

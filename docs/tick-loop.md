@@ -842,6 +842,14 @@ registration, then uses the same coalesced scan request as enqueue for enabled
 subscribers. The tick still owns scheduled collection if observation or request
 delivery fails.
 
+When the tick collects a fixed result or a referee ruling that arms
+reassessment, it can start that stage's verifier in the same visit under the
+repo lock. The verifier goes through the usual attempt, spend, worktree and
+reassessment checks. An operator hold, provider quota refusal, budget refusal
+at dispatch or failed network preflight leaves the reassessment armed for a
+later eligible visit and uses no verifier attempt. The collecting visit ends
+after this dispatch decision. Any new verdict is collected on a later visit.
+
 Both `recovery-plan` and `reassess` use the live verifier report first. If it
 is missing, they read the stage's recorded reassessment archive or a receipt
 under `state/uat/<stage>/reassessments/` whose decision matches the dispatch
