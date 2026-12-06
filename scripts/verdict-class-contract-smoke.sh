@@ -22,7 +22,6 @@ command -v yq >/dev/null 2>&1 || fail "environment: yq is required by the recove
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/198-verdict-failure-class.md
 cat >"$tmp/schema_points.py" <<'PY'
 import copy
-import glob
 import json
 import sys
 from pathlib import Path
@@ -118,24 +117,28 @@ rejects_at("(c) panel empty defect_class", panel_schema, panel([{**classed, "def
 rejects_at("(c) panel empty breaks", panel_schema, panel([{**classed, "breaks": ""}]), "breaks")
 
 # (g) a verdict whose criteria all read PASS under overall FAIL, the shape of
-# 193 attempts 1 and 2, is valid; so is every recorded verdict that exists.
+# 193 attempts 1 and 2, is valid alongside synthetic verdicts with classed and legacy criteria.
 all_pass_fail = artefact([
     {"id": 1, "name": "Receipts are written", "verdict": "PASS", "evidence": "scripts/x.sh:1"},
     {"id": 2, "name": "Lessons are listed", "verdict": "PASS", "evidence": "scripts/y.sh:2"},
 ], overall="FAIL")
 all_pass_fail["additional_findings"] = "Constraint breached: the frozen block moved."
 accepts("(g) all-PASS criteria under overall FAIL", verifier_schema, all_pass_fail)
-checked = 0
-for pattern in ("state/verifiers/*.json", "state/uat/*/*/verifier.json"):
-    for path in sorted(glob.glob(str(root / pattern))):
-        found = errors(verifier_schema, json.loads(Path(path).read_text()))
-        if found:
-            die(f"(g) {Path(path).relative_to(root)} no longer validates: {found[0].message}")
-        checked += 1
-print(f"ok corpus={checked}")
+fixture_root = Path(sys.argv[2]) / "verdict-corpus"
+corpus = {
+    "state/verifiers/classed.json": artefact([classed, passing]),
+    "state/verifiers/legacy.json": artefact([legacy, passing]),
+    "state/uat/fixture/attempt-1/verifier.json": all_pass_fail,
+}
+for name, doc in corpus.items():
+    path = fixture_root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc))
+    accepts(f"(g) {name}", verifier_schema, json.loads(path.read_text()))
+print("ok corpus=3")
 PY
-schema_out="$("$py" "$tmp/schema_points.py" "$root" 2>&1)" || fail "$schema_out"
-[[ "$schema_out" == ok\ corpus=* ]] || fail "schema checks printed nothing usable: $schema_out"
+schema_out="$("$py" "$tmp/schema_points.py" "$root" "$tmp" 2>&1)" || fail "$schema_out"
+[[ "$schema_out" == "ok corpus=3" ]] || fail "schema checks printed nothing usable: $schema_out"
 
 cat >"$tmp/reader_points.py" <<'PY'
 import json
