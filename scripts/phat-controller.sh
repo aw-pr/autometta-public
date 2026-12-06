@@ -811,6 +811,11 @@ pc_repair_quota_gate() {
   quota_gate_role_dispatch "$@"
 }
 
+pc_watch_repair_exit() {
+  # The observer needs the committed PID even if the child has already exited.
+  python3 -B "$script_dir/lib/verifier_exit_wake.py" --registered-repair "$@" >/dev/null 2>&1 || true
+}
+
 pc_referee_dispatch() (
   local repo="$1" stage="$2" trigger="$3" verdict="$4" card="$5" work="$6"
   local yaml="$repo/state/state.yaml" record prepared candidate round identity fixer family pid started dest
@@ -863,7 +868,7 @@ pc_referee_dispatch() (
     AUTOMETTA_REFEREE_AUTHORITY="$(jq -r .referee_authority <<<"$prepared")" \
     AUTOMETTA_REFEREE_DIGEST="$(jq -r .referee_verdict_sha256 <<<"$prepared")" \
     AUTOMETTA_REFEREE_BUDGET_SECONDS="$(verifier_budget_seconds_from_card "$card")" \
-    AUTOMETTA_REFEREE_RULING="$dest/ruling.json" AUTOMETTA_RESERVE_GATED=1 \
+    AUTOMETTA_REFEREE_RULING="$dest/ruling.json" AUTOMETTA_RESERVE_GATED=1 AUTOMETTA_DEFER_REPAIR_EXIT_WAKE=1 \
     "$script_dir/spawn-worker.sh" --role referee "$card" "$repo" "$work" >"$view" || {
       rm -f "$repo/$dest.dispatch.json"; rmdir "$repo/$dest"; return 3
     }
@@ -874,6 +879,7 @@ pc_referee_dispatch() (
     kill -TERM -- "-$pid" 2>/dev/null || true
     return 1
   fi
+  pc_watch_repair_exit "$repo" "$pid" "$stage" referee
   pc_referee_event "$repo" "$stage" referee_dispatched "$(jq -nc --argjson round "$round" --arg trigger "$trigger" '{round:$round,trigger:$trigger}')" >&2 || return 1
   jq -nc --arg id "$stage" --argjson round "$round" --argjson pid "$pid" --arg ruling "$dest/ruling.json" \
     '{status:"dispatched",stage_id:$id,round:$round,pid:$pid,log:("state/logs/" + $id + "-referee.log"),ruling:$ruling}'
@@ -1080,11 +1086,13 @@ pc_fix_locked() (
   started_at="$(date -u +%FT%TZ)"
   pid="$(AUTOMETTA_FIX_ROUND="$round" AUTOMETTA_FIX_BASE="$base" AUTOMETTA_FIX_START="$preserved" \
     AUTOMETTA_FIX_VERDICT="$verdict" AUTOMETTA_FIX_BRIEF="$brief_copy" AUTOMETTA_RESERVE_GATED=1 \
+    AUTOMETTA_DEFER_REPAIR_EXIT_WAKE=1 \
     "$script_dir/spawn-worker.sh" --role fixer "$card" "$repo" "$work")" || return 1
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |=
     (.fixer_pid = $pid | .fixer_identity = $identity | .fixer_started_at = $started | .fixer_round = $round)' \
     --arg id "$stage" --argjson pid "$pid" --arg identity "$identity" --arg started "$started_at" --argjson round "$round" || return 1
+  pc_watch_repair_exit "$repo" "$pid" "$stage" fixer
   trap 'rm -f "$saved_claim"' EXIT
   pc_journal_outcome "$repo" "$journal" acted "started fixer round $round, pid $pid"
   printf '%s\n' "$pid" "$repo/state/logs/$stage-fixer.log" "$repo/$result"

@@ -8,7 +8,7 @@ IFS=$'\n\t'
 # Args:
 #   <repo_root> <pid> <role> <family> <identity> <card_path> <log_path> [<budget_seconds>] [<working_dir>]
 #
-# role:   worker | verifier
+# role:   worker | verifier | fixer | referee | controller
 # family: codex | claude
 #
 # The ticker (scripts/agent-ticker.sh) and the heartbeat watchdog
@@ -72,7 +72,6 @@ python3 -B - "$tmp" "$pid" "$role" "$family" "$identity" "$card_path" "$log_path
   "$budget_seconds" "$started_at" "$agent_id" "$working_dir" "$log_streams" "$quota_start" "$script_dir" "$repo_root" "$active_dir/${pid}.json" <<'PY'
 import json
 import os
-import subprocess
 import sys
 from uuid import uuid4
 
@@ -98,7 +97,7 @@ if log_streams == "1":
     doc["log_streams"] = True
 if quota_start:
     doc["quota_start"] = json.loads(quota_start)
-if role == "verifier":
+if role in ("verifier", "fixer", "referee"):
     # Registry writers replace the file when adding usage or transcript data.
     doc["registration_id"] = uuid4().hex
 try:
@@ -123,15 +122,15 @@ if role in ("worker", "verifier"):
                                      identity=identity, family=family, pid=doc["pid"], started_at=started_at))
     except Exception as exc:
         print(f"attempt ledger: could not record {role} start for {stage}: {exc}", file=sys.stderr)
-if role == "verifier" and sys.platform == "darwin" and os.environ.get("AUTOMETTA_PANEL_MEMBER") != "1":
+observe_exit = (
+    role == "verifier" and os.environ.get("AUTOMETTA_PANEL_MEMBER") != "1"
+    or role in ("fixer", "referee") and os.environ.get("AUTOMETTA_DEFER_REPAIR_EXIT_WAKE") != "1"
+)
+if observe_exit and sys.platform == "darwin":
     try:
-        subprocess.Popen(
-            [sys.executable, script_dir + "/lib/verifier_exit_wake.py", repo_root, entry, doc["registration_id"],
-             pid, stage, budget_seconds],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            close_fds=True, start_new_session=True,
-        )
-    except OSError:
+        from verifier_exit_wake import start_observer
+        start_observer(repo_root, entry, doc, stage)
+    except (ImportError, OSError):
         pass
 try:
     from lifecycle_events import agent_event

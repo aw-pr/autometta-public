@@ -835,6 +835,13 @@ referee with trigger `class`. Successful dispatch opens the loop. A dispatch
 refusal takes the ordinary failure path. A chat cannot call the referee while
 the loop is open.
 
+On macOS, the controller starts a bounded exit observer after recording the
+fixer or referee PID in stage state. If the process has already exited, the
+observer can still request a scan. It checks the role, stage, PID and current
+registration, then uses the same coalesced scan request as enqueue for enabled
+subscribers. The tick still owns scheduled collection if observation or request
+delivery fails.
+
 Both `recovery-plan` and `reassess` use the live verifier report first. If it
 is missing, they read the stage's recorded reassessment archive or a receipt
 under `state/uat/<stage>/reassessments/` whose decision matches the dispatch
