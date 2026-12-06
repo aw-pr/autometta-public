@@ -1199,7 +1199,12 @@ mechanical triage picture as JSON, reporting observations under `signals` and
 never naming an action), `preserve`, `rebrief`, `propose-amendment`,
 `requeue`, `resume-to-verifier` (with `--accept-partial` to resume a
 `partial` envelope, card 112), `stale-halt`, `merge-awaiting`, `smokes`,
-`push`, `queue-card`, `escalate`, `journal`, and `--print-mandate`. Exit codes
+`push`, `queue-card`, `escalate`, `journal`, and `--print-mandate`. The
+picture's signals are an alert status on a stage (`stalled`, `failed`,
+`verifier_failed`), `integration_awaiting`, `repo_halted`, `repo_paused`,
+`budget_overrun` (recorded spend or work ticks at a binding cap on an unhalted
+repo), `operator_hold` (a hold that is held, scheduled or armed) and
+`run_worktree_holds_uncommitted_work`. Exit codes
 are `0` acted or nothing needed doing, `1` failed, `2` bad usage, `3` refused
 or held. A `3` is a deliberate answer, not an error. The verbs that belonged
 to the agent pass (`pass`, `inbox`, `inbox-reply`, `inbox-refuse`,
