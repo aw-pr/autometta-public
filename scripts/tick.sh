@@ -747,14 +747,68 @@ is_instant_dispatch_configuration_fault() {
   return 0
 }
 
+# Status 78 carries one allowlisted diagnostic, separate from contract status 65.
+verifier_route_refusal() {
+  local pattern='^verifier-route-refused (env:AUTOMETTA_(CLAUDE|CODEX)_MODE(_VERIFIER)?|manifest:auth\.(claude|codex)\.(verifier\.)?mode|default|resolver) (invalid-mode|local-mode-refused|credential-ref-unavailable|resolution-failed)$'
+  local line
+  while IFS= read -r line; do
+    if [[ "$line" =~ $pattern ]]; then
+      jq -nc --arg source "${BASH_REMATCH[1]}" --arg reason "${BASH_REMATCH[6]}" \
+        '{role:"verifier", source:$source, reason:$reason}'
+      return
+    fi
+  done < "$1"
+  return 1
+}
+
+verifier_route_candidate() (
+  local repo="$1" stage="$2" card="$3" work head git_dir worktree_id objects scratch tree envelope digest
+  local verifier card_digest
+  work="$(worktree_path_for_stage "$repo" "$stage")" || return 1
+  head="$(git -C "$work" rev-parse HEAD)" || return 1
+  reassessment_checkout_matches "$repo" "$stage" "$head" || return 1
+  git_dir="$(git -C "$work" rev-parse --absolute-git-dir)" || return 1
+  worktree_id="$(python3 -c 'import os,sys; s=os.stat(sys.argv[1]); print(f"{s.st_dev}:{s.st_ino}")' "$git_dir")" || return 1
+  objects="$(git -C "$work" rev-parse --path-format=absolute --git-path objects)" || return 1
+  scratch="$(mktemp -d)" || return 1
+  trap 'rm -rf "$scratch"' EXIT
+  # Compute the tree the verifier would see without writing to the run's index or object store.
+  tree="$(GIT_OBJECT_DIRECTORY="$scratch" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects" stacked_worktree_tree "$work")" || return 1
+
+  envelope="$(worker_envelope_path "$repo" "$stage")" || return 1
+  jq -es --arg id "$stage" 'length == 1 and (.[0] | .stage_id == $id and .status == "pass")' "$envelope" >/dev/null || return 1
+  digest="$(shasum -a 256 < "$envelope")" || return 1
+  verifier="$(sed -n 's/^- \*\*Verifier:\*\* //p' "$card" | head -n1)" || return 1
+  [[ -n "$verifier" ]] || return 1
+  card_digest="$(shasum -a 256 < "$card")" || return 1
+  jq -nc --arg worktree_id "$worktree_id" --arg head "$head" --arg tree "$tree" \
+    --arg envelope "${envelope#"$repo/"}" --arg digest "${digest%% *}" --arg verifier "$verifier" \
+    --arg card_digest "${card_digest%% *}" \
+    '{worktree_id:$worktree_id, head:$head, tree:$tree, card_sha256:$card_digest,
+      envelope:$envelope, envelope_sha256:$digest, verifier:$verifier}'
+)
+
 halt_dispatch_configuration_fault() {
   local repo_root="$1"
   local stage_id="$2"
   local role="$3"
   local return_reserved_attempt="${4:-true}"
   local detail="${5:-}"
+  local route_fault="${6:-null}" card_path="${7:-}"
   local state_yaml="$repo_root/state/state.yaml"
   local loop_verifier=false
+  local halt_reason="dispatch-configuration-fault"
+  [[ -z "$detail" ]] || halt_reason="dispatch-configuration-fault: $detail"
+
+  if [[ "$route_fault" != null ]]; then
+    local candidate halted_at
+    candidate="$(verifier_route_candidate "$repo_root" "$stage_id" "$card_path" 2>/dev/null)" || candidate=null
+    # Latch first. A failed state write must leave dispatch stopped.
+    budget_halt "$repo_root" "$halt_reason" "dispatch-configuration-fault" || return 1
+    halted_at="$(jq -er .halted_at "$(budget_file "$repo_root")")" || return 1
+    route_fault="$(jq -c --arg ts "$halted_at" --argjson candidate "$candidate" \
+      '. + {halted_at:$ts, candidate:$candidate}' <<<"$route_fault")" || return 1
+  fi
 
   if [[ "$role" == "verifier" ]]; then
     [[ "$(fix_loop_stage "$state_yaml")" != "$stage_id" ]] || loop_verifier=true
@@ -768,13 +822,18 @@ halt_dispatch_configuration_fault() {
           else ((.stages[] | select(.id == $id) | .verifier_attempts // 0))
           end)
        | (.stages[] | select(.id == $id)).verifier_pid = null
+       | (.stages[] | select(.id == $id)) |=
+         (if $fault == null then del(.verifier_route_fault)
+          else .verifier_route_fault = ($fault + {run_id:.run_id, started_at:.started_at,
+                                                  verifier_attempts:.verifier_attempts})
+          end)
        | if $loop then . else
            (.stages[] | select(.id == $id)).status = "stalled"
            | (.stages[] | select(.id == $id)).stall_marker = ("dispatch_configuration_fault:" + $role)
            | .current_stage = null
          end' \
       --arg id "$stage_id" --arg role "$role" --argjson return_attempt "$return_reserved_attempt" \
-      --argjson loop "$loop_verifier"
+      --argjson loop "$loop_verifier" --argjson fault "$route_fault" || return 1
   else
     state_apply_json "$state_yaml" \
       '(.stages[] | select(.id == $id)).worker_pid = null
@@ -790,9 +849,9 @@ halt_dispatch_configuration_fault() {
     pipeline_release_tails "$state_yaml" "$stage_id"
     stacked_after_head_resolution "$state_yaml" "$stage_id"
   fi
-  local halt_reason="dispatch-configuration-fault"
-  [[ -z "$detail" ]] || halt_reason="dispatch-configuration-fault: $detail"
-  budget_halt "$repo_root" "$halt_reason" "dispatch-configuration-fault"
+  if [[ "$route_fault" == null ]]; then
+    budget_halt "$repo_root" "$halt_reason" "dispatch-configuration-fault"
+  fi
 }
 
 # Resolve the worker's dispatch envelope path for a stage: the current
@@ -1597,6 +1656,7 @@ guard_reassessment() {
 # the candidate tree fails the required contract check and a detached copy of
 # the stage's dispatch_base_tip passes it. The attempt fails; the repo goes on.
 CONTRACT_CHECK_REFUSED_STATUS=65
+VERIFIER_ROUTE_REFUSED_STATUS=78
 
 spawn_verifier_for_stage() {
   local card_path="$1" repo_root="$2" work_dir="$3"
@@ -5663,6 +5723,44 @@ _process_repo_locked() {
       budget_halt "$repo_root" "invalid-stage-id"
       return 1
     fi
+    local current_row current_status route_recovered=false route_resume
+    current_row="$(state_json "$state_yaml" | jq -c --arg id "$current_stage" '
+      first(.stages[] | select(.id == $id)) // null')" || return 1
+    current_status="$(jq -r '.status // empty' <<<"$current_row")"
+    route_resume="$(jq -c '
+      select(.status == "in_progress" and .verifier_route_fault.resume_armed == true)
+      | .verifier_route_fault' <<<"$current_row")" || return 1
+    if [[ -n "$route_resume" ]]; then
+      local route_halted_at route_card route_candidate
+      route_halted_at="$(jq -er .halted_at <<<"$route_resume")" || return 1
+      if ! jq -e --arg at "$route_halted_at" '.verifier_route_recovered_at == $at' "$(budget_file "$repo_root")" >/dev/null; then
+        log "stage $current_stage: verifier recovery is awaiting its matching budget clear"
+        return 0
+      fi
+      if budget_hold_in_force "$repo_root"; then
+        log "stage $current_stage: recovered verifier held by operator hold"
+        return 0
+      fi
+      if [[ -e "$repo_root/state/verifiers/$current_stage.json" || -L "$repo_root/state/verifiers/$current_stage.json" ]]; then
+        log "stage $current_stage: unexpected verifier artefact after recovery"
+        return 0
+      fi
+      if [[ "${AUTOMETTA_VERIFIER_PANEL:-}" == 1 ]] || ! jq -e '
+        .verifier_route_fault as $fault
+        | .run_id == $fault.run_id and .started_at == $fault.started_at
+          and .verifier == $fault.candidate.verifier and .verifier_attempts == $fault.verifier_attempts
+        ' <<<"$current_row" >/dev/null; then
+        log "stage $current_stage: run or verifier changed after recovery"
+        return 0
+      fi
+      route_card="$(stage_card_for_id "$repo_root" "$current_stage" "$manifest_path")"
+      if ! route_candidate="$(verifier_route_candidate "$repo_root" "$current_stage" "$route_card" 2>/dev/null)" ||
+         ! jq -e --argjson candidate "$route_candidate" '.candidate == $candidate' <<<"$route_resume" >/dev/null; then
+        log "stage $current_stage: preserved envelope, candidate or verifier changed after recovery"
+        return 0
+      fi
+      route_recovered=true
+    fi
     # An operator can retire a card while it is the current stage: one whose
     # worker is still to start, or one retired mid-flight after its agent was
     # killed. superseded is terminal and is not a failure, so the stage is
@@ -5670,8 +5768,6 @@ _process_repo_locked() {
     # is written and consecutive_failures is untouched. Without this the
     # reaping block below would eventually stall it on wall-clock and record
     # an infrastructure casualty for a decision a person made.
-    local current_status
-    current_status="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" '.stages[] | select(.id == $id) | .status // empty')"
     if [[ "$current_status" == "superseded" ]]; then
       state_apply_json "$state_yaml" '.current_stage = null'
       log "stage ${current_stage} is superseded; cleared current_stage without reaping (not a failure)"
@@ -6255,8 +6351,9 @@ _process_repo_locked() {
         '(.stages[] | select(.id == $id)).verifier_attempts = ((.stages[] | select(.id == $id) | .verifier_attempts // 0) + 1)
          | (.stages[] | select(.id == $id)).verifier_started_at = $now
          | (.stages[] | select(.id == $id)).verifier_completed_at = null
-         | (.stages[] | select(.id == $id)).verifier_completed_receipt = null' \
-        --arg id "$current_stage" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+         | (.stages[] | select(.id == $id)).verifier_completed_receipt = null
+         | if $recovered then del((.stages[] | select(.id == $id)).verifier_route_fault) else . end' \
+        --arg id "$current_stage" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson recovered "$route_recovered"
       local verifier_work_dir
       verifier_work_dir="$(worktree_path_for_stage "$repo_root" "$current_stage")"
       local verifier_spawn_rc=0 verifier_preflight="$repo_root/state/logs/${current_stage}-verifier-preflight.out"
@@ -6274,12 +6371,16 @@ _process_repo_locked() {
          write_contract_check_verdict "$repo_root" "$current_stage" "$card_path" "$verifier_preflight"; then
         contract_verdict_written=true
       fi
+      local route_fault=null
+      if (( verifier_spawn_rc == VERIFIER_ROUTE_REFUSED_STATUS )); then
+        route_fault="$(verifier_route_refusal "$verifier_preflight")" || route_fault=null
+      fi
       rm -f "$verifier_preflight"
       if [[ "$contract_verdict_written" == true ]]; then
         fail_attempt_on_contract_check "$repo_root" "$state_yaml" "$current_stage" "$manifest_path"
         log "stage ${current_stage} failed its attempt: the candidate failed the required contract check before a verifier started (exit ${verifier_spawn_rc}); verdict written to state/verifiers/${current_stage}.json, reserved attempt returned"
       elif (( verifier_spawn_rc != 0 )); then
-        halt_dispatch_configuration_fault "$repo_root" "$current_stage" verifier
+        halt_dispatch_configuration_fault "$repo_root" "$current_stage" verifier true "" "$route_fault" "$card_path" || return 1
         pipeline_after_member_failure "$state_yaml" "$current_stage"
         log "stage ${current_stage} halted: verifier dispatch command failed before an agent started (dispatch-configuration-fault, exit ${verifier_spawn_rc}); reserved attempt returned"
         commit_state_branch "$repo_root"

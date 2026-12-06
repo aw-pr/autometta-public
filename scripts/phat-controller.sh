@@ -1376,6 +1376,106 @@ pc_reassessment_locked() (
 # shape back, and refuses everything it cannot prove. It never repairs a
 # missing worktree; that is requeue's job, not this one's.
 
+pc_arm_verifier() {
+  local state_yaml="$1" stage_id="$2" route_fault="${3:-false}"
+  state_apply_json "$state_yaml" \
+    '(.stages[] | select(.id == $id)) |=
+       (.status = "in_progress" | .stall_marker = null | .worker_pid = null
+        | .verifier_pid = null | .verifier_started_at = null | .verifier_completed_at = null
+        | .verifier_completed_receipt = null | .verifier_artefact = null
+        | if $route_fault then .verifier_route_fault.resume_armed = true else . end)
+     | .current_stage = $id' \
+    --arg id "$stage_id" --argjson route_fault "$route_fault"
+}
+
+pc_resume_verifier_fault_locked() {
+  local repo="$1" stage="$2" halted_at="$3" yaml="$1/state/state.yaml"
+  local snapshot row fault card candidate pid decision_id subscriber registered_repo manifest=""
+  budget_matches_verifier_fault "$repo" "$halted_at" || {
+    log "resume-to-verifier: matching configuration halt is absent or another hold is active"
+    return 3
+  }
+  snapshot="$(state_json "$yaml")" || return 3
+  row="$(jq -ec --arg id "$stage" '
+    .current_stage as $current
+    | select(all(.stages[]; .id == $id or (.status != "in_progress" and .fix_loop.state != "open")))
+    | [.stages[] | select(.id == $id)] | select(length == 1) | .[0]
+    | select(.reassessment == null and .fix_loop.state != "open")
+    | select((($current // "") == "" and .status == "stalled"
+               and .stall_marker == "dispatch_configuration_fault:verifier")
+          or ($current == $id and .status == "in_progress" and .verifier_route_fault.resume_armed == true))' <<<"$snapshot")" || {
+    log "resume-to-verifier: stage is no longer at that verifier refusal or another stage is active"
+    return 3
+  }
+  fault="$(jq -ec --arg at "$halted_at" '
+    . as $row | .verifier_route_fault
+    | select(.role == "verifier" and .halted_at == $at and .candidate != null
+       and (.run_id | type == "string" and length > 0) and .run_id == $row.run_id
+       and .started_at == $row.started_at and .verifier_attempts == $row.verifier_attempts
+       and .candidate.verifier == $row.verifier)' <<<"$row")" || {
+    log "resume-to-verifier: stage has no preserved worker for that fault episode"
+    return 3
+  }
+  stacked_refuse_snapshot "$yaml" "$stage" resume-to-verifier || return 3
+  if [[ -e "$repo/state/verifiers/$stage.json" || -L "$repo/state/verifiers/$stage.json" ]]; then
+    log "resume-to-verifier: verifier artefact already exists"
+    return 3
+  fi
+  while IFS= read -r pid; do
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+      log "resume-to-verifier: stage still has a live role"
+      return 3
+    fi
+  done < <(jq -r '.worker_pid, .verifier_pid' <<<"$row")
+
+  while IFS= read -r subscriber; do
+    registered_repo="$(read_subscriber_field "$subscriber" repo_path)"
+    [[ -n "$registered_repo" && "$registered_repo" -ef "$repo" ]] || continue
+    [[ "$(read_subscriber_field "$subscriber" enabled)" == true ]] || continue
+    manifest="$(read_subscriber_field "$subscriber" manifest_path)"
+    break
+  done < <(sort_subscribers)
+  card="$(stage_card_for_id "$repo" "$stage" "$manifest")" || return 3
+  if ! candidate="$(verifier_route_candidate "$repo" "$stage" "$card" 2>/dev/null)" ||
+     ! jq -e --argjson candidate "$candidate" '.candidate == $candidate' <<<"$fault" >/dev/null; then
+    log "resume-to-verifier: preserved envelope, candidate or verifier changed"
+    return 3
+  fi
+  if ! "$script_dir/spawn-verifier.sh" --check-route "$card" "$repo" >/dev/null 2>&1; then
+    log "resume-to-verifier: effective verifier route still fails local preflight"
+    return 3
+  fi
+
+  decision_id="$(pc_journal_decision "$repo" resume-to-verifier "$stage" \
+    "matching verifier configuration halt and preserved passing worker" \
+    "halted_at=$halted_at" "arm the original verifier and clear only the matching halt")" || return 1
+  # Arm while the latch still blocks the tick. If the clear fails, retrying
+  # this episode can finish it without returning an attempt or replaying work.
+  if ! jq -e '.resume_armed == true' <<<"$fault" >/dev/null &&
+     ! pc_arm_verifier "$yaml" "$stage" true; then
+    pc_journal_outcome "$repo" "$decision_id" failed "could not arm the verifier"
+    return 1
+  fi
+  if ! budget_clear_verifier_fault "$repo" "$halted_at"; then
+    pc_journal_outcome "$repo" "$decision_id" failed "verifier armed; matching halt could not be cleared"
+    log "resume-to-verifier: matching halt clear failed; retry the same episode"
+    return 1
+  fi
+  pc_journal_outcome "$repo" "$decision_id" acted "cleared matching halt and resumed to verifier dispatch" || true
+  log "resume-to-verifier: $stage resumed; the next tick checks the original verifier" || true
+}
+
+pc_resume_verifier_fault() (
+  local repo="$1" stage="$2" halted_at="$3"
+  validate_stage_id "$stage" || return 2
+  acquire_repo_lock "$repo" || { log "resume-to-verifier: repo locked"; return 3; }
+  trap 'release_repo_lock "$repo"' EXIT
+  pc_resume_verifier_fault_locked "$repo" "$stage" "$halted_at" || return "$?"
+  release_repo_lock "$repo" || return 1
+  trap - EXIT
+  request_fleet_tick "$repo" || true
+)
+
 pc_resume_to_verifier() {
   local repo_root="$1" stage_id="$2" accept_partial="${3:-false}"
   local state_yaml="$repo_root/state/state.yaml"
@@ -1458,17 +1558,7 @@ pc_resume_to_verifier() {
     "envelope=${envelope_path} status=${env_status} worktree=${work_dir}" \
     "status=in_progress current_stage=${stage_id} stall_marker=null worker_pid=null verifier fields cleared")"
 
-  if ! state_apply_json "$state_yaml" \
-      '(.stages[] | select(.id == $id)).status = "in_progress"
-       | (.stages[] | select(.id == $id)).stall_marker = null
-       | (.stages[] | select(.id == $id)).worker_pid = null
-       | (.stages[] | select(.id == $id)).verifier_pid = null
-       | (.stages[] | select(.id == $id)).verifier_started_at = null
-       | (.stages[] | select(.id == $id)).verifier_completed_at = null
-       | (.stages[] | select(.id == $id)).verifier_completed_receipt = null
-       | (.stages[] | select(.id == $id)).verifier_artefact = null
-       | .current_stage = $id' \
-      --arg id "$stage_id"; then
+  if ! pc_arm_verifier "$state_yaml" "$stage_id"; then
     pc_journal_outcome "$repo_root" "$decision_id" failed "state_apply_json refused the write"
     log "resume-to-verifier: ${repo_root} ${stage_id} state write failed"
     release_repo_lock "$repo_root"
@@ -2018,7 +2108,7 @@ exactly what it is asked for.
   referee-flags <repo> [--since TIME]   list flagged rulings as JSON lines
   fix-collect <repo> <stage-id>         collect the finished fixer round
   reassess <repo> <stage-id> <json>     verify a preserved or repaired candidate
-  resume-to-verifier <repo> <stage-id> [--accept-partial]
+  resume-to-verifier <repo> <stage-id> [--accept-partial | --dispatch-fault HALTED_AT]
                                         resume a passing (or, with the flag,
                                         partial) envelope to its verifier
   stale-halt <repo>                     clear a provably stale pause or halt
@@ -2084,6 +2174,11 @@ pc_main() {
       [[ $# -ge 2 ]] || { usage >&2; exit 2; }
       local rtv_repo="$1" rtv_stage="$2" rtv_accept_partial=false
       shift 2
+      if [[ "${1:-}" == --dispatch-fault ]]; then
+        [[ $# -eq 2 && -n "$2" ]] || { usage >&2; return 2; }
+        pc_resume_verifier_fault "$(cd "$rtv_repo" && pwd -P)" "$rtv_stage" "$2"
+        return "$?"
+      fi
       while [[ $# -gt 0 ]]; do
         case "$1" in
           --accept-partial) rtv_accept_partial=true; shift ;;

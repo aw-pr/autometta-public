@@ -801,6 +801,30 @@ budget_halt() {
   esac
 }
 
+# A guarded resume may clear only the original verifier configuration latch.
+budget_verifier_fault_filter="$budget_hold_filters"'
+  def matching_verifier_fault:
+    .halted == true and .halted_at == $at
+    and .halt_reason == "dispatch-configuration-fault"
+    and .halt_reasons == ["dispatch-configuration-fault"]
+    and effective_hold.state != "held"
+    and ((.paused_until // 0 | tonumber) <= now);'
+
+budget_matches_verifier_fault() {
+  budget_readable "$1" &&
+    jq -e --arg at "$2" "$budget_verifier_fault_filter matching_verifier_fault" "$(budget_file "$1")" >/dev/null
+}
+
+budget_clear_verifier_fault() {
+  budget_write_atomic "$1" "$budget_verifier_fault_filter"'
+    if matching_verifier_fault then
+      .halted = false | .halt_reason = null | .halt_reasons = null | .halted_at = null
+      | .halt_logged_at = null | .halt_logged_reason = null
+      | .verifier_route_recovered_at = $at
+    else error("verifier fault no longer matches") end
+  ' --arg at "$2"
+}
+
 # budget_reset_halt: the operator's recovery command, as opposed to the
 # window boundary's automatic one.
 #

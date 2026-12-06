@@ -81,12 +81,14 @@ sed_replacement_escape() {
 }
 
 # Exit status for a candidate tree that fails the required contract check
-# while its dispatch base tree passes it (EX_DATAERR). Every other spawn
-# failure exits 1.
+# while its dispatch base tree passes it (EX_DATAERR).
 CONTRACT_CHECK_REFUSED_STATUS=65
 # 65 means the candidate alone was refused. Any other command here that
 # happens to exit 65 leaves as 1, so the status keeps that one meaning.
 contract_refusal_reported=0
+# The auth resolver refused before any verifier started (EX_CONFIG).
+VERIFIER_ROUTE_REFUSED_STATUS=78
+route_refusal_reported=0
 # A refusal is the classifier's verdict, not a status: the context must carry
 # its receipt line too, or a 65 from the launcher would pass for one.
 classified_refusal() {
@@ -94,7 +96,8 @@ classified_refusal() {
 }
 reserve_refusal_status() {
   local rc="$1"
-  if (( rc == CONTRACT_CHECK_REFUSED_STATUS && contract_refusal_reported != 1 )); then
+  if (( (rc == CONTRACT_CHECK_REFUSED_STATUS && contract_refusal_reported != 1) ||
+        (rc == VERIFIER_ROUTE_REFUSED_STATUS && route_refusal_reported != 1) )); then
     exit 1
   fi
 }
@@ -576,7 +579,203 @@ is_panel_mode() {
   return 1
 }
 
+# Populate the caller's auth and transport variables for a single verifier.
+prepare_verifier_route() {
+  local family="$1" repo_root="$2"
+  [[ "$family" == claude || "$family" == codex ]] || return 1
+  # Resolve auth route via op-fetch (auth-route-security skill). Same model
+  # as spawn-worker.sh: subscription emits no pairs (op-fetch still sanitises
+  # env via env -i + allowlist); api mode emits NAME=$OP_REF_NAME.
+  local autometta_root_local
+  # Self root: op-refs.sh sits beside this script, in whichever tree it is.
+  autometta_root_local="$(autometta_self_root "$script_dir")" || return 1
+  if [[ -f "$autometta_root_local/op-refs.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "$autometta_root_local/op-refs.sh" || return 1
+  fi
+  local route_error route_stderr source=resolver reason=resolution-failed
+  route_stderr="$(mktemp)" || return 1
+  local route_rc=0
+  auth_pairs="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" "$family" --role verifier 2>"$route_stderr")" || route_rc=$?
+  IFS= read -r route_error < "$route_stderr" || true
+  rm -f "$route_stderr"
+  local setting='(env:AUTOMETTA_(CLAUDE|CODEX)_MODE(_VERIFIER)?|manifest:auth\.(claude|codex)\.(verifier\.)?mode|default)'
+  if (( route_rc != 0 )); then
+    auth_pairs=""
+    local source_pattern="^auth-route: ${setting}: "
+    if [[ "$route_error" =~ $source_pattern ]]; then
+      source="${BASH_REMATCH[1]}"
+      case "${route_error#"${BASH_REMATCH[0]}"}" in
+        'invalid mode for '*) reason=invalid-mode ;;
+        'local is refused for '*) reason=local-mode-refused ;;
+        *' is unset or unresolved placeholder for family='*) reason=credential-ref-unavailable ;;
+      esac
+    fi
+    printf 'verifier-route-refused %s %s\n' "$source" "$reason"
+    route_refusal_reported=1
+    return "$VERIFIER_ROUTE_REFUSED_STATUS"
+  fi
+  local metered_warning="^auth-route: WARNING family=$family resolved to METERED api billing from ${setting}[.] "
+  local metered_note="^auth-route: note family=$family using metered api billing [(]source=${setting}[)]$"
+  if [[ "$route_error" =~ $metered_warning ]]; then
+    log_msg "auth-route: WARNING family=$family resolved to METERED api billing from ${BASH_REMATCH[1]}"
+  elif [[ "$route_error" =~ $metered_note ]]; then
+    log_msg "auth-route: note family=$family using metered api billing (source=${BASH_REMATCH[1]})"
+  fi
+  if ! command -v op-fetch >/dev/null 2>&1; then
+    log_msg "op-fetch not on PATH; required for the auth-route wrapper"
+    return 1
+  fi
+
+  # Resolve the selected family transport after its auth route is known: the
+  # SDK preconditions include the credential the route emits, so the default
+  # cannot be settled before auth_pairs exists.
+  local transport_result
+  transport_result="$(resolve_verifier_transport "$family" "$repo_root" "$auth_pairs")" || return 1
+  local resolved_transport resolved_transport_provenance resolved_transport_reason
+  IFS=' ' read -r resolved_transport resolved_transport_provenance resolved_transport_reason <<<"$transport_result"
+  case "$resolved_transport" in
+    cli|sdk|agent-sdk) ;;
+    refused)
+      log_msg "verifier-transport: fail-closed; $(format_transport_resolution "$resolved_transport" "$resolved_transport_provenance" "$resolved_transport_reason")"
+      return 1
+      ;;
+    *)
+      log_msg "verifier-transport: invalid value (expected cli | sdk | agent-sdk)"
+      return 1
+      ;;
+  esac
+  # One provenance word per dispatch, emitted here so both families and both
+  # transports are covered by the same line.
+  log_msg "verifier-transport: $(format_transport_resolution "$resolved_transport" "$resolved_transport_provenance" "$resolved_transport_reason")"
+  if [[ "$family" == "claude" ]]; then
+    claude_transport="$resolved_transport"
+  else
+    codex_transport="$resolved_transport"
+  fi
+
+  # Sibling CODEX_HOME for api mode (see spawn-worker.sh + docs/lessons.md
+  # gotcha #8: codex prefers its auth.json over OPENAI_API_KEY). auth_pairs
+  # is empty for both subscription and local, so this gate naturally never
+  # fires on the local route: local needs no key, and demanding the sibling
+  # here would fail a route whose whole point is that it needs no key.
+  if [[ "$family" == "codex" && -n "$auth_pairs" && "$codex_transport" != "sdk" ]]; then
+    codex_home_override="${AUTOMETTA_CODEX_HOME:-$HOME/.codex-api-only}"
+    if [[ ! -f "$codex_home_override/auth.json" ]]; then
+      log_msg "codex api dispatch requires a sibling CODEX_HOME with auth_mode: apikey at $codex_home_override"
+      log_msg "  one-time setup: mkdir -p '$codex_home_override' && chmod 700 '$codex_home_override' && \\"
+      log_msg "  CODEX_HOME='$codex_home_override' codex login --with-api-key  (paste the key)"
+      return 1
+    fi
+  fi
+
+  if [[ "$family" == "codex" ]]; then
+    if ! codex_mode="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" codex --print-mode --role verifier 2>/dev/null)"; then
+      log_msg "auth-route mode resolution failed for family=codex"
+      return 1
+    fi
+    if [[ "$codex_transport" == "sdk" ]]; then
+      case "$codex_mode" in
+        subscription) codex_home_override="${AUTOMETTA_CODEX_SUBSCRIPTION_HOME:-$HOME/.codex}" ;;
+        api) codex_home_override="${AUTOMETTA_CODEX_HOME:-$HOME/.codex-api-only}" ;;
+        *)
+          log_msg "verifier-transport: fail-closed; verifier.codex.transport=sdk does not support auth.codex.mode=${codex_mode}"
+          return 1
+          ;;
+      esac
+      validate_codex_sdk_auth_home "$codex_mode" "$codex_home_override" || return 1
+    fi
+  fi
+
+  if [[ "$family" == "claude" ]]; then
+    if [[ "$claude_transport" == "sdk" || "$claude_transport" == "agent-sdk" ]]; then
+      if ! claude_mode="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" claude --print-mode --role verifier 2>/dev/null)"; then
+        log_msg "auth-route mode resolution failed for family=claude"
+        return 1
+      fi
+      case "$claude_mode" in
+        api)
+          if [[ "$auth_pairs" != *ANTHROPIC_API_KEY* ]]; then
+            log_msg "verifier-transport: fail-closed; verifier.claude.transport=${claude_transport} with auth.claude.mode=api requires ANTHROPIC_API_KEY in the route"
+            log_msg "  set OP_REF_ANTHROPIC_API_KEY in ~/.config/autometta/op-refs.local.sh"
+            return 1
+          fi
+          ;;
+        subscription)
+          # auth-route.sh emits the pair only when OP_REF_CLAUDE_CODE_OAUTH_TOKEN
+          # is set and is not the YOUR_VAULT placeholder, so an absent pair is an
+          # unusable subscription route and never a silent ANTHROPIC_API_KEY
+          # fallback. The CLI route needs the same token, so this check stands
+          # ahead of the api-sdk downgrade below.
+          if [[ "$auth_pairs" != *CLAUDE_CODE_OAUTH_TOKEN* ]]; then
+            log_msg "verifier-transport: fail-closed; auth.claude.mode=subscription requires OP_REF_CLAUDE_CODE_OAUTH_TOKEN, which is unset or still the YOUR_VAULT placeholder"
+            log_msg "  mint the token once with: claude setup-token"
+            log_msg "  store it in 1Password, then point OP_REF_CLAUDE_CODE_OAUTH_TOKEN at it in ~/.config/autometta/op-refs.local.sh"
+            return 1
+          fi
+          if [[ "$claude_transport" == "sdk" ]]; then
+            # The route matrix in models.sh already downgraded this to the
+            # cli in resolve_verifier_transport, so reaching here with an
+            # sdk transport means the guard was bypassed. Refuse rather
+            # than dispatch the api-sdk at a token it cannot use.
+            log_msg "verifier-transport: fail-closed; api-sdk with auth.claude.mode=subscription bypassed the route guard"
+            return 1
+          fi
+          # agent-sdk takes the subscription token the way the `claude`
+          # binary does -- this pairing is the reason this transport exists.
+          ;;
+        *)
+          log_msg "verifier-transport: fail-closed; verifier.claude.transport=${claude_transport} does not support auth.claude.mode=${claude_mode}"
+          return 1
+          ;;
+      esac
+    fi
+
+    # Fall back to cli if the resolved transport's entrypoint is missing.
+    # An unset key never reaches here on a missing entrypoint (the
+    # precondition already caught it); this catches an explicit sdk or
+    # agent-sdk pointed at a tree without the script.
+    sdk_script="$script_dir/$(claude_entrypoint_for_surface api-sdk)"
+    agent_sdk_script="$script_dir/$(claude_entrypoint_for_surface agent-sdk)"
+    if [[ "$claude_transport" == "sdk" && ! -f "$sdk_script" ]]; then
+      claude_transport="cli"
+      log_msg "verifier-transport: $(format_transport_resolution cli fallback-cli "$sdk_script not found")"
+    fi
+    if [[ "$claude_transport" == "agent-sdk" && ! -f "$agent_sdk_script" ]]; then
+      claude_transport="cli"
+      log_msg "verifier-transport: $(format_transport_resolution cli fallback-cli "$agent_sdk_script not found")"
+    fi
+  fi
+}
+
+check_verifier_route() {
+  local card_path="$1" repo_root="$2" identity family
+  [[ -f "$card_path" ]] && ! is_panel_mode "$card_path" || return 1
+  identity="$(extract_verifier_identity "$card_path")"
+  family="$(verifier_family "$identity")"
+  local auth_pairs="" claude_transport=cli codex_transport=cli
+  local codex_mode="" codex_home_override="" claude_mode="" sdk_script agent_sdk_script
+  prepare_verifier_route "$family" "$repo_root" || return "$?"
+  case "$family:$codex_transport:$claude_transport" in
+    codex:sdk:*) [[ -f "$script_dir/verify-sdk-openai.py" ]] ;;
+    codex:*)
+      command -v codex >/dev/null || return 1
+      case "$codex_mode" in
+        api) validate_codex_sdk_auth_home "$codex_mode" "$codex_home_override" ;;
+        local) codex_local_preflight "$(codex_local_model_for_role verifier "$repo_root" "$identity")" ;;
+      esac
+      ;;
+    claude:*:cli) command -v claude >/dev/null ;;
+  esac
+}
+
 main() {
+  if [[ "${1:-}" == "--check-route" ]]; then
+    [[ $# -eq 3 ]] || exit 2
+    check_verifier_route "$2" "$3"
+    exit "$?"
+  fi
+
   if [[ "${1:-}" == "--print-transport" ]]; then
     print_transport "${2:-}" "${3:-$PWD}" || exit 1
     exit 0
@@ -680,89 +879,9 @@ main() {
     exit 0
   fi
 
-  # Resolve auth route via op-fetch (auth-route-security skill). Same model
-  # as spawn-worker.sh: subscription emits no pairs (op-fetch still sanitises
-  # env via env -i + allowlist); api mode emits NAME=$OP_REF_NAME.
-  local autometta_root_local
-  # Self root: op-refs.sh sits beside this script, in whichever tree it is.
-  autometta_root_local="$(autometta_self_root "$script_dir")"
-  if [[ -f "$autometta_root_local/op-refs.sh" ]]; then
-    # shellcheck source=/dev/null
-    source "$autometta_root_local/op-refs.sh"
-  fi
-  local auth_pairs
-  if ! auth_pairs="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" "$family" --role verifier)"; then
-    log_msg "auth-route resolver failed for family=$family"
-    exit 1
-  fi
-  if ! command -v op-fetch >/dev/null 2>&1; then
-    log_msg "op-fetch not on PATH; required for the auth-route wrapper"
-    exit 1
-  fi
-
-  # Resolve the selected family transport after its auth route is known: the
-  # SDK preconditions include the credential the route emits, so the default
-  # cannot be settled before auth_pairs exists.
-  if [[ "$family" == "claude" || "$family" == "codex" ]]; then
-    local transport_result
-    transport_result="$(resolve_verifier_transport "$family" "$repo_root" "$auth_pairs")"
-    local resolved_transport resolved_transport_provenance resolved_transport_reason
-    IFS=' ' read -r resolved_transport resolved_transport_provenance resolved_transport_reason <<<"$transport_result"
-    case "$resolved_transport" in
-      cli|sdk|agent-sdk) ;;
-      refused)
-        log_msg "verifier-transport: fail-closed; $(format_transport_resolution "$resolved_transport" "$resolved_transport_provenance" "$resolved_transport_reason")"
-        exit 1
-        ;;
-      *)
-        log_msg "verifier-transport: invalid value ${resolved_transport} (expected cli | sdk | agent-sdk)"
-        exit 1
-        ;;
-    esac
-    # One provenance word per dispatch, emitted here so both families and both
-    # transports are covered by the same line.
-    log_msg "verifier-transport: $(format_transport_resolution "$resolved_transport" "$resolved_transport_provenance" "$resolved_transport_reason")"
-    if [[ "$family" == "claude" ]]; then
-      claude_transport="$resolved_transport"
-    else
-      codex_transport="$resolved_transport"
-    fi
-  fi
-
-  # Sibling CODEX_HOME for api mode (see spawn-worker.sh + docs/lessons.md
-  # gotcha #8: codex prefers its auth.json over OPENAI_API_KEY). auth_pairs
-  # is empty for both subscription and local, so this gate naturally never
-  # fires on the local route: local needs no key, and demanding the sibling
-  # here would fail a route whose whole point is that it needs no key.
-  local codex_home_override=""
-  if [[ "$family" == "codex" && -n "$auth_pairs" && "$codex_transport" != "sdk" ]]; then
-    codex_home_override="${AUTOMETTA_CODEX_HOME:-$HOME/.codex-api-only}"
-    if [[ ! -f "$codex_home_override/auth.json" ]]; then
-      log_msg "codex api dispatch requires a sibling CODEX_HOME with auth_mode: apikey at $codex_home_override"
-      log_msg "  one-time setup: mkdir -p '$codex_home_override' && chmod 700 '$codex_home_override' && \\"
-      log_msg "  CODEX_HOME='$codex_home_override' codex login --with-api-key  (paste the key)"
-      exit 1
-    fi
-  fi
-
-  local codex_mode=""
-  if [[ "$family" == "codex" ]]; then
-    if ! codex_mode="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" codex --print-mode --role verifier)"; then
-      log_msg "auth-route mode resolution failed for family=codex"
-      exit 1
-    fi
-    if [[ "$codex_transport" == "sdk" ]]; then
-      case "$codex_mode" in
-        subscription) codex_home_override="${AUTOMETTA_CODEX_SUBSCRIPTION_HOME:-$HOME/.codex}" ;;
-        api) codex_home_override="${AUTOMETTA_CODEX_HOME:-$HOME/.codex-api-only}" ;;
-        *)
-          log_msg "verifier-transport: fail-closed; verifier.codex.transport=sdk does not support auth.codex.mode=${codex_mode}"
-          exit 1
-          ;;
-      esac
-      validate_codex_sdk_auth_home "$codex_mode" "$codex_home_override" || exit 1
-    fi
-  fi
+  local auth_pairs="" codex_mode="" codex_home_override="" claude_mode=""
+  local sdk_script agent_sdk_script
+  prepare_verifier_route "$family" "$repo_root" || exit "$?"
 
   local cloud_model="$AUTOMETTA_MODEL_CODEX"
   if [[ "$family" == "codex" ]]; then
@@ -823,72 +942,6 @@ main() {
       fi
       ;;
     claude)
-      # Fail closed on a route the resolved sdk-family transport cannot
-      # authenticate. Mode resolution is duplicated inside this guard rather
-      # than hoisted above the transport branch: between entering this case
-      # and taking the cli arm, execution must traverse nothing it did not
-      # traverse before, so the cli dispatch can never abort on a resolver
-      # call it does not need.
-      local claude_mode=""
-      if [[ "$claude_transport" == "sdk" || "$claude_transport" == "agent-sdk" ]]; then
-        if ! claude_mode="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" claude --print-mode --role verifier)"; then
-          log_msg "auth-route mode resolution failed for family=claude"
-          exit 1
-        fi
-        case "$claude_mode" in
-          api)
-            if [[ "$auth_pairs" != *ANTHROPIC_API_KEY* ]]; then
-              log_msg "verifier-transport: fail-closed; verifier.claude.transport=${claude_transport} with auth.claude.mode=api requires ANTHROPIC_API_KEY in the route"
-              log_msg "  set OP_REF_ANTHROPIC_API_KEY in ~/.config/autometta/op-refs.local.sh"
-              exit 1
-            fi
-            ;;
-          subscription)
-            # auth-route.sh emits the pair only when OP_REF_CLAUDE_CODE_OAUTH_TOKEN
-            # is set and is not the YOUR_VAULT placeholder, so an absent pair is an
-            # unusable subscription route and never a silent ANTHROPIC_API_KEY
-            # fallback. The CLI route needs the same token, so this check stands
-            # ahead of the api-sdk downgrade below.
-            if [[ "$auth_pairs" != *CLAUDE_CODE_OAUTH_TOKEN* ]]; then
-              log_msg "verifier-transport: fail-closed; auth.claude.mode=subscription requires OP_REF_CLAUDE_CODE_OAUTH_TOKEN, which is unset or still the YOUR_VAULT placeholder"
-              log_msg "  mint the token once with: claude setup-token"
-              log_msg "  store it in 1Password, then point OP_REF_CLAUDE_CODE_OAUTH_TOKEN at it in ~/.config/autometta/op-refs.local.sh"
-              exit 1
-            fi
-            if [[ "$claude_transport" == "sdk" ]]; then
-              # The route matrix in models.sh already downgraded this to the
-              # cli in resolve_verifier_transport, so reaching here with an
-              # sdk transport means the guard was bypassed. Refuse rather
-              # than dispatch the api-sdk at a token it cannot use.
-              log_msg "verifier-transport: fail-closed; api-sdk with auth.claude.mode=subscription bypassed the route guard"
-              exit 1
-            fi
-            # agent-sdk takes the subscription token the way the `claude`
-            # binary does -- this pairing is the reason this transport exists.
-            ;;
-          *)
-            log_msg "verifier-transport: fail-closed; verifier.claude.transport=${claude_transport} does not support auth.claude.mode=${claude_mode}"
-            exit 1
-            ;;
-        esac
-      fi
-
-      # Fall back to cli if the resolved transport's entrypoint is missing.
-      # An unset key never reaches here on a missing entrypoint (the
-      # precondition already caught it); this catches an explicit sdk or
-      # agent-sdk pointed at a tree without the script.
-      local sdk_script agent_sdk_script
-      sdk_script="$script_dir/$(claude_entrypoint_for_surface api-sdk)"
-      agent_sdk_script="$script_dir/$(claude_entrypoint_for_surface agent-sdk)"
-      if [[ "$claude_transport" == "sdk" && ! -f "$sdk_script" ]]; then
-        claude_transport="cli"
-        log_msg "verifier-transport: $(format_transport_resolution cli fallback-cli "$sdk_script not found")"
-      fi
-      if [[ "$claude_transport" == "agent-sdk" && ! -f "$agent_sdk_script" ]]; then
-        claude_transport="cli"
-        log_msg "verifier-transport: $(format_transport_resolution cli fallback-cli "$agent_sdk_script not found")"
-      fi
-
       if [[ "$claude_transport" == "sdk" ]]; then
         local artefact_glob sdk_out claude_advisor advisor_arg notes_arg
         artefact_glob="$(derive_artefact_glob "$card_path")"
