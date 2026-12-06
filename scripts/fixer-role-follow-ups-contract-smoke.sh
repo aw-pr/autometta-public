@@ -193,16 +193,16 @@ RECORDS
 }
 case_s_fresh() {
   local rc=0
-  fixture 3 3; fixer_ran fixed; echo 'right' >>"$work/output"
+  fixture 2 3; fixer_ran fixed; echo 'right' >>"$work/output"
   collect || rc=$?
-  [[ "$rc" == 0 ]] || die "(s-fresh) fix-collect refused round 1 at Recovery attempt 3 of 3: $(tail -n 1 "$out")"
+  [[ "$rc" == 0 ]] || die "(s-fresh) fix-collect refused round 1 at Recovery attempt 2 of 3: $(tail -n 1 "$out")"
   jq -se --arg c "$(git -C "$work" rev-parse HEAD)" '[.[] | select(.event == "fixer_round")] | length == 1 and .[0].candidate == $c' "$ledger" >/dev/null || die "(s-fresh) fixed round lacks its candidate"
   reassess "$round_dir/decision.json" || die "(s-fresh) reassess refused the fixer's own uncollected round: $(tail -n 1 "$scratch/$case_name/reassess.out")"
   [[ "$(field .status)" == in_progress ]] || die "(s-fresh) reassess did not arm the fixer's candidate"
 }
 
 case_s_retry() {
-  fixture 3 3; fixer_ran fixed; echo right >>"$work/output"
+  fixture 2 3; fixer_ran fixed; echo right >>"$work/output"
   collect || die "(s-retry) could not collect fixture round"
   local decision="$round_dir/decision.json" cap
   cap="$(verifier_attempt_cap_for_stage "$yaml" "$stage")"

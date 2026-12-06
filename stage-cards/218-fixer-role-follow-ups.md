@@ -76,7 +76,7 @@ All files listed here must be created or modified. Paths are relative to repo ro
 
 ## Constraints
 
-A decision without `fixer_round` and a referee decision validate exactly as on the dispatch base, the attempt cap included. A fixer round still never consumes an implementation attempt, and a stage at Recovery attempt equal to Recovery attempts may still have its fixer's own collected, unspent round reassessed (case `s-fresh`, and card 200a's `c-cap`). `fix-collect` never runs `git clean`, never stages or removes the run worktree's state link, never moves `wip_commit` or `wip_branch`, and never commits, pins or resets a run worktree that differs from the preserved checkout. The tick's fix loop records `fix_collected` exactly as today, apart from outcome `none` where Deliverable 2 says so. The frozen tests of cards 200, 200a, 201, 202, 207, 207a and 217 stay unedited and green. Prose in British English with no em dashes and the repository vocabulary rules. Paths in committed material are repo-relative.
+A decision without `fixer_round` and a referee decision validate exactly as on the dispatch base, the attempt cap included. A fixer round still never consumes an implementation attempt, and a stage with one attempt left can have its fixer's own collected, unspent round reassessed (cases `s-fresh` and `s-retry`). Stage 228 governs the exhausted ceiling. `fix-collect` never runs `git clean`, never stages or removes the run worktree's state link, never moves `wip_commit` or `wip_branch`, and never commits, pins or resets a run worktree that differs from the preserved checkout. The tick's fix loop records `fix_collected` exactly as today, apart from outcome `none` where Deliverable 2 says so. The frozen tests of cards 200, 200a, 201, 202, 207, 207a and 217 stay unedited and green. Prose in British English with no em dashes and the repository vocabulary rules. Paths in committed material are repo-relative.
 
 ## Acceptance criteria
 
@@ -89,7 +89,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/fixer-role-follow-ups-contract-smoke.sh`
-- **Assertions digest:** `sha256:eef1621c07b377e3cc4369d4f5458f033485e98b11855c3d94469fe84dba9386`
+- **Assertions digest:** `sha256:773d7bde503b60d87d6d0cfbb1a2bb84ab28e8fcfd16d530b9c6c9c3c646bcd9`
 - **Oracle proof:** The operator approved decision-record tests plus a normal successful repair on 1 December 2026. The decision-record case is red on the base because the policy function is absent. Its five records cover fresh admission, an identical retry, a consumed round, a different author and a new worker dispatch. The positive `s-fresh` and `s-retry` cases exercise collection and reassessment on the ordinary local fixture.
 - **Regression baselines:** Prior offline receipts record exit 0 for original fix-loop, referee, fixer-role, attempt-ledger and reassessment. Production and these scripts are unchanged from drafting base `d1a8545`. Fresh scratch runs of fix-collect, attempts-display, card-lint and tier-checks each exited 0. Effort-flags exited 1 with no quota snapshot (Codex reading unavailable), then 0 with the fixture below. The 217 oracle is deliberately red on this base. Run it and the approved version of 201 again on the 218 dispatch base after 217 lands.
 
@@ -124,3 +124,9 @@ Worker writes `state/envelopes/218-fixer-role-follow-ups.json`. Verifier writes 
 ## Family-specific notes
 
 Astra works at medium effort. Sol verifies independently at high effort. Both Codex seats use workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`). The oracle uses temporary Git repositories and controller homes, stub agents and offline quota data. It needs no GUI or particular parent process.
+
+## Orchestrator amendment for stage 240
+
+P-20261206-148e. Stage 228 explicitly reserved this owner amendment. Round 1 is refused at the exhausted ceiling. Both fixtures now leave one attempt and retain collection, candidate binding, archive and resume assertions. Stage 228 continues to exercise refusal at the ceiling.
+
+Old digest `sha256:eef1621c07b377e3cc4369d4f5458f033485e98b11855c3d94469fe84dba9386`. New digest `sha256:773d7bde503b60d87d6d0cfbb1a2bb84ab28e8fcfd16d530b9c6c9c3c646bcd9`.
