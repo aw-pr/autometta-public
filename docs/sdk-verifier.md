@@ -234,7 +234,7 @@ The SDK package version is pinned in `scripts/requirements-sdk.txt`; upgrades ne
 
 Resolution order (most specific wins), per family:
 
-1. `AUTOMETTA_CLAUDE_TRANSPORT` / `AUTOMETTA_CODEX_TRANSPORT` env var (`sdk` or `cli`), provenance `env`
+1. `AUTOMETTA_CLAUDE_TRANSPORT` / `AUTOMETTA_CODEX_TRANSPORT` env var (`cli`, `sdk` or, for Claude, `agent-sdk`), provenance `env`
 2. `verifier.<family>.transport` in the repo's `.autometta.local.yaml`, provenance `manifest`
 3. Unset, with the family's SDK preconditions all present: `sdk`, provenance `default-sdk`, then through `claude_route_guard`, so a claude repo on subscription still lands on `cli (route-guard: ...)`
 4. Unset, with a precondition missing: `cli`, provenance `fallback-cli`, naming the reason
@@ -341,9 +341,9 @@ artefacts contain personal data.
 
 ### Artefact glob derivation
 
-The spawner parses the `## Deliverables` section of the stage card, extracts backtick-quoted paths, and derives a glob from their parent directories. If all deliverables share one parent directory (e.g., `scripts/`), the glob is `scripts/**`. When deliverables span multiple directories, the spawner falls back to `**` (broad recursive). This is a v1 heuristic; operators can override by invoking `verify-sdk.py` directly with a targeted glob.
+The spawner parses the `## Deliverables` section of the stage card, extracts backtick-quoted paths, and derives a glob from their parent directories. If all deliverables share one parent directory (e.g., `scripts/`), the glob is `scripts/**`. When deliverables span multiple directories, the spawner falls back to a broad recursive glob, `**`, with `.git`, `state` and `node_modules` excluded. This is a v1 heuristic; operators can override by invoking `verify-sdk.py` directly with a targeted glob.
 
-The heuristic matters more now that the SDK is the default: it decides how much of the tree is read into the prompt, and it widens to whole directories rather than the deliverables themselves. A card whose deliverables span several directories derives `**`, which on a large repo is far more input than any verifier needs. Measure before dispatching a wide card on the SDK route, and pin `transport: cli` or pass a targeted glob where the derived one is too broad.
+The heuristic matters more now that the SDK is the default: it decides how much of the tree is read into the prompt, and it widens to whole directories rather than the deliverables themselves. A card whose deliverables span several directories derives that broad glob, which on a large repo is far more input than any verifier needs. Measure before dispatching a wide card on the SDK route, and pin `transport: cli` or pass a targeted glob where the derived one is too broad.
 
 ### Registration and heartbeat
 

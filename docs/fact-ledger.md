@@ -19,9 +19,10 @@ lesson learned in stage 12 that nothing can query does not reach stage 40.
 
 `scripts/tick.sh` is the only automated writer, and it writes at exactly two
 moments. On a verifier PASS it records a `verified-by` line naming the
-verifier that cleared the stage, and, when the card or the commit subject
-names an earlier stage this one repairs, a `fixed-by` or `supersedes` line
-for that. On a verifier FAIL it records a `failed-criterion` line citing the
+verifier that cleared the stage, the stage's `measured` spend facts, and,
+when the card or the commit subject names an earlier stage this one repairs
+or replaces, a `fixed-by` or `supersedes` line for that. The object of that
+`supersedes` line is the older stage's id. On a verifier FAIL it records a `failed-criterion` line citing the
 verifier envelope. Nothing else in the loop appends, and no worker should:
 a worker writes deliverables, and the ledger is a statement about work that
 has already been judged.
@@ -105,6 +106,7 @@ it, which is why both exist.
 The ledger is never edited and never reordered. A wrong fact is corrected by
 appending two lines: the replacement fact, then a `supersedes` line carrying
 the same `subject`, whose `object` is the `source` of the line being retired
+(unlike the tick's stage-level `supersedes`, which names a stage id)
 and whose own `source` is the commit making the correction. A reader
 gathering facts about a subject drops any line whose `source` is named that
 way. Editing in place would break every `source` a reader has already cited,

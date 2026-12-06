@@ -36,7 +36,7 @@ For a manually driven pass-1 stage, the default failure budget is one re-brief a
 
 This keeps stage churn bounded and prevents indefinite retry loops.
 
-The automated loop distinguishes mechanical recovery from a verifier rejection. A dead worker may receive a bounded recovery attempt; a verifier FAIL leaves the stage `verifier_failed` for an operator decision. It does not authorise the tick to change criteria or retry until green. Preserve the prior attempt and use the [requeue procedure](../skills/autometta-requeue/SKILL.md) before another authorised dispatch.
+The automated loop distinguishes mechanical recovery from a verifier rejection. A dead worker may receive a bounded recovery attempt; a verifier FAIL whose failed criteria are all implementation defects first goes to the bounded [fix loop](tick-loop.md#fix-loop). When no loop opens, or the loop ends without a PASS, the stage is left `verifier_failed` for an operator decision. A FAIL does not authorise the tick to change criteria or retry until green. Preserve the prior attempt and use the [requeue procedure](../skills/autometta-requeue/SKILL.md) before another authorised dispatch.
 
 ## Cross-family verification default
 
@@ -60,7 +60,7 @@ For the full operational sequence, see [Step 6: Orchestrator integration](dispat
 The pass-2 tick (`scripts/tick.sh`) operationalises Step 7's "orchestrator commits, not worker" rule by branching on the verifier artefact's `overall` field:
 
 - `overall: PASS`: the orchestrator commits the worker's changes in the run worktree with `--author=<worker-identity>`, co-author attribution for orchestrator and verifier, and `Autometta-*` role trailers. The commit subject is `<stage-id>: <headline>`. The stage moves to `completed`; its separate integration record says whether the commit reached base.
-- `overall: FAIL`: no accepted delivery commit. The stage moves to `verifier_failed`. The tick preserves the attempt on a `wip/<stage>-attempt-<n>` branch when possible and retains the run worktree for review. A preservation commit records failed work; it is not a passing delivery.
+- `overall: FAIL`: no accepted delivery commit. Unless the fix loop takes the FAIL, the stage moves to `verifier_failed`. The tick preserves the attempt on a `wip/<stage>-attempt-<n>` branch when possible and retains the run worktree for review. A preservation commit records failed work; it is not a passing delivery.
 - Missing / malformed `overall`: treated as FAIL (fail-safe). Same handling as FAIL.
 - Clean working tree on PASS: logged as the worker-self-commit path, retired by card 7 (2026-05); stage marked `completed` without erroring so a subscriber on a pre-card-7 worker prompt still lands.
 
