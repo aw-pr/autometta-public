@@ -104,9 +104,11 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/attempts-split-contract-smoke.sh`
-- **Assertions digest:** `sha256:f36fbf682c0a42fbc01feafc700581fc2d94ee034f8ba851dbd8fa2bfb3e8618`
+- **Assertions digest:** `sha256:416c38fc32e5962bad457da747c38b06ba3f2de68efb62b2ed579482107dd459`
 - **Oracle proof:** Base `584e397` returned exit 1. The actual aggregator omitted fixer_ceiling on a card with Fix rounds 7. Its prior end-to-end attempt and spend controls passed.
 
+
+**Orchestrator amendment, 6 December 2026 (P-20261206-d8f3).** The original sort fixture omitted the queue field, so its pending rows exercised the legacy fallback. The sort case now uses the actual aggregator queue from two pending and three completed rows. It checks both directions for each sort, the queue boundary and row-to-cell binding, including the zero sort value for a row without a ledger. The original and amended smokes both pass on dev `0f65cfe`. Original digest `sha256:f36fbf682c0a42fbc01feafc700581fc2d94ee034f8ba851dbd8fa2bfb3e8618`. The amendment measures the existing web-sort criterion and is supplied by the orchestrator.
 
 **Cold-read disposition.** Stage 228 owns the effective ceiling from the card, including the current attempt. Worker-start history remains the source for the attempts column. S4 is non-queued for the four-state sorting check; a separate queued control tests the boundary. The amended 207a cases are red until the display change lands.
 

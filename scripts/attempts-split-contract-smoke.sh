@@ -58,28 +58,75 @@ has "$(pane "$(frame "$scratch/polls.json" 119 40 '2,j')")" 'fix loops -' 'no lo
 hasnt "$(pane "$(frame "$scratch/polls.json" 119 40)")" 'fix loops' 'no ledger'
 f="$(frame "$scratch/polls.json" 119 40)"; has "$f" '4 attempts' 'run attempts'; has "$f" '1 fixer round' 'run rounds'
 
-node - "$root/dashboard/dashboard.js" "$scratch/unknown.json" <<'JS'
-const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const [script,fixture]=process.argv.slice(2);
-let source=fs.readFileSync(script,'utf8');
-source=source.slice(0,source.lastIndexOf('  var first ='));
-const ctx=vm.createContext({window:{location:{protocol:'http:'},localStorage:{getItem:()=>null}},
+# Build the boundary through the same queue projection as the dashboard.
+sort_repo="$scratch/queue-sort"
+mkdir -p "$sort_repo/state" "$sort_repo/stage-cards"
+printf 'repo_path: "%s"\nenabled: true\n' "$sort_repo" >"$AUTOMETTA_HOME/subscribers/queue-sort.yaml"
+cat >"$sort_repo/state/state.yaml" <<'YAML'
+version: 1
+stages:
+  - id: 74-queued-low
+    status: pending
+  - id: 75-queued-high
+    status: pending
+  - id: 76-done-low
+    status: completed
+  - id: 77-done-high
+    status: completed
+  - id: 78-no-ledger
+    status: completed
+YAML
+"$root/scripts/aggregate-dashboard.sh" --repo "$sort_repo" >"$scratch/queue.json"
+jq -e '[.queue[].stage_id] == ["74-queued-low","75-queued-high"] and (.stages|length)==5'   "$scratch/queue.json" >/dev/null || fail 'FAIL: 231: aggregator queue fixture did not reach the queue boundary'
+# Supply distinct display counts on both sides, with attempts and rounds opposed.
+jq '.stages[] |= (if .id == "78-no-ledger" then . else .attempts_ledger = ({
+  "74-queued-low":{attempts:4,fixer_rounds:0},
+  "75-queued-high":{attempts:2,fixer_rounds:2},
+  "76-done-low":{attempts:8,fixer_rounds:1},
+  "77-done-high":{attempts:6,fixer_rounds:3}
+}[.id] + {ceiling:10,fixer_ceiling:7}) end)' "$scratch/queue.json" >"$scratch/sort.json"
+node - "$root/dashboard/dashboard.js" "$scratch/sort.json" <<'JS'
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+const [script, fixture] = process.argv.slice(2);
+const source = fs.readFileSync(script, 'utf8');
+const ctx = vm.createContext({window:{location:{protocol:'http:'},localStorage:{getItem:()=>null}},
   document:{getElementById:()=>({})}, Chart:function(){}});
-vm.runInContext(source+`
-window.test=(repo,col,dir)=>{
-  renderStageOrder=()=>{};
-  state.sorts.stages=[{col,dir}];
-  let keys;
-  Object.defineProperty(state.rowOrder,'stages',{configurable:true,set(x){keys=x;throw 'captured';}});
-  try{renderStagesTable([repo]);}catch(e){if(e!=='captured')throw e;}
-  return [STAGE_COLUMN_ORDER,keys];
-};})();`,ctx);
-let repo=JSON.parse(fs.readFileSync(fixture));
-const orders=[[9,'asc',[72,70,71]],[9,'desc',[72,71,70]],[8,'desc',[70,71,72]]];
-for(const [col,dir,order] of orders){
-  const [cols,keys]=ctx.window.test(repo,col,dir);
-  assert.deepEqual(Array.from(cols),[0,1,2,8,9,3,4,5,6,7]);
-  assert.deepEqual(Array.from(keys,k=>Number(k.match(/(70|71|72)-/)[1])),order);
+vm.runInContext(source.slice(0, source.lastIndexOf('  var first =')) + `
+window.test = (repo, col, dir) => {
+  renderStageOrder = () => {};
+  state.sorts.stages = [{col, dir}];
+  const stop = {};
+  let order, cells;
+  const orderDescriptor = Object.getOwnPropertyDescriptor(state.rowOrder, 'stages');
+  Object.defineProperty(state.rowOrder, 'stages', {configurable:true, set(keys){order = keys; throw stop;}});
+  const render = renderPagedTable;
+  renderPagedTable = (id, headers, rows, key, footer) => {
+    cells = Object.fromEntries(rows.map(row => [row.key, [row.cells[8].html, row.cells[9].html]]));
+    return render(id, headers, rows, key, footer);
+  };
+  try { renderStagesTable([repo]); } catch (error) { if (error !== stop) throw error; }
+  finally {
+    renderPagedTable = render;
+    if (orderDescriptor) Object.defineProperty(state.rowOrder, 'stages', orderDescriptor);
+    else delete state.rowOrder.stages;
+  }
+  return {columns:STAGE_COLUMN_ORDER, order, cells};
+};})();`, ctx);
+const repo = JSON.parse(fs.readFileSync(fixture));
+const cases = [[9,'asc',[74,75,78,76,77]], [9,'desc',[75,74,77,76,78]],
+  [8,'asc',[78,75,74,77,76]], [8,'desc',[76,77,74,75,78]]];
+const expected = {74:[4,'-'],75:[2,'2/7'],76:[8,'1/7'],77:[6,'3/7'],78:[null,'']};
+for (const [col, dir, expectedOrder] of cases) {
+  const {columns, order, cells} = ctx.window.test(repo, col, dir);
+  assert.deepEqual(Array.from(columns), [0,1,2,8,9,3,4,5,6,7]);
+  const number = key => Number(key.split('/').at(-1).split('-')[0]);
+  assert.deepEqual(Array.from(order, number), expectedOrder, `column ${col} ${dir} queue order`);
+  for (const key of order) {
+    const [attempts, rounds] = expected[number(key)];
+    if (attempts === null) assert.equal(cells[key][0], '', key);
+    else assert.ok(cells[key][0].includes(`attempt ${attempts}/10`), key);
+    assert.equal(cells[key][1], rounds, key);
+  }
 }
 JS
 
