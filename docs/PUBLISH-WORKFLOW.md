@@ -45,6 +45,16 @@ reviewable PR; it does not replace the human merge decision with a sentinel or
 attestation flag. Keep the public default branch protected on the forge as
 well as locally. No force-push or guard bypass belongs in this workflow.
 
+After the public PR merges, close out the publish checklist according to what
+the PR ships.
+
+- **Versioned PR.** Use [Tagging a release](#tagging-a-release) for the
+  announced version and the published commit that contains it. Before marking
+  the release complete, verify on the public repository that the version tag
+  resolves to that commit and that a published GitHub release exists for the
+  same tag.
+- **Ordinary PR.** Confirm the PR merged. No release is owed.
+
 The replay helper may report a conflict or a tree mismatch. Stop and inspect
 it; do not skip a public change merely to make the gate pass. Its final public
 paths must match the intended source, with only the declared private paths
@@ -55,12 +65,13 @@ removed. See mcp-hub's `docs/PUBLISH-SYNC.md` for the helper's detailed contract
 Releases are **tags on the linear history plus GitHub release notes**, not squashed commits. Preserve the atomic, per-agent-authored commits: the cross-family commit trail is part of what this repo demonstrates, so there is no per-release squash.
 
 ```sh
-git tag -a vX.Y.Z -m "vX.Y.Z - <summary>" <commit>   # annotate the published commit
+published_commit='PUBLISHED_COMMIT_SHA'             # substitute the full public commit SHA
+git tag -a vX.Y.Z -m "vX.Y.Z - <summary>" "$published_commit"
 git push origin vX.Y.Z                                # private backup
 # The gate blocks tag pushes to PUB (only the PR-source branch may be pushed
 # in pr mode, only main in direct mode), so make the public
-# release via gh, which creates the tag server-side at main's tip:
-gh release create vX.Y.Z --repo PUB_MATCH --target main \
+# release via gh, which creates the tag server-side at the published commit:
+gh release create vX.Y.Z --repo PUB_MATCH --target "$published_commit" \
   --title "vX.Y.Z - <summary>" --notes "<release notes>"
 ```
 

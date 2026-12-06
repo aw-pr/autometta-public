@@ -42,12 +42,12 @@ what the loop leaves, in four forms:
   `fixer-timeout` or `fix-refused`): read the stage's attempt record,
   `state/uat/<stage>/attempts.jsonl`, diagnose from it and work it under the
   recovery policy below, counting every fixer round the loop used.
-- **A referee park**: the referee ruled that a decision belongs to a human, or
-  the card's `Amendment authority` is `park`. Read its ruling under
+- **A referee park**: the referee returned a `park` ruling, or an `amend`
+  ruling met an effective `Amendment authority` of `park`. Read its ruling under
   `state/uat/<stage>/referee/`, give the operator one recommendation, and act
   only after their yes where a criterion or frozen test would change.
-- **A flagged amendment**: under `decide-and-flag` the referee applied a
-  change to a frozen test or criterion and recorded it in
+- **A flagged ruling**: the controller applied a correction or tightening
+  under either authority, or an amendment under `decide-and-flag`, and recorded it in
   `state/referee-flags.jsonl` (`phat-controller referee-flags REPO`). Check it
   against the proof it carries and list it for the operator; do not undo or
   extend it alone.
@@ -129,12 +129,37 @@ If the plan is stale, read the new episode before acting on it.
 | Diagnosis | Action within authority |
 | --- | --- |
 | Evidence handoff, verifier environment or verifier exit without a report | Fix the handoff or reproduce the environment fault. Choose `evidence` with the identical preserved commit. A timeout alone does not establish a transient fault. Keep both observations. |
-| One reproducible implementation defect with a bounded fix | Reproduce it on the preserved commit, make one child commit on its own branch and demonstrate the repaired behaviour. Keep `wip/<stage>-attempt-N` pointing at the preserved commit. On the first `reassess`, moving that ref causes `preservation ref does not match`. Later reassessments validate the saved archive. Increment the primary card's `Recovery attempt`. With that counter line set aside, the card may differ from the preserved dispatch's card only by an appendix that begins with a blank line and a new trailing `## Recovery log` heading and has no `#` or `##` heading after it. An entry added inside an existing Recovery log section is refused. Choose `repair`. The repair consumes an implementation attempt even with no worker dispatch. |
+| One reproducible implementation defect with a bounded fix | Reproduce it on the preserved commit, make one child commit on its own branch and demonstrate the repaired behaviour. Keep `wip/<stage>-attempt-N` pointing at the preserved commit. On the first `reassess`, moving that ref causes `preservation ref does not match`. Later reassessments validate the saved archive. Increment the primary card's `Recovery attempt` and use the appendix format below. Choose `repair`. The repair consumes an implementation attempt even with no worker dispatch. |
 | Bounded implementation repair delegated to a fixer | Use `fix` under the current fixing claim, collect the round with `fix-collect` and request independent verification through `reassess` with the returned decision. |
 | Frozen test rejects a valid case | Use the disputed-test procedure in `autometta-oracle`. Choose `oracle` for an orchestrator-owned correction to the named test and its digest. |
 | Several defects, an uncertain repair scope, or missing implementation | Give a worker a diagnosed re-brief starting from the preserved work, using `autometta-requeue` and the existing attempt allowance. |
 | Requirement, threshold, permitted skips or required coverage must change, or the evidence is inconclusive | Park the disputed criterion with the smallest decision the operator must make. Record separately any genuine defects found alongside it. |
 | Quota, budget, deadline, attempt allowance or another owner prevents recovery | Wait or park under the run's standing authority. |
+
+For a repair from attempt 1 to 2, set `- **Recovery attempt:** 2` in the
+primary card's metadata. At the end of the card, leave one blank line after the
+last existing line and append a fresh heading and entry as shown. Do this
+even if the card already has a Recovery log section.
+
+```markdown
+
+## Recovery log
+
+- Attempt 1, dispatched 2026-12-06T10:00:00Z from `1234abc`, failed the empty-result check. The original verdict is retained under the stage's UAT directory, with work preserved at `wip/example-attempt-1`. Repair `5678def` handles the empty result. Next attempt is 2.
+```
+
+Appending only that bullet under the old heading is refused, even when the
+old section is already at the end of the card. The added text must start with
+the blank line and literal `## Recovery log` heading. Use bullets or prose
+inside the appendix and leave any further `#` or `##` headings out.
+
+For a chat-led reassessment, the card comparison sets aside the numeric
+`Recovery attempt` line. Increment it for `repair` and keep its value for
+`evidence` and `oracle`. Keep the `Recovery attempts` ceiling as recorded.
+The `oracle` route alone also allows a revised `Assertions digest` for the
+named test. Beyond those fields and the Recovery log appendix, leave the card
+as dispatched, or as archived at the previous reassessment. Changes to
+`Budget`, acceptance criteria or other unrelated text cause refusal.
 
 For one of the three verifier-only routes, save the plan JSON and fill in
 `route`, `candidate` (full commit SHA), `diagnosis` and `evidence`. The last

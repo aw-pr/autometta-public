@@ -1089,6 +1089,26 @@ A chat or the tick calls `phat-controller referee REPO STAGE [TRIGGER [VERDICT]]
 
 The dispatch record at `state/uat/<stage>/referee/<round>.dispatch.json`, its SHA-256 on the stage and the authority in the committed card make changes to the recorded inputs tamper-evident against an unsandboxed referee.
 
-The default amendment authority is `decide-and-flag`. A card at its dispatch base or the run state can select `park`, in which case the controller records a proposed amendment for the operator. Corrections and tightenings require four proofs. Every applied change to the frozen test or a criterion creates a hand-back entry in `state/referee-flags.jsonl`. Read these with `phat-controller referee-flags REPO [--since TIME]`.
+The default amendment authority is `decide-and-flag`. If either the card at
+its dispatch base or the run selects `park`, an `amend` ruling that changes a
+criterion's meaning is recorded as a proposal for the operator to decide.
+Under `decide-and-flag`, the controller applies and flags that ruling. A
+`correct` or `tighten` ruling preserves the criterion's meaning and can be
+applied under either authority, including `park`.
+
+Both test changes require four proofs. For `correct`, identify the existing
+requirement, show a valid case rejected before the correction, show it accepted
+after, and show an invalid case still rejected after. For `tighten`, identify
+the existing requirement, show an invalid case accepted before tightening,
+show it rejected after, and show a valid case still accepted after. Tightening
+must keep the existing frozen lines in order.
+
+For every applied change to the frozen test or a criterion, the controller
+appends a `## Referee ruling` section to the card and creates a hand-back
+entry in `state/referee-flags.jsonl`. Test changes update the card's assertions
+digest and record both digests in the ruling section and commit trailer. The
+flag records whether the ruling changed the criterion's meaning. Read the
+hand-back with `phat-controller referee-flags REPO [--since TIME]` and send
+the candidate through fresh independent verification.
 
 The command prints one JSON result. Exit 0 means a referee started or its ruling supplied a reassessment decision or fixer brief. Exit 3 covers a live referee, refusal, or a ruling that parks. Exit 1 reports a missing ruling or an operational failure.
