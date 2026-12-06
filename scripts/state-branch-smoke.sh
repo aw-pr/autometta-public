@@ -54,7 +54,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # those calls, which is what made sections 8 onwards depend on $HOME being
 # writable -- passing on the operator's machine and failing in a sandboxed
 # verifier, the worst way round for a test whose whole job is to be run by one.
-tmp_root="$(mktemp -d)"
+tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/autometta-smoke.XXXXXX")"
 trap 'rm -rf "$tmp_root"' EXIT
 export AUTOMETTA_HOME="$tmp_root/controller" PHAT_CONTROLLER_HOME="$tmp_root/controller"
 mkdir -p "$PHAT_CONTROLLER_HOME/subscribers" "$PHAT_CONTROLLER_HOME/log"

@@ -47,7 +47,7 @@ repo_root="$(cd "$script_dir/.." && pwd)"
 # Cap resolution consults the live controller home (host default, drain
 # mode), so an active drain on the real host would unblow every fixture
 # cap here. Pin the controller home to an empty sandbox first.
-PHAT_CONTROLLER_HOME="$(mktemp -d)"
+PHAT_CONTROLLER_HOME="$(mktemp -d "${TMPDIR:-/tmp}/autometta-smoke.XXXXXX")"
 export AUTOMETTA_HOME="$PHAT_CONTROLLER_HOME" PHAT_CONTROLLER_HOME
 
 # shellcheck source=./budget.sh

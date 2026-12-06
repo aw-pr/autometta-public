@@ -91,7 +91,7 @@ EOF
 chmod +x "$bin/autometta"
 head_sha="$(git -C "$script_dir/.." rev-parse --short HEAD)"
 
-common=(PHAT_CONTROLLER_HOME="$controller" AUTOMETTA_CLAUDE_PROJECTS="$claude_root" \
+common=(AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" AUTOMETTA_CLAUDE_PROJECTS="$claude_root" \
   AUTOMETTA_CODEX_SESSIONS="$codex_root" AUTOMETTA_VERSION_COUNT="$count_file" PATH="$bin:$PATH")
 output="$(env "${common[@]}" AUTOMETTA_FAKE_SHA="$head_sha" AUTOMETTA_TICKER_COLUMNS=39 AUTOMETTA_TICKER_ROWS=15 \
   "$script_dir/agent-ticker.sh" "$repo" --once)"

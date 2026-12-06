@@ -29,7 +29,7 @@ IFS=$'\n\t'
 # which is the point: the smoke only passes once the dual read exists.
 
 smoke_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-tmp_root="$(mktemp -d)"
+tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/autometta-smoke.XXXXXX")"
 export AUTOMETTA_HOME="$tmp_root/controller" PHAT_CONTROLLER_HOME="$tmp_root/controller"
 # shellcheck source=./tick.sh
 source "$smoke_dir/tick.sh"

@@ -125,7 +125,7 @@ EOF
 : > "$other_repo/state/cost-log.jsonl"
 printf 'repo_path: "%s"\nenabled: true\n' "$other_repo" > "$controller/subscribers/other-repo.yaml"
 
-export PHAT_CONTROLLER_HOME="$controller"
+export AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller"
 
 capture() {
   local width="$1"; shift
