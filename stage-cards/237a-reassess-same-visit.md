@@ -61,7 +61,7 @@ Worker edits are limited to the deliverable paths. The frozen smoke belongs to t
 ## Contract test
 
 - **Test file:** `scripts/reassess-same-visit-contract-smoke.sh`
-- **Assertions digest:** `sha256:e1e2f253fe6c6856794b0175d8db68e3b7c4824b962106a470a10c78c7aaab22`
+- **Assertions digest:** `sha256:4203d4f5c02c494ff3c57637e7982c9289595df46ac6258eba0830c6c1119837`
 - **Oracle proof:** Dev `0f65cfee7ac5144aaa9972bd66b1d15b971a2585`, local host, exit 1. The real collector arms reassessment for both a fixed result and a reverify ruling. The collecting tick returns while the verifier call count remains one (the original verdict).
 
 ## Out of scope
@@ -82,3 +82,12 @@ Report the Check results, changed paths and digest. The independent verifier own
 ## Family-specific notes
 
 Both seats run local fixture commands from the worktree. Use the macOS host for the process-exit smoke. No live provider is needed.
+
+## Referee ruling
+
+Round 1 (correct).
+Criteria: 2
+Reason: The FAIL of criterion 2 is a defect in the frozen test, not in the candidate. The budget stub at line 88 of `scripts/reassess-same-visit-contract-smoke.sh` reads the armed candidate with `.reassessment.candidate // empty` through the test's yq-based `field` helper. `empty` is jq syntax. mikefarah yq v4.54.3, the only yq on the host and the one the harness itself calls, rejects it with a lexer error, so the stub always reads an empty string and always permits the dispatch it was written to refuse. The `budget` case then fails for any implementation that starts the verifier in the collecting visit, which the `open` case requires, so no valid candidate can make the red Check exit 0. The correction changes that one token to `// ""`, the form the same frozen block already uses at lines 191 and 227. Nothing else changes: the same six cases, assertions, thresholds and stand-ins. The approved meaning, a budget refusal injected at dispatch only once collection has armed reassessment, is kept and now takes effect. On copies under the round directory the referee reproduced the FAIL on the candidate, and the corrected test exits 0 on the candidate, exits 1 on the base at the `open` case, and exits 1 at the `budget` case on a copy of the candidate whose verifier path skips the budget gate.
+Previous digest: sha256:e1e2f253fe6c6856794b0175d8db68e3b7c4824b962106a470a10c78c7aaab22
+Current digest: sha256:4203d4f5c02c494ff3c57637e7982c9289595df46ac6258eba0830c6c1119837
+Ruling: state/uat/237a-reassess-same-visit/referee/1/ruling.json
