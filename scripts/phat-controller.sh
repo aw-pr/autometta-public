@@ -1652,7 +1652,7 @@ pc_run_offline_smokes() (
   scratch="$(mktemp -d)" || return 1
   trap 'rm -rf "$scratch"' EXIT
   for smoke in "$repo_root"/scripts/*-smoke.sh; do
-    [[ -x "$smoke" ]] || continue
+    [[ -f "$smoke" ]] || continue
     # sdk-cache-smoke.sh makes a live Anthropic API call. It is a useful
     # release check, but it is explicitly not an offline smoke and must not
     # turn a deterministic verb into metered spend.
@@ -1663,7 +1663,11 @@ pc_run_offline_smokes() (
     if ! (
       cd "$repo_root" || exit 1
       export AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller"
-      "./scripts/${smoke##*/}"
+      if [[ -x "./scripts/${smoke##*/}" ]]; then
+        "./scripts/${smoke##*/}"
+      else
+        bash "./scripts/${smoke##*/}"
+      fi
     ) >> "$log_path" 2>&1; then
       rc=1
     fi
