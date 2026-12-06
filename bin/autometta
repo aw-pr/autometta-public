@@ -74,7 +74,7 @@ Usage:
   autometta uninstall-launchagent-phat-controller
   autometta install-homebrew-local [--dry-run]
   autometta auth status
-  autometta auth check <codex|claude>
+  autometta auth check <codex|claude> [--role worker|verifier]
   autometta panel <stage-id> [repo-path]
 USAGE
 }

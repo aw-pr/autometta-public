@@ -1450,6 +1450,28 @@ network_preflight_ok() {
   return 1
 }
 
+worker_admission_routes_ok() {
+  local repo_root="$1" stage_id="$2" card_path="$3"
+  local role field identity family output
+  for role in worker verifier; do
+    field=Worker
+    [[ "$role" != verifier ]] || field=Verifier
+    # Both spawns select the identity from the card at dispatch time.
+    identity="$(awk -v prefix="- **${field}:** " 'index($0, prefix) == 1 {print substr($0, length(prefix) + 1); exit}' "$card_path")"
+    family="$(agent_family_for_identity "$identity")"
+    if [[ "$family" != codex && "$family" != claude ]]; then
+      log "dispatch deferred: ${stage_id} ${role} route preflight could not identify the family from the card"
+      return 1
+    fi
+    if ! output="$(REPO_ROOT="$repo_root" AUTOMETTA_AUTH_CHECK_IDENTITY="$identity" \
+        "$script_dir/auth.sh" check "$family" --role "$role" 2>&1)"; then
+      log "dispatch deferred: ${stage_id} ${role} route preflight: ${output%%$'\n'*}"
+      return 1
+    fi
+  done
+  return 0
+}
+
 spawn_worker_for_stage() {
   local card_path="$1" repo_root="$2" work_dir="$3"
   AUTOMETTA_RESERVE_GATED=1 "$script_dir/spawn-worker.sh" "$card_path" "$repo_root" "$work_dir"
@@ -1806,6 +1828,7 @@ pipeline_try_dispatch_tail() {
     log "dispatch deferred: network preflight failed (${NETWORK_PREFLIGHT_REASON}); pipeline pair ${head_stage} + ${tail_stage} not formed"
     return 1
   fi
+  worker_admission_routes_ok "$repo_root" "$tail_stage" "$card_path" || return 1
   base_tip="$(git -C "$repo_root" rev-parse "refs/heads/${base_branch}" 2>/dev/null || true)"
   work_dir="$(ensure_run_worktree "$repo_root" "$tail_stage" "$base_branch" "$card_path")" || worktree_rc=$?
   if (( worktree_rc == 2 )); then
@@ -2297,6 +2320,8 @@ stacked_try_dispatch_tail() {
        [[ "$(git -C "$repo_root" rev-parse -q --verify "refs/autometta/stacked/${head}")" != "$snapshot" ]] ||
        ! tree="$(git -C "$repo_root" rev-parse --verify "${snapshot}^{tree}" 2>/dev/null)"; then
     reason="head snapshot is unavailable"
+  elif ! worker_admission_routes_ok "$repo_root" "$tail" "$card_path"; then
+    return 1
   elif ! work_dir="$(ensure_run_worktree "$repo_root" "$tail" "$base" "$card_path" stacked "$snapshot")"; then
     reason="dependant run worktree cut failed"
   fi
@@ -5066,6 +5091,8 @@ dispatch_pending_stage_if_available() {
     # stage 108, which was written against the inline dispatch block this
     # function replaced.
     log "dispatch deferred: network preflight failed (${NETWORK_PREFLIGHT_REASON}); worker for ${next_stage} stays pending"
+  elif ! worker_admission_routes_ok "$repo_root" "$next_stage" "$card_path"; then
+    return 0
   else
     # Captured immediately after the gate passed: records which rule let
     # this worker start, so its verifier can still land the stage later

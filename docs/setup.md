@@ -574,13 +574,19 @@ AUTOMETTA_CLAUDE_MODE=api autometta tick
 autometta auth status            # mode + ref provenance per family
 autometta auth check codex       # also preflights Ollama when mode=local
 autometta auth check claude
+autometta auth check codex --role worker
+autometta auth check claude --role verifier
 ```
 
-In API mode, `auth check` calls `op-fetch --print` against the configured ref. If the service-account token resolves it, the dispatch path will too; the resolved key is redacted and never written to disk. Subscription mode reports that no key fetch is needed. Codex local mode runs the same Ollama server and model preflight as the spawn scripts.
+With `--role`, the check uses dispatch precedence. It checks the role's environment override, then the family environment override, then the role and family manifest keys, and finally the subscription default. A refusal identifies the setting that selected the route. Without `--role`, the check uses family-level settings as before.
+
+In API mode, `auth check` verifies that `op-fetch` can resolve the configured ref and checks the sibling `CODEX_HOME` for Codex. The diagnostic omits the ref and credential. Subscription mode requires no key fetch. Codex local mode runs the spawn's Ollama preflight for the selected role's model. The family-only local check probes both models.
+
+For serial, pipeline and stacked starts, the tick checks both card identities after the existing hold, quota, budget and network gates have cleared. It checks the local model selected by the card identity where applicable. If either role fails preflight, the tick logs the role and reason and leaves the stage pending without creating a run worktree or reserving a worker start.
 
 ### How it dispatches
 
-`scripts/spawn-worker.sh` and `scripts/spawn-verifier.sh` source `op-refs.sh`, ask `scripts/auth-route.sh <family>` for the NAME=ref pair (empty when subscription or codex local), then invoke `op-fetch <pairs> -- codex exec ...` / `op-fetch <pairs> -- claude -p ...`. In subscription mode no key is fetched but the child still gets the sanitised env. In api mode a single key is fetched and injected with nothing else from the parent shell. For codex, the spawn scripts additionally ask `scripts/auth-route.sh codex --print-mode` for the resolved mode word so they can pick the `--oss --local-provider=ollama -m <model>` argv when it resolves `local`.
+`scripts/spawn-worker.sh` and `scripts/spawn-verifier.sh` source `op-refs.sh`, ask `scripts/auth-route.sh <family> --role <role>` for the NAME=ref pair, then invoke `op-fetch <pairs> -- codex exec ...` / `op-fetch <pairs> -- claude -p ...`. Codex subscription and local routes fetch no key. Claude subscription can fetch the optional OAuth token. The child always receives the sanitised environment. In API mode a single key is fetched and injected. For Codex, the spawn scripts also pass `--print-mode` to choose the `--oss --local-provider=ollama -m <model>` arguments when the route resolves to `local`.
 
 For **codex in api mode**, the spawn script also exports `CODEX_HOME=$AUTOMETTA_CODEX_HOME` (default `~/.codex-api-only`) and passes it through op-fetch via `--pass CODEX_HOME`. Without that isolation, codex prefers `~/.codex/auth.json` (`auth_mode: "chatgpt"`) and silently bills the subscription regardless of the injected `OPENAI_API_KEY`. The spawn fails closed if the sibling CODEX_HOME is missing or has the wrong `auth_mode`.
 
