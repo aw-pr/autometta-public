@@ -187,9 +187,23 @@ if run_case outlier-defaults-kept; then
 fi
 
 if run_case freeze-gate; then
+  tree="$scratch/freeze-tree"
+  git init -q "$tree"
+  git -C "$tree" -c user.name=Fixture -c user.email=fixture@local -c core.hooksPath=/dev/null commit -q --allow-empty -m fixture
+  mkdir -p "$tree/scripts" "$tree/stage-cards"
+  smoke=scripts/fixture-smoke.sh
+  card=stage-cards/01-fixture.md
+  marker=AUTOMETTA-CONTRACT-
+  printf '# %sBEGIN card=%s\ntrue\n# %sEND\n' "$marker" "$card" "$marker" >"$tree/$smoke"
+  digest="$(bash "$root/scripts/check-contract-test-gate.sh" print "$tree/$smoke")"
+  printf '## Contract test\n\n- **Test file:** `%s`\n- **Assertions digest:** `%s`\n' "$smoke" "$digest" >"$tree/$card"
+  (cd "$tree" && ambient bare bash "$root/scripts/check-contract-test-gate.sh" --worktree >"$scratch/gate" 2>&1) ||
+    fail "freeze-gate: matched fixture refused: $(head -n1 "$scratch/gate")"
+  printf '# %sBEGIN card=%s\nfalse\n# %sEND\n' "$marker" "$card" "$marker" >"$tree/$smoke"
   rc=0
-  (cd "$root" && ambient bare bash scripts/check-contract-test-gate.sh --worktree >"$scratch/gate" 2>&1) || rc=$?
-  (( rc == 0 )) || fail "freeze-gate: check-contract-test-gate.sh --worktree exited $rc: $(head -n1 "$scratch/gate")"
+  (cd "$tree" && ambient bare bash "$root/scripts/check-contract-test-gate.sh" --worktree >"$scratch/gate" 2>&1) || rc=$?
+  [[ "$rc" == 1 ]] && grep -Fq 'frozen assertions changed' "$scratch/gate" ||
+    fail "freeze-gate: changed assertions with a stale digest were not refused"
   printf 'PASS freeze-gate\n'
 fi
 # AUTOMETTA-CONTRACT-END
