@@ -76,3 +76,11 @@ Record the check results, scope and frozen digest. The independent verifier owns
 ## Family-specific notes
 
 Use the offline fixtures from the batch worktree. Claude verifies outside the Codex worker sandbox.
+
+PROPOSED-AMENDMENT
+
+Criterion: Objective, first sentence. The verdict's criterion 2 judges it against the Constraint to keep hook delivery.
+Reads now: Skip unparseable ancestry entries while preserving classification and control-socket ownership for parseable entries.
+Proposed reading: Never raise on, or stop traversal at, an ancestry entry whose command text cannot be parsed. An unparseable entry whose text still shows a Claude print (`-p` or `--print`) or Codex `exec` command counts as headless and suppresses delivery. Any other unparseable entry is passed over. Preserve classification and control-socket ownership for parseable entries.
+Reason: The Objective tells the worker to skip unparseable ancestry entries. The Constraints tell it to keep hook delivery, and docs/tick-loop.md states that rule: headless `claude -p` / `codex exec` ancestry suppresses delivery. The two sentences conflict when the unparseable entry is the dispatch's own. scripts/spawn-worker.sh and scripts/spawn-verifier.sh pass the whole prompt as an argument, ps prints it unquoted, and a single apostrophe makes the entry unparseable. The candidate follows the Objective, so it classifies such a dispatch as an interactive primary chat. The frozen smoke accepts this, because its malformed entry is always an unrelated process. The verifier's finding is correct and its class is correct: the fault is in the card. Deciding which sentence governs changes the meaning of the Objective, and this card's amendment authority is park, so the reading is proposed for the operator and nothing is applied.
+Ruling: state/uat/240b-session-ancestry/referee/1/ruling.json
