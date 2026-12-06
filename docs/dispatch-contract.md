@@ -325,15 +325,34 @@ root. Keep explanations with the criteria. Green expects exit zero. Red
 expects the command to run and fail for the reason given in the criterion.
 An empty or absent section earns a lint NOTE.
 
+For a check whose expected exit changes when a prerequisite lands, use
+`- red/green after STAGE-ID: COMMAND` with a full stage ID from the card's
+Depends on metadata. The first colour applies while the dependency is
+unlanded. The second applies when the dependency is completed, is no longer
+awaiting integration and its recorded landing commit is an ancestor of the
+pinned replay HEAD (including HEAD itself). Card-test reads the subscriber's
+`state/state.yaml` and uses the recorded rebased tip, stage commit or
+integration head, in that order. A known commit off that HEAD counts as
+unlanded. Missing or invalid evidence earns a dependency-specific WARN and
+skips that command. Other rows are evaluated as usual. After prerequisites
+land, replay on the updated base and confirm that the stage's intended red
+still fails for the intended reason. Replay colours describe the baseline.
+The acceptance criteria and the candidate's frozen test judge the candidate.
+
 Commit the card and test on the intended dispatch base, then run
-`autometta card-test REPO CARD`. It checks the committed bytes against HEAD,
-runs strict lint and the named contract gate, and expects a runnable frozen test to
-fail on that base. It runs each declared command in a fresh local clone with
-a disposable home. Each disposable checkout gets a fresh, private `TMPDIR`
-at most 24 bytes long. With `Worktree dependencies: local-copy`, each replay
-clone gets the same private copy of `node_modules` as a run worktree. A frozen
-test with no replay runner earns a WARN, and its red proof rests on the card's
-red Checks. Checks run as trusted host shell commands. When either
+`autometta card-test REPO CARD`. It pins the subscriber's committed HEAD when
+invoked, checks the card bytes against that commit, runs strict lint and the
+named contract gate, and expects a runnable frozen test to fail on that base.
+It runs each declared command in a fresh local clone with a disposable home.
+Each disposable checkout gets a fresh, private `TMPDIR` at most 24 bytes long.
+Declared Checks and the frozen runner each get a fresh private copy of
+`node_modules` when the card declares `Worktree dependencies: local-copy`.
+Declared Checks also get a private copy when the usual worktree setup would
+supply the subscriber's install. Both forms use the run worktree's symlink
+validation. An implicit copy that cannot be prepared safely earns a WARN on
+each affected Check. An explicit copy failure or invalid declaration earns a
+FAIL. A frozen test with no replay runner earns a WARN, and its red proof rests
+on the card's red Checks. Checks run as trusted host shell commands. When either
 seat is Codex, the command also runs under the workspace sandbox. An
 unavailable sandbox earns a WARN. Each check has a 600-second timeout,
 adjustable with `--timeout SECS`.

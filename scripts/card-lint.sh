@@ -33,6 +33,8 @@ json_output = sys.argv[2] == "true"
 gate = sys.argv[3]
 card_arguments = sys.argv[5:]
 started_from = os.path.realpath(os.getcwd())
+stage_id_pattern = r"[0-9]{2,}[a-z]*-[a-z0-9-]+"
+depends_pattern = re.compile(r"- \*\*Depends on:\*\* (.+)")
 
 for argument in card_arguments:
     if not os.path.isfile(argument):
@@ -86,7 +88,7 @@ def section_with_prefix(sections, prefix):
     return None
 
 
-def declared_checks(sections):
+def declared_checks(sections, dependencies):
     bodies = sections.get("Checks", [])
     if len(bodies) > 1:
         return [], "combine duplicate Checks sections"
@@ -94,10 +96,21 @@ def declared_checks(sections):
     for line in bodies[0] if bodies else []:
         if not line.strip():
             continue
-        row = re.fullmatch(r"- (red|green): (.+)", line)
-        if not row or not row[2].strip() or re.fullmatch(r"`+.*`+", row[2].strip()):
-            return [], f"expected '- red: COMMAND' or '- green: COMMAND', found {line!r}"
-        checks.append((row[1], row[2]))
+        row = re.fullmatch(
+            rf"- (red|green)(?:/(red|green) after ({stage_id_pattern}))?: (.+)", line
+        )
+        if not row or not row[4].strip() or re.fullmatch(r"`+.*`+", row[4].strip()):
+            return [], (
+                "expected '- red: COMMAND', '- green: COMMAND' or "
+                f"'- red/green after STAGE-ID: COMMAND', found {line!r}"
+            )
+        before, after, dependency, command = row.groups()
+        if dependency is None:
+            checks.append((before, command))
+        elif dependency not in dependencies:
+            return [], f"qualified check names {dependency}, which is missing from Depends on"
+        else:
+            checks.append((before, command, (after, dependency)))
     return checks, None
 
 
@@ -187,7 +200,6 @@ def path_tokens(lines):
 
 def admission_finding(lines, argument):
     # Match add-stage.sh's first refusal using the whole card, including fences and comments.
-    stage_id_pattern = r"[0-9]{2,}[a-z]*-[a-z0-9-]+"
     gate_line = next((line for line in lines if line.startswith("- **Gate")), None)
     if gate_line is not None and not re.fullmatch(
         rf"- \*\*Gate:\*\* (?:queue-empty|stage-completed: {stage_id_pattern})(?:\.(?:\s.*)?)?",
@@ -215,7 +227,7 @@ def admission_finding(lines, argument):
         return f"refusing duplicate Depends on metadata lines in {argument}"
     if depends_lines:
         depends_line = depends_lines[0]
-        match = re.fullmatch(r"- \*\*Depends on:\*\* (.+)", depends_line)
+        match = depends_pattern.fullmatch(depends_line)
         if match is None:
             return f"refusing unparseable Depends on line: {depends_line}"
         dependencies = [entry.strip() for entry in match[1].split(",")]
@@ -312,14 +324,17 @@ def lint_card(argument):
     lines = card.removesuffix("\n").split("\n")
 
     sections = sections_from(lines)
+    metadata = outside_fences(section_with_prefix(sections, "Metadata") or [])
+    dependencies = {entry.strip() for line in metadata
+                    if (match := depends_pattern.fullmatch(line)) for entry in match[1].split(",")}
     findings = []
-    checks, checks_error = declared_checks(sections)
+    checks, checks_error = declared_checks(sections, dependencies)
     if checks_error:
         findings.append(("checks", checks_error))
     elif not checks:
         notes.setdefault(argument, []).append(("checks", "no checks declared"))
     elif any(re.match(r"\s*git\s+diff\s+--name-only\s+dev(?=$|\s|[;&|])", command)
-             for _, command in checks):
+             for _, command, *_ in checks):
         findings.append((
             "scope-base",
             "use the recorded dispatch SHA as the scope diff base, or the dev/HEAD merge base if it still identifies the fork point",
@@ -492,7 +507,6 @@ def lint_card(argument):
     if contract_finding is not None:
         findings.append(("contract-test", contract_finding))
 
-    metadata = outside_fences(section_with_prefix(sections, "Metadata") or [])
     return findings, {
         "checks": checks,
         "worker": metadata_value(metadata, "Worker"),

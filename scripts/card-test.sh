@@ -81,6 +81,10 @@ class ReplayError(Exception):
     pass
 
 
+class ImplicitDependenciesUnavailable(ReplayError):
+    pass
+
+
 class SandboxUnavailable(Exception):
     pass
 
@@ -103,7 +107,7 @@ def short_tmpdir(protected):
 
 
 @contextmanager
-def checkout(*, dependencies=False):
+def checkout():
     # A caller may keep TMPDIR inside the subscriber or its controller home.
     protected = [repo] + [Path(os.environ[k]).resolve() for k in ("AUTOMETTA_HOME", "PHAT_CONTROLLER_HOME")
                          if os.environ.get(k)]
@@ -135,22 +139,38 @@ def checkout(*, dependencies=False):
             proc = git(where, *argv, git_env=local_env)
             if proc.returncode:
                 raise ReplayError(proc.stderr.decode(errors="replace").strip() or "clone setup failed")
-        deadline = None
-        if dependencies:
-            deadline = time.monotonic() + args.timeout
-            rc, detail = run(
-                ["bash", "-c", '''
+        yield clone, local_env
+
+
+def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
+    helper = scripts / "worktree-readiness.sh"
+    rc, mode = run(
+        ["bash", "-c", 'source "$1" && worktree_dependency_mode "$2"',
+         "card-test", str(helper), relative],
+        clone, local_env, capture=True, deadline=deadline)
+    if rc:
+        raise ReplayError(mode or "could not read worktree dependency mode")
+    destination = clone / "node_modules"
+    if not mode:
+        if destination.is_symlink() and not Path(os.path.realpath(destination)).is_relative_to(clone):
+            raise ImplicitDependenciesUnavailable("node_modules in the replay checkout links outside it")
+        if not allow_implicit or not os.path.isdir(repo / "node_modules") or os.path.exists(destination):
+            return
+
+    try:
+        rc, detail = run(
+            ["bash", "-c", '''
 source "$1" || exit $?
-mode=$(worktree_dependency_mode "$2") || exit $?
-if [[ -n "$mode" ]]; then
-    source_dir=$(worktree_dependency_source "$3") || exit $?
-    provision_worktree_dependencies "$source_dir" "$4"
-fi
-''', "card-test", str(scripts / "worktree-readiness.sh"), relative, str(repo), str(clone)],
-                clone, local_env, capture=True, deadline=deadline)
-            if rc:
-                raise ReplayError(detail or "could not provision worktree dependencies")
-        yield clone, local_env, deadline
+source_dir=$(worktree_dependency_source "$2") || exit $?
+provision_worktree_dependencies "$source_dir" "$3"
+''', "card-test", str(helper), str(repo), str(clone)],
+            clone, local_env, capture=True, deadline=deadline)
+        if rc:
+            raise ReplayError(detail or "could not provision worktree dependencies")
+    except (ReplayError, OSError) as exc:
+        if mode:
+            raise
+        raise ImplicitDependenciesUnavailable(f"could not copy implicit worktree dependencies: {exc}") from exc
 
 
 def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None):
@@ -184,7 +204,7 @@ def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=No
 
 def tool_result(check, argv, *, lint=False):
     try:
-        with checkout() as (clone, local_env, _):
+        with checkout() as (clone, local_env):
             rc, output = run(argv, clone, local_env, capture=True)
         if lint:
             plan = json.loads(output)
@@ -203,7 +223,9 @@ def tool_result(check, argv, *, lint=False):
 
 def replay(check, colour, command=None, *, test_file=None, sandbox=False):
     try:
-        with checkout(dependencies=True) as (clone, local_env, deadline):
+        with checkout() as (clone, local_env):
+            deadline = time.monotonic() + args.timeout
+            prepare_dependencies(clone, local_env, deadline, allow_implicit=test_file is None)
             if test_file is not None:
                 path = (clone / test_file).resolve()
                 if Path(test_file).is_absolute() or not path.is_relative_to(clone) or not path.is_file():
@@ -252,6 +274,8 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False):
         if not matched and detail:
             reason += f": {detail}"
         record("PASS" if matched else "FAIL", check, reason)
+    except ImplicitDependenciesUnavailable as exc:
+        record("WARN", check, str(exc))
     except (ReplayError, OSError) as exc:
         record("FAIL", check, str(exc))
 
@@ -268,7 +292,7 @@ def check_inputs(rows):
     identifier = r"`[a-zA-Z_]\w*`"
     row = re.compile(r"- `([^`]+)` \((" + identifier + r"(?:,\s*" + identifier + r")*)\)")
     missing = False
-    with checkout() as (clone, _, _):
+    with checkout() as (clone, _):
         for line in rows:
             match = row.fullmatch(line)
             if not match:
@@ -293,6 +317,96 @@ def check_inputs(rows):
         record("PASS", "inputs", "declared input symbols checked")
 
 
+def read_dependency_state():
+    path = repo / "state" / "state.yaml"
+    if not path.is_file():
+        raise ReplayError("state/state.yaml is missing or unreadable")
+    proc = subprocess.run(["yq", "-o=json", ".", str(path)], cwd=repo, env=env,
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=args.timeout)
+    if proc.returncode:
+        raise ReplayError("state/state.yaml could not be read or parsed")
+    state = json.loads(proc.stdout)
+    if not isinstance(state, dict) or not isinstance(state.get("stages"), list):
+        raise ReplayError("state/state.yaml has no stages list")
+    return state["stages"]
+
+
+def dependency_landed(stages, dependency):
+    matches = [row for row in stages if isinstance(row, dict) and row.get("id") == dependency]
+    if len(matches) != 1:
+        raise ReplayError("no stage record" if not matches else "multiple stage records")
+    row = matches[0]
+    status = row.get("status")
+    if status in ("pending", "in_progress", "failed", "stalled", "verifier_failed"):
+        return False
+    if status != "completed":
+        raise ReplayError("missing or invalid stage status")
+
+    integration = row.get("integration")
+    if integration is None:
+        integration = {}
+    if not isinstance(integration, dict) or integration.get("state") not in (None, "awaiting", "merged"):
+        raise ReplayError("invalid integration record")
+    if integration.get("state") == "awaiting":
+        return False
+
+    # Match the dispatch inspector's precedence. The original verified
+    # commit may remain off-base when the integrated tip was rebased.
+    for tip in (integration.get("rebased_tip"), row.get("commit"), integration.get("head")):
+        if tip is not None and tip != "":
+            break
+    else:
+        raise ReplayError("missing landing commit")
+    if not isinstance(tip, str) or not re.fullmatch(r"[0-9a-f]{7,64}", tip):
+        raise ReplayError("invalid landing commit ID")
+    evidence_env = dict(env, GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
+    resolved = git(repo, "rev-parse", "--verify", "--quiet", f"{tip}^{{commit}}", git_env=evidence_env)
+    full = resolved.stdout.decode().strip()
+    if resolved.returncode or not full.startswith(tip):
+        raise ReplayError(f"landing commit {tip} does not resolve")
+    ancestry = git(repo, "merge-base", "--is-ancestor", full, base, git_env=evidence_env)
+    if ancestry.returncode not in (0, 1):
+        raise ReplayError(f"cannot check ancestry of {full} against {base}")
+    return ancestry.returncode == 0
+
+
+def replay_checks(checks):
+    dependencies = {entry[2][1] for entry in checks if len(entry) == 3}
+    landings = {}
+    if dependencies:
+        try:
+            stages = read_dependency_state()
+        except (ReplayError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            landings = dict.fromkeys(dependencies, str(exc))
+        else:
+            for dependency in dependencies:
+                try:
+                    landings[dependency] = dependency_landed(stages, dependency)
+                except (ReplayError, OSError) as exc:
+                    landings[dependency] = str(exc)
+
+    for before, command, *qualifier in checks:
+        if not qualifier:
+            yield before, command, None
+            continue
+        after, dependency = qualifier[0]
+        landed = landings[dependency]
+        if isinstance(landed, str):
+            yield None, command, f"dependency {dependency}: {landed}; command skipped"
+        else:
+            yield after if landed else before, command, None
+
+
+def run_checks(checks, *, sandbox=False):
+    prefix = "sandbox-check-" if sandbox else "check-"
+    for number, (colour, command, warning) in enumerate(checks, 1):
+        check = f"{prefix}{number}"
+        if warning:
+            record("WARN", check, warning)
+        else:
+            replay(check, colour, command, sandbox=sandbox)
+
+
 def check_card():
     blob = git(repo, "cat-file", "blob", f"{base}:{relative}") if base else None
     if not blob or blob.returncode or blob.stdout != card_bytes:
@@ -303,17 +417,16 @@ def check_card():
     tool_result("contract-gate", [scripts / "check-contract-test-gate.sh", "--verify-card", relative, "--base", base])
     if plan is None:
         return
+    checks = list(replay_checks(plan["checks"]))
     test_file = plan["test_file"]
     if test_file:
         replay("frozen-test", "red", test_file=test_file)
     else:
         record("WARN", "frozen-test", "no frozen test named")
-    for number, (colour, command) in enumerate(plan["checks"], 1):
-        replay(f"check-{number}", colour, command)
-    if plan["checks"] and codex_seat(plan):
+    run_checks(checks)
+    if checks and codex_seat(plan):
         try:
-            for number, (colour, command) in enumerate(plan["checks"], 1):
-                replay(f"sandbox-check-{number}", colour, command, sandbox=True)
+            run_checks(checks, sandbox=True)
         except SandboxUnavailable as exc:
             record("WARN", "sandbox", str(exc))
     check_inputs(plan["inputs"])

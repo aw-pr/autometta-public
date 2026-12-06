@@ -31,7 +31,10 @@ Dispatch happens in an ephemeral worktree cut from the base branch (`git worktre
 - **Requires agent home:** <<true if a role spawns an agent session that needs to write under the Claude home directory, for example the per-session directory Claude Code creates at startup; omit otherwise. Reads of $HOME are already permitted, so this grants write access only, to the `session-env` directory inside it, and the sandbox mode is unchanged. Without it an SDK session dies on "EPERM ... mkdir '~/.claude/session-env/<session-id>'".>>
 <!-- Add `- **Worktree dependencies:** local-copy` under Metadata when the
 worker and verifier need a private copy of the subscriber's node_modules.
-Omit it to use the usual worktree setup. -->
+Omit it to use the usual worktree setup. Card-test gives each declared Check
+a fresh private copy when that setup would supply the subscriber's node_modules.
+If an implicit copy cannot be prepared safely, the affected Checks earn a WARN.
+The frozen runner uses a copy when local-copy is declared. -->
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
@@ -138,8 +141,17 @@ All files listed here must be created or modified. Paths are relative to repo ro
 its acceptance value, operator-approved range and units, and the regression
 command that must still pass. See “Tuning after landing” in docs/dispatch-contract.md. -->
 
-<!-- Replace the examples below with literal commands and the exit expected on the dispatch base.
-Keep explanations with the criteria. A red check must run and fail for the intended reason. -->
+<!-- Replace the examples below with literal commands and the expected exits
+on the committed HEAD pinned by card-test. Keep explanations with the criteria.
+A red check must run and fail for the intended reason. If a check changes
+colour after a prerequisite, use `- red/green after 21-backend: COMMAND` and
+include that full stage ID in Depends on. The first colour applies while the
+prerequisite is unlanded. The second applies once it is completed, is no
+longer awaiting integration and its recorded landing commit (the rebased tip
+when present) is on the replay HEAD. Uncertain evidence earns a WARN and
+skips that command. After prerequisites land, replay again and confirm the
+stage's intended red still fails for the intended reason. Replay colours
+describe the baseline. The acceptance criteria below judge the candidate. -->
 
 ## Checks
 
