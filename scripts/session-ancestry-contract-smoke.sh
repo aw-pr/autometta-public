@@ -19,6 +19,10 @@ payload = {"session_id": "fixture"}
 malformed = "/bin/printf unbalanced'"
 for label, commands, expected in (
     ("quoted interactive command", ['/bin/claude --model "test model"'], True),
+    ("malformed Claude print", ["/bin/claude -p what's next"], False),
+    ("malformed Claude long print", ["/bin/claude --print what's next"], False),
+    ("malformed Codex execution", ["/bin/codex exec what's next"], False),
+    ("malformed interactive Claude", ["/bin/claude --model 'unfinished"], True),
     ("unparseable unrelated command", [malformed, "/bin/claude"], True),
     ("unparseable parent before Codex exec", [malformed, "/bin/codex exec fixture"], False),
     ("unparseable parent before Claude print", [malformed, "/bin/claude --print fixture"], False),

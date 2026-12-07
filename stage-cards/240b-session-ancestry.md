@@ -15,7 +15,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Amendment authority:** park
 - **Pairing rationale:** Stage 224 subscription seats. GPT-6.2 Sol implements the bounded harness change and Claude Opus 5.5 judges the frozen behaviour independently.
 - **Open decisions:** none
@@ -27,7 +27,7 @@
 
 ## Objective
 
-Skip unparseable ancestry entries while preserving classification and control-socket ownership for parseable entries. Give the native waiter test its own interactive ancestry.
+Never raise on, or stop traversal at, an ancestry entry whose command text cannot be parsed. An unparseable entry whose text still shows a Claude print (`-p` or `--print`) or Codex `exec` command counts as headless and suppresses delivery. Any other unparseable entry is passed over. Preserve classification and control-socket ownership for parseable entries. Give the native waiter test its own interactive ancestry.
 
 ## Inputs
 
@@ -51,12 +51,12 @@ Keep hook delivery, wake quotas, socket ownership rules and all historical froze
 
 ## Acceptance criteria
 
-1. Both seats run the frozen smoke. It exercises the production interactive classifier with quoted text, a malformed entry, and valid Codex exec and Claude print ancestors beyond that entry. It also checks Codex socket discovery beyond a malformed entry using a stub local socket query. The native waiter test must pass without reading the hostile ambient process table. Run `bash scripts/wakeups-smoke.sh` as a regression. The verifier checks scope and independently reviews that ordinary quote parsing and socket ambiguity handling remain intact. Record other findings as follow-ups.
+1. Both seats run the frozen smoke. It requires a malformed but recognisable headless command to suppress delivery and a malformed interactive command to remain interactive. It exercises the production interactive classifier with quoted text, a malformed entry, and valid Codex exec and Claude print ancestors beyond that entry. It also checks Codex socket discovery beyond a malformed entry using a stub local socket query. The native waiter test must pass without reading the hostile ambient process table. Run `bash scripts/wakeups-smoke.sh` as a regression. The verifier checks scope and independently reviews that ordinary quote parsing and socket ambiguity handling remain intact. Record other findings as follow-ups.
 
 ## Contract test
 
 - **Test file:** `scripts/session-ancestry-contract-smoke.sh`
-- **Assertions digest:** `sha256:0b3e936ca4f9dec185fa703246b78b2549a0ce8ddcffe5086f9259fe4e5b9991`
+- **Assertions digest:** `sha256:5e9bb8b918d8c4db8084db5cbdcf135dda74fceeab0f3a91836f8a7ed82352d7`
 - **Oracle proof:** On `0f65cfe`, the quoted interactive case succeeds, then `unparseable unrelated command: No closing quotation` causes exit 1.
 
 ## Out of scope
@@ -84,3 +84,7 @@ Reads now: Skip unparseable ancestry entries while preserving classification and
 Proposed reading: Never raise on, or stop traversal at, an ancestry entry whose command text cannot be parsed. An unparseable entry whose text still shows a Claude print (`-p` or `--print`) or Codex `exec` command counts as headless and suppresses delivery. Any other unparseable entry is passed over. Preserve classification and control-socket ownership for parseable entries.
 Reason: The Objective tells the worker to skip unparseable ancestry entries. The Constraints tell it to keep hook delivery, and docs/tick-loop.md states that rule: headless `claude -p` / `codex exec` ancestry suppresses delivery. The two sentences conflict when the unparseable entry is the dispatch's own. scripts/spawn-worker.sh and scripts/spawn-verifier.sh pass the whole prompt as an argument, ps prints it unquoted, and a single apostrophe makes the entry unparseable. The candidate follows the Objective, so it classifies such a dispatch as an interactive primary chat. The frozen smoke accepts this, because its malformed entry is always an unrelated process. The verifier's finding is correct and its class is correct: the fault is in the card. Deciding which sentence governs changes the meaning of the Objective, and this card's amendment authority is park, so the reading is proposed for the operator and nothing is applied.
 Ruling: state/uat/240b-session-ancestry/referee/1/ruling.json
+
+## Recovery log
+
+7 December 2026, attempt 2. Operator approved the parked referee amendment above: "okay approve, lets action that." The Objective and frozen test now cover malformed headless commands. The previous digest was sha256:0b3e936ca4f9dec185fa703246b78b2549a0ce8ddcffe5086f9259fe4e5b9991. Restore only the two worker deliverables from the preserved attempt 1 commit ff8bc7d, reproduce the newly frozen failure there, and repair the classification. Retain its passing socket and waiter behaviour. Run the frozen smoke and the wakeups regression. Independent verification includes the revised objective and the existing constraints.
