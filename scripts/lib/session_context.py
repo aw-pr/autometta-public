@@ -7,8 +7,22 @@ import stat
 import subprocess
 
 
+def command_words(command, *, allow_prefix=False):
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words = []
+    try:
+        words.extend(lexer)
+    except ValueError:
+        # ps can display an unquoted prompt after the executable and its flags.
+        if not allow_prefix:
+            return []
+    return words
+
+
 def headless_command(command):
-    words = shlex.split(command)
+    words = command_words(command, allow_prefix=True)
     for index, word in enumerate(words):
         name = Path(word).name
         if name in ("codex", "codex.exe", "codex.js"):
@@ -44,7 +58,7 @@ def interactive(payload):
 def codex_socket():
     """Find the control socket of the ancestor that actually owns this chat."""
     for pid, command in ancestors():
-        words = shlex.split(command)
+        words = command_words(command)
         if not words or Path(words[0]).name not in ("codex", "codex.exe") or "app-server" not in words:
             continue
         result = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"],

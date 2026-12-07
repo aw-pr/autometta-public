@@ -388,13 +388,7 @@ class WakeupTests(unittest.TestCase):
         wakeups.register(self.state, str(self.repo), "claude", "chat", self.now - 100)
         self.dispatch([self.event()])
         payload = dict(session_id="chat", hook_event_name="Stop", cwd=str(self.repo))
-        command = [str(wakeups.SCRIPTS / "wakeups.sh")]
-        try:
-            mock_ancestry = session_context.headless_ancestor()
-        except PermissionError:
-            mock_ancestry = True
-        if mock_ancestry:
-            command = [sys.executable, "-c", """
+        command = [sys.executable, "-c", """
 from pathlib import Path
 import runpy
 import sys
