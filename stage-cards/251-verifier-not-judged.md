@@ -61,11 +61,12 @@ A criterion verdict may be `PASS`, `FAIL`, `NOT JUDGED` or `OPERATOR`. `NOT JUDG
    - In `fix_loop_on_fail`, a `NOT JUDGED` criterion, or an undeclared `OPERATOR`, counts as a classed non-implementation finding, like `environment`. So it alone, or beside implementation FAILs, opens the referee route with trigger `class`. A declared `OPERATOR` criterion is ignored there. An implementation FAIL beside it opens an ordinary fix loop.
    - Read the declaration from the stage card.
 5. The landing notice: a `stage_landed` (or `stage_awaiting_integration`) lifecycle event for a stage whose PASS verdict carries declared `OPERATOR` criteria has an `operator_criteria` field. It lists their ids, and its summary says the operator has criteria to check. A landing with none omits the field or leaves it empty. If the route is a field on the stage record, admit it in `schemas/state.yaml.json`.
-6. Consumers: wherever the listed `scripts/lib/` files treat `verdict != "PASS"` as a failed criterion, a declared `OPERATOR` criterion is not failed. A `NOT JUDGED` one is reported as not judged, not as a product defect.
+6. Folder readers: `scripts/validate-verifier-artefacts.sh` (its default `state/verifiers/*.json` list) and `scripts/proposals.sh` (the `state/verifiers` glob that harvests `HARNESS:` lines) skip `*.as-written.json` and `*-classify.json` (the latter is card 252's answer file). This avoids a duplicate harvest and a false schema failure.
+7. Consumers: wherever the listed `scripts/lib/` files treat `verdict != "PASS"` as a failed criterion, a declared `OPERATOR` criterion is not failed. A `NOT JUDGED` one is reported as not judged, not as a product defect.
 
 ## Constraints
 
-Path claims: `scripts/verify-sdk.py`, `schemas/verifier.json`, `schemas/state.yaml.json`, `templates/verifier-prompt.md`, `templates/stage-card.md`, `scripts/tick.sh`, `scripts/lib/lifecycle_events.py`, `scripts/lib/attempt_ledger.py`, `scripts/lib/recovery_report.py`, `scripts/lib/reassessment.py`, `scripts/lib/referee.py`.
+Path claims: `scripts/verify-sdk.py`, `schemas/verifier.json`, `schemas/state.yaml.json`, `templates/verifier-prompt.md`, `templates/stage-card.md`, `scripts/tick.sh`, `scripts/lib/lifecycle_events.py`, `scripts/lib/attempt_ledger.py`, `scripts/lib/recovery_report.py`, `scripts/lib/reassessment.py`, `scripts/lib/referee.py`, `scripts/validate-verifier-artefacts.sh`, `scripts/proposals.sh`.
 
 - `failure_class` keeps its four values. `NOT JUDGED` is not a fifth class.
 - The unclassified-FAIL path (`fix_loop_record_decline ... unclassified`) is unchanged; card 252 changes it next.
@@ -99,7 +100,7 @@ Path claims: `scripts/verify-sdk.py`, `schemas/verifier.json`, `schemas/state.ya
    - `operator-beside-implementation`: an implementation FAIL beside a declared OPERATOR opens the fix loop and dispatches no referee.
    - `schema-and-text`: the schema's verdict enum has all four values, `overall` stays two-valued, and the prompt and template name the new verdicts and line.
 2. The green Checks are the verdict, fix-loop, referee, schema, prompt, template, landing and ledger regressions. The qualified row guards card 249 once it lands.
-3. The independent verifier reads deliverables 2, 3 and 6 against the grammar table. It also confirms from the diff that the unclassified path and `failure_class`'s four values are unchanged. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
+3. The independent verifier reads deliverables 2, 3, 6 and 7 against the grammar table. It also confirms from the diff that the unclassified path and `failure_class`'s four values are unchanged. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test
 
