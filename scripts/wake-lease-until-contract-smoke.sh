@@ -174,6 +174,8 @@ if run_case scheduled-prompt-no-renew; then
   hook s1 'please run [AUTOMETTA_CHECKIN] now'
   near "$(fld "$repo" expires_at)" "$(now_plus 43200)" 60 || fail "scheduled-prompt-no-renew: the marker is a prefix rule; a prompt that only mentions it is human"
   setup scheduled-prompt-no-renew-fresh
+  mkdir -p "$AUTOMETTA_HOME/subscribers"
+  printf 'repo_path: "%s"\nenabled: true\n' "$repo" >"$AUTOMETTA_HOME/subscribers/repo.yaml"
   wk enable >/dev/null
   hook s2 '[AUTOMETTA_CHECKIN] 30-minute backstop check-in'
   [[ "$(wk status | jq '.owners | length')" == 0 ]] || fail "scheduled-prompt-no-renew: a check-in prompt registered a chat"

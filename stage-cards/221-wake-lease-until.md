@@ -92,7 +92,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/wake-lease-until-contract-smoke.sh`
-- **Assertions digest:** `sha256:ad8ef274a00bc9320b1d61a9f66eccc20ab585296a4b68c258127a5027ec35ff`
+- **Assertions digest:** `sha256:e9b5994ed2cecd0bd86fe17f105481b860f39f0f83ec51fd05e1d553ae4beec8`
 - **Oracle proof:** Nine cases, each runnable alone with `bash scripts/wake-lease-until-contract-smoke.sh <case>`. Red on 1 December 2026 at d1a8545: the six cases that call `enable --lease-until` or `renew` fail on `unrecognized arguments` or `invalid choice`, `scheduled-prompt-no-renew` fails because the base renews a live lease on a check-in prompt, `waiter-follows-lease` fails on the missing `waiter_seconds`, and `docs-and-skill` fails on the absent strings. Every case ends with a positive control (a command that must succeed), so a refusal case cannot pass on the base by an argument-parsing error alone. Risk named: the fixtures chain several steps (seeded owners, a hook wrapper, a lapsed lease) and only a green run proves they reach the code, so a throwaway reference of about sixty lines was applied to a temporary copy of `scripts/` and `bin/` only; all eight code cases passed against it, as did `scripts/wakeups-smoke.sh` (39 tests), and the copy was deleted, so nothing from it is in the tree. `docs-and-skill` has no reference and is checked by grep only. The whole test runs in well under a second per case.
 
 ## Out of scope
@@ -116,3 +116,7 @@ Worker writes `state/envelopes/221-wake-lease-until.json`. Verifier writes `stat
 ## Family-specific notes
 
 The Codex worker runs under workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`). The frozen test uses only temporary directories and a Claude-family owner fixture, so it needs no socket, no network and no GUI, starts no agent, and unsets `CLAUDECODE` and `CODEX_THREAD_ID` itself; the `renew-terminal-only` case sets those two variables on purpose for single commands only. The Codex verifier runs it the same way. It assumes no `claude -p` or `codex exec` ancestry because the hook wrapper replaces `headless_ancestor`.
+
+## Amendment, 8 December 2026
+
+Card 253 (P-20261208-ea36, approved by the operator on 8 December) makes automatic wake-up registration repo-only, so a human prompt in a directory that is not a subscriber repo no longer registers a chat through the fleet fallback. The `scheduled-prompt-no-renew-fresh` sub-case ran in a bare temporary directory and relied on that fallback. Referee round 1 on stage 253 prepared a fixture correction: two lines register the sub-case's temporary repo as a subscriber in the smoke's isolated home. No assertion, message or threshold changed, and the case still requires that a check-in prompt neither renews a lease nor registers a chat while a human prompt registers one. The operator approved it on 8 December ("Amend, then deploy all 10"). Proofs, including two mutants the corrected case rejects, are in `state/uat/253-fleet-slot-explicit/referee/1/proofs.log`. Previous digest `sha256:ad8ef274a00bc9320b1d61a9f66eccc20ab585296a4b68c258127a5027ec35ff`; new digest `sha256:e9b5994ed2cecd0bd86fe17f105481b860f39f0f83ec51fd05e1d553ae4beec8`. The corrected smoke passes on the base before card 253 and on card 253's candidate.
