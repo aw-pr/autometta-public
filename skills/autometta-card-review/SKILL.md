@@ -135,7 +135,7 @@ The trial runs for two weeks from the cutover that lands this card on
 canonical `dev`. At cutover, set the trial start below to the ISO date
 (`YYYY-MM-DD`). The trial ends 14 days after that date.
 
-- **Trial start:** pending cutover
+- **Trial start:** 2026-12-08
 
 - **Harness card.** Any card in the Autometta repo, or any card whose
   deliverables include `scripts/`, `skills/`, `schemas/` or `templates/` of
