@@ -80,8 +80,13 @@ new or changed escalations and lifecycle notices during active chats. Optional
 one outstanding message per chat and a 120-second fleet cooldown. The rolling
 fleet caps are 15/hour and 72/day, of which routine wakes may use up to six/hour
 and 24/day. Confirmed actions get priority and can wait past the 15-minute
-routine expiry while the decision and registration remain live. Add `--fleet`
-for a fleet fallback. With a chat session, `enable --lease-until <UTC time>`
+routine expiry while the decision and registration remain live. Automatic
+registration is limited to the subscriber repo containing the working directory.
+With a chat session, `enable` defaults to that repo. Outside a subscriber repo,
+specify `--repo <path>` or `--fleet`. Only an explicit `enable --fleet` can claim
+the fleet slot. Use `scripts/wakeups.sh release <family> --session <id>` to close
+all the session's slots after acknowledging any outstanding wakes.
+With a chat session, `enable --lease-until <UTC time>`
 sets the expiry up to seven days ahead, and `scripts/wakeups.sh renew` from
 an operator terminal renews all live owners without a delivery error.
 The host remains off until enabled. Use

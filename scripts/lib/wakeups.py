@@ -151,7 +151,7 @@ def scope_for(cwd):
     selected = repos(physical)
     if len(selected) == 1 and physical.is_relative_to(Path(selected[0])):
         return selected[0]
-    return "fleet"
+    return None
 
 
 def live(owner, now):
@@ -233,7 +233,7 @@ def observe(payload, family, blocking=False):
             pending = owner.get("pending")
             if event == "SessionEnd":
                 owner["closed"] = True
-            elif human_prompt:
+            elif human_prompt and not owner.get("released"):
                 if not live(owner, now):
                     owner["registered_at"] = now
                     owner["closed"] = False
@@ -250,8 +250,11 @@ def observe(payload, family, blocking=False):
         human_start = event == "SessionStart" and payload.get("source") == "startup"
         if not owned and (human_start or human_prompt):
             cwd = payload.get("cwd") or os.getcwd()
+            scope = scope_for(cwd)
+            if scope is None:
+                return
             socket, pid = (transport or codex_socket()) if family == "codex" else (None, None)
-            register(state, scope_for(cwd), family, session, now, socket, pid)
+            register(state, scope, family, session, now, socket, pid)
         save(state)
 
 
@@ -685,7 +688,7 @@ def renew(state, now):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("enable", "disable", "status", "acknowledge", "flush", "hook", "wait",
-                                            "limits", "renew"))
+                                            "limits", "renew", "release"))
     parser.add_argument("family", nargs="?", choices=("claude", "codex"))
     parser.add_argument("--session")
     parser.add_argument("--lease-until", metavar="UTC")
@@ -751,6 +754,18 @@ def main():
         state = load()
         print(json.dumps(dict(state, held_routine=read_held_routine(state, time.time())), indent=2))
         return 0
+    scope = None
+    if args.command == "enable" and session and family:
+        if args.fleet:
+            scope = "fleet"
+        elif args.repo:
+            scope = str(args.repo.resolve())
+        else:
+            scope = scope_for(Path.cwd())
+            if scope is None:
+                parser.error("outside a subscriber repo, enable requires --repo or --fleet")
+    if args.command == "release" and not (args.family and args.session):
+        parser.error("release requires a chat family and --session")
     with locked() as state:
         if args.command == "disable":
             state["enabled"] = False
@@ -766,16 +781,26 @@ def main():
                     matched = True
             if not matched:
                 raise ValueError("no matching outstanding wake-up")
+        elif args.command == "release":
+            owned = [owner for owner in state["owners"].values() if chat_key(owner) == (family, session)]
+            if not owned:
+                raise ValueError("this chat has no owner slots to release or acknowledge")
+            if any(owner.get("pending") is not None for owner in owned):
+                raise ValueError("this chat has an outstanding wake; acknowledge it before releasing")
+            for owner in owned:
+                owner.update(closed=True, released=True)
         else:
             state["enabled"] = True
-            if session and family:
+            if scope is not None:
                 socket, pid = (args.socket, None) if args.socket else codex_socket() if family == "codex" else (None, None)
-                scope = "fleet" if args.fleet else str(args.repo.resolve()) if args.repo else scope_for(Path.cwd())
                 owner = register(state, scope, family, session, time.time(), socket, pid, replace=True)
                 if lease_until is not None:
                     owner["lease_until"] = owner["expires_at"] = lease_until
         save(state)
-    print("Autometta wake-ups " + ("enabled" if state["enabled"] else "disabled"))
+    if args.command == "release":
+        print("Released wake-up owner slots for " + session)
+    else:
+        print("Autometta wake-ups " + ("enabled" if state["enabled"] else "disabled"))
     return 0
 
 

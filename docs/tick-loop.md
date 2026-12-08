@@ -607,19 +607,26 @@ does not alter native wake reservations or ownership.
 
 ### Bounded native idle wake-ups
 
-Wake-ups are optional and use the same durable events. Enable them from the
-orchestration chat with `scripts/wakeups.sh enable`; Codex resolves its current
-session from `CODEX_THREAD_ID`. Add `--fleet` to register a fleet fallback, or
-`--repo <path>` for a particular enabled subscriber. Claude and Codex primary
-chats can also register automatically at startup or their next genuine user
-prompt once the host is enabled. A repo owner takes precedence over a fleet
-owner for repo events. A quota clearance is visible in every repo and can wake
+Wake-ups are optional and use the same durable events. Use
+`scripts/wakeups.sh enable` to enable the host. With a chat session, `enable`
+defaults to the subscriber repo containing the working directory. Outside a
+subscriber repo, specify `--repo <path>` or `--fleet`. Only an explicit
+`enable --fleet` can claim the fleet slot. Once the host is enabled, Claude and
+Codex primary chats in a subscriber repo can register for that repo at startup
+or on their next genuine user prompt. A repo owner takes precedence over a
+fleet owner for repo events. A quota clearance is visible in every repo and can wake
 each already registered chat once, subject to the same cooldown, expiry and
 caps. The tick keeps the window observation across restarts without recording
 which chats are waiting for quota. A live owner is not silently replaced.
-Explicit registration accepts `claude|codex` and `--session <id>`; Codex requires
-the owning local server's socket, discovered from its process ancestry or
+Explicit registration accepts `claude|codex` and `--session <id>`. Codex can
+resolve its current session from `CODEX_THREAD_ID` and requires the owning local
+server's socket, discovered from its process ancestry or
 provided with `--socket <path>`. There is no fallback to another daemon.
+
+`scripts/wakeups.sh release <family> --session <id>` closes all owner slots the
+session holds. If any slot has an outstanding wake, use `acknowledge` with the
+reviewed session and batch IDs before releasing. The same chat must use
+`enable` to reclaim a slot it still holds after release.
 
 To match an agreed stop time, add `--lease-until <UTC time>` to the chat's
 `enable` command. Supply a future ISO 8601 timestamp ending in `Z` or

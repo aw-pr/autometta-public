@@ -183,7 +183,7 @@ Code and Codex lifecycle hooks. Without mcp-hub, run Autometta's
 `--check --family all` verifies the hook entries without changing settings.
 Hooks deliver new or changed escalations and lifecycle notices at session start, on user prompts and
 after tools. Optional `scripts/wakeups.sh enable` registration adds native Claude
-`asyncRewake` and Codex queue delivery. Use `--fleet` for a fleet fallback.
+`asyncRewake` and Codex queue delivery. Use `--fleet` to explicitly claim the fleet slot.
 One outstanding wake per chat and a 120-second fleet cooldown apply within
 rolling fleet caps of 15/hour and 72/day. Routine wakes may use up to six/hour
 and 24/day and expire after 15 minutes. Confirmed actions take priority and can
