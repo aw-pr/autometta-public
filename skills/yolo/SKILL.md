@@ -195,6 +195,12 @@ family or changes auth route. YOLO adds three things:
 | Awaiting integration | `merge-awaiting` when clean. Any overlap or conflict: park. |
 | Evidence does not settle it | Park. |
 
+A referee ruling of `amend`, including one with `meaning_changed: true`,
+follows the harness's amendment route. The stage lands through the usual
+gates without waiting for the operator. Record the amendment in the decision
+log and flag it for the operator to review in the `referee-flags` list at
+hand-back.
+
 ## Session holds
 
 Under a hold reserve the tick refuses new work that names

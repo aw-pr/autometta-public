@@ -134,19 +134,38 @@ Aligned to the `auth-route-security` skill. Every dispatch goes through `op-fetc
 
 ## Upgrading the local install (agents: read this when picking up a session)
 
-The CLI ships as a local Homebrew tap rendered from this checkout. If the installed version (`autometta --version`) is older than the publish-branch HEAD (run `git rev-parse --short HEAD` in the autometta checkout), the in-flight agent is on a stale toolchain and may not see recent scripts (heartbeat, watch-agent, agent-ticker, install-launchagent, etc.).
+Use `autometta check-build` to check for a stale Homebrew build. It compares
+the installed files with the checkout and reports which tree the fleet tick
+uses based on its launchd job.
 
-Canonical upgrade from any session:
+`autometta --version` reports the effective root and how it was selected.
+The launcher tries a usable `AUTOMETTA_ROOT` environment override first,
+then a usable `autometta_root` from the controller's `config.yaml`, then
+its own tree (Homebrew's `libexec` or the launcher's source checkout). It
+reports that root's short Git HEAD for a checkout, its `VERSION` stamp for
+a packaged build, or `unknown` if neither is available. It also reports
+the launcher's own revision separately. The effective root can point to a
+checkout whatever the installed keg contains.
+
+When the controller configuration wins, the tick runs the scripts in the
+configured tree, including local edits if it points to a checkout. A usable
+`AUTOMETTA_ROOT` in the tick's launchd plist takes precedence. Reinstalling
+packages the installer's checkout into the local tap and replaces the
+Homebrew build. The controller configuration and launchd job keep their
+existing root settings.
+
+Upgrade from the checkout when no dispatch is in flight.
 
 ```sh
 cd /path/to/autometta
 git pull --ff-only
 scripts/install-homebrew-local.sh
-autometta --version             # should match git HEAD short SHA
-autometta attach <repo>         # refreshes the tmux viewer (windows listed in docs/observability.md)
+autometta check-build
 ```
 
-The brew tap is rendered at install time; `brew update` alone is not enough. Re-run `scripts/install-homebrew-local.sh` after every `git pull` of this repo.
+Re-run `scripts/install-homebrew-local.sh` after pulling changes to refresh
+the local tap and build. Use `autometta attach <repo>` to refresh the tmux
+viewer (see `docs/observability.md` for the window list).
 
 ## Manual orchestrator dispatch pattern
 
