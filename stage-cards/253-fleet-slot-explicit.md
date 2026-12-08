@@ -108,3 +108,7 @@ Both seats record each Check's command, revision, exit status and observed resul
 ## Family-specific notes
 
 Checks are offline. The oracle and `wakeups-smoke.sh` use temporary homes. The CLI cases run `scripts/wakeups.sh` with `CLAUDECODE` and `CODEX_THREAD_ID` removed from the environment.
+
+## Recovery log
+
+- Attempt 1, dispatched 2026-12-08T17:49:43Z from `63c190b`, failed criteria 1, 2 and 4 (class `card`) only because card 221's frozen `wake-lease-until-contract-smoke.sh` sub-case `scheduled-prompt-no-renew-fresh` relied on the fleet fallback this card removes. Referee round 1 parked the stage with a prepared fixture correction. On 8 December the operator approved it ("Amend, then deploy all 10"), and it was committed to `dev` as `c39d62d` (card 221 digest `sha256:ad8ef274...` to `sha256:e9b5994e...`). The work is preserved unchanged at `edc0810` (`wip` ref). It is re-verified on the evidence route. The `wake-lease-until` Check row and the constraint that the frozen wake smokes stay green unchanged are judged against the amended file at `c39d62d`, run over the candidate tree with the command in the reassessment evidence. Next attempt stays 1.
