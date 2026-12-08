@@ -85,6 +85,7 @@ Path claims: `scripts/lib/wakeups.py`, `scripts/wakeups.sh`, `scripts/lib/test_w
   - `lapsed_fleet_not_taken` exits 1 at "a stray chat took over a lapsed fleet slot".
   - `enable_no_scope_outside` exits 1 at "enable with no --repo or --fleet outside a subscriber repo succeeded".
   - `release`, `release_unknown` and `release_pending` exit 1 because argparse rejects `release` as an invalid choice. The two refusal cases check for that, because argparse's usage text alone once let them pass vacuously.
+  - `release_sticks`, added after the cold read on dev `1959374`, exits 1 at "release failed: usage: wakeups.py", because `release` does not exist yet.
   - `observe_inside_repo`, `enable_fleet_explicit` and `enable_repo_explicit` pass on the base, as regression guards should.
 
   The live `~/.autometta/wakeups/state.json` checksum was identical before and after the runs. No positive control was built.

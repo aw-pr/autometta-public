@@ -20,7 +20,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md), following the batch 236 to 244 pattern. Sol at high effort, because the card changes verdict semantics in `tick.sh`; Opus, in the other family, checks the verdict paths.
 - **Open decisions:** none
-- **Cold read:** pooled batch cold read by the Codex family, recorded in the preparation receipt.
+- **Cold read:** GPT-6.1 Sol (Codex, medium effort, read-only), pooled read of cards 249, 251 and 252 on 8 December 2026. 249 READY; 251 and 252 NOT READY on verdict sealing (the completion receipt seals the artefact's bytes before routing), the SDK reminder that overall FAIL needs a FAIL criterion, and card 234's prompt structure. All folded in before queueing.
 
 ## Surfacing concern
 
@@ -53,10 +53,11 @@ A criterion verdict may be `PASS`, `FAIL`, `NOT JUDGED` or `OPERATOR`. `NOT JUDG
 ## Deliverables
 
 1. `schemas/verifier.json`: the criterion `verdict` enum admits `NOT JUDGED` and `OPERATOR`. `overall` stays `PASS` or `FAIL`. `schemas/verifier-panel.json` is not changed.
-2. `templates/verifier-prompt.md`: say when to use each verdict, as in the grammar table. `OPERATOR` is only for a criterion the card's `Operator criteria` line names. `NOT JUDGED` is not a failure class and carries no `failure_class`. Keep item 9's FAIL fields as they are.
+2. `templates/verifier-prompt.md` and the dispatch-contract reminders in `scripts/verify-sdk.py`: the rule "overall is FAIL exactly when at least one criteria entry is FAIL" becomes "... is FAIL or NOT JUDGED". Keep the wording matched by card 198's frozen `RULE` pattern in `verdict-class-contract-smoke.sh`. In the template, say when to use each verdict, as in the grammar table, without adding or renumbering the twelve numbered method rules (card 234). `OPERATOR` is only for a criterion the card's `Operator criteria` line names. `NOT JUDGED` is not a failure class and carries no `failure_class`. Keep item 9's FAIL fields as they are.
 3. `templates/stage-card.md`: document the `Operator criteria` Metadata line. Qualify "Failure of any one is a failure of the stage" so that it excludes declared operator criteria.
 4. `scripts/tick.sh`:
-   - A verdict that lands needs every criterion to be `PASS` or a declared `OPERATOR`. Otherwise it takes the FAIL path even if `overall` reads PASS.
+   - Landing is unchanged except in two ways. A criterion `NOT JUDGED`, or `OPERATOR` on an undeclared criterion, sends the verdict down the FAIL path even when `overall` reads PASS. A declared `OPERATOR` criterion never stops an overall PASS from landing. Do not change how any other overall-PASS verdict lands.
+   - Make that correction at intake, in `consume_verifier_artefact` before `stamp_verifier_completion`. Copy the verifier's bytes to `state/verifiers/<stage>.as-written.json`, then set `overall` to `FAIL` in the artefact and change nothing else. The completion receipt, cost log, attempt ledger, recovery report, referee and reassessment then all read one sealed FAIL. `referee.py` and `reassessment.py` require an actual overall FAIL, and the recovery report rejects bytes that differ from the receipt, so a routing-only override does not work.
    - In `fix_loop_on_fail`, a `NOT JUDGED` criterion, or an undeclared `OPERATOR`, counts as a classed non-implementation finding, like `environment`. So it alone, or beside implementation FAILs, opens the referee route with trigger `class`. A declared `OPERATOR` criterion is ignored there. An implementation FAIL beside it opens an ordinary fix loop.
    - Read the declaration from the stage card.
 5. The landing notice: a `stage_landed` (or `stage_awaiting_integration`) lifecycle event for a stage whose PASS verdict carries declared `OPERATOR` criteria has an `operator_criteria` field. It lists their ids, and its summary says the operator has criteria to check. A landing with none omits the field or leaves it empty. If the route is a field on the stage record, admit it in `schemas/state.yaml.json`.
@@ -64,7 +65,7 @@ A criterion verdict may be `PASS`, `FAIL`, `NOT JUDGED` or `OPERATOR`. `NOT JUDG
 
 ## Constraints
 
-Path claims: `schemas/verifier.json`, `schemas/state.yaml.json`, `templates/verifier-prompt.md`, `templates/stage-card.md`, `scripts/tick.sh`, `scripts/lib/lifecycle_events.py`, `scripts/lib/attempt_ledger.py`, `scripts/lib/recovery_report.py`, `scripts/lib/reassessment.py`, `scripts/lib/referee.py`.
+Path claims: `scripts/verify-sdk.py`, `schemas/verifier.json`, `schemas/state.yaml.json`, `templates/verifier-prompt.md`, `templates/stage-card.md`, `scripts/tick.sh`, `scripts/lib/lifecycle_events.py`, `scripts/lib/attempt_ledger.py`, `scripts/lib/recovery_report.py`, `scripts/lib/reassessment.py`, `scripts/lib/referee.py`.
 
 - `failure_class` keeps its four values. `NOT JUDGED` is not a fifth class.
 - The unclassified-FAIL path (`fix_loop_record_decline ... unclassified`) is unchanged; card 252 changes it next.
@@ -84,23 +85,26 @@ Path claims: `schemas/verifier.json`, `schemas/state.yaml.json`, `templates/veri
 - green: bash scripts/attempt-ledger-contract-smoke.sh
 - green: bash scripts/reassess-same-visit-contract-smoke.sh
 - green: bash scripts/card-template-smoke.sh
+- green: bash scripts/card-template-fields-smoke.sh
+- green: bash scripts/landing-correctness-contract-smoke.sh
+- green: bash scripts/verify-sdk-schema-path-smoke.sh
 - red/green after 249-card-digest-at-queue: bash scripts/card-digest-at-queue-contract-smoke.sh
 
 ## Acceptance criteria
 
 1. Both seats run every Check and require exit 0. The frozen oracle's eight cases are the whole of its coverage. Each runs the tick's own fire (`_process_repo_locked`) against a throwaway subscriber whose verifier has just written its verdict, with a stub referee and fixer.
-   - `not-judged-fail`, `not-judged-overall-pass`, `not-judged-beside-implementation` and `operator-undeclared`: the first fire dispatches one class referee. No fixer starts, nothing is counted or escalated, and the stage does not land, even when `overall` reads PASS.
+   - `not-judged-fail`, `not-judged-overall-pass`, `not-judged-beside-implementation` and `operator-undeclared`: the first fire dispatches one class referee. No fixer starts, nothing is counted or escalated, and the stage does not land, even when `overall` reads PASS. The completion receipt seals the live artefact, whose overall is FAIL, and the recovery report accepts it. `not-judged-overall-pass` also finds the verifier's own bytes in `<stage>.as-written.json`.
    - `operator-declared-lands`: with `Operator criteria: 2`, PASS beside OPERATOR lands. The single landing notice lists `["2"]` in `operator_criteria`.
    - `plain-pass-no-operator`: an ordinary PASS lands with no operator criteria listed.
    - `operator-beside-implementation`: an implementation FAIL beside a declared OPERATOR opens the fix loop and dispatches no referee.
    - `schema-and-text`: the schema's verdict enum has all four values, `overall` stays two-valued, and the prompt and template name the new verdicts and line.
-2. The green Checks are the verdict, fix-loop, referee, schema, prompt and ledger regressions. The qualified row guards card 249 once it lands.
+2. The green Checks are the verdict, fix-loop, referee, schema, prompt, template, landing and ledger regressions. The qualified row guards card 249 once it lands.
 3. The independent verifier reads deliverables 2, 3 and 6 against the grammar table. It also confirms from the diff that the unclassified path and `failure_class`'s four values are unchanged. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/verifier-not-judged-contract-smoke.sh`
-- **Assertions digest:** `sha256:ef23825c5a41934678934d1abc35a0b7af344a85b283e4c59fd1f1b88d23698f`
+- **Assertions digest:** `sha256:dffc39e84267685ee805d4a6ff72c0f9c3e844dffcacd034493f2bbfaa7f5561`
 - **Oracle proof:** On dev `736ad4c`, each case run alone:
   - `not-judged-fail` and `not-judged-beside-implementation` exit 1 at "no class referee was dispatched (stage verifier_failed, loop none)": today's malformed-verdict path.
   - `not-judged-overall-pass` and `operator-undeclared` exit 1 at "the stage landed".
@@ -108,6 +112,8 @@ Path claims: `schemas/verifier.json`, `schemas/state.yaml.json`, `templates/veri
   - `operator-beside-implementation` exits 1 at "the fix loop did not open".
   - `schema-and-text` exits 1 at "no criterion verdict enum admits".
   - `plain-pass-no-operator` passes, as a regression guard should.
+
+  The sealing assertions were added after the cold read; the cases above were re-run on dev `7661dda` with the same first failures.
 
   Witness: a scratch copy of the oracle with an environment-class FAIL in place of NOT JUDGED passed `not-judged-fail` on the base. So the referee helper can pass, and the red cases are red for the verdict alone. The copy was deleted.
 

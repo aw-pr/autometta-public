@@ -20,7 +20,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md), following the batch 236 to 244 pattern. Sol at high effort, because the card changes fix-loop entry in `tick.sh`; Opus, in the other family, checks the verdict path.
 - **Open decisions:** none
-- **Cold read:** pooled batch cold read by the Codex family, recorded in the preparation receipt.
+- **Cold read:** GPT-6.1 Sol (Codex, medium effort, read-only), pooled read of cards 249, 251 and 252 on 8 December 2026. 249 READY; 251 and 252 NOT READY on verdict sealing (the completion receipt seals the artefact's bytes before routing), the SDK reminder that overall FAIL needs a FAIL criterion, and card 234's prompt structure. All folded in before queueing.
 
 ## Surfacing concern
 
@@ -28,7 +28,7 @@ A verifier FAIL whose failed criterion has no valid `failure_class` cannot open 
 
 ## Objective
 
-Before `fix_loop_on_fail` declines a FAIL as `unclassified`, the tick asks once for the missing classes. It does this only while the verifier's log and the stage's run worktree still stand. The answer may supply only `failure_class`, `defect_class` and `breaks` for the criteria that lack a valid class. These are merged into the artefact, verdicts and evidence are kept, and routing continues in the same visit as if the verifier had written them. Anything short of a complete, valid answer leaves today's path.
+When a verifier's FAIL arrives with failed criteria that lack a valid class, the tick asks once for the missing classes at intake, before it seals the verdict. It does this only while the verifier's log and the stage's run worktree still stand. The answer may supply only `failure_class`, `defect_class` and `breaks` for the criteria that lack a valid class. These are merged into the artefact, verdicts and evidence are kept, and routing continues in the same visit as if the verifier had written them. Anything short of a complete, valid answer leaves today's path.
 
 ## Inputs (read these in your own context)
 
@@ -40,25 +40,25 @@ Before `fix_loop_on_fail` declines a FAIL as `unclassified`, the tick asks once 
 
 ## Deliverables
 
-1. `scripts/spawn-verifier.sh`: a classify mode, for example `spawn-verifier.sh --classify <card> <repo-root> <work-dir>`. It runs synchronously in the work dir, with the verifier's family, model and auth route through `op-fetch`, as the ordinary verifier launch does. For Claude that is `claude --model <verifier model> ... -p`, and for Codex `codex exec ... </dev/null`.
+1. `scripts/spawn-verifier.sh`: a classify mode, for example `spawn-verifier.sh --classify <card> <repo-root> <work-dir>`. It runs synchronously in the work dir, with the verifier's family, model and auth route through `op-fetch`, as the ordinary verifier launch does. For Claude that is always the CLI route, `claude --model <verifier model> ... -p`, whatever the verifier transport; the SDK transport is out of scope. For Codex it is `codex exec ... </dev/null`.
    - The prompt names the stage card, the verdict artefact, the verifier log, the ids of the criteria that lack a valid class, and the output path `state/verifiers/<stage>-classify.json`.
    - It asks for item 10's class test and nothing else.
    - The call is bounded by `AUTOMETTA_CLASSIFY_TIMEOUT_SECONDS`, default 300. It is registered and cost-logged as a verifier call, and its exit status is returned.
-2. `templates/verifier-prompt.md`: a short classify-only section that the classify mode renders. It reuses item 10's tests and says the answer must not change any verdict, evidence or criterion.
-3. `scripts/tick.sh` `fix_loop_on_fail`:
-   - When the only bar to opening is unclassified FAIL criteria, `state/logs/<stage>-verifier.log` exists, the run worktree stands, and this verdict has not already been asked about, call the classify mode once.
-   - Accept the answer only if every unclassified id gets one of the four classes with a non-empty `defect_class` and `breaks`. Merge only those three fields into the matching criteria of `state/verifiers/<stage>.json`. Ignore everything else in the answer, including any `verdict`, `evidence`, `overall` or extra criterion.
-   - Append a `failure_class_collected` event naming the criteria to the attempt ledger, then continue in the same visit as though the verdict had arrived classified.
-   - Otherwise (no log, no worktree, non-zero exit, timeout, missing or invalid answer, any id left unclassified), take today's `unclassified` decline unchanged. Record the ask's outcome in that decline's detail.
-   - Never ask twice for the same verdict.
+2. `templates/verifier-classify-prompt.md` (new): the classify-only prompt that the classify mode renders. It quotes or points to item 10's tests in `templates/verifier-prompt.md`, and says the answer must not change any verdict, evidence or criterion. `templates/verifier-prompt.md` is not edited: card 234 freezes its twelve numbered rules and its final `This dispatch` section.
+3. `scripts/tick.sh` `consume_verifier_artefact`, before `stamp_verifier_completion`:
+   - When the artefact's `overall` is FAIL and one or more FAIL criteria lack a valid class, `state/logs/<stage>-verifier.log` exists, the run worktree stands, and this verdict has not already been asked about, call the classify mode once.
+   - Accept the answer only if every unclassified id gets one of the four classes with a non-empty `defect_class` and `breaks`. Copy the verifier's bytes to `state/verifiers/<stage>.as-written.json`, then merge only those three fields into the matching criteria of `state/verifiers/<stage>.json`. The receipt, ledger, recovery report and fix loop then all read the one sealed, merged artefact. Ignore everything else in the answer, including any `verdict`, `evidence`, `overall` or extra criterion.
+   - Append a `failure_class_collected` event naming the criteria to the attempt ledger, then continue in the same visit as though the verdict had arrived classified. `fix_loop_on_fail` needs no change for this.
+   - Otherwise (no log, no worktree, non-zero exit, timeout, missing or invalid answer, any id left unclassified), leave the artefact untouched, so `fix_loop_on_fail` takes today's `unclassified` decline unchanged.
+   - Never ask twice for the same verdict. Record every ask, successful or not, as a `failure_class_asked` attempt-ledger event carrying the verifier dispatch (the completion receipt's `dispatch` key, `<verifier_attempts>:<verifier_started_at>`), the artefact's original sha256 and the outcome. Do not ask when one already exists for that dispatch. The ledger is the only place this is kept: stage records are schema-closed, and this card does not claim `schemas/state.yaml.json`.
 
 ## Constraints
 
-Path claims: `scripts/tick.sh`, `scripts/spawn-verifier.sh`, `templates/verifier-prompt.md`.
+Path claims: `scripts/tick.sh`, `scripts/spawn-verifier.sh`, `templates/verifier-classify-prompt.md`.
 
 - `fix-loop-contract-smoke.sh` (201) and `fix-loop-follow-ups-contract-smoke.sh` (217) stay green unchanged. Neither fixture writes a verifier log, so neither asks. Do not amend them.
 - `failure_class` keeps its four values. Card 251's `NOT JUDGED` and `OPERATOR` verdicts, landed before this card, are not FAIL criteria and are never asked about.
-- The ask never runs inside a fixer, referee or reassessment visit, only on a verifier verdict that is opening the loop.
+- The ask runs only on a verifier's own artefact consumed by `consume_verifier_artefact`, never on the verdict the tick writes itself for a failed contract check, and never from a fixer or referee.
 - Baseline: 14 frozen contracts are red on the preparation base and excluded from the regression gate as unchanged from base (`docs/reviews/2026-12-08-batch-245-254-baseline.md`). Several exercise `tick.sh`. Their first failures must not change.
 
 ## Checks
@@ -75,21 +75,21 @@ Path claims: `scripts/tick.sh`, `scripts/spawn-verifier.sh`, `templates/verifier
 
 ## Acceptance criteria
 
-1. Both seats run every Check and require exit 0. The frozen oracle's eight cases are the whole of its coverage. Each runs the tick's own fire against a throwaway subscriber whose verifier wrote an unclassified FAIL. A stub `op-fetch` answers a Claude call whose arguments name `<stage>-classify.json`.
-   - `collected-implementation`: one ask in the first visit, in the verifier's model. The class, defect class and breaks are merged, with verdict and evidence kept. The fix loop opens in that visit, the ledger has one `failure_class_collected` event naming criterion 1, nothing is counted, and the stage lands with no second ask.
+1. Both seats run every Check and require exit 0. The frozen oracle's eight cases are the whole of its coverage. Each runs the tick's own fire against a throwaway subscriber whose verifier wrote an unclassified FAIL. A stub `op-fetch` answers a Claude call whose arguments name `<stage>-classify.json`, and the oracle exports `AUTOMETTA_CLAUDE_TRANSPORT=cli`.
+   - `collected-implementation`: one ask in the first visit, in the verifier's model. The class, defect class and breaks are merged, with verdict and evidence kept. The completion receipt seals the merged artefact, the original bytes are in `<stage>.as-written.json`, the recovery report accepts the verdict, and the ledger has a `failure_class_asked` event. The fix loop opens in that visit, the ledger has one `failure_class_collected` event naming criterion 1, nothing is counted, and the stage lands with no second ask.
    - `collected-environment`: a collected environment class goes to one class referee.
    - `ask-fails`, `answer-invalid`, `answer-partial`: exactly one ask, then today's path (no loop, no referee, no fixer, counted once and escalated once). An invalid class is not merged.
    - `answer-cannot-change-verdict`: an answer carrying a PASS verdict and rewritten evidence changes neither.
    - `no-verifier-log`: no ask, today's path.
    - `classified-not-asked`: a classified FAIL is not asked about.
 2. The green Checks are the fix-loop, verdict, referee, prompt, effort and ledger regressions. 201 and 217 are among them unchanged. The qualified row guards card 251 once it lands.
-3. The independent verifier confirms from the diff that the ask runs through the verifier's family route via `op-fetch` with a bounded timeout, and that the Codex family is handled. It also reads deliverable 2. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
+3. The independent verifier confirms from the diff that the ask runs through the verifier's family route via `op-fetch` with a bounded timeout, and that the Codex family is handled. It also reads deliverable 2 and checks that `templates/verifier-prompt.md` is unchanged. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/collect-missing-failure-class-contract-smoke.sh`
-- **Assertions digest:** `sha256:ec9126a45910761584c40d127c76990143b1b47f5247698cf62a933b5d5c2fc4`
-- **Oracle proof:** On dev `653c687`:
+- **Assertions digest:** `sha256:0859b12135882611b3f3e7f7fd8aaafee9f18c7a51c920c79624370fc95d1fde`
+- **Oracle proof:** On dev `7661dda` (sealing assertions added after the cold read and re-run with the same first failures):
   - `collected-implementation` exits 1 at "expected one classify ask in the first visit, got 0".
   - `collected-environment` exits 1 at "no class referee".
   - `ask-fails`, `answer-invalid`, `answer-partial` and `answer-cannot-change-verdict` exit 1 at "expected ... one ask, got 0".

@@ -34,7 +34,7 @@ for candidate in python3 "$(brew --prefix jupyterlab 2>/dev/null)/libexec/bin/py
 done
 export AUTOMETTA_ROOT="$root" AUTOMETTA_HOME="$scratch/controller" PHAT_CONTROLLER_HOME="$scratch/controller"
 export AUTOMETTA_NOTIFY=0 HOME="$scratch/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-export AUTOMETTA_CODEX_MODE=subscription AUTOMETTA_CLAUDE_MODE=subscription AUTOMETTA_CODEX_TRANSPORT=cli
+export AUTOMETTA_CODEX_MODE=subscription AUTOMETTA_CLAUDE_MODE=subscription AUTOMETTA_CODEX_TRANSPORT=cli AUTOMETTA_CLAUDE_TRANSPORT=cli
 export AUTOMETTA_RESERVE_GATED=1 AUTOMETTA_IGNORE_RESERVE=1 AUTOMETTA_IGNORE_PACE=1
 export FIX_SCRATCH="$scratch" TMPDIR="$scratch/tmp" PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$AUTOMETTA_HOME/tick-requests" "$HOME" "$scratch/bin" "$TMPDIR"
@@ -277,6 +277,14 @@ case_collected_implementation() {
   jq -e '.failure_class == "implementation" and .defect_class == "stale output" and .breaks == "criterion 1"' <<<"$(criterion 1)" >/dev/null \
     || die "collected-implementation: the collected class was not merged: $(criterion 1)"
   kept "collected-implementation" 1
+  local live
+  live="$(shasum -a 256 <"$repo/state/verifiers/$stage.json" | awk '{print $1}')"
+  [[ "$(field '.verifier_completed_receipt.sha256 // ""')" == "$live" ]] \
+    || die "collected-implementation: the completion receipt does not seal the merged artefact"
+  jq -e '.criteria[0] | has("failure_class") | not' "$repo/state/verifiers/$stage.as-written.json" >/dev/null 2>&1 \
+    || die "collected-implementation: the verifier's own bytes were not kept as $stage.as-written.json"
+  ! grep -q 'recovery report could not record' "$case_dir/tick.log" || die "collected-implementation: the recovery report rejected the verdict"
+  ev_is failure_class_asked 'length == 1' || die "collected-implementation: no failure_class_asked ledger event"
   ev_is fix_loop_opened 'length == 1' || die "collected-implementation: the fix loop did not open in the same visit"
   ev_is failure_class_collected 'length == 1 and (.[0].criteria | map(tostring)) == ["1"]' \
     || die "collected-implementation: the attempt ledger has no failure_class_collected event naming criterion 1: $(loop_events failure_class_collected)"

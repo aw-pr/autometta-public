@@ -252,8 +252,20 @@ to_referee() {
     || die "$label: no class referee was dispatched (stage $(field .status), loop $(loop_phase), declines $(loop_events fix_loop_declined))"
   [[ "$(failures)" == 0 && "$(escalations)" == 0 ]] || trace_fail "$label: a failure was counted or escalated before the ruling"
   [[ "$(cat "$case_dir/fixer-calls" 2>/dev/null || echo 0)" == 0 ]] || die "$label: a fixer was started"
+  sealed "$label"
   p="$(field '.referee_pid // ""')"
   [[ -z "$p" ]] || for _ in $(seq 1 100); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+}
+# The verdict the tick acts on is the one it sealed: the completion receipt's
+# digest is the live artefact's, its overall is FAIL, and the recovery report
+# accepted it.
+sealed() {
+  local label="$1" live
+  live="$(shasum -a 256 <"$repo/state/verifiers/$stage.json" | awk '{print $1}')"
+  [[ "$(field '.verifier_completed_receipt.sha256 // ""')" == "$live" ]] \
+    || die "$label: the completion receipt does not seal the artefact the tick acted on"
+  jq -e '.overall == "FAIL"' "$repo/state/verifiers/$stage.json" >/dev/null || die "$label: the sealed artefact's overall is not FAIL"
+  ! grep -q 'recovery report could not record' "$case_dir/tick.log" || die "$label: the recovery report rejected the verdict"
 }
 lands() {
   local label="$1"
@@ -265,7 +277,12 @@ operator_meta='- **Recovery attempts:** 10
 - **Operator criteria:** 2'
 
 case_not_judged_fail() { verdicts 'FAIL N2' P; fixture; to_referee "not-judged-fail"; }
-case_not_judged_overall_pass() { verdicts 'PASS N2' P; fixture; to_referee "not-judged-overall-pass"; }
+case_not_judged_overall_pass() {
+  verdicts 'PASS N2' P; fixture; to_referee "not-judged-overall-pass"
+  local kept="$repo/state/verifiers/$stage.as-written.json"
+  [[ -f "$kept" ]] && jq -e '.overall == "PASS" and (.criteria[1].verdict == "NOT JUDGED")' "$kept" >/dev/null \
+    || die "not-judged-overall-pass: the verifier's own bytes were not kept as $stage.as-written.json"
+}
 case_not_judged_beside_implementation() { verdicts 'FAIL I1 N2' P; fixture; to_referee "not-judged-beside-implementation"; }
 case_operator_undeclared() { verdicts 'PASS R2' P; fixture; to_referee "operator-undeclared"; }
 case_operator_declared_lands() {

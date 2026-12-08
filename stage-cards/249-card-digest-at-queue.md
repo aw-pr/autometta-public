@@ -20,7 +20,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md), following the batch 236 to 244 pattern. Sol implements a bounded change to queueing and dispatch; Opus, in the other family, checks the dispatch path and the schema.
 - **Open decisions:** none
-- **Cold read:** pooled batch cold read by the Codex family, recorded in the preparation receipt.
+- **Cold read:** GPT-6.1 Sol (Codex, medium effort, read-only), pooled read of cards 249, 251 and 252 on 8 December 2026. 249 READY; 251 and 252 NOT READY on verdict sealing (the completion receipt seals the artefact's bytes before routing), the SDK reminder that overall FAIL needs a FAIL criterion, and card 234's prompt structure. All folded in before queueing.
 
 ## Surfacing concern
 
@@ -42,7 +42,7 @@ On 7 December a peer session revised queued emergence-lab card 205 on `dev` afte
 1. `scripts/add-stage.sh`: add `queued_card_sha256` to the new stage record. This is the lower-case hex sha256 of the card file's bytes at queue time, the same form as `fresh_card_test`. Also add `queued_assertions_digest`, the card's declared `sha256:<hex>` Assertions digest, or `null` when Test file is `None`.
 2. `schemas/state.yaml.json`: admit both fields on a stage item (string pattern for the hex and the `sha256:` form, `null` allowed for the digest).
 3. `scripts/spawn-worker.sh` `main`: for the worker role only, after the stage id is known and before quota admission (so a refused dispatch still reports), read the stage record. If it carries `queued_card_sha256` and the card's current sha256 or declared assertions digest differs:
-   - Print one stderr line containing `card changed since queue`, the stage id, and the first 12 hex characters of the old and new value of each field that changed.
+   - Print one stderr line containing `card changed since queue`, the stage id, and the first 12 hex characters of the old and new value of each field that changed (`null` for a null digest).
    - Emit one lifecycle event of kind `card_changed_since_queue` for the stage. Use the new card sha256 as the episode, so the same revision raises it once and each further revision raises its own.
    - Do not change the stage record, its status, or the rest of the dispatch.
 
