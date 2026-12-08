@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from reassessment import field, fixer_round_limit
+from reassessment import failure_details, field, fixer_round_limit, split_verifier_criteria
 
 
 LEDGER_NAME = "attempts.jsonl"
@@ -393,17 +393,17 @@ def backfill(repo, stage=None, write=False):
     return ordered
 
 
-def record_verdict(repo, stage, report, verifier):
-    from reassessment import failure_details
-
+def record_verdict(repo, stage, report, verifier, card=None):
     data = report.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     artefact = json.loads(data)
     verdict = "PASS" if artefact.get("overall") == "PASS" else "FAIL"
-    failed = [{"id": criterion.get("id"), **failure_details(criterion)}
-              for criterion in (artefact.get("criteria") or []) if criterion.get("verdict") != "PASS"]
+    failures, not_judged, _ = split_verifier_criteria(
+        artefact.get("criteria") or [], card or repo / "stage-cards" / f"{stage}.md")
+    failed = [{"id": criterion.get("id"), **failure_details(criterion)} for criterion in failures]
     append(repo, stage, dict(event="verdict", key=f"verdict:{digest}", verdict=verdict,
-                             verifier=verifier or None, failed=failed, report_sha256=digest))
+                             verifier=verifier or None, failed=failed, report_sha256=digest,
+                             **({"not_judged_criteria": not_judged} if not_judged else {})))
 
 
 def record_reassessment(repo, stage, decision, by):
@@ -440,6 +440,7 @@ def main():
         if name == "verdict":
             command.add_argument("report", type=Path)
             command.add_argument("verifier")
+            command.add_argument("--card", type=Path)
         if name == "requeued":
             command.add_argument("pid", type=int)
         if name == "reassessed":
@@ -477,7 +478,7 @@ def main():
         for line in backfill(repo, stage, args.write):
             print(json.dumps(line))
     elif args.command == "verdict":
-        record_verdict(repo, stage, args.report, args.verifier)
+        record_verdict(repo, stage, args.report, args.verifier, args.card)
     elif args.command == "requeued":
         record_requeue(repo, stage, args.pid, args.by)
     elif args.command == "reassessed":

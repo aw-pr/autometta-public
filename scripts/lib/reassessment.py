@@ -108,6 +108,67 @@ def loop_field(card, name):
     return value[1:-1] if value.startswith("`") and value.endswith("`") else value
 
 
+def operator_criteria(card):
+    if card is None or not card.is_file():
+        return []
+    metadata = re.search(r"^## Metadata[ \t]*\n(.*?)(?=^## |\Z)", card.read_text(), re.M | re.S)
+    if metadata is None:
+        return []
+    declarations = re.findall(r"^- \*\*Operator criteria:\*\*[ \t]*(.*)$", metadata[1], re.M)
+    if len(declarations) != 1:
+        return []
+    ids = [value.strip() for value in declarations[0].split(",")]
+    return ids if all(re.fullmatch(r"[1-9][0-9]*", value) for value in ids) else []
+
+
+def split_verifier_criteria(criteria, card):
+    failed, not_judged, operator = [], [], []
+    declared = operator_criteria(card) if any(c.get("verdict") == "OPERATOR" for c in criteria) else []
+    declared_numbers = {int(value): value for value in declared}
+    for criterion in criteria:
+        verdict = criterion.get("verdict")
+        criterion_id = criterion.get("id")
+        declared_id = str(criterion_id)
+        if verdict == "OPERATOR" and type(criterion_id) in (int, float):
+            declared_id = declared_numbers.get(criterion_id)
+        if verdict == "OPERATOR" and declared_id in declared:
+            operator.append(declared_id)
+        elif verdict in ("NOT JUDGED", "OPERATOR"):
+            not_judged.append(dict(id=criterion.get("id"), name=criterion.get("name"),
+                                   verdict="NOT JUDGED", evidence=criterion.get("evidence")))
+        elif verdict != "PASS":
+            failed.append(criterion)
+    return failed, not_judged, list(dict.fromkeys(operator))
+
+
+def verifier_intake(path, original, card):
+    raw = path.read_bytes()
+    try:
+        report = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return []
+    if not isinstance(report, dict) or "panellists" in report:
+        return []
+    criteria = report.get("criteria")
+    if not isinstance(criteria, list):
+        return []
+    _, not_judged, operator = split_verifier_criteria([c for c in criteria if isinstance(c, dict)], card)
+    if not_judged and report.get("overall") != "FAIL":
+        # Publish the original first so an interrupted intake can be retried
+        # without ever sealing bytes whose provenance was lost.
+        report["overall"] = "FAIL"
+        for target, data in ((original, raw), (path, (json.dumps(report, indent=2) + "\n").encode())):
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix="." + target.name + ".", delete=False) as stream:
+                temporary = Path(stream.name)
+                try:
+                    stream.write(data)
+                    stream.close()
+                    temporary.replace(target)
+                finally:
+                    temporary.unlink(missing_ok=True)
+    return operator if report.get("overall") == "PASS" else []
+
+
 def fixer_round_limit(card, loop=None):
     limit = max(0, number(card, "Recovery attempts", 10) - number(card, "Recovery attempt", 1))
     value = loop_field(card, "Fix rounds")
@@ -521,6 +582,13 @@ def inspect_fix_envelope(path, expected, plan, started):
 
 
 def main():
+    if sys.argv[1] == "operator-criteria":
+        print(json.dumps(operator_criteria(Path(sys.argv[2]))))
+        return
+    if sys.argv[1] == "verifier-intake":
+        _, _, path, original, card = sys.argv
+        print(json.dumps(verifier_intake(Path(path), Path(original), Path(card))))
+        return
     if sys.argv[1] == "fix-loop-settings":
         print(json.dumps(fix_loop_settings(Path(sys.argv[2]).read_text())))
         return
@@ -550,6 +618,7 @@ def main():
         from repair_activity import current_view
         verdict_path = str(report.relative_to(repo)) if report else None
         findings = json.loads(report_data).get("criteria", []) if report else []
+        failed, not_judged, _ = split_verifier_criteria(findings, card)
         attempts_left = verifier_attempts_left(row, binding, cap)
         if not attempts_left and not binding["verifier_attempts"]:
             review = "No verifier attempt was used and no tick verdict binds this episode; requeue rather than reassess."
@@ -558,7 +627,12 @@ def main():
         elif not binding["report_sha256"]:
             review = "Diagnose the missing verdict and test the environment before evidence-only reassessment."
         else:
-            review = "Compare each failed criterion to its reproduction and approved requirement before selecting a route."
+            review_parts = []
+            if failed or not not_judged:
+                review_parts.append("Compare each failed criterion to its reproduction and approved requirement before selecting a route.")
+            if not_judged:
+                review_parts.append("Review the evidence needed to judge each criterion marked NOT JUDGED.")
+            review = " ".join(review_parts)
         if not binding["report_sha256"]:
             review += " " + searched
         print(json.dumps(dict(
@@ -567,9 +641,10 @@ def main():
             implementation_attempt=number(card.read_text(), "Recovery attempt", 1),
             implementation_cap=number(card.read_text(), "Recovery attempts", 3),
             verifier_report=verdict_path, verdict=verdict_path,
+            **({"not_judged_criteria": not_judged} if not_judged else {}),
             failed_criteria=[dict(id=c.get("id"), name=c.get("name"), verdict=c.get("verdict"),
                                   evidence=c.get("evidence"), **failure_details(c))
-                             for c in findings if c.get("verdict") != "PASS"]), indent=2))
+                             for c in failed]), indent=2))
         return
     require(row["status"] in ("verifier_failed", "stalled"), "stage is not awaiting failure recovery")
     if row["status"] == "verifier_failed":

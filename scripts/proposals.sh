@@ -568,6 +568,8 @@ for root in roots:
     repo = root_path.name
     receipts = stage_receipts(root_path)
     for artefact in sorted((root_path / "state" / "verifiers").glob("*.json")):
+        if artefact.name.endswith((".as-written.json", "-classify.json")):
+            continue
         try:
             raw = artefact.read_bytes()
             data = json.loads(raw.decode("utf-8"))

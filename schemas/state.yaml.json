@@ -175,6 +175,13 @@
             "enum": ["queue-successor"],
             "description": "Optional card intent recorded at admission. Its landing may require preparation or admission of a successor."
           },
+          "operator_criteria": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+            "description": "Declared acceptance criterion IDs marked OPERATOR in the verifier PASS."
+          },
           "path_claims": {
             "type": "array",
             "minItems": 1,

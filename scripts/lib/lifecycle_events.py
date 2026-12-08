@@ -328,13 +328,17 @@ def stage_changes(repo, before, after):
             kind, summary = "stage_awaiting_integration", "Verifier PASS; awaiting integration, not landed"
         else:
             kind, summary = "stage_finished", "Stage completed; integration was not recorded"
+        details = {}
+        if kind in ("stage_landed", "stage_awaiting_integration") and stage.get("operator_criteria"):
+            details["operator_criteria"] = stage["operator_criteria"]
+            summary += ". The operator has criteria to check (" + ", ".join(stage["operator_criteria"]) + ")."
         landing_action = stage.get("landing_action") if kind == "stage_landed" else None
         episode = (stage_wake_episode(kind, stage)
                    if kind == "stage_awaiting_integration" or landing_action == QUEUE_SUCCESSOR else None)
         emit(repo, kind, episode or stage_notice_episode(kind, stage),
              stage["id"], summary=summary, commit=commit, integration=outcome, run_id=stage.get("run_id"),
              wake_action=bool(episode), landing_action=landing_action,
-             evidence=str(Path(repo) / "state/state.yaml"))
+             evidence=str(Path(repo) / "state/state.yaml"), **details)
     for run_id in {s.get("run_id") for s in stages}:
         current = [s for s in stages if s.get("run_id") == run_id]
         previous = [s for s in before.get("stages", []) if s.get("run_id") == run_id]

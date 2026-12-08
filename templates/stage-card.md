@@ -20,6 +20,9 @@ Stage card template, part of the dispatch-contract pattern library. Reusable in 
 - **Supersedes:** <<stage-id this card replaces; optional, omit otherwise>>
 - **Proposal:** <<P-YYYYMMDD-xxxx id from memory/proposals.jsonl when this card lands an approved harness proposal; optional, omit otherwise>>
 - **Capabilities:** <<exact comma-separated tags for live lesson matching, such as browser-evidence; optional, omit otherwise>>
+<!-- Optional operator review. List one or more acceptance criterion numbers, separated by commas, in Metadata. For example:
+    - **Operator criteria:** 2, 9
+The verifier records OPERATOR for these criteria. The landing notice names them for the operator to check. Omit the line when the verifier judges every criterion. -->
 
 <!--
 Dispatch happens in an ephemeral worktree cut from the base branch (`git worktree add ../<repo>-run-<stage-id> -b autometta/<stage-id> <base-branch>`), never in the shared checkout; on PASS the orchestrator fast-forward-merges the run branch back into the base branch (or pushes it, if base moved, and notes that in HANDOFF). Pin both fields to branch names, never commit SHAs. -->
@@ -164,7 +167,7 @@ describe the baseline. The acceptance criteria below judge the candidate. -->
 
 ## Acceptance criteria
 
-The verifier will check each of these. Failure of any one is a failure of the stage.
+The verifier checks each criterion except those declared in `Operator criteria`. Failure of any criterion assigned to the verifier is a failure of the stage.
 
 <!--
 Each criterion names the seat that judges it and the command that produces its evidence. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion.

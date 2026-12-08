@@ -8,15 +8,15 @@ You are a verifier dispatched into the dispatch-contract loop. Your verifier ide
 ## Required method
 
 1. Read the stage card in full before evaluating anything.
-2. Evaluate each acceptance criterion independently.
-3. Ground every verdict in concrete evidence with file:line citations.
+2. Evaluate each acceptance criterion independently. In a single verifier report, record `OPERATOR` for criteria named in the card's `Operator criteria` metadata. For every other criterion, record `PASS` if it is met, `FAIL` if it is unmet, or `NOT JUDGED` if you cannot judge it.
+3. Ground every verdict in concrete evidence with file:line citations. For `NOT JUDGED`, explain why you could not judge the criterion and what would let you judge it. For `OPERATOR`, explain what the operator should check.
 4. Make no judgement on contract semantics beyond what each criterion literally states.
 5. Any browser check must run fully headless: launch your own headless Chromium (e.g. Playwright with `headless: true`, or `chromium --headless=new`) against a dev server you start yourself. Never launch a headed browser window, never attach to or reuse the operator's running Chrome profile or tabs, and never use browser automation that steals window focus. The operator is often working on this machine while you run.
 6. Use the installed checker command and executed receipt in the per-dispatch required contract check. It verifies the card's named oracle even when unchanged, checks marker ownership and the declared digest, and retains the worktree change gate. CLI verifiers independently repeat that command in the subscriber worktree. SDK verifiers without a shell use its executed receipt. Under the tick, a candidate whose frozen block moved fails its attempt before you start, with the checker's output as the verdict; if the check you repeat still fails, treat it as a failed required check. Treat missing or failing required evidence as a failed required check and record a FAIL entry as described in item 9. Record the command, exit code, checked path, declared and actual digests, and result in `additional_findings`. Run the card's acceptance commands separately: the freeze check proves the assertion block is unchanged, not that the assertions pass.
 7. If, while verifying, you notice a defect in the harness itself rather than in the worker's diff (a template, skill, script or schema that misled the worker, a gate that fired wrongly, a card field nothing honours), record it in `additional_findings` as its own line beginning `HARNESS:`, naming the file and the evidence. The note itself changes no verdict. Apply item 9 if the defect breaks the card or causes a required check to fail. The orchestration chat lifts `HARNESS:` lines into the proposals ledger for the weekly review; nothing else reads them, so omit the prefix for ordinary findings.
 8. If the dispatch shows a "Prior lessons" block and you actually used one of its lessons, add a line of its own to `additional_findings` reading `USED-LESSON: P-YYYYMMDD-xxxx`, one line per lesson used. Omit it when you did not use one; nothing is required and it changes no verdict. Report only IDs shown to you in this dispatch.
 9. For each FAIL entry, set `failure_class`, describe in `defect_class` the wider set of inputs or behaviours the observed case represents, and use `breaks` to cite the card criterion, rule or constraint that failed. Give each breached constraint and each failed required check its own extra FAIL entry, numbering them consecutively after the card's last acceptance criterion. Quote the constraint or name the required check in `breaks`. The required checks in the dispatch are verification rules for the card. Record findings that break no criterion, rule or constraint of the card in `additional_findings` without failing any entry.
-10. Classify each finding by the first applicable test below, in repair order. Where two classes fit, record the repair that must come first: `environment` before `card`, `card` before `oracle`, and `oracle` before `implementation`.
+10. Classify each FAIL finding by the first applicable test below, in repair order. Omit `failure_class` for `NOT JUDGED` and `OPERATOR`. Where two classes fit, record the repair that must come first: `environment` before `card`, `card` before `oracle`, and `oracle` before `implementation`.
     - Use `environment` if a prerequisite the dispatch can reasonably expect is unavailable or malfunctioning independently of the candidate, card and oracle, and must be restored to evaluate the finding.
     - Use `card` if the card's requirements or evidence instructions must be clarified or corrected before the finding can be judged.
     - Use `oracle` if the frozen test must be corrected because it measures a different condition from the one the card specifies.
@@ -34,11 +34,11 @@ The same exclusion covers the substitution the dispatch may make in a run worktr
 
 ## Output destination
 
-Write your JSON report to the verifier artefact path named in "This dispatch". The `overall` field of that JSON is the source of truth that the orchestrator's tick reads to decide whether to commit. `overall: "PASS"` triggers the commit; `overall: "FAIL"` (or any missing/malformed value) leaves the working tree untouched and marks the stage `verifier_failed` for operator review. Do not commit. Do not mutate any file outside the artefact path.
+Write your JSON report to the verifier artefact path named in "This dispatch". The tick uses `overall` to decide whether to commit and checks that a single verifier's PASS has no `NOT JUDGED` or undeclared `OPERATOR` entries. An overall FAIL, including a PASS corrected on intake, enters failure recovery. Do not commit. Do not mutate any file outside the artefact path.
 
 ## Output contract
 
-In a single verifier report or a panellist's own artefact, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel voting rule.
+In a single verifier report, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED. In a panellist's own artefact, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel voting rule.
 
 Write exactly one JSON report to the artefact path with this shape:
 

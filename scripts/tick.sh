@@ -4233,6 +4233,7 @@ fix_loop_stop_reason() {
   local row="$1" spent="$2" check_rounds="$3" outcome="${4:-}"
   jq -r --argjson spent "$spent" --argjson rounds "$check_rounds" --arg outcome "$outcome" '
     if $spent >= .fix_loop.allowance_tokens then "allowance"
+    elif $outcome == "not-judged" then "class"
     elif $rounds and (.fixer_round // 0) >= .fix_loop.rounds_limit then "rounds-spent"
     elif any(.fix_loop.failure_streaks[]?; . >= 3) then "no-progress"
     elif $outcome == "class" or $outcome == "dispute" or $outcome == "blocked" then $outcome
@@ -4272,19 +4273,27 @@ fix_loop_record_decline() {
 # Returns 1 only when the ordinary FAIL path should count the verdict.
 fix_loop_on_fail() {
   local repo="$1" yaml="$2" stage="$3" artefact="$4" manifest="$5"
-  local row phase findings implementation failures card settings spent reason fallback=""
+  local row phase findings implementation failures card declared='[]' settings spent reason fallback=""
   row="$(fix_loop_row "$yaml" "$stage")" || return 2
   phase="$(jq -r '.fix_loop.state // ""' <<<"$row")" || return 2
   [[ "$phase" != closed ]] || return 1
-  findings="$(jq -ce '
+  card="$(stage_card_for_id "$repo" "$stage" "$manifest")"
+  if jq -e 'any(.criteria[]?; .verdict == "OPERATOR")' "$artefact" >/dev/null 2>&1; then
+    declared="$(python3 -B "$script_dir/lib/reassessment.py" operator-criteria "$card")" || return 2
+  fi
+  findings="$(jq -ce --argjson declared "$declared" '
     def classified: .failure_class | IN("implementation","oracle","card","environment");
+    def declared_operator: .verdict == "OPERATOR" and (.id as $id | any($declared[]; . == $id or tonumber == $id));
+    def not_judged: .verdict | IN("NOT JUDGED","OPERATOR");
     select(.overall == "FAIL") | (.criteria | type == "array") as $has_list |
-    [.criteria[]? | select(.verdict != "PASS")] |
+    [.criteria[]? | select(.verdict != "PASS" and (declared_operator | not))] |
+    any(.[]; not_judged) as $blocked |
     {implementation:(length > 0 and all(.[]; .verdict == "FAIL" and .failure_class == "implementation")),
-     classed:(all(.[]; .verdict == "FAIL" and classified)
-       and any(.[]; .failure_class | IN("oracle","card","environment"))),
+     not_judged:$blocked,
+     classed:($blocked or (all(.[]; .verdict == "FAIL" and classified)
+       and any(.[]; .failure_class | IN("oracle","card","environment")))),
      unclassified:([.[] | select($has_list and .verdict == "FAIL" and (classified | not)) | .id]),
-     ids:([.[].id | select(. != null) | tostring] | unique)}' "$artefact" 2>/dev/null)" ||
+     ids:([.[] | select(not_judged | not) | .id | select(. != null) | tostring] | unique)}' "$artefact" 2>/dev/null)" ||
     findings='{"implementation":false,"ids":[]}'
   implementation="$(jq -r .implementation <<<"$findings")"
   failures="$(jq -nc --argjson row "$row" --argjson findings "$findings" '
@@ -4300,7 +4309,6 @@ fix_loop_on_fail() {
       fi
       return 1
     fi
-    card="$(stage_card_for_id "$repo" "$stage" "$manifest")"
     if [[ ! -f "$card" ]]; then
       log "fix loop for $stage: missing stage card"
       fix_loop_record_decline "$repo" "$yaml" "$stage" card-missing "The stage card could not be found." || return 2
@@ -4332,7 +4340,11 @@ fix_loop_on_fail() {
     state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |= (
       .fix_loop.failure_streaks = $failures | .status = "verifier_failed") | .current_stage = null' \
       --arg id "$stage" --argjson failures "$failures" || return 2
-    [[ "$implementation" == true ]] || fallback=class
+    if jq -e '.not_judged' <<<"$findings" >/dev/null; then
+      fallback=not-judged
+    elif [[ "$implementation" != true ]]; then
+      fallback=class
+    fi
   fi
   row="$(fix_loop_row "$yaml" "$stage")" || return 2
   spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 2
@@ -4524,6 +4536,7 @@ _process_verifier_artefact() {
   local stage_id="$3"
   local artefact_rel="$4"
   local manifest_path="$5"
+  local operator_criteria="${6:-[]}"
   local artefact_abs="$repo_root/$artefact_rel"
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier landing" || return 1
 
@@ -4537,7 +4550,10 @@ _process_verifier_artefact() {
   if [[ "$overall" == "FAIL" ]]; then
     local loop_rc=0
     preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" || true
-    facts_queue_failed_criterion "$repo_root" "$state_yaml" "$stage_id" "$artefact_rel" "$artefact_abs" || true
+    if ! jq -e 'any(.criteria[]?; .verdict | IN("NOT JUDGED","OPERATOR"))
+        and all(.criteria[]?; .verdict != "FAIL")' "$artefact_abs" >/dev/null 2>&1; then
+      facts_queue_failed_criterion "$repo_root" "$state_yaml" "$stage_id" "$artefact_rel" "$artefact_abs" || true
+    fi
     fix_loop_on_fail "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" "$manifest_path" || loop_rc=$?
     case "$loop_rc" in
       1)
@@ -4867,15 +4883,14 @@ _process_verifier_artefact() {
     fi
   fi
 
-  if [[ -n "$commit_sha" ]]; then
-    state_apply_json "$state_yaml" \
-      '(.stages[] | select(.id == $id)).commit = $sha | (.stages[] | select(.id == $id)).status = "completed" | (.stages[] | select(.id == $id)).completed_at = $now | .current_stage = null' \
-      --arg id "$stage_id" --arg sha "$commit_sha" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
-  else
-    state_apply_json "$state_yaml" \
-      '(.stages[] | select(.id == $id)).status = "completed" | (.stages[] | select(.id == $id)).completed_at = $now | .current_stage = null' \
-      --arg id "$stage_id" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
-  fi
+  state_apply_json "$state_yaml" '
+    (.stages[] | select(.id == $id)) |= (
+      .status = "completed" | .completed_at = $now
+      | if $sha == "" then . else .commit = $sha end
+      | if ($operator | length) > 0 then .operator_criteria = $operator else del(.operator_criteria) end
+    ) | .current_stage = null' \
+    --arg id "$stage_id" --arg sha "$commit_sha" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson operator "$operator_criteria" || return 1
   if [[ "$defer_teardown" == true ]]; then
     teardown_run_worktree "$repo_root" "$stage_id"
   fi
@@ -4917,11 +4932,14 @@ consume_verifier_artefact() {
   local verifier_identity_acct verifier_family_acct verifier_overall verifier_result
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier artefact" || return 1
 
-  local landing_receipt dispatch_charge=""
+  local landing_receipt dispatch_charge="" card operator_criteria
   landing_receipt="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || return 1
   if [[ -n "$landing_receipt" ]]; then
     dispatch_charge="$stage_id:verifier:${landing_receipt##*/}"
   fi
+  card="$(stage_card_for_id "$repo_root" "$stage_id" "$manifest_path")"
+  operator_criteria="$(python3 -B "$script_dir/lib/reassessment.py" verifier-intake "$repo_root/$artefact" \
+    "$repo_root/state/verifiers/$stage_id.as-written.json" "$card")" || return 1
   stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
 
   verifier_log_path="$repo_root/state/logs/${stage_id}-verifier.log"
@@ -4952,7 +4970,7 @@ consume_verifier_artefact() {
     return 0
   fi
   costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
-  settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result"
+  settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result" "$operator_criteria"
 }
 
 # settle_verifier_verdict <repo> <state-yaml> <stage> <artefact-rel> <manifest> <pass|fail>
@@ -4962,16 +4980,18 @@ consume_verifier_artefact() {
 # writes when the candidate fails the required contract check.
 settle_verifier_verdict() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4" manifest_path="$5" verifier_result="$6"
+  local operator_criteria="${7:-[]}" card
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier verdict" || return 1
   "$script_dir/lesson-receipts.sh" consume "$repo_root" "$stage_id" "$artefact" >/dev/null 2>&1 || true
+  card="$(stage_card_for_id "$repo_root" "$stage_id" "$manifest_path")"
   python3 -B "$script_dir/lib/attempt_ledger.py" verdict "$repo_root" "$stage_id" "$repo_root/$artefact" \
-    "$(facts_stage_field "$state_yaml" "$stage_id" verifier)" ||
+    "$(facts_stage_field "$state_yaml" "$stage_id" verifier)" --card "$card" ||
     log "attempt ledger: could not record verdict for $stage_id" || true
-  _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path"
+  _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$operator_criteria"
   local landing_rc=$?
   (( landing_rc == 0 )) || return "$landing_rc"
   if [[ "$verifier_result" != pass || -d "$repo_root/state/uat/$stage_id/verification-history" ]]; then
-    python3 "$script_dir/lib/recovery_report.py" observe "$repo_root" "$stage_id" "$repo_root/$artefact" ||
+    python3 -B "$script_dir/lib/recovery_report.py" observe "$repo_root" "$stage_id" "$repo_root/$artefact" "$card" ||
       log "recovery report could not record $stage_id; verdict and costs remain available"
   fi
   resolve_verdict_order "$state_yaml" "$stage_id"
