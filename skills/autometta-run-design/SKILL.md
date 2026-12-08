@@ -165,6 +165,10 @@ drain.
 
 ## 5. Spend plan
 
+Size preparation by tier during the
+[preparation trial](../autometta-card-review/SKILL.md#preparation-trial).
+An ordinary card need only allow for the preparation steps it will run.
+
 Estimate the batch from `state/cost-log.jsonl` (median per role, and the
 p95 for the headroom rule). If the operator authorises a drain, size its
 total cap to cover recorded window spend plus the estimate and one outlier,

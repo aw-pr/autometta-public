@@ -156,7 +156,9 @@ exemption for a card with executable acceptance.
    matches the recorded digest. Run `autometta card-test REPO CARD` on the
    committed base and review its receipt. Obtain one independent cross-family
    cold read by default, respecting any authorised pairing exception recorded
-   on the card. The receipt is advisory when the card is queued.
+   on the card. On an ordinary card, the cold read is optional during the
+   [preparation trial](../autometta-card-review/SKILL.md#preparation-trial).
+   The receipt is advisory when the card is queued.
 
 An oracle or harness defect found while freezing or re-freezing (a gate that
 misreads the test, a fixture the seat cannot reach) is recorded with
