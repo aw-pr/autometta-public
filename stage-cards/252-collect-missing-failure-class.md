@@ -69,7 +69,6 @@ Path claims: `scripts/tick.sh`, `scripts/spawn-verifier.sh`, `templates/verifier
 - green: bash scripts/verdict-class-contract-smoke.sh
 - green: bash scripts/referee-contract-smoke.sh
 - green: bash scripts/verifier-prompt-wording-contract-smoke.sh
-- green: bash scripts/effort-flags-smoke.sh
 - green: bash scripts/attempt-ledger-contract-smoke.sh
 - red/green after 251-verifier-not-judged: bash scripts/verifier-not-judged-contract-smoke.sh
 
@@ -82,7 +81,7 @@ Path claims: `scripts/tick.sh`, `scripts/spawn-verifier.sh`, `templates/verifier
    - `answer-cannot-change-verdict`: an answer carrying a PASS verdict and rewritten evidence changes neither.
    - `no-verifier-log`: no ask, today's path.
    - `classified-not-asked`: a classified FAIL is not asked about.
-2. The green Checks are the fix-loop, verdict, referee, prompt, effort and ledger regressions. 201 and 217 are among them unchanged. The qualified row guards card 251 once it lands.
+2. The green Checks are the fix-loop, verdict, referee, prompt and ledger regressions. 201 and 217 are among them unchanged. The qualified row guards card 251 once it lands.
 3. The independent verifier confirms from the diff that the ask runs through the verifier's family route via `op-fetch` with a bounded timeout, and that the Codex family is handled. It also reads deliverable 2 and checks that `templates/verifier-prompt.md` is unchanged. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test

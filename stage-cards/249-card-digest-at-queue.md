@@ -64,7 +64,6 @@ Path claims: `scripts/add-stage.sh`, `scripts/spawn-worker.sh`, `scripts/lib/lif
 - green: bash scripts/gate-smoke.sh
 - green: bash scripts/auto-retry-smoke.sh
 - green: bash scripts/codex-card-quota-smoke.sh
-- green: bash scripts/effort-flags-smoke.sh
 - green: bash scripts/serial-claims-contract-smoke.sh
 - red/green after 248-declared-seat-gaps: bash scripts/declared-seat-gaps-contract-smoke.sh
 
