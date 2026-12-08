@@ -20,7 +20,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md). A skill-text card keeps the same pairing; there is no reason for a frontier tier.
 - **Open decisions:** none
-- **Cold read:** pooled batch cold read by the Codex family, recorded in the preparation receipt.
+- **Cold read:** GPT-6.1 Sol (Codex, medium effort, read-only), pooled read of cards 245, 250, 246 and 247 on 8 December 2026. One material finding (card 246: the oracle did not accept a harness path as a seeding seam) and five minor ones were folded into the cards and oracles before queueing.
 
 ## Surfacing concern
 
@@ -46,6 +46,7 @@ The trial switch, and only the trial switch, so one revert undoes it. The card-r
    - **Gates on every card:** strict lint (`card-lint.sh --strict`), `card-test`, the base-red proof, and the oracle's negative-case cross-check (card 246).
    - **Batch rules:** each batch is prepared in a fresh chat. Every card carries a preparation receipt naming the steps that ran. No new card-time checks are added while the trial runs.
    - **Dates:** the trial runs two weeks from the cutover that lands this card on canonical `dev`. A line `- **Trial start:** pending cutover` is set to the ISO date (YYYY-MM-DD) at cutover, with the end date 14 days later.
+   - **Precedence:** while the trial runs, these ordinary-card exceptions override the claims-closure item in "1. Interview", the regression rehearsal in "2. The oracle" and the default cold read in "3. Cold read by the other family". Do not edit those sections; the trial section says it takes precedence.
    - **Measures and rollback:** first-attempt pass, card or oracle defect rate, and preparation tokens per card. Roll back (the optional steps become required again) if card or oracle defects exceed 20 per cent of stages, or first-attempt pass falls below 65 per cent, over the trial.
 2. `skills/autometta-oracle/SKILL.md` step 8: the cold read stays the default, and is optional on an ordinary card while the preparation trial runs (point at the card-review section).
 3. `skills/autometta-run-design/SKILL.md` section 5 (Spend plan): preparation is sized by tier while the trial runs, and an ordinary card need not allow for the optional steps (point at the card-review section).
@@ -70,7 +71,7 @@ Path claims: `skills/autometta-card-review/SKILL.md`, `skills/autometta-oracle/S
 
 ## Acceptance criteria
 
-1. Both seats run every Check and require exit 0. The green Checks after the frozen smoke are regressions that read the same files. The frozen oracle's seven cases are the whole of its coverage. `tiers_defined`, `optional_steps`, `deterministic_gates`, `batch_rules` and `dates_and_thresholds` read the trial section paragraph by paragraph for the terms listed in deliverable 1. The `Trial start` line must carry `pending cutover` or an ISO date. `other_skills_follow` reads oracle step 8 and run-design section 5 for "ordinary" and "trial". `kept_rules` checks the five existing headings and strict lint remain.
+1. Both seats run every Check and require exit 0. The green Checks after the frozen smoke are regressions that read the same files. The frozen oracle's seven cases are the whole of its coverage. `tiers_defined`, `optional_steps`, `deterministic_gates`, `batch_rules` and `dates_and_thresholds` read the trial section paragraph by paragraph for the terms listed in deliverable 1. The `Trial start` line must carry `pending cutover` or an ISO date. `other_skills_follow` reads oracle step 8 and run-design section 5 for "ordinary" and "trial". `kept_rules` checks that four existing headings and the strict-lint requirement remain; the verifier checks the rest of the headings by diff.
 2. Card 246's frozen smoke passes.
 3. The independent verifier reads the diff against the dispatch base. The trial text is one section plus the two pointers, and reverting the commit would leave cards 245 and 246's text intact. The tier definitions match the design, and the thresholds and two-week term match the Decision section of the yield review. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 

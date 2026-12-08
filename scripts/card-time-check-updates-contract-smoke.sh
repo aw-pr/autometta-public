@@ -93,8 +93,8 @@ case_review_live_terminal_seeding() {
   found="$(paragraph_with "$interview" 'live terminal|live-terminal|tmux|populated' 'seed')"
   [[ -n "$found" ]] || fail "review-live-terminal-seeding: interview does not require a live-terminal criterion to name how the verifier seeds rows"
   [[ "$found" == *[Vv]erifier* ]] || fail "review-live-terminal-seeding: the seeding rule does not name the verifier: $found"
-  [[ "$found" == *[Ff]ixture* || "$found" == *[Rr]eplay* || "$found" == *[Ss]cript* ]] \
-    || fail "review-live-terminal-seeding: the seeding rule names no fixture, script or replay seam: $found"
+  [[ "$found" == *[Ff]ixture* || "$found" == *[Rr]eplay* || "$found" == *[Ss]cript* || "$found" == *[Hh]arness* ]] \
+    || fail "review-live-terminal-seeding: the seeding rule names no fixture, harness, script or replay seam: $found"
 }
 
 cases=(lint_note_retired skills_rule_retired oracle_negative_crosscheck review_live_terminal_seeding)

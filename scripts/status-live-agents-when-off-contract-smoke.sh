@@ -72,7 +72,7 @@ live_row="$(row_for "$wide" offlive)"
 
 in_flight_lines="$(printf '%s\n' "$wide" | grep -F '  in flight:' || true)"
 [[ -n "$in_flight_lines" ]] || fail "wide: no '  in flight:' line for the live agent"
-live_line="$(printf '%s\n' "$in_flight_lines" | grep -F " $live_pid " || true)"
+live_line="$(printf '%s\n' "$in_flight_lines" | grep -w -F "$live_pid" || true)"
 [[ -n "$live_line" ]] || fail "wide: live pid $live_pid not listed: $in_flight_lines"
 for want in verifier codex 72-viewer-thing; do
   [[ "$live_line" == *"$want"* ]] || fail "wide: in-flight line lacks $want: $live_line"

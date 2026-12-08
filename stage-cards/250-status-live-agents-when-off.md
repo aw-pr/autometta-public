@@ -19,7 +19,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md), following the batch 236 to 244 pattern. Sol implements a small status change; Opus, in the other family, checks the rendering in both layouts.
 - **Open decisions:** none
-- **Cold read:** pooled batch cold read by the Codex family, recorded in the preparation receipt.
+- **Cold read:** GPT-6.1 Sol (Codex, medium effort, read-only), pooled read of cards 245, 250, 246 and 247 on 8 December 2026. One material finding (card 246: the oracle did not accept a harness path as a seeding seam) and five minor ones were folded into the cards and oracles before queueing.
 
 ## Surfacing concern
 
@@ -64,13 +64,13 @@ Path claims: `scripts/status.sh`, `MANUAL.md`.
 ## Acceptance criteria
 
 1. Both seats run every Check and require exit 0. The green Checks after the frozen smoke are regressions that read the same files. The frozen oracle covers these cases, which are the whole of its coverage. An off repo with one live and one dead registration reads `off` and `in-flight` and has exactly one `in flight:` line, under its row, naming verifier, codex, the live pid and `72-viewer-thing`. The dead pid is not listed. An off repo with no registrations, and an off repo with only a dead registration, both print the unchanged `off - - - -` row. In the compact layout (60 columns) the live agent is listed and the status line reads `in-flight`.
-2. The independent verifier reads the diff for the read-only and malformed-file constraints and reads the `MANUAL.md` row. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
+2. The independent verifier reads the diff for the read-only and malformed-file constraints, checks that two live agents in one off repo give two `in flight:` lines (the oracle registers only one), and reads the `MANUAL.md` row. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/status-live-agents-when-off-contract-smoke.sh`
-- **Assertions digest:** `sha256:d7d4bd9b620c14de24f6fc780d1d4a6957e0f6bae2345c34d44ec224b0b30b49`
-- **Oracle proof:** On dev `6ed0994` (dev `542f6e5` plus card 245), `bash scripts/status-live-agents-when-off-contract-smoke.sh` exited 1 at "wide: off repo with a live agent reads as idle: offlive off - - - -". The real `status.sh` rendered the fixture's subscriber table, so the off branch was reached. A live `sleep` child and a reaped `bash` pid provide the live and dead registrations. Positive control: a 12-line scratch patch to the off branch of `status.sh` passed the oracle with `status-loop-smoke.sh` still green, and was then reverted. Baseline note: `scripts/superseded-status-smoke.sh` is red on the base only because the `jsonschema` Python module is missing on this machine. That is an environment gap unchanged from the base, so it is not a Check.
+- **Assertions digest:** `sha256:83392e72e3b52b8ab53fd1a71b9a582bd5819caa69371bd64e88c69b0246e0fc`
+- **Oracle proof:** On dev `6ed0994` (dev `542f6e5` plus card 245), `bash scripts/status-live-agents-when-off-contract-smoke.sh` exited 1 at "wide: off repo with a live agent reads as idle: offlive off - - - -". The real `status.sh` rendered the fixture's subscriber table, so the off branch was reached. A live `sleep` child and a reaped `bash` pid provide the live and dead registrations. Positive control: a 12-line scratch patch to the off branch of `status.sh` passed the oracle with `status-loop-smoke.sh` still green, and was then reverted. Baseline note: `scripts/superseded-status-smoke.sh` is red on the base only because the `jsonschema` Python module is missing on this machine. That is an environment gap unchanged from the base, so it is not a Check. Re-frozen before queueing after the cold read (previous digest `sha256:d7d4bd9b620c14de24f6fc780d1d4a6957e0f6bae2345c34d44ec224b0b30b49`); the base red is unchanged.
 
 ## Out of scope
 

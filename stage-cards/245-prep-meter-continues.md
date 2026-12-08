@@ -19,7 +19,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md), following the batch 236 to 244 pattern. Sol implements a bounded harness change; Opus, in the other family, checks the hook entry point and the guidance.
 - **Open decisions:** none
-- **Cold read:** pooled batch cold read by the Codex family, recorded in the preparation receipt.
+- **Cold read:** GPT-6.1 Sol (Codex, medium effort, read-only), pooled read of cards 245, 250, 246 and 247 on 8 December 2026. One material finding (card 246: the oracle did not accept a harness path as a seeding seam) and five minor ones were folded into the cards and oracles before queueing.
 
 ## Surfacing concern
 
@@ -41,7 +41,7 @@ Each chat sees a notice at 50% and at every further whole multiple of the checkp
 ## Deliverables
 
 1. `scripts/lib/prep-meter.py`: thresholds are 50% and then each whole multiple of 100% of the checkpoint, with no upper limit. A chat gets one line per newly crossed threshold, in ascending order, each in the existing form: it names the card, the measured tokens and the checkpoint, and the percentage followed by `%`. A threshold is never repeated in the same chat. The `prep-start` description and help say the meter reports at 50% and each multiple of the checkpoint.
-2. `scripts/lib/prep-meter.py`: on the first delivery to a chat whose transcript has a record timestamped before the meter's start, add exactly one extra line. It names the card, the timestamp of the transcript's first record and the meter's start instant (ISO 8601 UTC to at least the second), and says the span between them is not counted. The line carries no percentage. Later deliveries to the same chat do not repeat it. A chat whose transcript has no record before the start never sees it.
+2. `scripts/lib/prep-meter.py`: on the first threshold delivery to a chat (not the first hook; card 223 requires silence below 50% even when the transcript began earlier) whose transcript has a record timestamped before the meter's start, add exactly one extra line. It names the card, the timestamp of the transcript's first record and the meter's start instant (ISO 8601 UTC to at least the second), and says the span between them is not counted. The line carries no percentage. Later deliveries to the same chat do not repeat it. A chat whose transcript has no record before the start never sees it.
 3. `skills/autometta-card-review/SKILL.md` ("Snapshot preparation usage"): replace "a line at 50% and 100%" with the new thresholds and the late-start line. At each checkpoint notice, the preparer takes a live `autometta prep-usage` receipt for the full scope rather than relying on the line (the d015 advice), and runs `prep-start` before the chat's first authoring turn.
 4. `docs/cost-log.md` ("Preparation meter") and the `prep-start` row in `MANUAL.md`: describe the further multiples and the late-start line.
 
@@ -69,7 +69,7 @@ Path claims: `scripts/lib/prep-meter.py`, `skills/autometta-card-review/SKILL.md
 
 1. Both seats run every Check and require exit 0. The green Checks after the frozen smoke are regressions that read the same files. The frozen oracle covers these cases, and they are the whole of the frozen coverage. `multiples`: crossing 50 and 100 together gives exactly those two lines; nothing below 200%; exactly one 200% line naming 203 of 100; no repeat; a jump to 403 gives exactly the 300% and 400% lines; nothing after `prep-stop`. `late-claude` and `late-codex`: a transcript with a record at 2020-01-01T00:00:00 before `prep-start` gets the 50% notice plus exactly one late-start line naming the card, that timestamp and the meter's start instant. The 100% delivery that follows in the same Claude chat has no late-start line. `in-time`: a chat whose transcript began after the start gets only the threshold line.
 2. Card 223's frozen smoke passes unchanged.
-3. The independent verifier reads deliverables 3 and 4 against the rules above: further multiples, the once-per-chat late-start line, a live receipt at each checkpoint, and `prep-start` before the first authoring turn. It also confirms that the help text no longer says 50% and 100% only. These are the complete prose cases. Anything further the verifier finds goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
+3. The independent verifier checks the parts of deliverables 1 and 2 the oracle does not freeze: lines appear in ascending order, and the late-start line says the span is not counted, carries no percentage and gives UTC instants. It reads deliverables 3 and 4 against the rules above: further multiples, the once-per-chat late-start line, a live receipt at each checkpoint, and `prep-start` before the first authoring turn. It also confirms that the help text no longer says 50% and 100% only. These are the complete prose cases. Anything further the verifier finds goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test
 
