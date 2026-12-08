@@ -152,6 +152,25 @@ print_operator_hold() {
   fi
 }
 
+live_agent_lines() {
+  local repo_root="$1"
+  local entry fields pid role family stage
+  for entry in "$repo_root"/state/active-agents/*.json; do
+    [[ -f "$entry" && -r "$entry" ]] || continue
+    fields="$(jq -ers '
+      select(length == 1) | .[0] | select(type == "object")
+      | select(.pid | type == "number" and . > 0 and . <= 2147483647 and . == floor)
+      | select(all(.role, .family, .card_path; type == "string" and length > 0))
+      | [.pid, .role, .family, (.card_path | split("/") | last | rtrimstr(".md"))]
+      | @tsv
+    ' "$entry" 2>/dev/null)" || continue
+    IFS=$'\t' read -r pid role family stage <<< "$fields"
+    if [[ -n "$stage" ]] && kill -0 "$pid" 2>/dev/null; then
+      printf '  in flight: %s %s %s %s\n' "$role" "$family" "$pid" "$stage"
+    fi
+  done
+}
+
 print_repo() {
   local subscriber_file="$1"
   local enabled repo_root repo_name state_file budget_file current_stage halted halt_reason tick_count failures status worker_pid verifier_pid pid_summary log_path
@@ -163,8 +182,13 @@ print_repo() {
   budget_file="$repo_root/state/budget.json"
 
   if [[ "$enabled" != "true" ]]; then
-    if (( status_width < 80 )); then print_compact_repo "$repo_name" off - - - -
-    else printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "off" "-" "-" "-" "-"; fi
+    local agent_lines
+    agent_lines="$(live_agent_lines "$repo_root")"
+    status="-"
+    [[ -z "$agent_lines" ]] || status="in-flight"
+    if (( status_width < 80 )); then print_compact_repo "$repo_name" off - "$status" - -
+    else printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "off" "-" "$status" "-" "-"; fi
+    [[ -z "$agent_lines" ]] || printf '%s\n' "$agent_lines"
     print_operator_hold "$repo_root"
     return 0
   fi
