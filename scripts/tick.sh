@@ -4096,13 +4096,15 @@ fix_loop_row() {
   state_json "$1" | jq -ce --arg id "$2" '.stages[] | select(.id == $id)'
 }
 
-fix_loop_event() {
-  local repo="$1" stage="$2" opened="$3" event="$4" fields="$5" suffix="${6:-}"
+record_attempt_event() {
+  local repo="$1" stage="$2" episode="$3" event="$4" fields="$5" suffix="${6:-}"
   local payload
-  if payload="$(jq -c --arg e "$event" --arg k "$event:$opened$suffix" '. + {event:$e,key:$k}' <<<"$fields")"; then
-    python3 -B "$script_dir/lib/attempt_ledger.py" append "$repo" "$stage" "$payload" && return 0
-  fi
-  log "attempt ledger: could not record $event for $stage" || true
+  payload="$(jq -c --arg e "$event" --arg k "$event:$episode$suffix" '. + {event:$e,key:$k}' <<<"$fields")" || return 1
+  python3 -B "$script_dir/lib/attempt_ledger.py" append "$repo" "$stage" "$payload"
+}
+
+fix_loop_event() {
+  record_attempt_event "$@" || { log "attempt ledger: could not record $4 for $2" || true; }
 }
 
 # The opening verdict's charge is already in the log. The byte position makes
@@ -4923,6 +4925,93 @@ stamp_verifier_completion() {
     --arg artefact "$artefact" --arg reported "$reported_at" --arg digest "$digest" || true
 }
 
+merge_failure_classes() {
+  local original="$1" answer="$2" criteria="$3"
+  jq -e --argjson ids "$criteria" --slurpfile answers "$answer" '
+    def nonempty: type == "string" and test("\\S");
+    def classified: .failure_class | IN("implementation","oracle","card","environment");
+    select(($answers | length) == 1 and ($answers[0].criteria | type) == "array")
+    | reduce $ids[] as $id ({};
+        ($id | tostring) as $key
+        | [$answers[0].criteria[] | select(type == "object" and (.id | tostring) == $key)] as $matches
+        | if ($matches | length) == 1 and ($matches[0] |
+            classified and (.defect_class | nonempty) and (.breaks | nonempty))
+          then .[$key] = ($matches[0] | {failure_class, defect_class, breaks})
+          else . end
+      ) as $classes
+    | select(($classes | length) == ($ids | length))
+    | .criteria |= map(
+        $classes[.id | tostring] as $class
+        | if .verdict == "FAIL" and (classified | not) and $class != null then . + $class else . end
+      )' "$original"
+}
+
+collect_missing_failure_classes() (
+  local repo="$1" yaml="$2" stage="$3" artefact="$4" card="$5" work_dir="$6"
+  local verdict="$repo/$artefact" answer="$repo/state/verifiers/$stage-classify.json"
+  [[ -f "$repo/state/logs/$stage-verifier.log" && -d "$work_dir" && -f "$card" ]] || return 0
+  jq -e '.overall == "FAIL"' "$verdict" >/dev/null 2>&1 || return 0
+  local row dispatch ledger previous criteria
+  row="$(fix_loop_row "$yaml" "$stage")" || return 1
+  dispatch="$(jq -r '(.verifier_attempts // 0 | tostring) + ":" + (.verifier_started_at // "")' <<<"$row")" || return 1
+  ledger="$repo/state/uat/$stage/attempts.jsonl"
+  if [[ -f "$ledger" ]]; then
+    previous="$(jq -Rsc --arg dispatch "$dispatch" '
+      [split("\n")[] | fromjson? | select(.dispatch == $dispatch and
+        (.event | IN("failure_class_asked", "failure_class_ask_started")))] | last // {}' "$ledger")" || return 1
+    case "$(jq -r '.event // empty' <<<"$previous")" in
+      failure_class_asked) return 0 ;;
+      failure_class_ask_started)
+        record_attempt_event "$repo" "$stage" "$dispatch" failure_class_asked \
+          "$(jq -c '{dispatch, sha256, criteria, outcome:"interrupted"}' <<<"$previous")"
+        return "$?" ;;
+    esac
+  fi
+  if jq -e --arg dispatch "$dispatch" '.verifier_completed_receipt.dispatch == $dispatch' <<<"$row" >/dev/null; then
+    return 0
+  fi
+  criteria="$(jq -ce '
+    select(.overall == "FAIL" and (.criteria | type) == "array")
+    | [.criteria[] | select(.verdict == "FAIL" and
+        (.failure_class | IN("implementation","oracle","card","environment") | not)) | .id]
+    | select(length > 0 and all(.[]; type == "number" or (type == "string" and length > 0)))
+    | unique_by(tostring)' "$verdict" 2>/dev/null)" || return 0
+
+  local scratch digest fields rc=0 outcome
+  scratch="$(mktemp -d "${verdict%/*}/.classify.XXXXXX")" || return 1
+  trap 'rm -f "$answer" "$scratch/original" "$scratch/merged"; rmdir "$scratch"' EXIT
+  cp "$verdict" "$scratch/original" || return 1
+  digest="$(shasum -a 256 <"$scratch/original" | awk '{print $1}')" || return 1
+  fields="$(jq -nc --arg dispatch "$dispatch" --arg sha "$digest" --argjson criteria "$criteria" \
+    '{dispatch:$dispatch, sha256:$sha, criteria:$criteria}')" || return 1
+  rm -f "$answer" || return 1
+  # Keep the reservation in the ledger so a tick interrupted during the call
+  # cannot spend another ask on the same verifier dispatch.
+  record_attempt_event "$repo" "$stage" "$dispatch" failure_class_ask_started "$fields" || return 1
+  "$script_dir/spawn-verifier.sh" --classify "$card" "$repo" "$work_dir" "$artefact" "$criteria" || rc=$?
+  if ! cmp -s "$scratch/original" "$verdict"; then
+    mv -f "$scratch/original" "$verdict" || return 1
+    outcome="verdict-changed"
+  elif (( rc == 124 )); then
+    outcome=timeout
+  elif (( rc != 0 )); then
+    outcome="call-failed"
+  elif [[ ! -f "$answer" ]]; then
+    outcome="answer-missing"
+  elif ! merge_failure_classes "$scratch/original" "$answer" "$criteria" >"$scratch/merged" 2>/dev/null; then
+    outcome="answer-invalid"
+  elif mv -f "$scratch/original" "$repo/state/verifiers/$stage.as-written.json" && mv -f "$scratch/merged" "$verdict"; then
+    outcome=collected
+  else
+    outcome="write-failed"
+  fi
+  record_attempt_event "$repo" "$stage" "$dispatch" failure_class_asked \
+    "$(jq -c --arg outcome "$outcome" --argjson status "$rc" '. + {outcome:$outcome, exit_status:$status}' <<<"$fields")" || return 1
+  if [[ "$outcome" == collected ]]; then
+    record_attempt_event "$repo" "$stage" "$dispatch" failure_class_collected "$fields" || return 1
+  fi
+)
+
 # Consume one completed verifier artefact using the same accounting and
 # pipeline-resolution sequence whether it is the displayed current stage or
 # an in-progress stage found by the verdict backstop.
@@ -4938,12 +5027,14 @@ consume_verifier_artefact() {
     dispatch_charge="$stage_id:verifier:${landing_receipt##*/}"
   fi
   card="$(stage_card_for_id "$repo_root" "$stage_id" "$manifest_path")"
+  verifier_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$stage_id")"
+  collect_missing_failure_classes "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$card" "$verifier_work_dir_acct" ||
+    log "stage $stage_id: failed to collect missing verifier failure classes"
   operator_criteria="$(python3 -B "$script_dir/lib/reassessment.py" verifier-intake "$repo_root/$artefact" \
     "$repo_root/state/verifiers/$stage_id.as-written.json" "$card")" || return 1
   stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
 
   verifier_log_path="$repo_root/state/logs/${stage_id}-verifier.log"
-  verifier_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$stage_id")"
   verifier_start_epoch="$(role_started_epoch "$state_yaml" "$stage_id" verifier)"
   verifier_identity_acct="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
     '.stages[] | select(.id == $id) | .verifier // empty')"

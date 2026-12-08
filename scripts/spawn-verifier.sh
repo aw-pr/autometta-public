@@ -631,7 +631,10 @@ prepare_verifier_route() {
   # SDK preconditions include the credential the route emits, so the default
   # cannot be settled before auth_pairs exists.
   local transport_result
-  transport_result="$(resolve_verifier_transport "$family" "$repo_root" "$auth_pairs")" || return 1
+  transport_result="${3:-}"
+  if [[ -z "$transport_result" ]]; then
+    transport_result="$(resolve_verifier_transport "$family" "$repo_root" "$auth_pairs")" || return 1
+  fi
   local resolved_transport resolved_transport_provenance resolved_transport_reason
   IFS=' ' read -r resolved_transport resolved_transport_provenance resolved_transport_reason <<<"$transport_result"
   case "$resolved_transport" in
@@ -769,6 +772,118 @@ check_verifier_route() {
   esac
 }
 
+classify_verifier_failure() {
+  local card_path="$1" repo_root="$2" work_dir="$3" artefact="$4" criteria="$5"
+  local stage_id verifier_identity family effort prompt log_path answer_path
+  local timeout_seconds="${AUTOMETTA_CLASSIFY_TIMEOUT_SECONDS:-300}"
+  [[ "$timeout_seconds" =~ ^[1-9][0-9]*$ ]] || return 2
+  stage_id="$(extract_stage_id "$card_path")" || return 1
+  verifier_identity="$(extract_verifier_identity "$card_path")"
+  family="$(verifier_family "$verifier_identity")"
+  effort="$(extract_verifier_effort "$card_path")"
+  effort_argv_for_family "$family" "$effort"
+  local auth_pairs="" codex_mode="" codex_home_override="" claude_mode=""
+  local codex_transport=cli claude_transport=cli sdk_script agent_sdk_script
+  prepare_verifier_route "$family" "$repo_root" 'cli classify' || return "$?"
+
+  log_path="$repo_root/state/logs/${stage_id}-verifier-classify.log"
+  answer_path="state/verifiers/${stage_id}-classify.json"
+  prompt="$(sed \
+    -e "s|<<card>>|$(sed_replacement_escape "$card_path")|g" \
+    -e "s|<<verdict>>|$(sed_replacement_escape "$repo_root/$artefact")|g" \
+    -e "s|<<log>>|$(sed_replacement_escape "$repo_root/state/logs/$stage_id-verifier.log")|g" \
+    -e "s|<<criteria>>|$(sed_replacement_escape "$criteria")|g" \
+    -e "s|<<output>>|$(sed_replacement_escape "$repo_root/$answer_path")|g" \
+    -e "s|<<rules>>|$(sed_replacement_escape "$script_dir/../templates/verifier-prompt.md")|g" \
+    "$script_dir/../templates/verifier-classify-prompt.md" | tr '\n' ' ')" || return 1
+
+  local -a command=(op-fetch) model_args
+  if [[ "$family" == claude ]]; then
+    # shellcheck disable=SC2207
+    command+=($(claude_dispatch_auth_pairs "$auth_pairs"))
+    command+=(-- claude --model "$(claude_model_for_identity "$verifier_identity")"
+      ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"}
+      --dangerously-skip-permissions --no-session-persistence --output-format stream-json --verbose -p "$prompt")
+  else
+    # shellcheck disable=SC2206
+    command+=($auth_pairs)
+    if [[ -n "$codex_home_override" ]]; then
+      export CODEX_HOME="$codex_home_override"
+      command+=(--pass CODEX_HOME)
+    fi
+    if [[ "$codex_mode" == local ]]; then
+      local local_model
+      local_model="$(codex_local_model_for_role verifier "$repo_root" "$verifier_identity")"
+      codex_local_preflight "$local_model" || return 1
+      model_args=(--oss --local-provider=ollama --model "$local_model")
+    else
+      model_args=(--model "$(codex_cloud_model_for_identity "$verifier_identity")")
+    fi
+    codex_approval_argv
+    codex_state_argv_for_repo "$repo_root"
+    command+=(-- codex exec -C "$work_dir" --ephemeral "${model_args[@]}"
+      --sandbox "$(resolve_codex_sandbox_for_card "$repo_root" "")"
+      ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"}
+      ${AUTOMETTA_CODEX_APPROVAL_ARGV[@]+"${AUTOMETTA_CODEX_APPROVAL_ARGV[@]}"}
+      ${AUTOMETTA_CODEX_STATE_ARGV[@]+"${AUTOMETTA_CODEX_STATE_ARGV[@]}"} "$prompt")
+  fi
+
+  local started pid rc=0 result=pass dispatch_id
+  started="$(date -u +%s)"
+  (
+    cd "$work_dir" || exit 1
+    if [[ "$family" == claude ]]; then
+      run_classify_with_timeout "$timeout_seconds" "${command[@]}" | "$script_dir/claude-token-log.sh" ||
+        exit "${PIPESTATUS[0]}"
+      exit 0
+    fi
+    run_classify_with_timeout "$timeout_seconds" "${command[@]}"
+  ) </dev/null >"$log_path" 2>&1 &
+  pid=$!
+  AUTOMETTA_LOG_STREAMS=1 "$script_dir/register-agent.sh" "$repo_root" "$pid" verifier "$family" \
+    "$verifier_identity" "$card_path" "$log_path" "$timeout_seconds" "$work_dir" >/dev/null 2>&1 || true
+  wait "$pid" || rc=$?
+  (( rc == 0 )) || result=aborted
+  dispatch_id="$stage_id:verifier:classify:$pid:$started"
+  budget_account_tokens_from_dispatch "$repo_root" "$log_path" verifier "" "$started" "$family" || true
+  # shellcheck source=./cost-log.sh
+  source "$script_dir/cost-log.sh"
+  costlog_append "$repo_root" "$stage_id" verifier "$verifier_identity" "$log_path" \
+    "$(( $(date -u +%s) - started ))" "$result" "" "$started" "$dispatch_id" || true
+  return "$rc"
+}
+
+run_classify_with_timeout() {
+  # Stop the op-fetch process group so a timed-out agent cannot write an answer later.
+  python3 -c '
+import os
+import signal
+import subprocess
+import sys
+
+with subprocess.Popen(sys.argv[2:], start_new_session=True) as child:
+    def stop_group():
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def interrupted(signum, frame):
+        stop_group()
+        sys.exit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, interrupted)
+    try:
+        status = child.wait(timeout=int(sys.argv[1]))
+    except subprocess.TimeoutExpired:
+        status = 124
+    finally:
+        stop_group()
+sys.exit(status if status >= 0 else 128 - status)
+' "$@"
+}
+
 main() {
   if [[ "${1:-}" == "--check-route" ]]; then
     [[ $# -eq 3 ]] || exit 2
@@ -783,6 +898,7 @@ main() {
 
   if [[ $# -lt 2 || $# -gt 3 ]]; then
     log_msg "usage: $0 <stage-card-path> <repo-root> [work-dir]"
+    log_msg "       $0 --classify <stage-card-path> <repo-root> <work-dir> <verdict-path> <criteria-json>"
     log_msg "       $0 --print-transport <claude|codex> [repo-root]"
     exit 1
   fi
@@ -1048,5 +1164,11 @@ main() {
   printf '%s\n' "$pid"
 }
 
+if [[ "${1:-}" == --classify ]]; then
+  [[ $# -eq 6 ]] || exit 2
+  shift
+  classify_verifier_failure "$@"
+  exit "$?"
+fi
 trap 'reserve_refusal_status $?' EXIT
 main "$@"
