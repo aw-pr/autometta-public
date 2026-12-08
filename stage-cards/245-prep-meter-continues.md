@@ -53,15 +53,21 @@ Path claims: `scripts/lib/prep-meter.py`, `skills/autometta-card-review/SKILL.md
 - The meter still delivers nothing after `prep-stop` or admission, and nothing to subagents or forks.
 - Do not change `scripts/lib/prep-usage.py` or the receipt format. Do not change the hook's 2-second receipt deadline.
 - Keep the edit to the card-review skill inside "Snapshot preparation usage". Cards 246 and 247 edit other sections of the same file after this card lands.
+- Baseline: 14 frozen contracts are red on the preparation base and excluded from the regression gate as unchanged from base (`docs/reviews/2026-12-08-batch-245-254-baseline.md`). None of them reads this card's claimed files.
 
 ## Checks
 
 - red: bash scripts/prep-meter-continues-contract-smoke.sh
 - green: bash scripts/prep-meter-contract-smoke.sh
+- green: bash scripts/oracle-and-card-review-guidance-contract-smoke.sh
+- green: bash scripts/loop-policy-docs-contract-smoke.sh
+- green: bash scripts/outlier-uncached-smoke.sh
+- green: bash scripts/repo-hold-contract-smoke.sh
+- green: bash scripts/wake-lease-until-contract-smoke.sh
 
 ## Acceptance criteria
 
-1. Both seats run every Check and require exit 0. The frozen oracle covers these cases, and they are the whole of the frozen coverage. `multiples`: crossing 50 and 100 together gives exactly those two lines; nothing below 200%; exactly one 200% line naming 203 of 100; no repeat; a jump to 403 gives exactly the 300% and 400% lines; nothing after `prep-stop`. `late-claude` and `late-codex`: a transcript with a record at 2020-01-01T00:00:00 before `prep-start` gets the 50% notice plus exactly one late-start line naming the card, that timestamp and the meter's start instant. The 100% delivery that follows in the same Claude chat has no late-start line. `in-time`: a chat whose transcript began after the start gets only the threshold line.
+1. Both seats run every Check and require exit 0. The green Checks after the frozen smoke are regressions that read the same files. The frozen oracle covers these cases, and they are the whole of the frozen coverage. `multiples`: crossing 50 and 100 together gives exactly those two lines; nothing below 200%; exactly one 200% line naming 203 of 100; no repeat; a jump to 403 gives exactly the 300% and 400% lines; nothing after `prep-stop`. `late-claude` and `late-codex`: a transcript with a record at 2020-01-01T00:00:00 before `prep-start` gets the 50% notice plus exactly one late-start line naming the card, that timestamp and the meter's start instant. The 100% delivery that follows in the same Claude chat has no late-start line. `in-time`: a chat whose transcript began after the start gets only the threshold line.
 2. Card 223's frozen smoke passes unchanged.
 3. The independent verifier reads deliverables 3 and 4 against the rules above: further multiples, the once-per-chat late-start line, a live receipt at each checkpoint, and `prep-start` before the first authoring turn. It also confirms that the help text no longer says 50% and 100% only. These are the complete prose cases. Anything further the verifier finds goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 

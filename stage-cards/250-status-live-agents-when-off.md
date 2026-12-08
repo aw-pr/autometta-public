@@ -49,16 +49,21 @@ Path claims: `scripts/status.sh`, `MANUAL.md`.
 - Enabled repos render exactly as today. Card 107's frozen smoke (`scripts/status-loop-smoke.sh`) stays green unchanged.
 - Read-only: status never deletes, rewrites or prunes registry files, and never signals a process other than with `kill -0`.
 - A malformed or unreadable registry file is skipped without failing the command or printing an error into the table.
+- Baseline: 14 frozen contracts are red on the preparation base and excluded from the regression gate as unchanged from base (`docs/reviews/2026-12-08-batch-245-254-baseline.md`). None of them reads this card's claimed files.
 
 ## Checks
 
 - red: bash scripts/status-live-agents-when-off-contract-smoke.sh
 - green: bash scripts/status-loop-smoke.sh
 - green: bash scripts/ticker-fit-smoke.sh
+- green: bash scripts/repo-hold-contract-smoke.sh
+- green: bash scripts/wake-lease-until-contract-smoke.sh
+- green: bash scripts/launchagent-fleet-smoke.sh
+- green: bash scripts/honest-budget-limits-contract-smoke.sh
 
 ## Acceptance criteria
 
-1. Both seats run every Check and require exit 0. The frozen oracle covers these cases, which are the whole of its coverage. An off repo with one live and one dead registration reads `off` and `in-flight` and has exactly one `in flight:` line, under its row, naming verifier, codex, the live pid and `72-viewer-thing`. The dead pid is not listed. An off repo with no registrations, and an off repo with only a dead registration, both print the unchanged `off - - - -` row. In the compact layout (60 columns) the live agent is listed and the status line reads `in-flight`.
+1. Both seats run every Check and require exit 0. The green Checks after the frozen smoke are regressions that read the same files. The frozen oracle covers these cases, which are the whole of its coverage. An off repo with one live and one dead registration reads `off` and `in-flight` and has exactly one `in flight:` line, under its row, naming verifier, codex, the live pid and `72-viewer-thing`. The dead pid is not listed. An off repo with no registrations, and an off repo with only a dead registration, both print the unchanged `off - - - -` row. In the compact layout (60 columns) the live agent is listed and the status line reads `in-flight`.
 2. The independent verifier reads the diff for the read-only and malformed-file constraints and reads the `MANUAL.md` row. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test

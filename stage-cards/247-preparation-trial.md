@@ -17,8 +17,8 @@
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
-- **Amendment authority:** park
-- **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md). A skill-text card keeps the same pairing; there is no reason for a frontier tier. Amendment authority is park because the criteria are prose and the operator owns the trial's terms.
+- **Amendment authority:** decide-and-flag
+- **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md). A skill-text card keeps the same pairing; there is no reason for a frontier tier.
 - **Open decisions:** none
 - **Cold read:** pooled batch cold read by the Codex family, recorded in the preparation receipt.
 
@@ -58,15 +58,19 @@ Path claims: `skills/autometta-card-review/SKILL.md`, `skills/autometta-oracle/S
 - Card 246's frozen smoke stays green: the oracle negative-case cross-check and the live-terminal seeding rule stay, and the retired GPT-6.1 Sol verifier rule stays gone.
 - Keep every existing heading in the three skills (`## 1. Interview, briefly`, `## 3. Cold read by the other family`, `### Snapshot preparation usage`, `## Procedure` and the rest).
 - No new card-time check, lint rule or script change.
+- Baseline: 14 frozen contracts are red on the preparation base and excluded from the regression gate as unchanged from base (`docs/reviews/2026-12-08-batch-245-254-baseline.md`). None of them reads this card's claimed files.
 
 ## Checks
 
 - red: bash scripts/preparation-trial-contract-smoke.sh
 - red/green after 246-card-time-check-updates: bash scripts/card-time-check-updates-contract-smoke.sh
+- green: bash scripts/oracle-and-card-review-guidance-contract-smoke.sh
+- green: bash scripts/loop-policy-docs-contract-smoke.sh
+- green: bash scripts/card-test-contract-smoke.sh
 
 ## Acceptance criteria
 
-1. Both seats run every Check and require exit 0. The frozen oracle's seven cases are the whole of its coverage. `tiers_defined`, `optional_steps`, `deterministic_gates`, `batch_rules` and `dates_and_thresholds` read the trial section paragraph by paragraph for the terms listed in deliverable 1. The `Trial start` line must carry `pending cutover` or an ISO date. `other_skills_follow` reads oracle step 8 and run-design section 5 for "ordinary" and "trial". `kept_rules` checks the five existing headings and strict lint remain.
+1. Both seats run every Check and require exit 0. The green Checks after the frozen smoke are regressions that read the same files. The frozen oracle's seven cases are the whole of its coverage. `tiers_defined`, `optional_steps`, `deterministic_gates`, `batch_rules` and `dates_and_thresholds` read the trial section paragraph by paragraph for the terms listed in deliverable 1. The `Trial start` line must carry `pending cutover` or an ISO date. `other_skills_follow` reads oracle step 8 and run-design section 5 for "ordinary" and "trial". `kept_rules` checks the five existing headings and strict lint remain.
 2. Card 246's frozen smoke passes.
 3. The independent verifier reads the diff against the dispatch base. The trial text is one section plus the two pointers, and reverting the commit would leave cards 245 and 246's text intact. The tier definitions match the design, and the thresholds and two-week term match the Decision section of the yield review. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 

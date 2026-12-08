@@ -57,16 +57,20 @@ Path claims: `skills/autometta-oracle/SKILL.md`, `skills/autometta-card-review/S
 - The cold-read command in card-review section 3 (`-m gpt-6.1-sol`) chooses the cold reader, not a verifier. Leave it.
 - Edit card-review only in "1. Interview, briefly". Card 245 edits "Snapshot preparation usage" before this card; card 247 edits the preparation tiers after it. Keep every existing `##` heading.
 - No new card-time check beyond the two rules above (the trial in card 247 freezes the set).
+- Baseline: 14 frozen contracts are red on the preparation base and excluded from the regression gate as unchanged from base (`docs/reviews/2026-12-08-batch-245-254-baseline.md`). `card-check-contract-smoke.sh` and `shared-preflight-contract-smoke.sh` exercise `scripts/card-lint.sh` and are red on base for reasons unrelated to the `verifier-model` NOTE; their first failures must not change.
 
 ## Checks
 
 - red: bash scripts/card-time-check-updates-contract-smoke.sh
 - green: bash scripts/tier-checks-contract-smoke.sh
 - green: bash scripts/card-lint-smoke.sh
+- green: bash scripts/oracle-and-card-review-guidance-contract-smoke.sh
+- green: bash scripts/loop-policy-docs-contract-smoke.sh
+- green: bash scripts/card-test-contract-smoke.sh
 
 ## Acceptance criteria
 
-1. Both seats run every Check and require exit 0. The frozen oracle's four cases are the whole of its coverage. `lint_note_retired`: a GPT-6.2 Sol verifier card is OK under `--strict` with no `verifier-model` text, and a GPT-6.1 Sol control is OK. `skills_rule_retired`: run-design no longer prefers GPT-6.1 Sol or names `verifier-model` or P-20261130-4abc, card-review no longer chooses GPT-6.1 Sol for a Codex verifier seat or cites 4abc, and run-design keeps the Fable and Astra paragraph. `oracle_negative_crosscheck`: one paragraph of oracle Procedure names a negative case, later or positive cases, the same rows, and reachability or reasoning. `review_live_terminal_seeding`: one paragraph of the card-review interview names a live terminal (or tmux or populated rows), seeding, the verifier, and a fixture, script or replay.
+1. Both seats run every Check and require exit 0. The green Checks after the frozen smoke are regressions that read the same files. The frozen oracle's four cases are the whole of its coverage. `lint_note_retired`: a GPT-6.2 Sol verifier card is OK under `--strict` with no `verifier-model` text, and a GPT-6.1 Sol control is OK. `skills_rule_retired`: run-design no longer prefers GPT-6.1 Sol or names `verifier-model` or P-20261130-4abc, card-review no longer chooses GPT-6.1 Sol for a Codex verifier seat or cites 4abc, and run-design keeps the Fable and Astra paragraph. `oracle_negative_crosscheck`: one paragraph of oracle Procedure names a negative case, later or positive cases, the same rows, and reachability or reasoning. `review_live_terminal_seeding`: one paragraph of the card-review interview names a live terminal (or tmux or populated rows), seeding, the verifier, and a fixture, script or replay.
 2. `scripts/card-lint-smoke.sh` passes, with its frozen block unchanged and its tail asserting the NOTE is absent.
 3. The independent verifier reads deliverables 1 and 2 for the rules above and the cited cards, and checks that the diff adds no other card-time check. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
