@@ -163,8 +163,13 @@ enough that its diff fits one sentence:
    worktree, command, exit status and observed result with the card evidence.
    Record an unavailable capability as an environment gap and preserve the
    cause separately from the result of any product assertion that ran.
-   For a Codex verifier seat choose GPT-6.1 Sol, not GPT-6.2 Sol
-   (autometta-run-design section 2; P-20261130-4abc).
+
+   A criterion judged by observing a live terminal such as tmux with
+   populated rows must name how the verifier seeds those rows. Specify a
+   fixture collector, a harness path or a seeded replay script shipped with
+   the card. Cat-herdr card 38 required populated tmux rows without saying
+   how to seed them.
+
 3. **Baseline.** Fill in `## Checks` with each literal command and the red
    or green result expected on the base. Use the card-test replay below for
    host and Codex evidence. Pin the planning revision by commit SHA and run

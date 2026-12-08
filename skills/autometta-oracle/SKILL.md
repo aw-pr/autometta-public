@@ -95,6 +95,11 @@ exemption for a card with executable acceptance.
    - For each “never” or “does not” constraint, list every level or state
      it covers and freeze a case that measures each one. Record any
      uncovered level or state as a gap on the card.
+   - For each negative assertion such as “does not contain X” or “never X”,
+     check whether a later positive case requires X on any of the same rows.
+     Prove the later case reachable in the base red's environment or record
+     on the card why the two cases can both pass. Cat-herdr card 44 forbade
+     the repo name in every child row and then required it in one.
    - If the card states its grammar in a table, freeze one assertion per row.
    - For a case that captures replay or animation frames, bind each frame
      to a measured playback position. Record the observed round and cycle
