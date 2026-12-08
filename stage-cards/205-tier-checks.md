@@ -81,7 +81,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/tier-checks-contract-smoke.sh`
-- **Assertions digest:** `sha256:7b124e3d7ab1b0655bd923b95226850306a3ae6fc6b8f6b454f3991d18d0e9c9`
+- **Assertions digest:** `sha256:b2d4ef18ebefc751f86b3960349720c7f0eb2433961126882cbbe922238f2865`
 - **Oracle proof:** Eleven cases, one runnable alone with `bash scripts/tier-checks-contract-smoke.sh <case>`. Red on 30 November 2026 at 0f61f04, exit 1 in about 1 second, for the card's reasons: the lint cases fail because no `worker-tier` note exists (the fixture cards are clean under `--strict`, so the note is the only thing missing); `panel-labels` fails on `Claude Opus 5 <claude-opus-5@local>` against the dispatched `claude-opus-5-5`; `model-defaults` fails only on the missing registry sentence in the models.sh header (the five values already match); `requeue-skill` fails on the sentence "not the card's Metadata". Green on the base, proving the fixtures and holding what must not move: `at-tier-workers`, `ordinary-card-quiet`, `advisory-only` and `frontier-note-unchanged`. A throwaway reference in a temporary copy of the scripts (a 10-line `worker-tier` note in `scripts/card-lint.sh`, the two panel labels and the panel header, one models.sh comment line and the requeue skill's step 4) passed all eleven cases (the requeue case checks key terms, accepting "stage record" or "state record"); it was discarded and nothing from it is in the tree. The test reads the three panel labels by evaluating their `PANELLIST_` lines with a stand-in for `agent-whoami`, because the panel script cannot be sourced without running it.
 
 ## Out of scope
@@ -106,3 +106,8 @@ Worker writes `state/envelopes/205-tier-checks.json`. Verifier writes `state/ver
 ## Family-specific notes
 
 The Codex worker runs under workspace-write: the frozen test and the regressions use only temporary directories, start no agent, need no network and no GUI, and read no file outside the repository. The registry file is outside the repository and is not needed by the worker. The regressions need a Python with `yaml` and `jsonschema`, which the smokes find themselves.
+
+## Amendment, 8 December 2026
+
+The operator approved retiring the "prefer GPT-6.1 Sol as verifier" rule and its `verifier-model` NOTE in the 8 December weekly review (P-20261208-3678 evidence, batch 245 to 254 design, card 246). Preparing card 246, the orchestrator removed the single assertion in `case_composes_with_verifier_note` that required exactly one `verifier-model` note for a GPT-6.2 Sol verifier. The two assertions that the note is absent for other pairings stay, as does every worker-tier assertion. Previous digest `sha256:7b124e3d7ab1b0655bd923b95226850306a3ae6fc6b8f6b454f3991d18d0e9c9`; new digest `sha256:b2d4ef18ebefc751f86b3960349720c7f0eb2433961126882cbbe922238f2865`. The amended smoke passes on dev before and after card 246.
+

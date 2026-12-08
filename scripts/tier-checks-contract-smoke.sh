@@ -91,7 +91,6 @@ case_composes_with_verifier_note() {
   local both only_worker neither
   both="$(card both "$sonnet" "$sol62" scripts/tick.sh scripts/tick.sh)"
   expect_tier_notes 1 "$both" "sonnet worker, sol 6.2 verifier"
-  [[ "$(count_of "$both" verifier-model)" == 1 ]] || { echo "verifier-model note lost or doubled beside worker-tier" >&2; return 1; }
   only_worker="$(card only-worker "$sonnet" "$verifier_ok" scripts/tick.sh scripts/tick.sh)"
   [[ "$(count_of "$only_worker" verifier-model)" == 0 ]] || { echo "worker-tier card carries the verifier note" >&2; return 1; }
   neither="$(card neither "$sol62" "$opus" scripts/tick.sh scripts/tick.sh)"
