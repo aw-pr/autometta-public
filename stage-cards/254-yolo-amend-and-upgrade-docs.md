@@ -51,6 +51,7 @@ The yolo skill says a referee amend, meaning-changing included, is the harness's
 Path claims: `skills/yolo/SKILL.md`, `CLAUDE.md`.
 
 - Do not edit `AGENTS.md`; it must stay a symlink to `CLAUDE.md`.
+- The oracle rejects any line in the upgrade section where `--version` is followed by "should match". The sentence about `--version` must say what it reports without that phrase.
 - Frozen guidance smokes that read the yolo skill stay green unchanged: `loop-policy-docs-contract-smoke.sh` (fix loop, referee and conflict-rule terms), `oracle-and-card-review-guidance-contract-smoke.sh` ("the ceiling is ten"), `repo-hold-contract-smoke.sh` and `honest-budget-limits-contract-smoke.sh`.
 - British English, no em dashes, no banned vocabulary (the repo's prose rules).
 - Baseline: 14 frozen contracts are red on the preparation base and excluded from the regression gate as unchanged from base (`docs/reviews/2026-12-08-batch-245-254-baseline.md`). `escalations-and-yolo-guidance-contract-smoke.sh` reads this skill and is red on base at "233: 1: missing recovery log". Its first failure must not change.

@@ -39,8 +39,8 @@ Automatic registration claims only a subscriber repo's scope. `fleet` is claimed
 ## Deliverables
 
 1. `scripts/lib/wakeups.py` `observe()`: a human-started chat registers only when `scope_for(cwd)` names a subscriber repo. Outside one it registers nowhere and never takes the `fleet` slot, live or lapsed. Owners already held by that chat keep today's renewal, pending and close handling.
-2. `scripts/lib/wakeups.py` `scope_for()` and `main()` `enable`: with neither `--repo` nor `--fleet`, `enable` uses the subscriber repo containing the working directory. Outside one it exits non-zero, changes nothing, and prints a message naming `--repo` and `--fleet`. `enable` with no chat session (host enable only) is unchanged.
-3. `scripts/lib/wakeups.py`: a `release <family> --session <id>` command. It sets `closed` on every owner slot that the (family, session) pair holds and leaves other sessions' slots alone. It exits non-zero and changes nothing when the session holds no slot, or when any of its slots has an outstanding wake (`pending`). The message then points at `acknowledge`. A released slot can be claimed again through `enable`. `scripts/wakeups.sh` passes the verb through unchanged.
+2. `scripts/lib/wakeups.py` `scope_for()` and `main()` `enable`: with neither `--repo` nor `--fleet`, `enable` uses the subscriber repo containing the working directory. Outside one it exits non-zero, changes nothing, and prints a final error line naming `--repo` and `--fleet`. `enable` with no chat session (host enable only) is unchanged.
+3. `scripts/lib/wakeups.py`: a `release <family> --session <id>` command. It sets `closed` on every owner slot that the (family, session) pair holds and leaves other sessions' slots alone. It exits non-zero and changes nothing when the session holds no slot, or when any of its slots has an outstanding wake (`pending`). The final error line then points at `acknowledge`. A released slot can be claimed again through `enable`. `scripts/wakeups.sh` passes the verb through unchanged.
 4. `scripts/lib/test_wakeups.py`: adjust any unfrozen test that relied on the fleet fallback. Add none that weakens this card's cases.
 5. Docs: in `docs/tick-loop.md` and `docs/setup.md`, automatic registration is repo-only, `--fleet` is the only way to claim the fleet slot, and `release` exists. In `skills/autometta-setup/SKILL.md`, replace "Use `--fleet` for a fleet fallback." with wording that `--fleet` explicitly claims the fleet slot.
 
@@ -78,7 +78,7 @@ Path claims: `scripts/lib/wakeups.py`, `scripts/wakeups.sh`, `scripts/lib/test_w
 ## Contract test
 
 - **Test file:** `scripts/fleet-slot-explicit-contract-smoke.sh`
-- **Assertions digest:** `sha256:9f1a95ab3e3bc5327307ccad41b14186f2af547054f51eac1869ba671766ff34`
+- **Assertions digest:** `sha256:cab7a73727270c22f73056b6ddb5b8efba8596c41bb253b53499d570619b4176`
 - **Oracle proof:** On dev `3664814`, each case run alone:
   - `observe_outside_repo` exits 1 because the stray chat claimed `fleet`.
   - `lapsed_fleet_not_taken` exits 1 at "a stray chat took over a lapsed fleet slot".

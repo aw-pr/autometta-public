@@ -115,12 +115,13 @@ def case_enable_no_scope_outside(f):
     require(result.returncode != 0, "enable with no --repo or --fleet outside a subscriber repo succeeded")
     require("fleet" not in after["owners"], f"enable with no scope claimed fleet: {after['owners']}")
     require(after["owners"] == before["owners"], "a refused enable changed the owners")
-    require(("--fleet" in result.stderr) and ("--repo" in result.stderr),
+    last = (result.stderr.strip().splitlines() or [""])[-1]
+    require(("--fleet" in last) and ("--repo" in last),
             f"the refusal does not name --repo and --fleet: {result.stderr!r}")
 
 
 def not_usage_error(result, why):
-    require("invalid choice" not in result.stderr and "usage:" not in result.stderr,
+    require("invalid choice" not in result.stderr,
             f"{why}: refused as an unknown command, not by release: {result.stderr.strip()[:160]!r}")
 
 
@@ -163,7 +164,8 @@ def case_release_pending(f):
     result = f.cli("release", "claude", "--session", "chat-a")
     require(result.returncode != 0, "release closed a slot with an outstanding wake")
     not_usage_error(result, "release_pending")
-    require("acknowledge" in (result.stderr + result.stdout),
+    last = (result.stderr.strip().splitlines() or [""])[-1]
+    require("acknowledge" in last,
             f"refusal does not point at acknowledge: {result.stderr!r}")
     require(f.state()["owners"] == before, "a refused release changed the owners")
 

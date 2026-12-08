@@ -135,6 +135,8 @@ def case_gap_passes(s):
     rc, rows = s.card_test(card)
     require(status(rows, "sandbox-check-2") == "PASS", f"a declared gap that passes is not PASS: {rows['sandbox-check-2']}")
     require(rc == 0, f"card-test exit {rc}")
+    out = s.add_stage(card)
+    require("WARN card-test" not in out, f"add-stage warned on an all-passing receipt: {out}")
 
 
 def case_host_not_covered(s):
