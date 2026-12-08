@@ -251,7 +251,7 @@ jq -r 'select(.role=="verifier") | "\(.stage_id) hit=\(.cache_hit_rate)"' state/
 ### Preparation meter
 
 Run `autometta prep-start CARD --checkpoint TOKENS` in the target repository
-at the start of authoring. Use a positive cache-inclusive token count, normally
+before the chat's first authoring turn. Use a positive cache-inclusive token count, normally
 10% of the estimate for one worker and verifier attempt. The command prints
 the UTC start for the full receipt. One card can be active per repository.
 
@@ -260,11 +260,16 @@ sibling `<transcript-stem>/subagents/agent-*.jsonl` files. Repeat
 `--source ROLE FAMILY FILE` at start for additional `preparation` or
 `cold-read` files from `claude` or `codex`, including separately located
 Codex child transcripts. Each chat receives the card, measured tokens and
-checkpoint at the first eligible hook at or above 50% and 100%. A jump across
-both produces two lines. Missing or incomplete readings defer delivery.
+checkpoint at 50% and each whole multiple of the checkpoint (100%, 200%,
+300% and so on). The first eligible hook after a jump reports one line for
+each newly crossed threshold in ascending order. If the transcript began
+before `prep-start`, the first notice also gives the uncounted span from
+the first transcript record to the meter's start, with both instants in UTC.
+That line appears once per chat. Missing or incomplete readings defer delivery.
 Known tokens still count when a price is unavailable.
 
-Take the full receipt at checkpoint and admission. The operator's checkpoint
+Take a live `autometta prep-usage` receipt for the full scope at each checkpoint
+notice and take another at admission. The operator's checkpoint
 decision, budget and admission rules still apply. Run `autometta prep-stop`
 to end the interval explicitly. Insertion of the active card also ends it.
 A failed insertion or insertion of a different card leaves measurement active.

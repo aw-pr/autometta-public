@@ -69,7 +69,7 @@ attempt; it must not become a second implementation before the worker starts.
 
 ### Snapshot preparation usage
 
-Before drafting the card or its test, start the meter in the target repo
+Run `prep-start` in the target repo before the chat's first authoring turn,
 with a positive cache-inclusive token checkpoint. Use 10% of the estimated
 tokens for one worker and verifier attempt when a comparable estimate exists.
 
@@ -94,8 +94,12 @@ prep_autometta prep-start "$card" --checkpoint "$checkpoint_tokens"
 The eligible parent hook supplies its transcript and includes Claude's
 matching subagent files. Repeat `--source ROLE FAMILY FILE` for additional
 authoring, child or cold-read files, including independently located Codex
-children. Use the roles `preparation` and `cold-read`. Each chat sees a line
-at 50% and 100%, with both lines together if usage jumps across both.
+children. Use the roles `preparation` and `cold-read`. Each chat sees one line
+at 50% and each whole multiple of the checkpoint (100%, 200%, 300% and so on).
+If usage jumps across several thresholds, all newly crossed thresholds are
+reported together. If the transcript began before `prep-start`, the first
+notice also reports the uncounted span from the first transcript record to
+the meter's start. That line appears once per chat.
 An incomplete reading defers delivery until usage is available. A missing
 price still permits a token notice. The operator decides how to proceed at
 the checkpoint. Budget and admission rules continue to apply. Successful
@@ -103,9 +107,10 @@ insertion of this card ends the meter, or run `prep_autometta prep-stop` from
 the same target repo using the function above.
 
 Record the UTC start and explicit transcript paths against the card or run
-when authoring starts. At the preparation checkpoint and again at admission,
-use the same start and include all authoring and cold-read sessions for that
-scope. Add one `--source` per transcript in attribution order.
+when authoring starts. At each checkpoint notice, take a live
+`autometta prep-usage` receipt for the full scope. Take another receipt at
+admission. Use the same start and include all authoring and cold-read sessions
+for that scope. Add one `--source` per transcript in attribution order.
 
 ```sh
 autometta prep-usage --since "$authoring_started_utc" --until "$checkpoint_utc" \

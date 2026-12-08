@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,18 @@ def read_receipt(family, transcript):
     os.execv(sys.executable, args)
 
 
+def transcript_start(family, transcript):
+    usage = import_module("prep-usage")
+    source = usage.Source("preparation", family, str(transcript))
+    with transcript.open("rb") as stream:
+        for _, record in source.records(stream, os.fstat(stream.fileno()).st_size):
+            at = usage.instant(record.get("timestamp"))
+            if family == "codex" and record.get("type") == "session_meta":
+                at = usage.instant(usage.mapping(record.get("payload")).get("timestamp")) or at
+            if at is not None:
+                return at.astimezone(timezone.utc)
+
+
 def pending(cwd, family, session, transcript, stack):
     if not transcript or not (home() / "prep-meter").is_dir():
         return
@@ -64,21 +77,28 @@ def pending(cwd, family, session, transcript, stack):
     state = json.loads(path.read_text())
     chat = hashlib.sha256(json.dumps([family, session]).encode()).hexdigest()
     last = state["delivered"].get(chat, 0)
-    if last >= 100:
-        return
+    transcript = cwd / transcript
     receipt = json.loads(subprocess.check_output(
-        [sys.executable, "-B", __file__, "read-receipt", family, str(cwd / transcript)],
+        [sys.executable, "-B", __file__, "read-receipt", family, str(transcript)],
         input=json.dumps(state).encode(), stderr=subprocess.DEVNULL, timeout=2,
     ))
     if not receipt["complete"]:
         return
     tokens = receipt["totals"]["total_tokens"]
     checkpoint = state["checkpoint"]
-    crossed = [p for p in (50, 100) if last < p and tokens * 100 >= checkpoint * p]
+    crossed = list(range((last // 100 + 1) * 100, (tokens // checkpoint + 1) * 100, 100))
+    if last == 0 and tokens * 2 >= checkpoint:
+        crossed.insert(0, 50)
     if crossed:
         state["delivered"][chat] = crossed[-1]
         lines = [f"Preparation {state['card']} reached {p}% ({tokens} of {checkpoint} tokens)."
                  for p in crossed]
+        if last == 0:
+            first = transcript_start(family, transcript)
+            since = datetime.fromisoformat(state["since"]).astimezone(timezone.utc)
+            if first is not None and first < since:
+                lines.append(f"Preparation {state['card']} started late. The span from "
+                             f"{first.isoformat()} to {since.isoformat()} is not counted.")
         return path, state, lines
 
 
@@ -103,7 +123,8 @@ def delivery(cwd, family, session, transcript):
 def main():
     parser = argparse.ArgumentParser(prog="autometta")
     commands = parser.add_subparsers(dest="command", required=True)
-    start = commands.add_parser("prep-start", description="Report 50% and 100% usage in the parent chat.")
+    start_help = "Report usage at 50% and each whole multiple of the checkpoint in the parent chat."
+    start = commands.add_parser("prep-start", description=start_help, help=start_help)
     start.add_argument("card")
     start.add_argument("--checkpoint", type=int, required=True, help="positive cache-inclusive token allowance")
     start.add_argument("--source", nargs=3, action="append", default=[], metavar=("ROLE", "FAMILY", "FILE"),
