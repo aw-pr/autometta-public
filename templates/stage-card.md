@@ -106,6 +106,10 @@ Omit the line for ordinary landings and planned automatic progression.
 <!--
 A card is not queued until Open decisions reads `none`. Every design question the card has not settled is listed here as a numbered open question; each answer is written into the card section it belongs to (Objective, Constraints, Acceptance criteria), never left in chat. `scripts/card-lint.sh --strict` enforces this. `scripts/add-stage.sh` does not read the line. -->
 - **Open decisions:** <<none-or-numbered-open-questions>>
+<!-- To declare a known gap, add `- **Seat gap:** check N: CAUSE` under
+Metadata, once per affected Checks row. Number the rows from 1 in card order
+and give the cause. This covers only the worker-seat replay. Card-test records
+GAP when that replay runs and its result differs from the expected colour. -->
 
 ## Surfacing concern
 

@@ -345,6 +345,8 @@ pin when it does; do not trade it down by default. Commit the card and oracle
 on the base and run `autometta card-test REPO CARD`. Review mismatches and
 any WARN about unavailable sandbox evidence. Queue insertion reads the
 receipt and warns if it is absent, unreadable, stale or contains a FAIL.
+Declare each known worker-seat gap with its cause using `- **Seat gap:** check N: CAUSE`,
+and treat the resulting GAP as a replay mismatch.
 
 A check this review needed that lint does not make, a lint pass that
 `add-stage.sh` then refused, or a template heading that misled the author

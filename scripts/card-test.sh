@@ -221,7 +221,7 @@ def tool_result(check, argv, *, lint=False):
         return None
 
 
-def replay(check, colour, command=None, *, test_file=None, sandbox=False):
+def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_cause=None):
     try:
         with checkout() as (clone, local_env):
             deadline = time.monotonic() + args.timeout
@@ -273,7 +273,12 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False):
         reason = f"expected {colour}, exit {rc}"
         if not matched and detail:
             reason += f": {detail}"
-        record("PASS" if matched else "FAIL", check, reason)
+        if matched:
+            record("PASS", check, reason)
+        elif sandbox and gap_cause:
+            record("GAP", check, f"{reason} (declared seat gap: {gap_cause})")
+        else:
+            record("FAIL", check, reason)
     except ImplicitDependenciesUnavailable as exc:
         record("WARN", check, str(exc))
     except (ReplayError, OSError) as exc:
@@ -397,14 +402,15 @@ def replay_checks(checks):
             yield after if landed else before, command, None
 
 
-def run_checks(checks, *, sandbox=False):
+def run_checks(checks, *, sandbox=False, seat_gaps=()):
     prefix = "sandbox-check-" if sandbox else "check-"
+    gap_causes = {gap["check"]: gap["cause"] for gap in seat_gaps}
     for number, (colour, command, warning) in enumerate(checks, 1):
         check = f"{prefix}{number}"
         if warning:
             record("WARN", check, warning)
         else:
-            replay(check, colour, command, sandbox=sandbox)
+            replay(check, colour, command, sandbox=sandbox, gap_cause=gap_causes.get(number))
 
 
 def check_card():
@@ -426,7 +432,7 @@ def check_card():
     run_checks(checks)
     if checks and codex_seat(plan):
         try:
-            run_checks(checks, sandbox=True)
+            run_checks(checks, sandbox=True, seat_gaps=plan["seat_gaps"])
         except SandboxUnavailable as exc:
             record("WARN", "sandbox", str(exc))
     check_inputs(plan["inputs"])

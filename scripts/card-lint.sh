@@ -60,6 +60,7 @@ def repository_root(card_path):
 
 def sections_from(lines):
     sections = {}
+    metadata_rows = []
     current = None
     fence = ""
     comment = False
@@ -71,6 +72,8 @@ def sections_from(lines):
             sections.setdefault(current, []).append([])
         elif current is not None:
             sections[current][-1].append(line)
+            if current == "Metadata" and not fence and not comment:
+                metadata_rows.append(line)
         if fence:
             if re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line):
                 fence = ""
@@ -78,7 +81,7 @@ def sections_from(lines):
             fence = marker[1]
         elif "<!--" in line or "-->" in line:
             comment = line.rfind("<!--") > line.rfind("-->")
-    return sections
+    return sections, metadata_rows
 
 
 def section_with_prefix(sections, prefix):
@@ -112,6 +115,27 @@ def declared_checks(sections, dependencies):
         else:
             checks.append((before, command, (after, dependency)))
     return checks, None
+
+
+def declared_seat_gaps(metadata_rows, check_count, findings):
+    gaps = {}
+    check_numbers = {str(number): number for number in range(1, check_count + 1)}
+    label = "- **Seat gap:**"
+    for line in metadata_rows:
+        if not line.startswith(label):
+            continue
+        row = re.fullmatch(r"\s*check\s+([0-9]+)\s*:(.*)", line[len(label):])
+        if row is None or not (cause := row[2].strip()):
+            findings.append(("seat-gap", f"expected '- **Seat gap:** check N: CAUSE', found {line!r}"))
+            continue
+        number = check_numbers.get(row[1].lstrip("0"))
+        if number is None:
+            findings.append(("seat-gap", f"check {row[1]} does not name an existing Checks row"))
+        elif number in gaps:
+            findings.append(("seat-gap", f"check {number} has more than one Seat gap declaration"))
+        else:
+            gaps[number] = cause
+    return [dict(check=number, cause=cause) for number, cause in gaps.items()]
 
 
 def outside_fences(lines):
@@ -323,7 +347,7 @@ def lint_card(argument):
     card = read_card(card_path)
     lines = card.removesuffix("\n").split("\n")
 
-    sections = sections_from(lines)
+    sections, metadata_rows = sections_from(lines)
     metadata = outside_fences(section_with_prefix(sections, "Metadata") or [])
     dependencies = {entry.strip() for line in metadata
                     if (match := depends_pattern.fullmatch(line)) for entry in match[1].split(",")}
@@ -339,6 +363,7 @@ def lint_card(argument):
             "scope-base",
             "use the recorded dispatch SHA as the scope diff base, or the dev/HEAD merge base if it still identifies the fork point",
         ))
+    seat_gaps = declared_seat_gaps(metadata_rows, len(checks), findings)
     optional_field = re.compile(r"^- \*\*(Fixer|Referee|Referee effort|Fixer effort|Amendment authority):\*\*.*<<.*>>")
     role_lines = lines.copy()
     in_metadata = False
@@ -499,6 +524,7 @@ def lint_card(argument):
 
     return findings, {
         "checks": checks,
+        "seat_gaps": seat_gaps,
         "worker": metadata_value(metadata, "Worker"),
         "verifier": metadata_value(metadata, "Verifier"),
         "test_file": test_file,

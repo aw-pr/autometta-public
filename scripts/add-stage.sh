@@ -150,7 +150,7 @@ valid = (receipt["stage_id"] == stage and receipt["card"] == card.relative_to(re
          and receipt["card_sha256"] == hashlib.sha256(card.read_bytes()).hexdigest()
          and isinstance(receipt["checked_at"], str)
          and isinstance(receipt["results"], list) and receipt["results"]
-         and all(row["status"] in ("PASS", "WARN") and isinstance(row["check"], str)
+         and all(row["status"] in ("PASS", "WARN", "GAP") and isinstance(row["check"], str)
                  and isinstance(row["reason"], str) for row in receipt["results"]))
 sys.exit(0 if valid else 1)
 PY
