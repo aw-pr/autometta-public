@@ -19,7 +19,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md). A skill and doc text card keeps the same pairing; there is no reason for a frontier tier.
 - **Open decisions:** none
-- **Cold read:** pooled batch cold read by the Codex family, recorded in the preparation receipt.
+- **Cold read:** GPT-6.1 Sol (Codex, medium effort, read-only), pooled read of cards 248, 253 and 254 on 8 December 2026. Two material findings (253: a release could be undone by the next prompt; 254: what `--version` reports depends on root resolution) were folded into the cards before queueing.
 
 ## Surfacing concern
 
@@ -41,7 +41,7 @@ The yolo skill says a referee amend, meaning-changing included, is the harness's
 1. `skills/yolo/SKILL.md`: one paragraph beside the Deciding alone table. A referee amend, including one with `meaning_changed: true`, is the harness's route and not the chat's. It lands without waiting for the operator. The chat logs it in the decision log and flags it for the operator, through the referee-flags list already named in the hand-back, as something to review. Keep the "Card defect" row, which parks and never applies the chat's own amendment, as it is.
 2. `CLAUDE.md` "Upgrading the local install":
    - Name `autometta check-build` as the check for a stale installed build.
-   - Say that `autometta --version` reports the configured checkout and not the installed keg.
+   - Say what `autometta --version` reports under each root resolution in `scripts/resolve-root.sh`: an explicit environment override, then a usable controller configuration, then the launcher's own tree. It can name a checkout whatever the installed keg holds, which is why it is not the stale-build check.
    - Say which tree runs under the controller's configuration. Check `scripts/check-installed-build.sh` and the launcher's root resolution; do not guess.
    - Say what `scripts/install-homebrew-local.sh` changes and what it does not.
    - Keep the reinstall command.
@@ -71,7 +71,7 @@ Path claims: `skills/yolo/SKILL.md`, `CLAUDE.md`.
    - `chat_amend_still_parked`: exactly one "Card defect" row, which still parks and never applies.
    - `upgrade_section`: the section names `autometta check-build`, no longer says `--version` should match, and keeps `install-homebrew-local.sh`.
    - `agents_is_claude`: `AGENTS.md` is still a symlink to `CLAUDE.md`.
-2. The independent verifier reads deliverable 2's statements about `--version`, the running tree and the reinstall against `scripts/check-installed-build.sh` and the launcher, and fails the stage on a false statement. It runs `bash scripts/escalations-and-yolo-guidance-contract-smoke.sh` and confirms the first failure is unchanged from base. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
+2. The independent verifier reads deliverable 2's statements about `--version`, the running tree and the reinstall against `scripts/check-installed-build.sh`, `scripts/resolve-root.sh` and `bin/autometta`, and fails the stage on a false statement. It runs `bash scripts/escalations-and-yolo-guidance-contract-smoke.sh` and confirms the first failure is unchanged from base. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test
 

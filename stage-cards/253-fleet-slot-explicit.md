@@ -19,7 +19,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Batch 245 to 254 design (docs/reviews/2026-12-08-batch-245-254-design.md), following the batch 236 to 244 pattern. Sol implements a bounded change to the wake-up registry; Opus, in the other family, checks the registration paths and the docs.
 - **Open decisions:** none
-- **Cold read:** pooled batch cold read by the Codex family, recorded in the preparation receipt.
+- **Cold read:** GPT-6.1 Sol (Codex, medium effort, read-only), pooled read of cards 248, 253 and 254 on 8 December 2026. Two material findings (253: a release could be undone by the next prompt; 254: what `--version` reports depends on root resolution) were folded into the cards before queueing.
 
 ## Surfacing concern
 
@@ -38,9 +38,9 @@ Automatic registration claims only a subscriber repo's scope. `fleet` is claimed
 
 ## Deliverables
 
-1. `scripts/lib/wakeups.py` `observe()`: a human-started chat registers only when `scope_for(cwd)` names a subscriber repo. Outside one it registers nowhere and never takes the `fleet` slot, live or lapsed. Owners already held by that chat keep today's renewal, pending and close handling.
+1. `scripts/lib/wakeups.py` `observe()`: a human-started chat registers only when `scope_for(cwd)` names a subscriber repo. Outside one it registers nowhere and never takes the `fleet` slot, live or lapsed. Owners already held by that chat keep today's renewal, pending and close handling, except that a released owner is not reopened (deliverable 3).
 2. `scripts/lib/wakeups.py` `scope_for()` and `main()` `enable`: with neither `--repo` nor `--fleet`, `enable` uses the subscriber repo containing the working directory. Outside one it exits non-zero, changes nothing, and prints a final error line naming `--repo` and `--fleet`. `enable` with no chat session (host enable only) is unchanged.
-3. `scripts/lib/wakeups.py`: a `release <family> --session <id>` command. It sets `closed` on every owner slot that the (family, session) pair holds and leaves other sessions' slots alone. It exits non-zero and changes nothing when the session holds no slot, or when any of its slots has an outstanding wake (`pending`). The final error line then points at `acknowledge`. A released slot can be claimed again through `enable`. `scripts/wakeups.sh` passes the verb through unchanged.
+3. `scripts/lib/wakeups.py`: a `release <family> --session <id>` command. It sets `closed` on every owner slot that the (family, session) pair holds and leaves other sessions' slots alone. It exits non-zero and changes nothing when the session holds no slot, or when any of its slots has an outstanding wake (`pending`). The final error line then points at `acknowledge`. A released slot stays closed: `observe()` must not reopen it on that session's next prompt or startup (today it reopens any closed owner it matches, which is right after `SessionEnd` but would undo a release). Record the release on the owner, for example `released: true`, and reopen only through `enable`. Another chat in the repo may claim a released repo slot automatically, and a released fleet slot only through `enable --fleet`. `scripts/wakeups.sh` passes the verb through unchanged.
 4. `scripts/lib/test_wakeups.py`: adjust any unfrozen test that relied on the fleet fallback. Add none that weakens this card's cases.
 5. Docs: in `docs/tick-loop.md` and `docs/setup.md`, automatic registration is repo-only, `--fleet` is the only way to claim the fleet slot, and `release` exists. In `skills/autometta-setup/SKILL.md`, replace "Use `--fleet` for a fleet fallback." with wording that `--fleet` explicitly claims the fleet slot.
 
@@ -64,13 +64,14 @@ Path claims: `scripts/lib/wakeups.py`, `scripts/wakeups.sh`, `scripts/lib/test_w
 
 ## Acceptance criteria
 
-1. Both seats run every Check and require exit 0. The frozen oracle's nine cases are the whole of its coverage. They run against the real `wakeups.py`, with an isolated home and the subscriber lookup and interactivity patched.
+1. Both seats run every Check and require exit 0. The frozen oracle's ten cases are the whole of its coverage. They run against the real `wakeups.py`, with an isolated home and the subscriber lookup and interactivity patched.
    - `observe_outside_repo`: a prompt and a startup outside any subscriber register nothing.
    - `observe_inside_repo`: a repo chat claims its repo and not fleet.
    - `lapsed_fleet_not_taken`: a lapsed fleet owner is not replaced by a stray chat.
    - `enable_fleet_explicit` and `enable_repo_explicit`: the CLI claims the named scope.
    - `enable_no_scope_outside`: the CLI refuses, changes nothing and names `--repo` and `--fleet`.
    - `release`: closes both of chat-a's slots, leaves chat-b's alone, and the fleet slot can then be claimed with `enable --fleet`.
+   - `release_sticks`: after `enable --repo` and `release`, the same session's next prompt and startup leave the slot closed, and another chat's prompt then claims it.
    - `release_unknown` and `release_pending`: refused by `release` itself, not as an unknown command, with nothing changed; the pending refusal points at `acknowledge`.
 2. The green Checks pass, `wakeups-smoke.sh` among them, after any deliverable 4 adjustment.
 3. The independent verifier reads deliverable 5. It also confirms from the diff that delivery, routing and lease code is untouched apart from the registration path. These are the complete prose cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
@@ -78,7 +79,7 @@ Path claims: `scripts/lib/wakeups.py`, `scripts/wakeups.sh`, `scripts/lib/test_w
 ## Contract test
 
 - **Test file:** `scripts/fleet-slot-explicit-contract-smoke.sh`
-- **Assertions digest:** `sha256:cab7a73727270c22f73056b6ddb5b8efba8596c41bb253b53499d570619b4176`
+- **Assertions digest:** `sha256:66503fa8acb38e668191a2d2b779c00dfeb744cf0cbacea9a005c34cf3bce506`
 - **Oracle proof:** On dev `3664814`, each case run alone:
   - `observe_outside_repo` exits 1 because the stray chat claimed `fleet`.
   - `lapsed_fleet_not_taken` exits 1 at "a stray chat took over a lapsed fleet slot".

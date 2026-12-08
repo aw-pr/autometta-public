@@ -146,6 +146,22 @@ def case_release(f):
             f"a released fleet slot could not be claimed with enable --fleet: {claim.stderr}")
 
 
+def case_release_sticks(f):
+    result = f.cli("enable", "claude", "--session", "chat-a", "--repo", str(f.repo))
+    require(result.returncode == 0, f"enable --repo failed: {result.stderr}")
+    released = f.cli("release", "claude", "--session", "chat-a")
+    require(released.returncode == 0, f"release failed: {released.stderr or released.stdout}")
+    f.observe(f.repo, "chat-a")
+    f.observe(f.repo, "chat-a", event="SessionStart")
+    owner = f.state()["owners"][str(f.repo.resolve())]
+    require(owner["session"] == "chat-a" and owner["closed"] is True,
+            f"a released slot was reopened by the session's next prompt: {owner}")
+    f.observe(f.repo, "chat-b")
+    owner = f.state()["owners"][str(f.repo.resolve())]
+    require(owner["session"] == "chat-b" and owner["closed"] is False,
+            f"another chat could not claim a released repo slot automatically: {owner}")
+
+
 def case_release_unknown(f):
     seeded(f)
     before = f.state()["owners"]
@@ -173,7 +189,7 @@ def case_release_pending(f):
 cases = dict(observe_outside_repo=case_observe_outside_repo, observe_inside_repo=case_observe_inside_repo,
              lapsed_fleet_not_taken=case_lapsed_fleet_not_taken, enable_fleet_explicit=case_enable_fleet_explicit,
              enable_repo_explicit=case_enable_repo_explicit, enable_no_scope_outside=case_enable_no_scope_outside,
-             release=case_release, release_unknown=case_release_unknown, release_pending=case_release_pending)
+             release=case_release, release_sticks=case_release_sticks, release_unknown=case_release_unknown, release_pending=case_release_pending)
 if only and only not in cases:
     sys.exit("unknown case: " + only)
 failed = False
