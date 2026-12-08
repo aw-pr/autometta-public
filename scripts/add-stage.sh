@@ -164,6 +164,7 @@ validate_contract_test() {
   test_file="${test_file#\`}"
   test_file="${test_file%\`}"
   if [[ -z "$test_file" || "$test_file" == "None" ]]; then
+    printf 'null\n'
     return 0
   fi
 
@@ -174,6 +175,7 @@ validate_contract_test() {
     log_msg "refusing card ${card_path}: contract test ${test_file} has no valid Assertions digest; run scripts/check-contract-test-gate.sh print ${test_file}"
     exit 1
   fi
+  printf '%s\n' "$assertions_digest"
 }
 
 main() {
@@ -209,8 +211,10 @@ main() {
   fi
 
   local stage_id worker_identity verifier_identity gate_type gate_stage_id gate_json path_claims_json path_claims_state_json depends_on_json dispatch_line landing_action exists_count run_id candidate_json
+  local queued_card_sha256 queued_assertions_digest
   stage_id="$(extract_stage_id "$stage_card_path")"
-  validate_contract_test "$stage_card_path"
+  queued_assertions_digest="$(validate_contract_test "$stage_card_path")"
+  queued_card_sha256="$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' <"$stage_card_path")"
   local readiness_rc=0
   "$script_dir/worktree-readiness.sh" "$repo_root" "$stage_card_path" || readiness_rc=$?
   case "$readiness_rc" in
@@ -313,6 +317,7 @@ main() {
   fi
 
   STAGE_ID="$stage_id" WORKER="$worker_identity" VERIFIER="$verifier_identity" \
+    QUEUED_CARD_SHA256="$queued_card_sha256" QUEUED_ASSERTIONS_DIGEST="$queued_assertions_digest" \
     RUN_ID="$run_id" GATE_JSON="$gate_json" PATH_CLAIMS_STATE_JSON="$path_claims_state_json" DEPENDS_ON_JSON="$depends_on_json" DISPATCH_LINE="$dispatch_line" LANDING_ACTION="$landing_action" yq -i \
     '.stages += [({
       "id": strenv(STAGE_ID),
@@ -320,6 +325,8 @@ main() {
       "status": "pending",
       "worker": strenv(WORKER),
       "verifier": strenv(VERIFIER),
+      "queued_card_sha256": strenv(QUEUED_CARD_SHA256),
+      "queued_assertions_digest": (if strenv(QUEUED_ASSERTIONS_DIGEST) == "null" then null else strenv(QUEUED_ASSERTIONS_DIGEST) end),
       "started_at": null,
       "worker_pid": null,
       "verifier_pid": null,

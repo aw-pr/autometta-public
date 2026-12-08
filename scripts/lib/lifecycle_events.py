@@ -15,6 +15,7 @@ import time
 RETENTION_SECONDS = 7 * 86400
 CATCHUP_SECONDS = 15 * 60
 QUOTA_CLEARED = "quota_window_cleared"
+CARD_CHANGED_SINCE_QUEUE = "card_changed_since_queue"
 BLOCKED_STATUSES = ("stalled", "verifier_failed", "failed")
 QUEUE_SUCCESSOR = "queue-successor"
 
@@ -86,6 +87,8 @@ def records(repos):
 
 
 def actionable(record):
+    if record.get("kind") == CARD_CHANGED_SINCE_QUEUE:
+        return False
     return (record.get("kind") in ("stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_finished")
             or str(record.get("result", "")).lower() in ("fail", "partial", "unknown", "failed", "verifier_failed", "stalled"))
 
@@ -346,6 +349,10 @@ def main():
         mode, repo, *args = sys.argv[1:]
         if mode == "state":
             stage_changes(repo, json.loads(Path(args[0]).read_text()), json.loads(Path(args[1]).read_text()))
+        elif mode == "card-changed":
+            revision, stage, run_id, summary, card = args
+            emit(repo, CARD_CHANGED_SINCE_QUEUE, revision, stage, run_id=run_id or None,
+                 summary=summary, evidence=card, wake_action=False)
         elif mode == "halt":
             budget = json.loads((Path(repo) / "state/budget.json").read_text())
             if budget.get("halted") is not True:

@@ -99,6 +99,16 @@
             "type": "string",
             "description": "Worker identity string at dispatch time, post-resolution by the agent-orchestrator skill. Format: 'Family Model X.Y <slug@local>'."
           },
+          "queued_card_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of the card bytes recorded by add-stage.sh. Absent on stages queued before this field was introduced."
+          },
+          "queued_assertions_digest": {
+            "type": ["string", "null"],
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "Assertions digest declared on the card at queue time. Null when the card declares no frozen contract test."
+          },
           "verifier": {
             "type": "string",
             "description": "Verifier identity string at dispatch time. Same format as worker."
