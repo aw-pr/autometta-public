@@ -61,9 +61,9 @@ Path claims: `scripts/adjudicated-spend-smoke.sh`, `scripts/alerts-table-smoke.s
 ## Checks
 
 - red: bash scripts/smokes-isolate-controller-home-contract-smoke.sh
-- green: bash scripts/cap-resolution-smoke.sh
-- green: bash scripts/fleet-ticker-smoke.sh
-- green: bash tests/drain-scope-smoke.sh
+- red: bash scripts/cap-resolution-smoke.sh
+- red: bash scripts/fleet-ticker-smoke.sh
+- red: bash tests/drain-scope-smoke.sh
 - green: bash scripts/readiness-headroom-contract-smoke.sh
 
 ## Acceptance criteria
@@ -97,3 +97,5 @@ Both seats record each Check's command, revision, exit status and observed resul
 ## Family-specific notes
 
 Checks are offline and use temporary directories. The oracle's `decoy_home` case takes about 15 seconds.
+
+The three smokes marked red beside the oracle are red on the base wherever `AUTOMETTA_HOME` is exported, which is how `autometta card-test` and a dispatched seat run them (recorded by card-test on `2d3a179`: cap-resolution at "expected 40000000, got 20000000", fleet-ticker at its column alignment cases, drain-scope at "start over nothing succeeds"). In a shell with the variable unset they pass on the base. After this stage they pass either way.
