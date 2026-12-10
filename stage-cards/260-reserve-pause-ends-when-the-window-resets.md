@@ -70,7 +70,7 @@ A quota-reserve pause ends in the tick turn that sees a fresh reading with the p
 
 Path claims: `scripts/tick.sh`, `scripts/phat-controller.sh`, `docs/tick-loop.md`, `skills/yolo/SKILL.md`.
 
-- Judge the window the reason names, with the model the reason names. Do not widen it to every window and do not narrow it by the mandate's `claude_window`. If another window is still inside the reserve, the gate that runs later in the same turn pauses on it again; that is the intended behaviour.
+- Judge the window the reason names, with the model the reason names. Do not widen it to every window and do not narrow it by the mandate's `claude_window`. If another window is still inside the reserve, the gate that runs later in the same turn pauses on it again; that is the intended behaviour. Pass the label to `quota_gate_reading` as it stands: its own match (the label itself, or the label followed by ` (`, then the model filter) is the intended one, so a `Weekly` pause with no model is also held by a hot `Weekly (Fable)` window, and one with a model is held only by windows that model counts against.
 - A pause whose reason is anything else is never touched: a provider refusal line, an operator pause, an empty reason.
 - An unknown, stale, malformed or absent reading clears nothing.
 - `quota_gate_reading` also says `outside reserve` when the named window is absent, when its utilisation is not a number, and under an `observe` action with the window outside. None of those is proof; the three conditions in Deliverable 1 come first. With the reserve off or not holding, the pause is left to elapse. The oracle's fixtures all use a holding reserve and a listed window, so these guards are judged from the code, not by a frozen case.
