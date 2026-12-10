@@ -95,3 +95,7 @@ Both seats record each Check's command, revision, exit status and observed resul
 ## Family-specific notes
 
 Checks are offline and run under workspace-write. The smokes build disposable Git repositories and an isolated Autometta home under a temporary directory.
+
+## Retired contract test, 10 December 2026
+
+The operator removed the preparation checkpoint and its notices (P-20261208-2a9b, approved 10 December). This card's frozen smoke, `scripts/prep-meter-continues-contract-smoke.sh`, asserted those notices in nearly every case, so the orchestrator deleted it in the commit that added card 255. The surviving behaviour it pinned (the meter file, `prep-stop`, the end at queue insertion and undisturbed escalation delivery) is carried by `scripts/prep-meter-passive-contract-smoke.sh`. The Test file and digest above describe the smoke as it was when this card landed.

@@ -91,3 +91,7 @@ Worker writes `state/envelopes/223-prep-meter.json`. Verifier writes `state/veri
 ## Family-specific notes
 
 Astra works at medium effort and Sol verifies at high effort. Both use Codex workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`). The test constructs temporary homes and local transcripts. Its hook wrapper works with a headless ancestor, requires no GUI and starts no agent.
+
+## Retired contract test, 10 December 2026
+
+The operator removed the preparation checkpoint and its notices (P-20261208-2a9b, approved 10 December). This card's frozen smoke, `scripts/prep-meter-contract-smoke.sh`, asserted those notices in nearly every case, so the orchestrator deleted it in the commit that added card 255. The surviving behaviour it pinned (the meter file, `prep-stop`, the end at queue insertion and undisturbed escalation delivery) is carried by `scripts/prep-meter-passive-contract-smoke.sh`. The Test file and digest above describe the smoke as it was when this card landed.
