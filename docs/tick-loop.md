@@ -331,6 +331,17 @@ Each dispatch is charged once. `budget_record_dispatch_charge` writes a per-disp
 
 **Per-repo, filesystem state.** Budget is per-repo, kept in the repo's own `state/budget.json`. The controller does not aggregate budgets across repos; one runaway repo cannot exhaust another's.
 
+### Cost tolerance
+
+Set `cost_tolerance` in the controller home's `config.yaml` to `low`, `medium`
+or `high`. A non-empty `AUTOMETTA_COST_TOLERANCE` takes precedence. The default
+is `high`.
+
+Run `autometta cost-tolerance show [REPO] [--json]` to see the selected setting
+and its profile values. With a repo path, the command also shows the token,
+work tick and consecutive failure caps in force and where they come from.
+The command is read-only. Gates do not yet enforce the profile values.
+
 ## (d) The verifier handoff artefact `state/verifiers/<stage-id>.json`
 
 Per [`decision-verifier-handoff-naming`](../memory/decision-verifier-handoff-naming.md), the verifier writes its structured report into `state/verifiers/<stage-id>.json`. The path name "verifiers" is the chosen convention; the pass-28 `result.worker.json` rename is abandoned.

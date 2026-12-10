@@ -58,6 +58,7 @@ Usage:
                         [--ignore-reserve] [--replace]
   autometta drain status
   autometta drain end
+  autometta cost-tolerance show [REPO] [--json]
   autometta check-deps
   autometta check-build
   autometta dashboard [--repo <repo-path>] [--open] [--watch] [--serve]
@@ -224,6 +225,9 @@ case "$command_name" in
     ;;
   drain)
     run_script drain.sh "$@"
+    ;;
+  cost-tolerance)
+    run_script cost-tolerance.sh "$@"
     ;;
   hold|release)
     run_script hold.sh "$command_name" "$@"
