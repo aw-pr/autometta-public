@@ -86,6 +86,7 @@ Path claims: `scripts/cost-tolerance.sh`, `scripts/lib/cost-tolerance-profiles.j
 - Do not edit `scripts/budget.sh`, `scripts/tick.sh`, any spawn script, the mandate template or `scripts/init-host.sh`. No gate, cap, reserve or default changes in this card.
 - Do not edit `docs/reviews/global-cost-tolerance.md`. It is a dated record, and `scripts/cost-tolerance-design-contract-smoke.sh` pins its headings.
 - The paper's preparation checkpoint row and its drain maximum row are deliberately absent from the table. The first is removed by card 255. The second would tighten today's practice and waits for a separate decision.
+- This card edits three files that the oracles of cards 255 and 256 read (`bin/autometta`, `MANUAL.md`, `docs/tick-loop.md`). Keep their phrases intact: no `50%` in the launcher help, the three 48-hour lease sentences unchanged, and no "standard 12 hours" or "Standard lease of 12 hours" anywhere in `docs/tick-loop.md`. When the new section mentions the High `unattended_hours` value, write it so that neither phrase appears.
 - Paid top-up is never automatic: `metered_topup_auto_usd` is 0 at every setting.
 - Reuse the helpers in `scripts/budget.sh` and `scripts/resolve-root.sh`. Do not write a second cap resolver or a second controller-home lookup.
 - British English, no em dashes, none of the repo's banned words, repo-relative paths only.
@@ -94,6 +95,9 @@ Path claims: `scripts/cost-tolerance.sh`, `scripts/lib/cost-tolerance-profiles.j
 ## Checks
 
 - red: bash scripts/cost-tolerance-resolver-contract-smoke.sh
+- red/green after 255-prep-meter-passive: bash scripts/prep-meter-passive-contract-smoke.sh
+- red/green after 256-wake-lease-48-hours: bash scripts/wake-lease-48-hours-contract-smoke.sh
+- red/green after 256-wake-lease-48-hours: bash scripts/wake-lease-until-contract-smoke.sh
 - green: bash scripts/readiness-headroom-contract-smoke.sh
 - green: bash scripts/scoped-headroom-contract-smoke.sh
 - green: bash scripts/cost-tolerance-design-contract-smoke.sh
