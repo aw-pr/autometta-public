@@ -157,7 +157,7 @@ if run_case human-prompt-keeps-lease; then
   near "$(fld "$repo" expires_at)" "$want" 5 || fail "human-prompt-keeps-lease: a human prompt moved an operator-set end to $(fld "$repo" expires_at)"
   lapse "$repo"
   hook s1 'back again'
-  near "$(fld "$repo" expires_at)" "$(now_plus 43200)" 60 || fail "human-prompt-keeps-lease: a human prompt after the end did not give the standard 12 hours: $(fld "$repo" expires_at)"
+  near "$(fld "$repo" expires_at)" "$(now_plus 172800)" 60 || fail "human-prompt-keeps-lease: a human prompt after the end did not give the standard 48 hours: $(fld "$repo" expires_at)"
   printf 'PASS human-prompt-keeps-lease\n'
 fi
 
@@ -172,7 +172,7 @@ if run_case scheduled-prompt-no-renew; then
   [[ "$(fld "$repo" expires_at)" == "$before" ]] || fail "scheduled-prompt-no-renew: a check-in prompt revived a lapsed lease"
   [[ "$(fld "$repo" closed)" == false ]] || fail "scheduled-prompt-no-renew: a check-in prompt changed the closed flag"
   hook s1 'please run [AUTOMETTA_CHECKIN] now'
-  near "$(fld "$repo" expires_at)" "$(now_plus 43200)" 60 || fail "scheduled-prompt-no-renew: the marker is a prefix rule; a prompt that only mentions it is human"
+  near "$(fld "$repo" expires_at)" "$(now_plus 172800)" 60 || fail "scheduled-prompt-no-renew: the marker is a prefix rule; a prompt that only mentions it is human"
   setup scheduled-prompt-no-renew-fresh
   mkdir -p "$AUTOMETTA_HOME/subscribers"
   printf 'repo_path: "%s"\nenabled: true\n' "$repo" >"$AUTOMETTA_HOME/subscribers/repo.yaml"
@@ -197,7 +197,7 @@ if run_case renew-all; then
   grep -qxF "not renewed $c: closed" <<<"$out" || fail "renew-all: closed owner not reported with its reason: $out"
   grep -qxF "not renewed $d: lapsed" <<<"$out" || fail "renew-all: lapsed owner not reported with its reason: $out"
   grep -qxF "not renewed $e: delivery error latched" <<<"$out" || fail "renew-all: latched owner not reported with its reason: $out"
-  near "$(fld "$a" expires_at)" "$(now_plus 43200)" 60 || fail "renew-all: live owner not extended to the standard 12 hours"
+  near "$(fld "$a" expires_at)" "$(now_plus 172800)" 60 || fail "renew-all: live owner not extended to the standard 48 hours"
   near "$(fld "$b" expires_at)" "$(now_plus 259200)" 60 || fail "renew-all: renew shortened an operator-set lease"
   [[ "$(fld "$c" expires_at)" == "$exp_c" && "$(fld "$c" closed)" == true ]] || fail "renew-all: closed owner changed"
   [[ "$(fld "$d" expires_at)" == "$exp_d" ]] || fail "renew-all: lapsed owner changed"
@@ -209,7 +209,7 @@ if run_case renew-terminal-only; then
   setup renew-terminal-only
   seed "$scratch/renew-terminal-only/control" s0 live1h
   wk renew >/dev/null || fail "renew-terminal-only: renew from a plain terminal failed"
-  near "$(fld "$scratch/renew-terminal-only/control" expires_at)" "$(now_plus 43200)" 60 || fail "renew-terminal-only: terminal renew did not extend the lease"
+  near "$(fld "$scratch/renew-terminal-only/control" expires_at)" "$(now_plus 172800)" 60 || fail "renew-terminal-only: terminal renew did not extend the lease"
   seed "$repo" s1 live1h
   before="$(fld "$repo" expires_at)"
   for var in CLAUDECODE CODEX_THREAD_ID; do
@@ -231,7 +231,7 @@ fi
 
 if run_case waiter-follows-lease; then
   setup waiter-follows-lease
-  python3 - "$root" <<'PY' || fail "waiter-follows-lease: the Claude waiter is bounded by the fixed 12 hours, not by the lease"
+  python3 - "$root" <<'PY' || fail "waiter-follows-lease: the Claude waiter is bounded by the fixed 48 hours, not by the lease"
 import sys, time
 sys.path.insert(0, sys.argv[1] + "/scripts/lib")
 import wakeups
@@ -244,7 +244,7 @@ long["expires_at"] = long["lease_until"] = now + 3 * 86400
 closed = wakeups.register(state, "scope-closed", "claude", "shut", now)
 closed["closed"] = True
 seconds = wakeups.waiter_seconds
-assert 12 * 3600 - 60 <= seconds(state, "std", now) <= 12 * 3600 - 30 + 1, seconds(state, "std", now)
+assert 48 * 3600 - 60 <= seconds(state, "std", now) <= 48 * 3600 - 30 + 1, seconds(state, "std", now)
 assert 3 * 86400 - 60 <= seconds(state, "long", now) <= 3 * 86400 - 30 + 1, seconds(state, "long", now)
 assert seconds(state, "shut", now) == 0
 assert seconds(state, "nobody", now) == 0
@@ -289,6 +289,9 @@ if run_case docs-and-skill; then
   has docs/tick-loop.md '[AUTOMETTA_CHECKIN]'
   has docs/tick-loop.md '7 days'
   lacks docs/tick-loop.md 'the 12-hour lease are not settable'
+  has docs/tick-loop.md '48 hours'
+  lacks docs/tick-loop.md 'standard 12 hours'
+  lacks docs/tick-loop.md 'Standard lease of 12 hours'
   has MANUAL.md 'renew'
   grep -E 'autometta wake <' "$root/bin/autometta" | grep -qF 'renew' || fail "docs-and-skill: bin/autometta usage does not list the renew verb"
   printf 'PASS docs-and-skill\n'
