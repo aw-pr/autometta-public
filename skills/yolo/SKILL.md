@@ -204,10 +204,13 @@ hand-back.
 ## Session holds
 
 Under a hold reserve the tick refuses new work that names
-a Claude worker or verifier once the session window reaches the ceiling,
-and records the published reset as the pause deadline. Once the pause clears,
-dispatch can resume subject to the operator hold and the usual gates. The
-signs are `paused_until` and `paused_reason` in
+a Claude worker or verifier once the session window reaches the ceiling.
+With no stage in flight, a reserve hold holds the card in its queue position.
+A `quota hold` tick log line names the held card and the later card that
+started after meeting its declared dependencies, gate and quota checks.
+If no later card qualifies, the tick pauses the repo to the published reset.
+Once the pause clears, dispatch can resume subject to the operator hold and
+the usual gates. A pause sets `paused_until` and `paused_reason` in
 `state/budget.json` and a tick log line `held in N% reserve on 5-hour ...
 paused until <time>`. A process already running finishes and may pass the
 ceiling. A verifier awaiting dispatch waits for the pause to clear. The

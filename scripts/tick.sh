@@ -237,14 +237,14 @@ quota_log_tick_readings() {
 # back out even one level. The 3rd tab field is what actually survives.
 QUOTA_GATE_RESOLVED_WINDOW="default"
 
-# quota_gate_family_dispatch <repo> claude|codex <description> [model]
+# quota_gate_family_dispatch <repo> claude|codex <description> [model] [mode]
 # Returns 1 after recording a pause at the published reset, or, for a Claude
 # reading that is stale, malformed or unreadable under a hold reserve, after
 # logging a hold for this tick only (there is no reset to pause to). Zero
 # covers outside-reserve, reserve off, observe, an absent Claude snapshot and
 # an unknown codex reading on the legacy reserve policy.
 quota_gate_family_dispatch() {
-  local repo_root="$1" family="$2" what="$3" model="${4:-}"
+  local repo_root="$1" family="$2" what="$3" model="${4:-}" mode="${5:-}"
   local settings reserve action window reading mandate_path curfew reserve_window
   QUOTA_GATE_RESOLVED_WINDOW="default"
   case "$family" in claude|codex) ;; *)
@@ -279,6 +279,7 @@ quota_gate_family_dispatch() {
     log "quota ${what} (${family}${model:+ model ${model}}): ${QUOTA_GATE_REASON} (${QUOTA_GATE_RESOLVED_WINDOW} schedule); no dispatch this tick"
     return 1
   fi
+  [[ "$mode" != probe ]] || return 1
   local session_pause=false
   [[ "$QUOTA_GATE_WINDOW" != "5-hour" ]] || session_pause=true
   budget_pause_until "$repo_root" "$QUOTA_GATE_RESET" \
@@ -335,11 +336,11 @@ quota_pause_clear_if_reset() {
 }
 
 quota_gate_stage_family() {
-  local repo="$1" stage="$2" role="$3" family="$4" label="$5" model="${6:-}"
-  if quota_gate_family_dispatch "$repo" "$family" "$label $stage" "$model"; then
+  local repo="$1" stage="$2" role="$3" family="$4" label="$5" model="${6:-}" mode="${7:-}"
+  if quota_gate_family_dispatch "$repo" "$family" "$label $stage" "$model" "$mode"; then
     return 0
   fi
-  if [[ -z "$QUOTA_GATE_RESET" ]]; then
+  if [[ "$mode" != probe && -z "$QUOTA_GATE_RESET" ]]; then
     quota_data_holds="$(jq -c --arg family "$family" --arg role "$role" --arg stage "$stage" \
       --arg reason "$QUOTA_GATE_REASON" '. + [{$family,$role,$stage,$reason}] | unique_by([.stage,.role,.family])' \
       <<< "${quota_data_holds:-[]}")"
@@ -360,7 +361,7 @@ quota_gate_stage_family() {
 # reserve carries no exemption and its verifier is gated exactly as before
 # this card.
 quota_gate_role_dispatch() {
-  local repo_root="$1" state_yaml="$2" stage_id="$3" role="$4"
+  local repo_root="$1" state_yaml="$2" stage_id="$3" role="$4" mode="${5:-}"
   local identity family model=""
   identity="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" --arg role "$role" \
     '.stages[] | select(.id == $id) | .[$role] // empty')"
@@ -377,6 +378,7 @@ quota_gate_role_dispatch() {
   if [[ "$role" == "worker" ]]; then
     if ! quota_schedule_permits_dispatch \
          "${AUTOMETTA_CONTROLLER_MANDATE:-$controller_home/phat-controller-mandate.yaml}" "$repo_root"; then
+      [[ "$mode" != probe ]] || return 2
       local settings reserve action window curfew mandate_path
       mandate_path="${AUTOMETTA_CONTROLLER_MANDATE:-$controller_home/phat-controller-mandate.yaml}"
       settings="$(quota_reserve_settings "$mandate_path" "$repo_root")"
@@ -403,7 +405,7 @@ quota_gate_role_dispatch() {
         claude_identity="$pace_verifier"
       fi
       claude_model="$(claude_model_for_identity "$claude_identity")"
-      quota_gate_stage_family "$repo_root" "$stage_id" worker claude card "$claude_model" || return 1
+      quota_gate_stage_family "$repo_root" "$stage_id" worker claude card "$claude_model" "$mode" || return 1
     fi
   fi
   if quota_codex_card_policy; then
@@ -414,7 +416,7 @@ quota_gate_role_dispatch() {
       uses_codex=true
     fi
     if [[ "$role" == worker && "$uses_codex" == true ]]; then
-      quota_gate_stage_family "$repo_root" "$stage_id" worker codex card || return 1
+      quota_gate_stage_family "$repo_root" "$stage_id" worker codex card "" "$mode" || return 1
       [[ "$family" != codex ]] || return 0
     elif [[ "$role" == verifier && "$family" == codex ]]; then
       log "quota verifier ${stage_id} (codex): finishing the admitted card; overage permitted"
@@ -432,8 +434,15 @@ quota_gate_role_dispatch() {
       return 0
     fi
   fi
-  quota_gate_stage_family "$repo_root" "$stage_id" "$role" "$family" "$role" "$model"
+  quota_gate_stage_family "$repo_root" "$stage_id" "$role" "$family" "$role" "$model" "$mode"
 }
+
+# Only status 1 permits stepping past the card. Status 2 is a schedule stop.
+probe_worker_quota() (
+  # Keep probe diagnostics and quota gate variables out of the real dispatch.
+  log() { :; }
+  quota_gate_role_dispatch "$@" worker probe
+)
 
 repair_worktree_available() {
   local repo="$1" stage="$2" mode="${3:-check-unclaimed}"
@@ -1379,12 +1388,13 @@ dependency_graph_report() {
   "$script_dir/dependency-graph.sh" "$repo_root" "$state_yaml" "$base_branch"
 }
 
-# Print the first pending stage whose declared dispatch precondition is met.
+# Print the first pending stage whose declared dispatch precondition is met,
+# or all eligible stages after the supplied stage id.
 # Unmet gates are observations, not state transitions: each one stays pending
 # and the scan continues so a later eligible stage can still run.
 select_next_dispatchable_stage() {
   local state_yaml="$1"
-  local repo_root="${2:-}" base_branch="${3:-}" graph_report='' graph_rc=0
+  local repo_root="${2:-}" base_branch="${3:-}" after_stage="${4:-}" graph_report='' graph_rc=0
   local stage_id gate_type prerequisite prerequisite_status active_others graph_ready graph_member blocker
 
   if [[ -n "$repo_root" || -n "$base_branch" ]]; then
@@ -1403,6 +1413,10 @@ select_next_dispatchable_stage() {
 
   while IFS=$'\t' read -r stage_id gate_type prerequisite; do
     [[ -n "$stage_id" ]] || continue
+    if [[ -n "$after_stage" ]]; then
+      [[ "$stage_id" != "$after_stage" ]] || after_stage=""
+      continue
+    fi
     if [[ -n "$graph_report" ]]; then
       graph_ready="$(jq -r --arg id "$stage_id" '([.stages[] | select(.id == $id)][0]) as $stage | if $stage == null then true else $stage.dependency_ready end' <<<"$graph_report")"
       graph_member="$(jq -r --arg id "$stage_id" '[.stages[] | select(.id == $id)][0].graph_member // false' <<<"$graph_report")"
@@ -1422,35 +1436,33 @@ select_next_dispatchable_stage() {
       fi
     fi
     case "$gate_type" in
-      "")
-        printf '%s\n' "$stage_id"
-        return 0
-        ;;
+      "") ;;
       stage_completed)
         prerequisite_status="$(state_json "$state_yaml" | jq -r --arg id "$prerequisite" \
           '[.stages[] | select(.id == $id)][0].status // empty')"
         if [[ -z "$prerequisite_status" ]]; then
           log "stage ${stage_id} gate unmet, stepping over: prerequisite ${prerequisite} is absent from the queue (requires completed)"
+          continue
         elif [[ "$prerequisite_status" != "completed" ]]; then
           log "stage ${stage_id} gate unmet, stepping over: prerequisite ${prerequisite} is ${prerequisite_status} (requires completed)"
-        else
-          printf '%s\n' "$stage_id"
-          return 0
+          continue
         fi
         ;;
       queue_empty)
         active_others="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
           '[.stages[] | select(.id != $id and (.status == "pending" or .status == "in_progress"))] | length')"
-        if [[ "$active_others" == "0" ]]; then
-          printf '%s\n' "$stage_id"
-          return 0
+        if [[ "$active_others" != "0" ]]; then
+          log "stage ${stage_id} gate unmet, stepping over: queue-empty requires no other pending or in_progress stages (found ${active_others})"
+          continue
         fi
-        log "stage ${stage_id} gate unmet, stepping over: queue-empty requires no other pending or in_progress stages (found ${active_others})"
         ;;
       *)
         log "stage ${stage_id} gate unmet, stepping over: unknown gate type ${gate_type}"
+        continue
         ;;
     esac
+    printf '%s\n' "$stage_id"
+    [[ -n "${4:-}" ]] || return 0
   done < <(state_json "$state_yaml" | jq -r \
     '.stages[] | select(.status == "pending") | [.id, (.gate.type // ""), (.gate.stage_id // "")] | @tsv')
 }
@@ -5335,8 +5347,25 @@ dispatch_pending_stage_if_available() {
     budget_halt "$repo_root" "invalid-stage-id"
     return 1
   fi
-  local card_path now_iso
+  local card_path now_iso quota_held_stage=""
   card_path="$(stage_card_for_id "$repo_root" "$next_stage" "$manifest_path")"
+  if [[ -n "$card_path" ]]; then
+    local probe_rc=0 candidate candidate_card
+    probe_worker_quota "$repo_root" "$state_yaml" "$next_stage" || probe_rc=$?
+    if (( probe_rc == 1 )); then
+      while IFS= read -r candidate; do
+        validate_stage_id "$candidate" || continue
+        candidate_card="$(stage_card_for_id "$repo_root" "$candidate" "$manifest_path")"
+        [[ -f "$candidate_card" ]] || continue
+        if probe_worker_quota "$repo_root" "$state_yaml" "$candidate"; then
+          quota_held_stage="$next_stage"
+          next_stage="$candidate"
+          card_path="$candidate_card"
+          break
+        fi
+      done < <(select_next_dispatchable_stage "$state_yaml" "$repo_root" "$base_branch" "$next_stage")
+    fi
+  fi
   if [[ -z "$card_path" ]]; then
     log "stage card missing for ${next_stage} in ${repo_root}"
   elif ! quota_gate_role_dispatch "$repo_root" "$state_yaml" "$next_stage" worker; then
@@ -5398,6 +5427,8 @@ dispatch_pending_stage_if_available() {
       if (( worker_spawn_rc != 0 )); then
         halt_dispatch_configuration_fault "$repo_root" "$next_stage" worker
         log "stage ${next_stage} halted: worker dispatch command failed before an agent started (dispatch-configuration-fault, exit ${worker_spawn_rc})"
+      elif [[ -n "$quota_held_stage" ]]; then
+        log "quota hold: ${quota_held_stage} stays pending; dispatched ${next_stage}"
       fi
     fi
   fi

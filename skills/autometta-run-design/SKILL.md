@@ -77,6 +77,8 @@ another stage writes names it on a `- **Depends on:**` line; a legacy
 `- **Gate:** stage-completed:` line is refused on a card that also has
 `Depends on`. A card with neither omits both lines (`Gate: none` is refused at
 queue time).
+Queue order alone gives no ordering guarantee, so declare `Depends on` when
+one card must follow another.
 Cleanup and migration cards that need a quiet tree gate on `queue-empty`.
 
 ## 4. The parallelism plan
@@ -85,7 +87,8 @@ Declared here, per adjacent pair of stages, and only ever these classes:
 
 - **`serial`** (declared with `- **Dispatch:** serial`; there is no
   default, `add-stage.sh` refuses a card that carries neither this line nor
-  `Path claims`): worker N+1 dispatches after stage N lands.
+  `Path claims`): worker N+1 normally dispatches after stage N lands.
+  A later card can start first while an earlier card is held by quota.
   Correct whenever the pair shares files, either stage touches `tick.sh` or
   `scripts/lib/`, or either card's scope is open-ended.
 - **`pipeline`**: worker N+1 may dispatch while verifier N is still

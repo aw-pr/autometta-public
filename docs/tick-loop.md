@@ -1118,6 +1118,12 @@ Claude before starting any new card that names a subscription Claude worker or
 verifier, so a Codex worker cannot commit the queue to a Claude verifier after
 the session line has already been crossed.
 
+With no stage in flight, a reserve hold holds the card in its queue position.
+The tick starts the first later card that meets its declared dependencies and
+gate and passes quota admission. If no later card qualifies, the first card's
+reserve hold pauses the repo to the published reset. An in-flight card's verifier
+still waits for its reserve pause to clear.
+
 Explicit zero or `action: off` disables that reserve. Before applying the
 reserve, the reader tries to refresh an absent, stale or malformed Claude
 snapshot, or one past a window reset, through Claude Code's `/usage` command.
