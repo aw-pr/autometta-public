@@ -69,10 +69,8 @@ usage_limit_hit() {
 }
 
 # usage_limit_reset_epoch <refusal_line> [now_epoch]
-# Print the epoch second at which the provider says the window resets, parsed
-# from a trailing "resets 1:10pm" / "resets at 13:10" / "resets 1pm". Prints
-# nothing when the line carries no reset time, which the caller should treat
-# as "unknown, back off by a default".
+# Print the capped reset epoch from a Claude "resets" or Codex "try again at"
+# time. Print nothing when the line carries no usable reset time.
 #
 # The optional clock is an offline-fixture seam; production callers omit it.
 usage_limit_reset_epoch() {
@@ -84,47 +82,65 @@ usage_limit_reset_epoch() {
 import datetime as dt
 import re
 import sys
+import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 line = sys.argv[1]
 now_epoch = sys.argv[2]
 grace_seconds = int(sys.argv[3])
 max_pause_seconds = int(sys.argv[4])
-m = re.search(
-    r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?",
+claude = re.search(
+    r"\bresets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?"
+    r"(?:\s*([ap]\.?m\.?))?(?![\w:])(?:\s*\(([^()]*)\))?",
     line,
     re.IGNORECASE,
 )
-if not m:
-    sys.exit(0)
+month = day = year = zone_name = None
+if claude:
+    hour, minute, meridiem, zone_name = claude.groups()
+else:
+    codex = re.search(
+        r"\btry again at\s+(?:([a-z]{3})\s+(\d{1,2})(?:st|nd|rd|th)?,\s+(\d{4})\s+)?"
+        r"(\d{1,2}):(\d{2})\s+([ap]m)\b",
+        line,
+        re.IGNORECASE,
+    )
+    if not codex:
+        sys.exit(0)
+    month, day, year, hour, minute, meridiem = codex.groups()
 
-hour = int(m.group(1))
-minute = int(m.group(2) or 0)
-meridiem = (m.group(3) or "").replace(".", "").lower()
-
-if meridiem == "pm" and hour != 12:
-    hour += 12
-elif meridiem == "am" and hour == 12:
-    hour = 0
-
-if not (0 <= hour <= 23 and 0 <= minute <= 59):
-    sys.exit(0)
+hour = int(hour)
+minute = int(minute or 0)
+if meridiem:
+    if not 1 <= hour <= 12:
+        sys.exit(0)
+    hour = hour % 12 + (12 if meridiem.lower().startswith("p") else 0)
 
 try:
-    now = dt.datetime.fromtimestamp(int(now_epoch)) if now_epoch else dt.datetime.now()
-except (OverflowError, ValueError):
+    now_epoch = int(now_epoch) if now_epoch else int(time.time())
+    zone = ZoneInfo(zone_name) if zone_name is not None else None
+    if month is not None:
+        months = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+        target = dt.datetime(int(year), months.index(month.lower()) + 1, int(day), hour, minute)
+        reset = int(target.timestamp())
+        if reset < now_epoch:
+            sys.exit(0)
+    else:
+        now = dt.datetime.fromtimestamp(now_epoch, zone)
+        target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        reset = int(target.timestamp())
+        # A reset just passed, including across midnight, means the window is open.
+        if reset > now_epoch:
+            previous = int((target - dt.timedelta(days=1)).timestamp())
+        else:
+            previous = reset
+        if 0 <= now_epoch - previous <= grace_seconds:
+            reset = now_epoch
+        elif reset <= now_epoch:
+            reset = int((target + dt.timedelta(days=1)).timestamp())
+except (OSError, OverflowError, ValueError, ZoneInfoNotFoundError):
     sys.exit(0)
 
-target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-# A reset just passed, including just across midnight, means the window is
-# already open. Older times retain the existing next-day inference, but every
-# inferred wait is capped so a bad date can cost at most one provider window.
-most_recent = target if target <= now else target - dt.timedelta(days=1)
-if 0 <= (now - most_recent).total_seconds() <= grace_seconds:
-    print(int(now.timestamp()))
-    sys.exit(0)
-if target <= now:
-    target += dt.timedelta(days=1)
-target = min(target, now + dt.timedelta(seconds=max_pause_seconds))
-print(int(target.timestamp()))
+print(min(reset, now_epoch + max_pause_seconds))
 PY
 }

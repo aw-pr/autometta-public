@@ -1056,6 +1056,50 @@ role_started_epoch() {
   fi
 }
 
+# limit_refusal_pause_epoch <refusal_line> <family> [now_epoch]
+# Print the pause deadline and its source, separated by a tab.
+limit_refusal_pause_epoch() {
+  local line="$1" family="$2" now_epoch="${3:-$(date -u +%s)}"
+  local reset_epoch
+  if reset_epoch="$(usage_limit_reset_epoch "$line" "$now_epoch")" && [[ -n "$reset_epoch" ]]; then
+    printf '%s\tparsed\n' "$reset_epoch"
+    return 0
+  fi
+
+  # A Codex rollout can still be marked known when live refresh is unavailable.
+  # Check its age with the quota reader's rules and use the cached data only.
+  if [[ "$family" == claude || "$family" == codex ]] && [[ -n "${AUTOMETTA_QUOTA_TICK_JSON:-}" ]] &&
+     reset_epoch="$(python3 -B -c '
+import json
+import runpy
+import sys
+
+reader_path, family, now, cap = sys.argv[1:]
+now, cap = int(now), int(cap)
+reading = json.load(sys.stdin)["families"][family]
+if reading["status"] != "known":
+    sys.exit(0)
+
+reader = runpy.run_path(reader_path)
+parse_time = reader["parse_time"]
+fetched_at = parse_time(reading.get("fetched_at"))
+if fetched_at is None or now - fetched_at > reader["stale_seconds_limit"]():
+    sys.exit(0)
+
+resets = (parse_time(window.get("resets_at")) for window in reading["windows"]
+          if window["utilization"] >= 100)
+earliest = min((reset for reset in resets if reset is not None and reset > now), default=None)
+if earliest is not None:
+    print(min(int(earliest), now + cap))
+' "$script_dir/quota-window.py" "$family" "$now_epoch" "$USAGE_LIMIT_MAX_PAUSE_SECONDS" \
+       <<<"$AUTOMETTA_QUOTA_TICK_JSON" 2>/dev/null)" && [[ -n "$reset_epoch" ]]; then
+    printf '%s\treading\n' "$reset_epoch"
+    return 0
+  fi
+
+  printf '%s\tfallback\n' "$(( now_epoch + 3600 ))"
+}
+
 # handle_limit_refusal: if a dead role's log is a provider limit refusal,
 # park the loop and report success (0); otherwise report 1 and let the caller
 # treat the death normally.
@@ -1066,25 +1110,24 @@ role_started_epoch() {
 # stalled stages and a halted fleet on 2026-08-16. This records no failure,
 # consumes no attempt, leaves the
 # stage status and its run worktree exactly as they were, and only sets a
-# pause. The stage is re-dispatched after the reset.
-#
-# Backs off one hour when the refusal carries no parseable reset time.
+# pause. The stage can be re-dispatched once the pause expires.
 handle_limit_refusal() {
   local repo_root="$1"
   local stage_id="$2"
   local role="$3"
   local log_path="$4"
-  local hit reset_epoch pause_started_epoch
+  local hit identity family pause pause_started_epoch reset_epoch reset_source
   hit="$(usage_limit_hit "$log_path")" || return 1
-  reset_epoch="$(usage_limit_reset_epoch "$hit")"
-  if [[ -z "$reset_epoch" || ! "$reset_epoch" =~ ^[0-9]+$ ]]; then
-    reset_epoch=$(( $(date -u +%s) + 3600 ))
-  fi
+  identity="$(state_json "$repo_root/state/state.yaml" 2>/dev/null | jq -r --arg id "$stage_id" --arg role "$role" \
+    '.stages[] | select(.id == $id) | .[$role] // empty')" || identity=""
+  family="$(agent_family_for_identity "$identity")"
   pause_started_epoch="$(date -u +%s)"
+  pause="$(limit_refusal_pause_epoch "$hit" "$family" "$pause_started_epoch")"
+  IFS=$'\t' read -r reset_epoch reset_source <<<"$pause"
   budget_pause_until "$repo_root" "$reset_epoch" "$hit"
   record_pause_window "$repo_root" "$pause_started_epoch" "$reset_epoch" "$hit"
   log "stage ${stage_id} ${role} was refused by the provider, not failed: ${hit}"
-  log "  stage left untouched; dispatch paused until $(date -r "$reset_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$reset_epoch")"
+  log "  stage left untouched; dispatch paused until $(date -r "$reset_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$reset_epoch") (reset source: $reset_source)"
   return 0
 }
 

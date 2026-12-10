@@ -213,23 +213,23 @@ paused until <time>`. A process already running finishes and may pass the
 ceiling. A verifier awaiting dispatch waits for the pause to expire. The
 pause itself costs no attempt.
 
-A session that runs out altogether looks different. The provider refuses the
-worker in one line, the tick rewinds the stage untouched and pauses until the
-time that line names (`paused_reason` is then the refusal itself, `You've hit
-your session limit · resets 1am`). A refusal with no time the tick can parse
-gets a blind pause of exactly one hour, which is a retry interval, not the
-reset.
+A session that runs out altogether can cause the provider to refuse a worker
+or verifier. The tick records the refusal in `paused_reason` and uses the
+reset in the refusal line. If it cannot parse a time, it uses the earliest
+future reset of an exhausted window in that provider's fresh quota reading.
+Either deadline is capped at six hours. When the line has no usable time
+and there is no usable reading, the tick pauses for one hour before retrying.
 
 With carry-over agreed:
 
-- **Take the restart time from the record.** Read both sources:
-  `jq '.paused_until, .paused_reason' state/budget.json` (an epoch second)
-  and the `resets_at` of the `5-hour` window in `python3
-  scripts/quota-window.py claude`. They should agree to within a few
-  minutes; use the later. Where the pause is the blind hour, use the quota
-  reading. Never work the time out from when the session began or from five
-  hours of arithmetic. Record the hold once: the window, the utilisation,
-  both times in UTC and the one you chose.
+- **Take the restart time from the record.** Read the pause deadline in epoch
+  seconds and its reason with `jq '.paused_until, .paused_reason' state/budget.json`.
+  For a provider refusal, use the recorded deadline and check the tick log for
+  its source. A capped or fallback pause can expire before the provider resets.
+  For a Claude reserve hold, also read the `5-hour` window's `resets_at` from
+  `python3 scripts/quota-window.py claude`. If both times are available, use
+  the later one. Record the hold once with the window and utilisation when
+  known, the recorded deadline in UTC and the time you chose.
 - **Schedule one check-in at that clock time plus ten minutes**, which
   allows two ticks at the default interval. If this chat runs on Claude, its
   turns spend the same session: finish the entry in hand, cancel the
