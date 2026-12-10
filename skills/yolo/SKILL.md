@@ -205,12 +205,12 @@ hand-back.
 
 Under a hold reserve the tick refuses new work that names
 a Claude worker or verifier once the session window reaches the ceiling,
-and pauses the repo until the published reset. At the reset dispatch can
-resume subject to the operator hold and the usual gates. The signs are
-`paused_until` and `paused_reason` in
+and records the published reset as the pause deadline. Once the pause clears,
+dispatch can resume subject to the operator hold and the usual gates. The
+signs are `paused_until` and `paused_reason` in
 `state/budget.json` and a tick log line `held in N% reserve on 5-hour ...
 paused until <time>`. A process already running finishes and may pass the
-ceiling. A verifier awaiting dispatch waits for the pause to expire. The
+ceiling. A verifier awaiting dispatch waits for the pause to clear. The
 pause itself costs no attempt.
 
 A session that runs out altogether can cause the provider to refuse a worker
@@ -228,8 +228,11 @@ With carry-over agreed:
   its source. A capped or fallback pause can expire before the provider resets.
   For a Claude reserve hold, also read the `5-hour` window's `resets_at` from
   `python3 scripts/quota-window.py claude`. If both times are available, use
-  the later one. Record the hold once with the window and utilisation when
-  known, the recorded deadline in UTC and the time you chose.
+  the later one for the check-in. A reserve pause is cleared early if a fresh
+  reading shows its named window is outside the hold reserve, so dispatch can
+  resume before the recorded time. Refusal pauses run to their recorded deadline.
+  Record the hold once with the window and utilisation when known, the recorded
+  deadline in UTC and the time you chose.
 - **Schedule one check-in at that clock time plus ten minutes**, which
   allows two ticks at the default interval. If this chat runs on Claude, its
   turns spend the same session: finish the entry in hand, cancel the

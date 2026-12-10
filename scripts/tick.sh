@@ -287,6 +287,53 @@ quota_gate_family_dispatch() {
   return 1
 }
 
+quota_pause_clear_if_reset() {
+  local repo_root="$1" reason family window model=""
+  reason="$(jq -er '
+    select((.paused_until | tonumber?) > now)
+    | .paused_reason | strings | select(startswith("quota reserve: "))
+  ' "$(budget_file "$repo_root")" 2>/dev/null)" || return 1
+
+  window="${reason#quota reserve: }"
+  window="${window%%'; resets at '*}"
+  [[ "$window" == *' '* ]] || return 1
+  family="${window%% *}"
+  [[ "$family" == claude || "$family" == codex ]] || return 1
+  window="${window#* }"
+  if [[ "$window" == *' for '* ]]; then
+    model="${window##*' for '}"
+    window="${window%' for '*}"
+  fi
+  [[ -n "$window" ]] || return 1
+
+  local mandate_path settings reserve action
+  mandate_path="${AUTOMETTA_CONTROLLER_MANDATE:-$controller_home/phat-controller-mandate.yaml}"
+  settings="$(quota_reserve_settings "$mandate_path" "$repo_root")" || return 1
+  IFS=$'\t' read -r reserve action _ <<<"$settings"
+  [[ "$action" == hold ]] && awk -v r="$reserve" 'BEGIN { exit !(r > 0) }' || return 1
+
+  local reading
+  [[ -n "${AUTOMETTA_QUOTA_TICK_JSON:-}" ]] || quota_refresh_tick || return 1
+  # The gate can admit without a matching sample, which cannot clear a pause.
+  reading="$(jq -ces --arg family "$family" --arg window "$window" '
+    select(length == 1) | .[0].families[$family]
+    | select(.status == "known" and (.windows | type) == "array")
+    | select(all(.windows[]; type == "object" and (.label | type) == "string"))
+    | select(any(.windows[]; .label == $window
+        and (.utilization | type == "number" and isfinite and (isnan | not))))
+  ' <<<"$AUTOMETTA_QUOTA_TICK_JSON" 2>/dev/null)" || return 1
+  local QUOTA_GATE_WINDOW QUOTA_GATE_RESET QUOTA_GATE_REASON
+  quota_gate_reading "$reading" "$reserve" "$action" "$model" "$window" || return 1
+  [[ "$QUOTA_GATE_REASON" == "outside reserve" ]] || return 1
+
+  budget_write_atomic "$repo_root" '
+    select(.paused_reason == $reason and (.paused_until | tonumber?) > now)
+    | .paused_until = null | .paused_reason = null
+  ' --arg reason "$reason" || return 1
+  log "quota pause cleared early for ${repo_root}: ${family} ${window}"
+  return 0
+}
+
 quota_gate_stage_family() {
   local repo="$1" stage="$2" role="$3" family="$4" label="$5" model="${6:-}"
   if quota_gate_family_dispatch "$repo" "$family" "$label $stage" "$model"; then
@@ -5754,7 +5801,9 @@ _process_repo_locked() {
 
   # Provider limit pause: the window was exhausted, not a cap. Dispatching
   # into it costs a stage and a failure for work that was never attempted, so
-  # sit the tick out. Clears itself once the clock passes the reset.
+  # sit the tick out. It clears at the deadline, or earlier for a reserve
+  # pause when the current reading shows room in the named window.
+  quota_pause_clear_if_reset "$repo_root" || true
   if budget_pause_active "$repo_root"; then
     local paused_until_epoch paused_reason_text budget_path_p
     budget_path_p="$(budget_file "$repo_root")"

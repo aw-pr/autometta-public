@@ -1134,7 +1134,9 @@ any other window inside the reserve. Scheduled reserve and curfew settings
 are unchanged. A model-scoped window, keyed `<period>-<name>` such as
 `weekly-fable`, holds only seats whose model id has that name as a hyphen-delimited
 segment. An unnamed seat sees every window. The mandate template retains those
-settings.
+settings. A reserve pause is cleared early when a fresh reading shows the window
+it names is outside the hold reserve. Provider-refusal pauses run to their
+recorded deadline.
 
 `AUTOMETTA_CODEX_QUOTA_POLICY=reserve` explicitly selects the previous Codex
 reserve behaviour, including its unknown-reading semantics. Historical contract

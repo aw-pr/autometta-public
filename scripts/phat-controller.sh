@@ -1582,11 +1582,8 @@ pc_resume_to_verifier() {
 
 # --- Verb: stale-halt --------------------------------------------------------
 #
-# Reuses budget_pause_active (self-clears an elapsed pause) and
-# budget_ensure_window (self-clears a halt from a previous UTC window) rather
-# than re-deriving staleness. Those are the audited functions every regular
-# tick already calls, and a second implementation of "is this stale" could
-# only drift from the first. Anything it cannot prove stale stands.
+# Uses the tick's own checks for reserve pauses, elapsed pauses and halts
+# from a previous UTC window. Anything it cannot prove stale stands.
 
 pc_stale_halt() {
   local repo_root="$1"
@@ -1612,10 +1609,13 @@ pc_stale_halt() {
   decision_id="$(pc_journal_decision "$repo_root" stale-halt "" \
     "a pause or halt is standing; only a provably stale one may be cleared" \
     "paused_until=${before_paused:-none} halted=${before_halted} window_started_at=${before_window:-none}" \
-    "clear only what budget_pause_active or budget_ensure_window prove stale, leave anything else standing")"
+    "clear only a pause or halt the tick's checks prove stale")"
 
   if [[ -n "$before_paused" ]]; then
-    if ! budget_pause_active "$repo_root" >/dev/null 2>&1; then
+    if quota_pause_clear_if_reset "$repo_root"; then
+      pc_journal_outcome "$repo_root" "$decision_id" acted "named quota window outside reserve before epoch ${before_paused}"
+      acted=0
+    elif ! budget_pause_active "$repo_root" >/dev/null 2>&1; then
       if [[ -z "$(jq -r '.paused_until // empty' "$budget_path" 2>/dev/null || true)" ]]; then
         log "stale-halt: ${repo_root} stale pause cleared (was until epoch ${before_paused})"
         pc_journal_outcome "$repo_root" "$decision_id" acted "paused_until ${before_paused} had elapsed"
