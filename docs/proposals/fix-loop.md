@@ -438,9 +438,9 @@ with the values before and after recorded.
 **Decision 11, carry-over.** Done as asked. The start question now defaults
 to yes and the operator may still decline. A weekly or model-scoped limit
 still ends the run, and the three-pause rule and the stop time are
-unchanged. The twelve-hour wake-up lease still bounds any one attendance,
-which is the real limit on a run that lasts days and one more reason the
-repair loop belongs in the tick.
+unchanged. The standard 48-hour wake-up lease bounds attendance by default,
+with operator-set ends allowed up to 7 days ahead. That limit on attendance
+is one more reason the repair loop belongs in the tick.
 
 ## The operator's answers
 

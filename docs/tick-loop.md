@@ -631,7 +631,7 @@ reviewed session and batch IDs before releasing. The same chat must use
 To match an agreed stop time, add `--lease-until <UTC time>` to the chat's
 `enable` command. Supply a future ISO 8601 timestamp ending in `Z` or
 `+00:00`, at most 7 days ahead. The owner records that exact expiry. A human
-prompt or re-registration by the same session grants the standard 12 hours
+prompt or re-registration by the same session grants the standard 48 hours
 and preserves a later operator-set end. Start every scheduled check-in prompt
 with `[AUTOMETTA_CHECKIN]` so it cannot register a chat or renew its lease.
 An unmarked check-in counts as a human prompt.
@@ -701,10 +701,10 @@ in a chat, so a wider bound spends that chat's provider window:
 | Digest | At most eight complete rows and 3,500 characters; outcomes first |
 | Routine event freshness | After registration and no older than 15 minutes |
 | Action event freshness | After registration, up to 24 hours and 15 minutes from the event while the registration and decision remain live |
-| Registration and Claude waiter | Standard lease of 12 hours. The waiter stops 30 seconds before the last live lease for its session expires. |
+| Registration and Claude waiter | Standard lease of 48 hours. The waiter stops 30 seconds before the last live lease for its session expires. |
 
 Run `scripts/wakeups.sh renew` from an operator terminal to give every live
-owner without a delivery error at least 12 hours from now. For each it prints
+owner without a delivery error at least 48 hours from now. For each it prints
 `renewed <scope> until <YYYY-MM-DDTHH:MM:SSZ>`, preserving any later expiry.
 For each skipped owner it prints `not renewed <scope>: <reason>`, reporting
 `closed`, `lapsed` or `delivery error latched` in that order of precedence.

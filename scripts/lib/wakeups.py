@@ -24,7 +24,7 @@ from session_context import codex_socket, interactive
 SCRIPTS = Path(__file__).resolve().parents[1]
 PREFIX = "[AUTOMETTA_WAKE:"
 CHECKIN_PREFIX = "[AUTOMETTA_CHECKIN]"
-LEASE = 12 * 3600
+LEASE = 48 * 3600
 MAX_AGE = CATCHUP_SECONDS
 HOUR = 3600
 DAY = 24 * HOUR
