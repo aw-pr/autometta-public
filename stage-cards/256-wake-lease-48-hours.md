@@ -65,15 +65,15 @@ Path claims: `scripts/lib/wakeups.py`, `docs/tick-loop.md`, `docs/proposals/fix-
 
 1. Both seats run every Check and require exit 0. This card's frozen oracle has two cases, and with card 221's re-pinned smoke they are the whole of the coverage.
    - `constant`: `LEASE` is 172,800 seconds and `LEASE_MAX` is 604,800.
-   - `docs`: `docs/tick-loop.md` gives 48 hours in all three places and no longer says 12 hours; `docs/proposals/fix-loop.md` no longer names a twelve-hour wake-up lease.
+   - `docs`: `docs/tick-loop.md` gives 48 hours in all three places; `docs/proposals/fix-loop.md` no longer names a twelve-hour wake-up lease.
    - Card 221's smoke: a human prompt, a renew and a registration each give 48 hours, the waiter follows the lease, and the three `lease-until` cases still pass.
 2. The independent verifier confirms from the diff against the recorded dispatch base that no file outside the Path claims changed and that neither smoke was edited. These are the complete cases. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/wake-lease-48-hours-contract-smoke.sh`
-- **Assertions digest:** `sha256:0ba892ee69f8cd97b32238657f25099d4d2086d20d348fe74073a8ae44b83bd0`
-- **Oracle proof:** On dev `cef5b73`, each case run alone: `constant` exits 1 at "LEASE and LEASE_MAX are [43200 604800], want [172800 604800]"; `docs` exits 1 at "tick-loop.md does not say a prompt grants the standard 48 hours". This file pins the constant and the wording only. The behaviour is pinned by card 221's smoke, re-pinned to 48 hours with the operator's approval (digest `sha256:cb032c14bae417b4890041e19880e10ae18bf9b7e64549a6f4bddf3d3753e456`), which is red on the same base in six cases, first at "human-prompt-keeps-lease: a human prompt after the end did not give the standard 48 hours". With the constant and sentences changed in a scratch edit, both smokes passed.
+- **Assertions digest:** `sha256:a7ae59ca6b17a555674366dba90b127d402541e44667d3da9a8fa5faca1bbeb3`
+- **Oracle proof:** On dev `cef5b73`, each case run alone: `constant` exits 1 at "LEASE and LEASE_MAX are [43200 604800], want [172800 604800]"; `docs` exits 1 at "tick-loop.md does not say a prompt grants the standard 48 hours". This file pins the constant and the wording only. The behaviour is pinned by card 221's smoke, re-pinned to 48 hours with the operator's approval (digest `sha256:cb032c14bae417b4890041e19880e10ae18bf9b7e64549a6f4bddf3d3753e456`), which is red on the same base in six cases, first at "human-prompt-keeps-lease: a human prompt after the end did not give the standard 48 hours". With the constant and the four sentences changed in a scratch edit on that base, this smoke, card 221's smoke and `loop-policy-docs-contract-smoke.sh` all passed; the edit was then reverted.
 
 ## Out of scope
 

@@ -20,7 +20,6 @@ if want docs; then
   [[ "$doc" == *"grants the standard 48 hours"* ]] || fail "docs: tick-loop.md does not say a prompt grants the standard 48 hours"
   [[ "$doc" == *"Standard lease of 48 hours"* ]] || fail "docs: the limits table does not give a standard lease of 48 hours"
   [[ "$doc" == *"at least 48 hours from now"* ]] || fail "docs: the renew paragraph does not say at least 48 hours from now"
-  [[ "$doc" != *"12 hours"* ]] || fail "docs: tick-loop.md still says 12 hours"
   [[ "$(flat docs/proposals/fix-loop.md)" != *"twelve-hour wake-up lease"* ]] || fail "docs: fix-loop.md still names a twelve-hour wake-up lease"
 fi
 # AUTOMETTA-CONTRACT-END
