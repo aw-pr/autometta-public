@@ -30,7 +30,7 @@ jq -n --arg log "$repo/state/logs/live.log" --arg now "$(date -u +%Y-%m-%dT%H:%M
   {checked_at:$now,entries:[{family:"codex",role:"worker",card_path:"fixture.md",pid:42,
     elapsed_seconds:90,log_size:20,log_path:$log,flags:[]}]}' > "$repo/state/heartbeat.json"
 
-output="$(PHAT_CONTROLLER_HOME="$controller" "$script_dir/agent-ticker.sh" "$repo" --once)"
+output="$(AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" "$script_dir/agent-ticker.sh" "$repo" --once)"
 printf '%s\n' "$output" | grep -Fq 'window: 250 / 1000 tokens (25%)'
 printf '%s\n' "$output" | grep -Fq 'today: $2 est  |  7d: $5 est'
 printf '%s\n' "$output" | grep -Fq 'mean cache hit today: 60%  |  last hour: 175 tokens/h'
@@ -44,7 +44,7 @@ cat "$repo/state/cost-log.jsonl" >> "$large_log"
 mv "$large_log" "$repo/state/cost-log.jsonl"
 
 TIMEFORMAT='%R'
-{ time PHAT_CONTROLLER_HOME="$controller" "$script_dir/agent-ticker.sh" "$repo" --once >/dev/null; } 2> "$fixture_root/timing"
+{ time AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" "$script_dir/agent-ticker.sh" "$repo" --once >/dev/null; } 2> "$fixture_root/timing"
 elapsed="$(tail -n1 "$fixture_root/timing")"
 awk -v elapsed="$elapsed" 'BEGIN { if (elapsed > 5.0) exit 1 }'
 

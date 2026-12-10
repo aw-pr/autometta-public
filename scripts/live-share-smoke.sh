@@ -47,7 +47,7 @@ eq() { [[ "$1" == "$2" ]] && printf 'ok\n' || printf 'expected %q, got %q\n' "$1
 
 # The aggregator reads registered subscribers and live transcripts, so both
 # point at throwaway directories rather than the operator's.
-export PHAT_CONTROLLER_HOME="$tmp_root/controller"
+export AUTOMETTA_HOME="$tmp_root/controller" PHAT_CONTROLLER_HOME="$tmp_root/controller"
 export AUTOMETTA_CLAUDE_PROJECTS="$tmp_root/claude-projects"
 export AUTOMETTA_CODEX_SESSIONS="$tmp_root/codex-sessions"
 mkdir -p "$PHAT_CONTROLLER_HOME/subscribers" "$PHAT_CONTROLLER_HOME/log" \
