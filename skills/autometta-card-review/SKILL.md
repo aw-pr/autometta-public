@@ -37,17 +37,11 @@ Optimise total cost to a verified result, not a perfect first-attempt rate.
 Preparation is useful when it prevents an ambiguous, impossible or unsafe
 attempt; it must not become a second implementation before the worker starts.
 
-- Record a preparation allowance alongside the worker/verifier estimate.
+- Record preparation usage separately from the worker/verifier estimate.
   Include authoring, test harness work, reference experiments, cold reads and
   orchestration chat sessions. Compare like units: cached-inclusive tokens with the
   same token measure, or provider cost with cost. Report cached input separately;
   a dashboard prediction and a historical token estimate are not interchangeable.
-- Default checkpoint: 10% of the expected cost of one worker/verifier attempt.
-  If no credible comparable estimate exists, use a 15-minute initial checkpoint.
-  These are planning defaults, not permission to change runtime caps. At the
-  checkpoint stop adding preparation and choose a smaller card, a bounded
-  implementation attempt, or a specifically justified extension within existing
-  authority. Never renew the allowance by changing model or restarting context.
 - Use a coding-tier model for routine readiness work. Reuse exact-head evidence
   and cold-read findings; rerun only checks invalidated by code, environment or
   acceptance changes. Read narrow files and excerpts instead of full histories.
@@ -69,14 +63,13 @@ attempt; it must not become a second implementation before the worker starts.
 
 ### Snapshot preparation usage
 
-Run `prep-start` in the target repo before the chat's first authoring turn,
-with a positive cache-inclusive token checkpoint. Use 10% of the estimated
-tokens for one worker and verifier attempt when a comparable estimate exists.
+Run `prep-start` in the target repo before the chat's first authoring turn.
+The meter is passive measurement that records the interval and never stops
+or interrupts authoring.
 
 Use the configured scripts root reported by `autometta --version` to find
 the checkout launcher. The command on `PATH` can report the root even when
-it predates `prep-start`. Run this from the target repo with `card` and
-`checkpoint_tokens` set.
+it predates `prep-start`. Run this from the target repo with `card` set.
 
 ```sh
 prep_autometta() (
@@ -88,32 +81,20 @@ prep_autometta() (
   fi
   AUTOMETTA_ROOT="$prep_root" "$prep_root/bin/autometta" "$@"
 )
-prep_autometta prep-start "$card" --checkpoint "$checkpoint_tokens"
+prep_autometta prep-start "$card"
 ```
 
-The eligible parent hook supplies its transcript and includes Claude's
-matching subagent files. Repeat `--source ROLE FAMILY FILE` for additional
-authoring, child or cold-read files, including independently located Codex
-children. Use the roles `preparation` and `cold-read`. Each chat sees one line
-at 50% and each whole multiple of the checkpoint (100%, 200%, 300% and so on).
-If usage jumps across several thresholds, all newly crossed thresholds are
-reported together. If the transcript began before `prep-start`, the first
-notice also reports the uncounted span from the first transcript record to
-the meter's start. That line appears once per chat.
-An incomplete reading defers delivery until usage is available. A missing
-price still permits a token notice. The operator decides how to proceed at
-the checkpoint. Budget and admission rules continue to apply. Successful
-insertion of this card ends the meter, or run `prep_autometta prep-stop` from
-the same target repo using the function above.
+Successful insertion of this card ends the meter. To end it explicitly, run
+`prep_autometta prep-stop` from the same target repo using the function above.
 
 Record the UTC start and explicit transcript paths against the card or run
-when authoring starts. At each checkpoint notice, take a live
-`autometta prep-usage` receipt for the full scope. Take another receipt at
-admission. Use the same start and include all authoring and cold-read sessions
-for that scope. Add one `--source` per transcript in attribution order.
+when authoring starts. Take an `autometta prep-usage` receipt for the full
+scope at admission. Use the recorded start and include all authoring and
+cold-read sessions for that scope. Add one `--source` per transcript in
+attribution order.
 
 ```sh
-autometta prep-usage --since "$authoring_started_utc" --until "$checkpoint_utc" \
+autometta prep-usage --since "$authoring_started_utc" --until "$admission_utc" \
   --source preparation codex "$author_transcript" \
   --source cold-read claude "$review_transcript"
 ```
