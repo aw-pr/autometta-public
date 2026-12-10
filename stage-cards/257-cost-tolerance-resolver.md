@@ -89,12 +89,11 @@ Path claims: `scripts/cost-tolerance.sh`, `scripts/lib/cost-tolerance-profiles.j
 - Paid top-up is never automatic: `metered_topup_auto_usd` is 0 at every setting.
 - Reuse the helpers in `scripts/budget.sh` and `scripts/resolve-root.sh`. Do not write a second cap resolver or a second controller-home lookup.
 - British English, no em dashes, none of the repo's banned words, repo-relative paths only.
-- Baseline: fourteen frozen contracts were red on 8 December and are excluded from the regression gate as unchanged from base (`docs/reviews/2026-12-08-batch-245-254-baseline.md`). None reads this card's new files. `budget-fail-closed-smoke.sh` is one of the fourteen and is not a Check here.
+- Baseline: fourteen frozen contracts were red on 8 December and are excluded from the regression gate as unchanged from base (`docs/reviews/2026-12-08-batch-245-254-baseline.md`). None reads this card's new files. `budget-fail-closed-smoke.sh` is one of the fourteen and is not a Check here. `cap-resolution-smoke.sh` is not a Check either: it isolates only the deprecated `PHAT_CONTROLLER_HOME`, so it reads the real controller home and fails wherever `AUTOMETTA_HOME` is exported, as it is under `card-test`. The two headroom contracts cover the same cap precedence in an isolated home.
 
 ## Checks
 
 - red: bash scripts/cost-tolerance-resolver-contract-smoke.sh
-- green: bash scripts/cap-resolution-smoke.sh
 - green: bash scripts/readiness-headroom-contract-smoke.sh
 - green: bash scripts/scoped-headroom-contract-smoke.sh
 - green: bash scripts/cost-tolerance-design-contract-smoke.sh
