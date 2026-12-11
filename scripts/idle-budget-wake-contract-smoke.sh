@@ -50,7 +50,9 @@ with tempfile.TemporaryDirectory() as temp:
                                   capture_output=True, text=True)
 
         def fire(at):
-            with patch.object(wakeups,"repos",return_value=[str(repo)]),                  patch.object(wakeups.time,"time",return_value=at),                  patch.object(wakeups,"native_queue",side_effect=AssertionError("unexpected native queue")):
+            with patch.object(wakeups,"repos",return_value=[str(repo)]), \
+                 patch.object(wakeups.time,"time",return_value=at), \
+                 patch.object(wakeups,"native_queue",side_effect=AssertionError("unexpected native queue")):
                 wakeups.flush()
             return wakeups.load()
 

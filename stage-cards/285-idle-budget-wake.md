@@ -1,4 +1,4 @@
-# Stage card 285: Suppress an empty-queue run-blocked wake
+# Stage card 285: Suppress idle token-cap wakes
 
 ## Metadata
 
@@ -18,8 +18,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol worker at medium effort for the scoped change and Opus CLI verifier for independent contract and evidence review. The serial subscription run keeps the pairing used for stages 262 to 279.
-- **Open decisions:** Wave 2 start decisions pending.
-- **Cold read:** Independent review pending.
+- **Open decisions:** none
+- **Cold read:** Claude Opus 5.5, read-only, 11 December. Scoped the wake change to token-cap and retained the state-corrupt control. Defined unfinished work.
 - **Depends on:** 281-pause-lifecycle
 
 ## Surfacing concern
@@ -43,7 +43,9 @@ Reserve a budget-related run-blocked wake only while unfinished work is actually
 
 ## Constraints
 
-Only token-cap wakes change. Preserve all other causes, including state-corrupt when state is unreadable. Keep recorded breaches, spend latch and budget enforcement. Retain existing wake age and duplication limits. A completed queue, a truly empty queue, and unreadable queue state cannot justify a run-blocked wake. Preserve existing stage-specific wake actions.
+Only token-cap wakes change. Preserve all other causes, including state-corrupt when state is unreadable. Keep recorded breaches, spend latch and budget enforcement. Retain existing wake age and duplication limits. For a token-cap halt a completed queue, a truly empty queue, and unreadable queue state cannot justify a run-blocked wake. Preserve existing stage-specific wake actions.
+
+This applies only to token-cap halts within the current action window. Count pending and in_progress rows as unfinished. Completed, failed, verifier_failed, stalled and retired rows alone do not qualify. Keep other halt reasons and the 24-hour action window unchanged. Check the fixture budget and UTC day before treating a midnight rollover as a product result.
 
 ## Checks
 
@@ -64,7 +66,7 @@ Ageing an old halt outside the existing wake window and changing any budget gate
 ## Contract test
 
 - **Test file:** `scripts/idle-budget-wake-contract-smoke.sh`
-- **Assertions digest:** `sha256:4fceed274ba0088c9df77a2929514416696a6be93b4e54a3ef7b46773123a564`
+- **Assertions digest:** `sha256:de9cb55d83973d442bc028ddcd875f4e97ac574771fd533367f92187d5bcc879`
 - **Oracle proof:** On `5f6e226`, the red Check exited 1. The real token halt retained a breach and reserved a wake while the sole stage was completed. A disposable eligibility stand-in suppressed that reservation, kept admission blocked, and let the subsequent pending stage receive one run-blocked action.
 - **Residual risk:** Review the candidate's unreadable-state handling and current episode check. The frozen control starts subsequent work within the existing wake age.
 - **Preparation receipt:** All 3 labelled green Checks passed on `5f6e226` with isolated fixtures. See `docs/reviews/2026-12-11-wave-2-baseline.md` for the shared exclusions. Record the final replay against the committed admission revision in the preparation receipt.
