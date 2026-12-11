@@ -33,9 +33,9 @@
 # invented identity is a permanent wrong line. Claude chats get theirs from
 # `agent-whoami --model '<model id>'`; Codex chats from `agent-whoami`.
 #
-# $PROPOSALS_LEDGER_PATH overrides the ledger path (smokes point it at a
-# temp file). Exit 0 on success, 1 when a check fails (bad transition,
-# unknown id, lint failure), 2 on a usage error.
+# A non-empty $PROPOSALS_LEDGER_PATH overrides the ledger path (smokes point
+# it at a temp file). Without it, write verbs require this script's tree to
+# be a git checkout. Exit 0 on success, 1 when a check fails, 2 on a usage error.
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -254,7 +254,7 @@ def card_selectors(text):
             line = line.split("<!--", 1)[0].rstrip()
         heading = re.match(r"^#{1,6}\s+(.+)", line)
         if heading:
-            section = heading[1].strip()
+            section = re.sub(r"\s+\([^()]*\)$", "", heading[1].strip(), count=1)
             continue
         metadata = re.fullmatch(r"- \*\*(Path claims|Capabilities):\*\*\s*(.*)", line)
         if metadata:
@@ -659,6 +659,17 @@ while [[ $# -gt 0 ]]; do
       pid="$1"; shift ;;
   esac
 done
+
+case "$verb" in
+  add|approve|reject|merge|card|land|dismiss)
+    if [[ -z "${PROPOSALS_LEDGER_PATH:-}" ]]; then
+      # shellcheck source=./resolve-root.sh
+      source "$script_dir/resolve-root.sh"
+      autometta_root_is_checkout "$repo_root" ||
+        die "refusing to write $ledger_path outside a git checkout. Set autometta_root: in the controller config and use autometta proposals, or set PROPOSALS_LEDGER_PATH."
+    fi
+    ;;
+esac
 
 case "$verb" in
   add)

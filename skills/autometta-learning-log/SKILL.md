@@ -104,9 +104,9 @@ autometta proposals add --agent "$(agent-whoami --model '<model id>')" \
   variable does not survive between tool calls in every harness.
 - **Which ledger.** `autometta proposals` runs the checkout named by
   `autometta_root:` in `$AUTOMETTA_HOME/config.yaml`; inside the checkout,
-  `scripts/proposals.sh` is the same thing. Without that line the Homebrew
-  copy writes into its own `libexec`, which the next upgrade deletes. Check it
-  once per session: `grep '^autometta_root:'
+  `scripts/proposals.sh` is the same thing. The Homebrew copy refuses to write
+  unless `PROPOSALS_LEDGER_PATH` names a ledger. Check it once per session:
+  `grep '^autometta_root:'
   "${AUTOMETTA_HOME:-$HOME/.autometta}/config.yaml"`.
 - **title**: the change in under about 80 characters ("Pause a limit refusal
   to the window reset, not a blind hour"), not the symptom ("worker paused
