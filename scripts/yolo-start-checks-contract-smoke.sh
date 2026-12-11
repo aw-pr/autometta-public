@@ -106,7 +106,15 @@ def doc(*parts):
 def check_power(text):
     sec = section(text, "Before the operator leaves")
     need(step(sec, 4), r"pmset", [r"pmset -g assertions", r"\blid\b", r"idle[- ]sleep", r"awake",
-                                r"stop time", r"operator"], "Before the operator leaves, step 4 power check")
+                                r"stop time", r"operator", r"caffeinate -s"], "Before the operator leaves, step 4 power check")
+    held = [s for s in re.split(r"(?<=[.;:])\s+", " ".join(step(sec, 4))) if "caffeinate -s" in s]
+    require(any(re.search(r"(?<![\w-])-t\b", s) for s in held),
+            "step 4: no sentence naming caffeinate -s bounds it with -t")
+    require(any(re.search(r"start prompt", s, re.I) for s in held),
+            "step 4: no sentence naming caffeinate -s limits it to agreement at the start prompt")
+    require(any(re.search(r"stop time", s, re.I) for s in held),
+            "step 4: no sentence naming caffeinate -s bounds it to the stop time")
+    require(re.search(r"\blog", " ".join(step(sec, 4)), re.I), "step 4 does not say the held assertion is logged")
 
 
 def check_ask_timing(text):
@@ -248,9 +256,21 @@ NEAR = {
 }
 
 
+CAFFEINATE_NEAR = {
+    "unbounded": "Read `pmset -g` and `pmset -g assertions`. A lid close beats an idle-sleep assertion; tell the operator "
+                 "and agree how the host stays awake to the stop time. If agreed at the start prompt, hold "
+                 "`caffeinate -s` until the stop time and log it.",
+    "not agreed": "Read `pmset -g` and `pmset -g assertions`. A lid close beats an idle-sleep assertion; tell the operator "
+                  "and agree how the host stays awake to the stop time. If the host sleeps, hold `caffeinate -s -t "
+                  "<seconds>` until the stop time and log it.",
+}
+
+
 def case_power_check():
     check_power((root / SKILL).read_text())
     rejects(check_power, NEAR["power"], "power terms split across two items")
+    for label, body in CAFFEINATE_NEAR.items():
+        rejects(check_power, doc((BEFORE, "4. **Check that events can reach you.** " + body)), f"caffeinate {label}")
 
 
 def case_ask_before_queueing():
