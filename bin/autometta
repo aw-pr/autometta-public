@@ -44,7 +44,9 @@ Usage:
   autometta attach [repo-path] [--dry-run]
   autometta tui [repo-path]
   autometta detach [repo-path|--all]
-  autometta tick [--repair|--reset-halt [--reset-tokens]]
+  autometta tick [--repair]
+  autometta tick --reset-halt <repo-path>      # one enabled repo, keeps the spend latch
+  autometta tick --reset-halt [--reset-tokens] # all enabled repos, optional token reset
   autometta wake <enable|disable|status|acknowledge|renew> [options]  (enable accepts --lease-until UTC)
   autometta phat-controller <verb> [args]   # picture | preserve |
                                             # rebrief | propose-amendment |

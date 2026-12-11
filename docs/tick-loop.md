@@ -317,7 +317,7 @@ the field existed are not backfilled.
 
 **Work is not polling.** The tick counter used to advance on the unconditional fall-through at the end of the per-repo tick as well as on the early returns above it, so it advanced whether or not an agent was dispatched. A repo with an empty queue therefore reached its cap on a fixed schedule regardless of what it did. On 2026-08-23 five of six enabled subscribers were halted on `tick-cap` having spent zero tokens and zero wall-clock seconds; `aegis-guardrails` holds one stage, that stage is `completed`, and it burned 400 ticks establishing there was nothing to dispatch. The window then reset at midnight, the fleet spent the day's allowance through the small hours, and every subscriber was halted before the evening window opened. A cap whose only reachable effect is to halt an idle repo is worse than no cap: it converts "nothing to do" into "cannot work when there is". Idle polling is now counted separately in `idle_ticks_used` and bounded only if an operator sets `idle_tick_cap`.
 
-**Clearing a halt.** `tick.sh --reset-halt` records any current breach, then clears both tick counters and the consecutive failure count. If token spend still reaches the effective cap, the halt stays latched on `token-cap`. Adding `--reset-tokens` also clears the window's token spend.
+**Clearing a halt.** `autometta tick --reset-halt <repo-path>` requires a path that resolves to exactly one enabled registration and refuses the reset if the repo's tick lock is busy. It records any current breach, then clears both tick counters and the consecutive failure count. It keeps breach history and recorded spend. If token spend still reaches the effective cap, the halt stays latched on `token-cap`. With no repo path, `autometta tick --reset-halt` applies to all enabled subscribers. Only the fleet form accepts `--reset-tokens`, which also clears the window's token spend.
 
 **Where the caps are enforced.** After the window and pause checks, `budget_check_caps` halts the repo if a cap has been reached. The tick may then reap an agent and charge its tokens during the same turn. `budget_gate_dispatch` checks the updated counters immediately before a worker, verifier, fixer or referee dispatch. Every dispatch path must pass this gate.
 
@@ -1406,7 +1406,9 @@ The `autometta` CLI is the preferred operator surface:
 | `autometta card-test REPO CARD` | Test a card before dispatch and write its receipt. |
 | `autometta add-stage <repo> <card>` | Add a stage card to the repo queue. |
 | `autometta prep-start CARD`, `prep-stop`, `prep-usage` | The passive preparation meter and its receipts; see below. |
-| `autometta tick [--repair \| --reset-halt [--reset-tokens]]` | Run one cron-safe controller tick, resynchronise state after a manual edit (`--repair`, section (b)), or clear a halt (section (c)). |
+| `autometta tick [--repair]` | Run one cron-safe controller tick or requeue stalled and failed stages (`--repair`, section (b)). |
+| `autometta tick --reset-halt <repo-path>` | Reset halt counters for one enabled subscriber and retain any active spend halt (section (c)). |
+| `autometta tick --reset-halt [--reset-tokens]` | Reset halt counters for all enabled subscribers, with an explicit option to clear current token spend (section (c)). |
 | `autometta hold REPO [--at UTC \| --on-next-pause]`, `release REPO` | Set or lift an operator hold (section (c)). |
 | `autometta drain start\|status\|end` | The deliberate overnight run (`docs/dispatch-contract.md`, Drain mode). |
 | `autometta wake <enable\|disable\|status\|acknowledge\|renew>` | Register and manage bounded idle wake-ups for a chat. |

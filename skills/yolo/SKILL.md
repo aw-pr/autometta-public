@@ -351,16 +351,20 @@ the delivery and removal results.
 ## Halts
 
 Find the reason in `state/budget.json` (`halt_reason`, `halt_reasons`,
-`breaches`) and the tick log before anything is requeued. `tick.sh
---reset-halt` clears every enabled subscriber and is never run from a YOLO
-chat; the per-repo routes are `scripts/phat-controller.sh stale-halt <repo>`
-and a plain `requeue-stage.sh` (no `--keep-budget`) on the affected stage.
+`breaches`) and the tick log before anything is requeued.
+`autometta tick --reset-halt <repo-path>` resets counters for one enabled
+subscriber and keeps any active spend halt latched. With no repo path the
+command covers all enabled subscribers and accepts the explicit
+`--reset-tokens` option. Both forms require the operator. The per-repo routes
+available to a YOLO chat are `scripts/phat-controller.sh stale-halt <repo>`
+and a plain `requeue-stage.sh` (without `--keep-budget`) on the affected stage,
+under the conditions below.
 
 | Halt reason | Alone, you |
 | --- | --- |
 | A stale halt or an elapsed pause | `stale-halt <repo>`. It clears only what it can prove stale. |
 | `token-cap` | Never clear, never drain. Token and tick counters reset every UTC day. If the next reset falls after the stop time, end the run. |
-| `tick-cap`, `idle-tick-cap` | The same wait. Clearing it sooner needs the fleet-wide reset. |
+| `tick-cap`, `idle-tick-cap` | The same wait. Clearing it sooner requires the operator. |
 | `failure-cap` | Diagnose the consecutive failures together. One shared cause, removed by a repair the policy already allows: requeue the failed stages, the first plainly so the halt clears and the rest with `--keep-budget`, once per run. Unrelated causes, no diagnosis, or a second `failure-cap` halt: end the run. |
 | `dispatch-configuration-fault` | Read the fault line. A credential or network fault that has passed (`scripts/preflight-network.sh` succeeds, `autometta auth check <family>` passes): requeue the stage plainly, once. A standing fault (unknown option, missing executable, auth route): end the run. Never change a route, a mode or a pairing to get past it. |
 | `state-corrupt`, `yq-missing`, `invalid-stage-id`, `controller-escalation`, `operator` | End the run. Never hand-edit state. |

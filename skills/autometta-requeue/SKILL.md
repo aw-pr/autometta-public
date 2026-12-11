@@ -76,9 +76,10 @@ artefact the tick could misread as progress, resets the stage record to
 `current_stage` if it pointed at the stage, and clears the repo's halt and
 consecutive failures. While a spend cap (tokens or work ticks) is still
 exhausted it resets the stage, leaves the halt latched and exits 3, naming
-the caps: wait for the next UTC window or run
-`autometta tick --reset-halt [--reset-tokens]`, and never clear the halt by
-hand. `--keep-budget` leaves halt and failure state alone.
+the caps. Wait for the next UTC window when token spend still reaches the
+cap. For a diagnosed tick or failure halt, see [the unhalt-only
+procedure](#related-unhalt-only-case). Never clear the halt by hand.
+`--keep-budget` leaves halt and failure state alone.
 The next tick then cuts a fresh worktree and dispatches a fresh worker.
 
 **It refuses (exit 5, naming the files) when the worktree holds unpreserved
@@ -156,16 +157,23 @@ the repair was Sonnet plus Opus at medium, about 10M.
 
 ## Related unhalt-only case
 
-If nothing needs re-queuing and repos are merely halted (e.g. a stale halt
-from a prior run window that `budget_ensure_window` hasn't yet cleared),
-clear all subscribers at once with:
+If nothing needs re-queuing and you have diagnosed a tick or failure halt
+in one subscriber, use:
 
 ```sh
-autometta/scripts/tick.sh --reset-halt
+autometta tick --reset-halt <repo-path>
 ```
 
-This is safe: a tick re-halts any repo whose halt condition genuinely still
-exists. Before a scheduled window, `ai-schedules/bin/preflight_autometta.sh` (an
+The path must resolve to exactly one enabled registration. A busy tick lock
+causes the command to refuse the reset. It clears both tick counters and
+consecutive failures, retains recorded spend and breach history, and keeps
+the spend halt latched while the token cap is exhausted.
+
+`autometta tick --reset-halt` resets all enabled subscribers. Only the fleet
+form accepts the explicit `--reset-tokens` option to clear current window
+token spend.
+
+Before a scheduled window, `ai-schedules/bin/preflight_autometta.sh` (an
 external scheduling repo, not shipped with Autometta) reports halted subscribers, stale run worktrees/branches, and
 stale-envelope hazards so these are caught before the window opens rather
 than 20 minutes into it.

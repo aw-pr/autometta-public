@@ -599,10 +599,55 @@ repair_mode() {
   exit 0
 }
 
-# reset_halts_mode: the documented recovery path. Clears the halt flag *and*
-# the counters that produce a halt, because clearing the flag alone put every
-# subscriber straight back into halted/tick-cap on the following tick (card
-# 37, defect C). only --reset-tokens clears the recorded token spend.
+reset_repo_halt() {
+  local repo_path="$1" reset_tokens="$2"
+  local budget_path="$repo_path/state/budget.json"
+  local before_reason before_ticks still_over
+  before_reason="$(jq -r '.halt_reason // "none"' "$budget_path")"
+  before_ticks="$(jq -r '"\(.clock_ticks_used)/\(.clock_tick_cap)"' "$budget_path")"
+  still_over="$(set -e; budget_reset_halt "$repo_path" "$reset_tokens")"
+  if [[ -n "$still_over" ]]; then
+    log "reset halt state for ${repo_path} (was ${before_reason}, ticks ${before_ticks}); tick and failure counters cleared but ${still_over} is still over cap, so the halt stays latched"
+  else
+    log "reset halt state for ${repo_path} (was ${before_reason}, ticks ${before_ticks}); counters cleared"
+  fi
+}
+
+reset_scoped_halt() (
+  local target="$1" repo_path registrations subscriber_file enabled registered matches=0
+  if ! repo_path="$(CDPATH= cd -P -- "$target" 2>/dev/null && pwd -P)"; then
+    log "--reset-halt: repo path does not resolve to a directory: $target"
+    return 1
+  fi
+
+  registrations="$(sort_subscribers)"
+  while IFS= read -r subscriber_file; do
+    [[ -n "$subscriber_file" ]] || continue
+    enabled="$(read_subscriber_field "$subscriber_file" enabled)"
+    [[ "$enabled" == true ]] || continue
+    registered="$(read_subscriber_field "$subscriber_file" repo_path)"
+    if [[ -n "$registered" && "$repo_path" -ef "$registered" ]]; then
+      matches=$((matches + 1))
+    fi
+  done <<< "$registrations"
+  if (( matches != 1 )); then
+    log "--reset-halt: expected exactly one enabled registration for $repo_path, found $matches"
+    return 1
+  fi
+
+  if ! acquire_repo_lock "$repo_path"; then
+    log "--reset-halt: could not acquire the tick lock for $repo_path"
+    return 1
+  fi
+  trap 'release_repo_lock "$repo_path"' EXIT
+
+  if ! budget_readable "$repo_path"; then
+    log "--reset-halt: budget file missing or unreadable for $repo_path"
+    return 1
+  fi
+  reset_repo_halt "$repo_path" false
+)
+
 reset_halts_mode() {
   local reset_tokens="${1:-false}"
   local subscriber_file
@@ -623,15 +668,7 @@ reset_halts_mode() {
       log "budget file missing for ${repo_path}, skipping reset"
       continue
     fi
-    local before_reason before_ticks still_over
-    before_reason="$(jq -r '.halt_reason // "none"' "$budget_path")"
-    before_ticks="$(jq -r '"\(.clock_ticks_used)/\(.clock_tick_cap)"' "$budget_path")"
-    still_over="$(budget_reset_halt "$repo_path" "$reset_tokens")"
-    if [[ -n "$still_over" ]]; then
-      log "reset halt state for ${repo_path} (was ${before_reason}, ticks ${before_ticks}); tick and failure counters cleared but ${still_over} is still over cap, so the halt stays latched; pass --reset-tokens to clear it"
-    else
-      log "reset halt state for ${repo_path} (was ${before_reason}, ticks ${before_ticks}); counters cleared"
-    fi
+    reset_repo_halt "$repo_path" "$reset_tokens"
   done < <(sort_subscribers)
   exit 0
 }
@@ -6781,14 +6818,26 @@ _process_repo_locked() {
 main() {
   # Flags are collected before any of them acts, so --reset-halt can be
   # qualified by --reset-tokens whatever order they arrive in.
-  local do_repair=false do_reset_halt=false reset_tokens=false
+  local do_repair=false do_reset_halt=false reset_tokens=false reset_target=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --repair)
         do_repair=true
         ;;
       --reset-halt)
+        if [[ "$do_reset_halt" == "true" ]]; then
+          log "--reset-halt may only be specified once"
+          exit 1
+        fi
         do_reset_halt=true
+        if [[ $# -gt 1 && "$2" != -* ]]; then
+          reset_target="$2"
+          if [[ -z "$reset_target" ]]; then
+            log "--reset-halt: repo path is empty"
+            exit 1
+          fi
+          shift
+        fi
         ;;
       --reset-tokens)
         reset_tokens=true
@@ -6804,6 +6853,14 @@ main() {
   if [[ "$reset_tokens" == "true" && "$do_reset_halt" != "true" ]]; then
     log "--reset-tokens only qualifies --reset-halt; nothing to do"
     exit 1
+  fi
+  if [[ -n "$reset_target" ]]; then
+    if [[ "$reset_tokens" == "true" || "$do_repair" == "true" ]]; then
+      log "scoped --reset-halt cannot be combined with --reset-tokens or --repair"
+      exit 1
+    fi
+    reset_scoped_halt "$reset_target"
+    return
   fi
   if [[ "$do_repair" == "true" ]]; then
     repair_mode
