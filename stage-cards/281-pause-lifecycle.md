@@ -18,7 +18,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol worker at medium effort for the scoped change and Opus CLI verifier for independent contract and evidence review. The serial subscription run keeps the pairing used for stages 262 to 279.
-- **Open decisions:** Wave 2 start decisions pending.
+- **Open decisions:** none
 - **Cold read:** Claude Opus 5.5, read-only, 11 December. Rewrote the active pause in the fixture. Defined episode identity, hook delivery, unknown windows and the first resumed role.
 - **Depends on:** 280-pause-accounting
 
@@ -45,6 +45,8 @@ Record one durable repo-scoped lifecycle notice per persisted provider pause and
 ## Constraints
 
 A persisted reserve or provider refusal starts an episode. Rewriting the same active pause keeps its identity. A new pause after clear has a new identity even with the same reason and deadline. Coalesce consecutive clears before a successful start into one resume on the first successful worker, verifier, fixer or referee launch. Use `unknown` when no provider window is identified. Manual budget edits are outside scope. Deliver via lifecycle hooks. Keep existing admission and wake limits. A quota probe, pace/cutoff or unknown-data deferral without a persisted pause, cap halt, failed spawn, and an operator hold alone are each insufficient to emit a pause or resume. Expiry and early clear can each precede the first real start by several ticks.
+
+Delivery here means a lifecycle record visible through the hook. No new idle wake type is required.
 
 ## Checks
 
