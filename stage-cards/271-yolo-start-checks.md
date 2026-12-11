@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.5 <claude-opus-5-5@local>
 - **Base branch:** dev
 - **Run branch:** autometta/271-yolo-start-checks
-- **Proposal:** P-20261118-1366, P-20261127-a9c1, P-20261130-d99a, P-20261210-6dfe, P-20261125-8181, P-20261208-6124, P-20261117-a1b1, P-20261123-1c68, P-20261117-9eaa
+- **Proposal:** P-20261118-1366, P-20261127-a9c1, P-20261130-d99a, P-20261210-6dfe, P-20261125-8181, P-20261117-a1b1, P-20261123-1c68, P-20261117-9eaa
 - **Capabilities:** orchestration
 - **Dispatch:** serial
 - **Worker effort:** medium
