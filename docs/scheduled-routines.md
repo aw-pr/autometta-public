@@ -10,7 +10,7 @@ Operator runbook for the three repo-health monitoring routines. Register each vi
 
 ## Routine 1: public mirror health (every 6 hours)
 
-Checks that `origin/publish` and `public/main` are not diverged.
+Checks that `origin/publish` and `public/main` are not diverged. Read the known limitation below before registering it.
 
 ```
 /schedule "Every 6 hours, run scripts/monitoring/check-public-mirror.sh from the autometta repo root. If it exits 0, do nothing. If it exits non-zero, open a PR on origin/dev with the label 'monitoring:' and title 'monitoring: public mirror divergence detected', body containing the script output. If an open PR with that title already exists, update its body instead of opening a new one. Never merge the PR. Never touch state/, state.yaml, or run autometta tick."
@@ -22,6 +22,8 @@ Expected outputs:
 - `OK: mirror in sync`: no action.
 - `OK: public/main is N commits behind origin/publish`: no action (normal lag).
 - `ERROR: divergence detected`: PR filed on `origin/dev`.
+
+Known limitation: the script reports `ERROR: divergence detected` whenever `public/main` holds a commit that `origin/publish` does not, and under the PR publish model every merged publish PR leaves such a merge commit on `public/main`. Since the first merged PR this routine therefore reports divergence on every run and keeps one monitoring PR open and updated. That output is expected unless the range also holds a non-merge commit. `docs/remote-monitoring.md`, Public mirror health, has the two commands that tell the cases apart. Either triage the standing PR with them, or deregister this routine until the script handles PR merges.
 
 ## Routine 2: brew install smoke test (daily)
 

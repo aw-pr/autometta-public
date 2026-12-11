@@ -93,6 +93,12 @@ leave that out, deliberately:
 
 ## The first fortnight
 
+> **Dated snapshot (2026-11-22).** This section is frozen as written at the
+> end of the ledger's first fortnight. Its counts and its conclusions describe
+> that date, including "the review has not yet said no", which stopped being
+> true in the weeks after. The figures since are under
+> [Counts since the first fortnight](#counts-since-the-first-fortnight).
+
 The ledger opened on 2026-11-08. On 2026-11-22 it held 91 proposals: 13
 landed, 11 merged into another proposal as the same cause, 67 still open and
 none rejected. Two approval rounds had completed the cycle, nine proposals
@@ -134,6 +140,30 @@ What the fortnight does and does not show:
   ledger to show a mechanism staying fixed. The recurrence check described
   under "Why this shape" is the test, and it has not yet been run against
   these seven.
+
+### Counts since the first fortnight
+
+Counted from `memory/proposals.jsonl` on 2026-12-11, with the last event
+recorded on 2026-12-10. Recount with `autometta proposals list --status
+<status>`; the figures below go stale as soon as the next line is written.
+
+| Latest status | Proposals |
+| --- | --- |
+| `landed` | 146 |
+| `proposed` (open, undecided) | 144 |
+| `merged` into another proposal | 73 |
+| `rejected` | 22 |
+| `approved` or `carded`, not yet landed | 0 |
+| Total proposals | 385 |
+
+A further 23 records are `dismissed` lines, which open and close in one event
+and are not proposals, so the ledger holds 408 ids in all. In all, 102
+proposals have been carded, across 61 distinct cards.
+
+Two of the fortnight's observations have moved. The review has now said no:
+22 proposals carry a `rejected` event. Review is still the constraint, with
+144 items undecided against 67 at the fortnight. The recurrence check has not
+been rerun for this note, so "whether it helped" stays open here.
 
 ## The record
 
@@ -181,6 +211,17 @@ rejected one that turns out to matter is proposed again with the new
 evidence. `scripts/proposals.sh lint` checks the schema, the per-event
 fields and every transition, and `scripts/proposals-smoke.sh` is its
 regression coverage.
+
+**Write it in the main checkout only.** `scripts/proposals.sh` writes the
+ledger beside itself: `memory/proposals.jsonl` in the tree the script lives
+in, unless `PROPOSALS_LEDGER_PATH` is set. `autometta proposals` runs the
+script from the effective Autometta root (`autometta --version` names it).
+The script has no guard against a second copy. A batch clone or any other separate clone of autometta
+therefore has its own ledger file, and a line appended there diverges from
+the authoritative one and has to be reconciled by hand at merge. Record
+proposals and decisions from the main autometta checkout; a chat working in
+a batch clone notes what it would record, and the line is written from the
+main checkout. This is a convention, not an enforced rule.
 
 ## Live lesson lookup
 

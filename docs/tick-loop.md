@@ -340,7 +340,14 @@ is `high`.
 Run `autometta cost-tolerance show [REPO] [--json]` to see the selected setting
 and its profile values. With a repo path, the command also shows the token,
 work tick and consecutive failure caps in force and where they come from.
-The command is read-only. Gates do not yet enforce the profile values.
+The command is read-only. Gates do not yet enforce the profile values: every
+entry in the `--json` report carries `wired: false`, and the tick does not
+read the setting.
+
+The setting is validated wherever it comes from. A value other than `low`,
+`medium` or `high`, in `AUTOMETTA_COST_TOLERANCE` or on the `cost_tolerance`
+line of `config.yaml`, is refused with exit 2 and a message naming the
+offending source. The command never falls back to the default on a typo.
 
 ## (d) The verifier handoff artefact `state/verifiers/<stage-id>.json`
 
@@ -370,7 +377,7 @@ Per [`decision-verifier-handoff-naming`](../memory/decision-verifier-handoff-nam
 }
 ```
 
-For a single verifier or an individual panellist, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis derives `overall` from the vote and copies the first voting panellist's criteria.
+A criterion's `verdict` is `PASS`, `FAIL`, `NOT JUDGED` or `OPERATOR`. For a single verifier, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED; for an individual panellist, exactly when at least one entry is FAIL. Panel synthesis derives `overall` from the vote and copies the first voting panellist's criteria. On intake the tick asks once for a missing failure class and corrects a single report's PASS that holds a `NOT JUDGED` or undeclared `OPERATOR` entry to FAIL, keeping the verifier's own bytes as `state/verifiers/<stage-id>.as-written.json`; see [verification.md](verification.md#intake-by-the-tick).
 Each FAIL names its `failure_class` (`environment`, `card`, `oracle` or `implementation`, in repair order), describes the wider set of cases in `defect_class`, and cites what it breaks in `breaks`. Each breached constraint or failed required check gets its own FAIL entry after the card's numbered criteria. Quote the constraint or name the check in `breaks`. Findings outside the card's criteria, rules and constraints go in `additional_findings` and do not affect the verdict.
 The classification fields are optional in the schemas. Recovery plans and reports show `unclassified` for each absent field.
 
@@ -579,8 +586,8 @@ The same hooks deliver routine lifecycle notices after pending escalations:
   failed members prevent a finished notice. Legacy records form a separate group.
 - A fleet-wide `quota_window_cleared` notice when Claude's five-hour session
   was observed at 100% or above and a later reading falls below 100% at or
-  after that window's advertised reset. The tick uses VibeMenu's existing
-  snapshot and checks its observation time. Readings older than ten minutes,
+  after that window's advertised reset. The tick uses the existing Claude quota
+  snapshot (`claude.json` under `AI_QUOTA_DIR`) and checks its observation time. Readings older than ten minutes,
   future readings and unavailable data leave the last observation in place.
   The next reset time can be empty. One notice covers each observed reset,
   including when the fleet has no queued work. Each chat checks its own
@@ -919,6 +926,8 @@ dispatch, supervise, or retry work.
 
 This gives the operator an attachable cockpit without creating a resident controller daemon.
 
+**The recommended day-to-day view is Cat Herdr.** [Cat Herdr](https://github.com/aw-pr/cat-herdr) is a separate terminal dashboard for Claude Code and Codex sessions in tmux. When it finds Autometta's home directory, it also shows runs, stage cards, alerts and notices. The built-in surfaces stay as the detail views: `autometta tui`, the attach viewer, the tickers and `autometta dashboard`. Use them when a run needs a closer look than Cat Herdr gives.
+
 ## (j) The state snapshot, and keeping out of the shared tree
 
 `repo_root` is the operator's checkout. The loop dispatches into an ephemeral sibling worktree precisely so no worker or verifier touches it, and two paths in the tick have to hold the same line: the state snapshot, and the fast-forward of the base branch on PASS.
@@ -1246,20 +1255,45 @@ the chat's wider discretion. The list is written once, in
 `docs/proposals/orchestrator-role-review.md`, and binds whoever calls the
 verbs.
 
-Two of the five are enforced mechanically rather than trusted to prose.
+Two of these are enforced mechanically rather than trusted to prose.
 `pc_card_append` measures the card before writing and re-checks afterwards
 that every previous byte is still an exact prefix, restoring the file and
 refusing otherwise, so nothing that goes through `rebrief` or
 `propose-amendment` can soften a criterion. `push` has no policy of its own
 and does exactly what `git-push-check` says.
 
-**The verbs.** `scripts/phat-controller.sh <verb>`: `picture` (the
-mechanical triage picture as JSON, reporting observations under `signals` and
-never naming an action), `preserve`, `rebrief`, `propose-amendment`,
-`requeue`, `resume-to-verifier` (with `--accept-partial` to resume a
-`partial` envelope, card 112), `stale-halt`, `merge-awaiting`, `smokes`,
-`push`, `queue-card`, `escalate`, `journal`, and `--print-mandate`. The
-picture's signals are an alert status on a stage (`stalled`, `failed`,
+**The verbs.** `scripts/phat-controller.sh <verb>`, also reached as
+`autometta phat-controller <verb>`:
+
+| Verb | What it does |
+| --- | --- |
+| `picture [<repo>\|--all]` | The mechanical triage picture as JSON, reporting observations under `signals` and never naming an action. |
+| `preserve <repo> <stage>` | Preserves stranded work on a `wip/` branch and prints the commit. |
+| `rebrief <repo> <stage> <file\|->` | Appends and commits a re-brief. Refuses one that does not cite the preserved commit. |
+| `propose-amendment <repo> <stage> <file\|->` | Appends and commits a `PROPOSED-AMENDMENT`. Requeues nothing. |
+| `requeue <repo> <stage>` | Runs `requeue-stage.sh`. |
+| `attempts <show\|backfill> ...` | Reads or rebuilds the stage attempt ledger. |
+| `recovery-report <repo> --since DATE` | Reports the first ten recorded failures since the date. |
+| `repair-activity <repo> <stage> <claim\|takeover\|investigating\|fixing\|release> <plan.json> [owner]` | Records who is working a failure. |
+| `recovery-plan <repo> <stage>` | Prints an episode-bound JSON decision form. |
+| `fix <repo> <stage> [brief-file]` | Dispatches a fixer on the preserved commit. |
+| `fix-collect <repo> <stage>` | Collects the finished fixer round. |
+| `referee <repo> <stage> [trigger [verdict]]` | Dispatches a referee, or collects its ruling. |
+| `referee-flags <repo> [--since TIME]` | Lists flagged rulings as JSON lines. |
+| `reassess <repo> <stage> <json>` | Sends a preserved or repaired candidate to independent verification. |
+| `resume-to-verifier <repo> <stage> [--accept-partial \| --dispatch-fault HALTED_AT]` | Resumes a passing envelope to its verifier. `--accept-partial` resumes a `partial` envelope (card 112). `--dispatch-fault` re-arms the verifier after a verifier route fault has been corrected, given the `halted_at` of that halt (see section (g)). |
+| `stale-halt <repo>` | Clears a provably stale pause or halt. |
+| `merge-awaiting <repo> [<stage>]` | Merges a conflict-free awaiting integration. |
+| `smokes <repo> [<log-path>]` | Runs the repo's offline smokes. |
+| `push <repo> <remote> <refspec>` | Pushes as `git-push-check` rules. |
+| `queue-card <repo> <card-path>` | Adds a stage to the queue. |
+| `escalate <repo> <reason> [--blocking]` | Records an escalation. |
+| `journal <repo>` | Prints the decision journal. |
+| `--print-mandate` | Prints the resolved mandate. |
+
+The fixer, referee and reassessment verbs are the ones the tick's own
+[fix loop](#fix-loop) calls; a chat holding the repair claim calls the same
+ones by hand. The picture's signals are an alert status on a stage (`stalled`, `failed`,
 `verifier_failed`), `integration_awaiting`, `repo_halted`, `repo_paused`,
 `budget_overrun` (recorded spend or work ticks at a binding cap on an unhalted
 repo), `operator_hold` (a hold that is held, scheduled or armed) and
@@ -1338,14 +1372,39 @@ retired agent verbs refusing with usage.
 
 The `autometta` CLI is the preferred operator surface:
 
-- `autometta init-host`: initialise or refresh the controller home.
-- `autometta init <repo>`: initialise host state if needed, subscribe one repo, and create its tmux viewer when `tmux` is available.
-- `autometta add-stage <repo> <card>`: add a stage card to the repo queue.
-- `autometta tick`: run one cron-safe controller tick.
-- `autometta phat-controller <verb>`: the deterministic queue verbs (see (k)). `picture` prints the mechanical triage picture; `--print-mandate` prints the resolved mandate without acting.
-- `autometta status`: print a read-only status table.
-- `autometta attach <repo>`: open or create the repo-scoped tmux viewer.
-- `autometta tui [repo]`: open the full-screen run and history view.
+| Command | What it does |
+| --- | --- |
+| `autometta init-host` | Initialise or refresh the controller home. |
+| `autometta init <repo>` | Initialise host state if needed, subscribe one repo, and create its tmux viewer when `tmux` is available. `autometta subscribe` subscribes without the viewer. |
+| `autometta refresh-repo <repo>`, `refresh-all-repos` | Refresh the vendored templates in one subscriber or all (`docs/dispatch-contract.md`, Pushing a release to the subscribers). |
+| `autometta card-test REPO CARD` | Test a card before dispatch and write its receipt. |
+| `autometta add-stage <repo> <card>` | Add a stage card to the repo queue. |
+| `autometta prep-start CARD`, `prep-stop`, `prep-usage` | The passive preparation meter and its receipts; see below. |
+| `autometta tick [--repair \| --reset-halt [--reset-tokens]]` | Run one cron-safe controller tick, resynchronise state after a manual edit (`--repair`, section (b)), or clear a halt (section (c)). |
+| `autometta hold REPO [--at UTC \| --on-next-pause]`, `release REPO` | Set or lift an operator hold (section (c)). |
+| `autometta drain start\|status\|end` | The deliberate overnight run (`docs/dispatch-contract.md`, Drain mode). |
+| `autometta wake <enable\|disable\|status\|acknowledge\|renew>` | Register and manage bounded idle wake-ups for a chat. |
+| `autometta phat-controller <verb>` | The deterministic queue verbs (see (k)). `picture` prints the mechanical triage picture; `--print-mandate` prints the resolved mandate without acting. |
+| `autometta status` | Print a read-only status table. |
+| `autometta graph [--repo <repo>] [--json]` | Read-only dependency readiness (`docs/dependency-graph.md`). |
+| `autometta attempts show\|backfill` | Read or rebuild a stage's attempt ledger. |
+| `autometta failures (<repo> \| --fleet)`, `first-attempts <repo>` | Read-only failure and first-attempt reports. |
+| `autometta cost-tolerance show [REPO] [--json]` | Show the cost tolerance setting and the caps in force (section (c)). |
+| `autometta attach <repo>`, `detach` | Open, refresh or close the repo-scoped tmux viewer. |
+| `autometta tui [repo]` | Open the full-screen run and history view. |
+| `autometta dashboard [--repo <repo>] [--open] [--watch] [--serve]` | Regenerate the read-only browser dashboard (`docs/dashboard.md`). |
+| `autometta panel <stage-id> [repo]` | Re-run a verifier panel without changing state (`docs/verifier-panel.md`). |
+| `autometta retro-grade [--last N] [--dry-run]` | Re-grade recent completed stages under the current rubric (`docs/retro-grade.md`). |
+| `autometta proposals <verb>`, `lessons match\|outcomes` | The harness proposals ledger and live lesson lookup (`docs/learning-log.md`). |
+| `autometta auth status`, `auth check <family>` | Show and check the auth routes (`docs/setup.md`, section 7). |
+| `autometta check-deps`, `check-build`, `--version` | Check dependencies, a stale Homebrew build, and which tree runs. |
+| `autometta install-launchagent`, `uninstall-launchagent`, `install-homebrew-local` | Install or remove the tick's LaunchAgent, and rebuild the local Homebrew install. |
+
+`autometta --help` prints the full usage with every flag.
+
+For the day-to-day picture across chats and runs, [Cat Herdr](https://github.com/aw-pr/cat-herdr) is the recommended view (section (i)). `autometta attach`, `autometta tui` and `autometta dashboard` remain the detail views.
+
+**The preparation meter measures and never interrupts.** `autometta prep-start CARD`, run in the target repository, records the card and the UTC start of card preparation. `autometta prep-stop` ends the interval, and so does a successful `add-stage` of the active card. `autometta prep-usage` turns that start and the named transcripts into a receipt. Since card 255 the meter is passive: it has no checkpoints, the session hooks deliver no preparation line, and nothing tells an author to stop or ask. Card-preparation notices no longer exist. `docs/cost-log.md` describes the receipts.
 
 The CLI delegates to these scripts:
 
@@ -1359,7 +1418,7 @@ The CLI delegates to these scripts:
 - `scripts/subscribe-repo.sh`: per-repo subscription.
 - `scripts/add-stage.sh`: idempotent queue insertion.
 - `scripts/status.sh`: read-only operator status view.
-- `scripts/attach.sh`: optional tmux viewer for status and tick logs.
+- `scripts/attach.sh`: optional tmux viewer for status and tick logs. A detail view beside Cat Herdr, not a replacement for it.
 - `scripts/reap-worktrees.sh`: per-repo sweep of run worktrees nobody came back for. Called after every tick; safe to run by hand with `--dry-run`.
 - `scripts/state-branch-smoke.sh`: offline proof that a tick leaves `repo_root`'s HEAD alone and still snapshots its state.
 
@@ -1370,7 +1429,7 @@ The contract surface remains the state file, budget file, verifier handoff forma
 Items deferred beyond pass 2:
 
 - Multi-machine federation. The current design is single-machine; if a second machine wants to subscribe to the same backlog, that is out of scope.
-- Web control UI. The full-screen terminal UI is shipped as `autometta tui [repo]`; a browser-based control surface remains downstream.
+- Web control UI. The terminal side now exists: [Cat Herdr](https://github.com/aw-pr/cat-herdr), a separate terminal dashboard, is the recommended day-to-day view, with the built-in `autometta tui [repo]` as the detail view. `autometta dashboard` is a read-only browser page. A browser-based control surface, one that can act on the queue, remains downstream.
 - Token estimation before dispatch. The current design enforces `token_cap_total` after the fact (per dispatched process). A pre-dispatch estimator is future scope. This is the residual gap card 31 could not close: `budget_gate_dispatch` guarantees the loop stops within one dispatch's spend of the cap, and nothing short of estimating a dispatch before spawning it can do better.
 - Multi-language stage cards. Currently all cards and prompts are English; localisation is future scope.
 

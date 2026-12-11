@@ -22,7 +22,9 @@ dependency work changes the ledger.
 It is not a workflow engine and not a new agent role. The existing tick still
 runs one transition per fire, the dispatch contract and the cross-family
 verifier boundary are unchanged, and graph members stay serial unless two
-adjacent siblings opt in to overlap (see Ready siblings below).
+adjacent siblings opt in to overlap (see Ready siblings below) or a dependant
+opts in to a stacked start with `Dispatch: stacked` (see
+[Stacked start](tick-loop.md#stacked-start)).
 
 ## Operator guide
 
