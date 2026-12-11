@@ -18,7 +18,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol worker at high effort for the scoped change and Opus CLI verifier for independent contract and evidence review. The serial subscription run keeps the pairing used for stages 262 to 279.
-- **Open decisions:** Wave 2 start decisions pending.
+- **Open decisions:** none
 - **Cold read:** Claude Opus 5.5, read-only, 11 December. Pinned zero fix rounds for the terminal failure. Exercised handoff retention and no new starts. The verifier owns active-writer, eligible recovery and release traces.
 - **Path claims:** scripts/tick.sh
 
@@ -42,6 +42,8 @@ Keep completed role accounting and preservation moving during a pause while hold
 ## Constraints
 
 Scope covers worker and verifier results. No new role or classification call may start while paused. Existing fixer and referee collection remains outside this change. Keep existing caps, quota and operator holds. Preserve the finished worker handoff and PASS verdict for later processing. Respect live writer PIDs. Cover primary and pipelined roles through the existing accounting and completion rules. Do not widen fix admission or change provider-refusal handling.
+
+A live writer means a running PID for the same dispatch. For an eligible failure preserve recovery eligibility and defer any model call. Replaying the completed evidence must never charge it again.
 
 ## Checks
 
