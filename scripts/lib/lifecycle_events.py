@@ -296,6 +296,27 @@ def halt_episode(budget):
     return [budget.get("halted_at"), budget.get("halt_reason")]
 
 
+def publish_dispatch_pause(repo, pause):
+    episode = pause["id"]
+    until, window, reason = (pause[key] for key in ("until_epoch", "window", "reason"))
+    evidence = str(Path(repo) / "state/budget.json")
+    if not pause.get("notified"):
+        if not emit(repo, "dispatch_paused", episode, until_epoch=until, window=window, reason=reason,
+                    summary=f"Dispatch paused until epoch {until} ({window}): {reason}",
+                    evidence=evidence, wake_action=False):
+            return
+    started = pause.get("started")
+    if started:
+        role, stage = started["role"], started["stage"]
+        if emit(repo, "dispatch_resumed", episode, stage, role=role,
+                summary=f"Dispatch resumed: {role} started for {stage}",
+                evidence=evidence, wake_action=False):
+            print(f"resumed\t{episode}")
+            return
+    if not pause.get("notified"):
+        print(f"paused\t{episode}")
+
+
 def read_wake_state(repo, kind):
     try:
         if kind == "run_blocked":
@@ -412,6 +433,8 @@ def main():
             emit(repo, "run_blocked", halt_episode(budget), wake_action=True,
                  summary=f'Run blocked: {budget.get("halt_reason", "unknown")}',
                  evidence=str(Path(repo) / "state/budget.json"))
+        elif mode == "dispatch-pause":
+            publish_dispatch_pause(repo, json.load(sys.stdin))
     except Exception:
         pass
 

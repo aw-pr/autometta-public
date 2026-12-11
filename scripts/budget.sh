@@ -674,20 +674,55 @@ budget_release_hold() {
 # means a cap was breached; a pause means the work has not been attempted yet
 # and the loop should pick it up by itself once the window resets. Nothing
 # about the stage is marked bad, no failure is recorded, and no cap moves.
+# Keep the notice episode across clears until a role starts. A new pause
+# replaces that pending episode, so several clears still lead to one resume.
 budget_pause_until() {
   local repo_root="$1"
   local until_epoch="$2"
   local reason="${3:-provider limit}"
+  local episode
   if [[ ! "$until_epoch" =~ ^[0-9]+$ ]]; then
     printf 'budget_pause_until: rejecting non-numeric epoch %q\n' "$until_epoch" >&2
     return 0
   fi
+  episode="$(python3 -c 'import uuid; print(uuid.uuid4())')" || return 1
   budget_write_atomic "$repo_root" '
-    .paused_until = ($until | tonumber) | .paused_reason = $reason
+    if .dispatch_pause.id and ((.paused_until | tonumber?) // 0) > now then .
+    else .dispatch_pause = {id:$id, until_epoch:($until | tonumber), window:$window, reason:$reason}
+    end
+    | .paused_until = ($until | tonumber) | .paused_reason = $reason
     | if .operator_hold.state == "armed" and $session_pause then
         .operator_hold += {state:"held", cause:"pause", held_at:(now | todateiso8601), pause_reason:$reason}
       else . end
-  ' --arg until "$until_epoch" --arg reason "$reason" --argjson session_pause "${4:-true}"
+  ' --arg until "$until_epoch" --arg reason "$reason" --argjson session_pause "${4:-true}" \
+    --arg id "$episode" --arg window "${5:-unknown}" || return 1
+  budget_publish_pause_lifecycle "$repo_root"
+}
+
+budget_publish_pause_lifecycle() {
+  local repo_root="$1" pause published kind episode
+  pause="$(jq -ec '.dispatch_pause // empty | select(.notified != true or .started)' \
+    "$(budget_file "$repo_root")")" || return 0
+  published="$(python3 -B "$budget_script_dir/lib/lifecycle_events.py" dispatch-pause "$repo_root" \
+    <<<"$pause" 2>/dev/null)" || return 0
+  [[ -n "$published" ]] || return 0
+  IFS=$'\t' read -r kind episode <<<"$published"
+  budget_write_atomic "$repo_root" '
+    if .dispatch_pause.id != $id then .
+    elif $kind == "resumed" then del(.dispatch_pause)
+    else .dispatch_pause.notified = true end
+  ' --arg id "$episode" --arg kind "$kind" || true
+}
+
+budget_dispatch_started() {
+  local repo_root="$1" stage="$2" role="$3"
+  jq -e '.dispatch_pause.id != null and .dispatch_pause.started == null and .paused_until == null' \
+    "$(budget_file "$repo_root")" >/dev/null || return 0
+  # Save the first start before publishing so a failed write to the event
+  # store can be replayed with the same stage and role on a later tick.
+  budget_write_atomic "$repo_root" '.dispatch_pause.started = {stage:$stage, role:$role}' \
+    --arg stage "$stage" --arg role "$role" || return 0
+  budget_publish_pause_lifecycle "$repo_root"
 }
 
 # budget_pause_active: succeed (0) when dispatch is currently suspended.
@@ -704,7 +739,7 @@ budget_pause_active() {
     return 0
   fi
   budget_write_atomic "$repo_root" '.paused_until = null | .paused_reason = null'
-  printf 'budget_pause_active: pause elapsed, resuming dispatch for %s\n' "$repo_root" >&2
+  printf 'budget_pause_active: pause elapsed for %s\n' "$repo_root" >&2
   return 1
 }
 

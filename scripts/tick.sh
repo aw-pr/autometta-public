@@ -283,7 +283,8 @@ quota_gate_family_dispatch() {
   local session_pause=false
   [[ "$QUOTA_GATE_WINDOW" != "5-hour" ]] || session_pause=true
   budget_pause_until "$repo_root" "$QUOTA_GATE_RESET" \
-    "quota reserve: ${family} ${QUOTA_GATE_WINDOW}${model:+ for ${model}}; resets at $(date -u -r "$QUOTA_GATE_RESET" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '%s' "$QUOTA_GATE_RESET")" "$session_pause"
+    "quota reserve: ${family} ${QUOTA_GATE_WINDOW}${model:+ for ${model}}; resets at $(date -u -r "$QUOTA_GATE_RESET" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '%s' "$QUOTA_GATE_RESET")" \
+    "$session_pause" "$QUOTA_GATE_WINDOW"
   log "quota ${what} (${family}${model:+ model ${model}}): held in ${reserve}% reserve on ${QUOTA_GATE_WINDOW} (${QUOTA_GATE_RESOLVED_WINDOW} schedule); paused until $(date -r "$QUOTA_GATE_RESET" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || printf '%s' "$QUOTA_GATE_RESET")"
   return 1
 }
@@ -1112,20 +1113,21 @@ role_started_epoch() {
   fi
 }
 
-# limit_refusal_pause_epoch <refusal_line> <family> [now_epoch]
-# Print the pause deadline and its source, separated by a tab.
+# limit_refusal_pause_epoch <refusal_line> <family> [now_epoch] [with-window]
+# Print the pause deadline and its source, optionally followed by its window.
 limit_refusal_pause_epoch() {
   local line="$1" family="$2" now_epoch="${3:-$(date -u +%s)}"
-  local reset_epoch
+  local reset_epoch reading_reset source window=unknown
+  local weekly='(^|[^[:alnum:]])[Ww]eekly (usage )?limit'
+  local session='(^|[^[:alnum:]])5[- ]hour (usage )?limit'
+  if [[ "$line" =~ $weekly ]]; then window=weekly; fi
+  if [[ "$line" =~ $session ]]; then window=5-hour; fi
   if reset_epoch="$(usage_limit_reset_epoch "$line" "$now_epoch")" && [[ -n "$reset_epoch" ]]; then
-    printf '%s\tparsed\n' "$reset_epoch"
-    return 0
-  fi
-
+    source=parsed
   # A Codex rollout can still be marked known when live refresh is unavailable.
   # Check its age with the quota reader's rules and use the cached data only.
-  if [[ "$family" == claude || "$family" == codex ]] && [[ -n "${AUTOMETTA_QUOTA_TICK_JSON:-}" ]] &&
-     reset_epoch="$(python3 -B -c '
+  elif [[ "$family" == claude || "$family" == codex ]] && [[ -n "${AUTOMETTA_QUOTA_TICK_JSON:-}" ]] &&
+     reading_reset="$(python3 -B -c '
 import json
 import runpy
 import sys
@@ -1142,18 +1144,26 @@ fetched_at = parse_time(reading.get("fetched_at"))
 if fetched_at is None or now - fetched_at > reader["stale_seconds_limit"]():
     sys.exit(0)
 
-resets = (parse_time(window.get("resets_at")) for window in reading["windows"]
-          if window["utilization"] >= 100)
-earliest = min((reset for reset in resets if reset is not None and reset > now), default=None)
+resets = ((parse_time(window.get("resets_at")), window.get("label") or "unknown")
+          for window in reading["windows"] if window["utilization"] >= 100)
+earliest = min(((reset, label) for reset, label in resets if reset is not None and reset > now),
+               key=lambda item: item[0], default=None)
 if earliest is not None:
-    print(min(int(earliest), now + cap))
+    reset, label = earliest
+    print(f"{min(int(reset), now + cap)}\treading\t{label}")
 ' "$script_dir/quota-window.py" "$family" "$now_epoch" "$USAGE_LIMIT_MAX_PAUSE_SECONDS" \
-       <<<"$AUTOMETTA_QUOTA_TICK_JSON" 2>/dev/null)" && [[ -n "$reset_epoch" ]]; then
-    printf '%s\treading\n' "$reset_epoch"
-    return 0
+       <<<"$AUTOMETTA_QUOTA_TICK_JSON" 2>/dev/null)" && [[ -n "$reading_reset" ]]; then
+    IFS=$'\t' read -r reset_epoch source window <<<"$reading_reset"
+  else
+    reset_epoch="$(( now_epoch + 3600 ))"
+    source=fallback
   fi
 
-  printf '%s\tfallback\n' "$(( now_epoch + 3600 ))"
+  if [[ "${4:-}" == with-window ]]; then
+    printf '%s\t%s\t%s\n' "$reset_epoch" "$source" "$window"
+  else
+    printf '%s\t%s\n' "$reset_epoch" "$source"
+  fi
 }
 
 # handle_limit_refusal: if a dead role's log is a provider limit refusal,
@@ -1172,15 +1182,15 @@ handle_limit_refusal() {
   local stage_id="$2"
   local role="$3"
   local log_path="$4"
-  local hit identity family pause pause_started_epoch reset_epoch reset_source
+  local hit identity family pause pause_started_epoch reset_epoch reset_source window
   hit="$(usage_limit_hit "$log_path")" || return 1
   identity="$(state_json "$repo_root/state/state.yaml" 2>/dev/null | jq -r --arg id "$stage_id" --arg role "$role" \
     '.stages[] | select(.id == $id) | .[$role] // empty')" || identity=""
   family="$(agent_family_for_identity "$identity")"
   pause_started_epoch="$(date -u +%s)"
-  pause="$(limit_refusal_pause_epoch "$hit" "$family" "$pause_started_epoch")"
-  IFS=$'\t' read -r reset_epoch reset_source <<<"$pause"
-  budget_pause_until "$repo_root" "$reset_epoch" "$hit"
+  pause="$(limit_refusal_pause_epoch "$hit" "$family" "$pause_started_epoch" with-window)"
+  IFS=$'\t' read -r reset_epoch reset_source window <<<"$pause"
+  budget_pause_until "$repo_root" "$reset_epoch" "$hit" true "$window"
   record_pause_window "$repo_root" "$pause_started_epoch" "$reset_epoch" "$hit"
   log "stage ${stage_id} ${role} was refused by the provider, not failed: ${hit}"
   log "  stage left untouched; dispatch paused until $(date -r "$reset_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$reset_epoch") (reset source: $reset_source)"
@@ -2163,6 +2173,7 @@ pipeline_try_dispatch_tail() {
     log "pipeline pair ${head_stage} + ${tail_stage} dropped to serial: tail worker dispatch failed"
     return 1
   fi
+  budget_dispatch_started "$repo_root" "$tail_stage" worker
   state_apply_json "$state_yaml" '.current_stage = $head' --arg head "$head_stage" || return 1
   log "pipeline pair formed: worker ${tail_stage} dispatched while verifier ${head_stage} is running (p95 ${p95}, headroom ${headroom})"
   return 0
@@ -2631,6 +2642,8 @@ stacked_try_dispatch_tail() {
   if (( spawn_rc != 0 )); then
     halt_dispatch_configuration_fault "$repo_root" "$tail" worker
     log "stacked dependant ${tail} worker dispatch failed (exit ${spawn_rc})"
+  else
+    budget_dispatch_started "$repo_root" "$tail" worker
   fi
   state_apply_json "$state_yaml" '.current_stage = $head' --arg head "$head" || return 1
   (( spawn_rc == 0 )) || return 1
@@ -4371,6 +4384,16 @@ fix_loop_spend() {
   printf '%s\n' "$spent"
 }
 
+fix_loop_spawn_fixer() {
+  local repo="$1" stage="$2" prior_pid
+  prior_pid="$(fix_loop_row "$repo/state/state.yaml" "$stage" | jq -r '.fixer_pid // empty')" || prior_pid=unknown
+  pc_fix_locked "$@" || return $?
+  if [[ "$prior_pid" != unknown ]] && fix_loop_row "$repo/state/state.yaml" "$stage" |
+    jq -e --arg prior "$prior_pid" '.fixer_pid != null and (.fixer_pid | tostring) != $prior' >/dev/null; then
+    budget_dispatch_started "$repo" "$stage" fixer
+  fi
+}
+
 # Opening classification and decisions inside an open loop share this
 # referee hand-off.
 fix_loop_referee_handoff() {
@@ -4385,7 +4408,10 @@ fix_loop_referee_handoff() {
   if [[ -z "$next" ]]; then
     result="$(pc_referee_locked "$repo" "$stage" "$trigger" "$repo/state/verifiers/$stage.json")" || rc=$?
     case "$(jq -r '.status // empty' <<<"$result")" in
-      dispatched|running) echo open; return ;;
+      dispatched)
+        if (( rc == 0 )); then budget_dispatch_started "$repo" "$stage" referee; fi
+        echo open; return ;;
+      running) echo open; return ;;
       ruled) next="$(jq -r .next <<<"$result")" ;;
       *) echo park; return ;;
     esac
@@ -4416,7 +4442,7 @@ fix_loop_referee_handoff() {
     pc_reassessment_locked reassess "$repo" "$stage" "$path/decision.json" >&2 || rc=$?
     python3 -B "$script_dir/lib/repair_activity.py" tick-release "$repo" "$stage" >&2 || { echo park; return; }
   else
-    pc_fix_locked "$repo" "$stage" "$path/brief.md" >&2 || rc=$?
+    fix_loop_spawn_fixer "$repo" "$stage" "$path/brief.md" >&2 || rc=$?
   fi
   if (( rc == 75 )); then echo open; return; fi
   state_apply_json "$yaml" 'del((.stages[] | select(.id == $id)).fix_loop.referee_next)' --arg id "$stage" || { echo park; return; }
@@ -4741,7 +4767,7 @@ fix_loop_drive() {
   fi
   pc_fixer_dispatch_gate "$repo" "$yaml" "$stage" || return 0
   python3 -B "$claim" tick-claim "$repo" "$stage" || return 0
-  pc_fix_locked "$repo" "$stage" >/dev/null || rc=$?
+  fix_loop_spawn_fixer "$repo" "$stage" >/dev/null || rc=$?
   if (( rc != 0 )); then
     python3 -B "$claim" tick-release "$repo" "$stage" || return 1
     fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" fix-refused "$spent"
@@ -5636,8 +5662,11 @@ dispatch_pending_stage_if_available() {
       if (( worker_spawn_rc != 0 )); then
         halt_dispatch_configuration_fault "$repo_root" "$next_stage" worker
         log "stage ${next_stage} halted: worker dispatch command failed before an agent started (dispatch-configuration-fault, exit ${worker_spawn_rc})"
-      elif [[ -n "$quota_held_stage" ]]; then
-        log "quota hold: ${quota_held_stage} stays pending; dispatched ${next_stage}"
+      else
+        budget_dispatch_started "$repo_root" "$next_stage" worker
+        if [[ -n "$quota_held_stage" ]]; then
+          log "quota hold: ${quota_held_stage} stays pending; dispatched ${next_stage}"
+        fi
       fi
     fi
   fi
@@ -6027,6 +6056,7 @@ _process_repo_locked() {
   quota_state_due=true
 
   budget_ensure_window "$repo_root"
+  budget_publish_pause_lifecycle "$repo_root"
 
   local due_cutoff
   due_cutoff="$(budget_apply_hold_cutoff "$repo_root")" || return 1
@@ -6695,6 +6725,9 @@ _process_repo_locked() {
       local verifier_spawn_rc=0 verifier_preflight="$repo_root/state/logs/${current_stage}-verifier-preflight.out"
       mkdir -p "$repo_root/state/logs" &&
         spawn_verifier_for_stage "$card_path" "$repo_root" "$verifier_work_dir" >"$verifier_preflight" || verifier_spawn_rc=$?
+      if (( verifier_spawn_rc == 0 )); then
+        budget_dispatch_started "$repo_root" "$current_stage" verifier
+      fi
       cat "$verifier_preflight" 2>/dev/null || true
       local contract_verdict_written=false
       # A reassessed candidate already passed this check, so its refusal halts.

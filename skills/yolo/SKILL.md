@@ -292,7 +292,9 @@ result and leave release to the operator with `autometta release <repo>`.
 With carry-over agreed:
 
 - **Take the restart time from the record.** Read the pause deadline in epoch
-  seconds and its reason with `jq '.paused_until, .paused_reason' state/budget.json`.
+  seconds, window and reason from the `dispatch_paused` lifecycle notice.
+  Check the current deadline and reason with
+  `jq '.paused_until, .paused_reason' state/budget.json`.
   For a provider refusal, use the recorded deadline and check the tick log for
   its source. A capped or fallback pause can expire before the provider resets.
   For a Claude reserve hold, also read the `5-hour` window's `resets_at` from
@@ -317,8 +319,11 @@ With carry-over agreed:
   carry-over is agreed and you are still attending, check your own run,
   reserve and stop time. Keep the scheduled check-in while dispatch is
   outstanding. Other runs receive the same notice.
-- A wake-up on the first dispatch after the reset may reach you sooner. Treat
-  it as the same check-in and cancel the timer.
+- The `dispatch_resumed` lifecycle notice identifies the first successful
+  role launch after the pause clears. If the hook delivers it before the
+  timer, treat it as the same check-in and cancel the timer once you confirm
+  the start. An expired deadline or an early clear can still leave a dispatch
+  waiting at another gate.
 - **At the check-in** confirm `paused_until` has cleared and a dispatch has
   started, then arm the backstop again. If the tick has paused again (a
   second blind hour, or a fresh reading still inside the reserve), take the

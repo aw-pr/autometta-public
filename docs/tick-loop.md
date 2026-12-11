@@ -594,6 +594,14 @@ The same hooks deliver routine lifecycle notices after pending escalations:
   integration. Run membership uses `run_id`; historic failures in another run
   do not hide completion. Superseded members need no work; pending, active or
   failed members prevent a finished notice. Legacy records form a separate group.
+- A repo-scoped `dispatch_paused` notice when the tick persists a quota reserve
+  or provider-refusal pause. It carries the recorded deadline in epoch seconds,
+  the window (or `unknown`) and the exact budget reason. Updates to the same
+  active pause share one notice. A new pause after a clear gets its own notice.
+- A repo-scoped `dispatch_resumed` notice on the first successful worker,
+  verifier, fixer or referee launch after the pause clears. It names the
+  dispatched stage and role. Several pauses can clear before that first launch
+  and share one resume notice. Both notices arrive through the lifecycle hooks.
 - A fleet-wide `quota_window_cleared` notice when Claude's five-hour session
   was observed at 100% or above and a later reading falls below 100% at or
   after that window's advertised reset. The tick uses the existing Claude quota
@@ -1166,7 +1174,10 @@ are unchanged. A model-scoped window, keyed `<period>-<name>` such as
 segment. An unnamed seat sees every window. The mandate template retains those
 settings. A reserve pause is cleared early when a fresh reading shows the window
 it names is outside the hold reserve. Provider-refusal pauses run to their
-recorded deadline.
+recorded deadline. Use the pause notice deadline to plan a check-in and check
+`state/budget.json` for the current deadline and any operator hold. Passing
+the deadline makes dispatch eligible for its usual gates. The resume notice
+confirms that a role actually started.
 
 `AUTOMETTA_CODEX_QUOTA_POLICY=reserve` explicitly selects the previous Codex
 reserve behaviour, including its unknown-reading semantics. Historical contract
