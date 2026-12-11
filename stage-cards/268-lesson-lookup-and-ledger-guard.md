@@ -18,8 +18,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Same pairing as batch 245 to 254: a Codex worker and a Claude verifier, cross-family. Two small, exact changes in one script plus one sentence in a skill, so medium worker effort and no frontier tier.
-- **Open decisions:** 1. When the installed copy of `scripts/proposals.sh` is run directly while `AUTOMETTA_ROOT` (or `autometta_root:` in the controller config) names a checkout, should a write verb refuse, or write to that checkout's ledger instead? Recommended: refuse. Where writes go stays exactly as today and the launcher already runs the configured checkout's copy; the oracle's `root_override_refuses` case freezes refusal, and choosing redirect means re-freezing that case and a new digest.
-- **Cold read:** GPT-6.2 Sol (Codex, read-only) on 11 December 2026, pooled with cards 262 to 271. Four material items: refuse or redirect is Open decision 1, left as it is; the panel baseline comparison is now spelt out in Constraints and criterion 2; whole-stage ledger evidence is assigned to criterion 2 (a `git diff` of `memory/proposals.jsonl` against the dispatch base); the refusal checks were tightened in the oracle (exit 1, one stderr line naming the ledger path, `autometta_root` and `PROPOSALS_LEDGER_PATH`, an empty override refused, a launcher override control). One minor item: the root-override table row now names direct `add` only.
+- **Open decisions:** none
+- **Cold read:** GPT-6.2 Sol (Codex, read-only) on 11 December 2026, pooled with cards 262 to 271. Four material items: refuse or redirect was the open decision, since decided (see Constraints); the panel baseline comparison is now spelt out in Constraints and criterion 2; whole-stage ledger evidence is assigned to criterion 2 (a `git diff` of `memory/proposals.jsonl` against the dispatch base); the refusal checks were tightened in the oracle (exit 1, one stderr line naming the ledger path, `autometta_root` and `PROPOSALS_LEDGER_PATH`, an empty override refused, a launcher override control). One minor item: the root-override table row now names direct `add` only.
 
 ## Surfacing concern
 
@@ -71,7 +71,7 @@ The section name is the heading text, trimmed, with one trailing group of whites
 | Verb | `PROPOSALS_LEDGER_PATH` unset, tree not a checkout | Covered by |
 | --- | --- | --- |
 | `add`, `approve`, `reject`, `merge`, `card`, `land`, `dismiss` | Refused, nothing written under `memory/` | `keg_refuses_writes`, each verb, plus `autometta proposals add` through the keg's launcher |
-| `add` run directly from the keg's `scripts/`, with `AUTOMETTA_ROOT` naming a checkout (the launcher runs that checkout's copy instead) | Refused; neither ledger changes (Open decision 1) | `root_override_refuses` |
+| `add` run directly from the keg's `scripts/`, with `AUTOMETTA_ROOT` naming a checkout (the launcher runs that checkout's copy instead) | Refused; neither ledger changes (decided by the operator, see Constraints) | `root_override_refuses` |
 | `list`, `show`, `lint`, `unlifted`, `match` (every role) | Unchanged: they work anywhere and never refuse | `reads_anywhere` (green on base) |
 | Any verb with `PROPOSALS_LEDGER_PATH` set | Unchanged: no check | `keg_refuses_writes` controls |
 | Any verb in a checkout or linked worktree | Unchanged | `checkout_writes` (green on base) |
@@ -79,6 +79,10 @@ The section name is the heading text, trimmed, with one trailing group of whites
 ## Constraints
 
 Path claims: `scripts/proposals.sh`, `skills/autometta-learning-log/SKILL.md`.
+
+Decided by the operator on 11 December 2026:
+
+- When the installed copy of `scripts/proposals.sh` is run directly while `AUTOMETTA_ROOT` or `autometta_root:` in the controller config names a checkout, a write verb refuses; it does not redirect to that checkout's ledger. The oracle's `root_override_refuses` case freezes this. Nothing is left for a follow-up.
 
 - `match` must never start failing: the tick and `spawn-worker.sh`, `spawn-verifier.sh` and `spawn-verifier-panel.sh` call it at dispatch time from whatever tree is installed. The guard must not run for `match` or any other read verb, and must not run before the verb is known.
 - Do not change where any verb reads or writes. Write verbs keep `repo_root/memory/proposals.jsonl`; `match` keeps the resolved root's ledger. `PROPOSALS_LEDGER_PATH` keeps overriding both.
