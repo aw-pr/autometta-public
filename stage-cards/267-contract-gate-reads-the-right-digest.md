@@ -18,8 +18,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Same pairing as batch 245 to 254: a Codex worker and a Claude verifier, cross-family. The change is one script, but that script is the guard that stops a worker editing a frozen test, so every refusal it makes today has a frozen case and the verifier effort is high.
-- **Open decisions:** 1. P-20261128-f3a0's first option, that `--verify-card` exits by the named oracle's result alone, conflicts with the frozen contract of card 199: `scripts/contract-check-fails-attempt-contract-smoke.sh` case (b), lines 345 to 358, has a worker leave an untracked `scripts/helper-smoke.sh` in the run worktree and requires `--verify-card` (no `--base`, line 211) to refuse it; a stand-in with that exit rule turned case (b) red at "(b) setup: the checker passed the candidate tree". The tick's contract-check verdict (`scripts/tick.sh`, `write_contract_check_verdict`) and `docs/dispatch-contract.md` ("invalid unrelated changed candidates fail") rely on the same whole-tree exit at verification. This card therefore keeps the exit status and changes only what is printed. Recommended answer: yes, keep the exit and label the output, as carded. A no (exit by the named oracle) needs a re-freeze of card 199's oracle and of this card's `verify_card_labels_others` and `landing_with_base` cases, so a new digest here.
-- **Cold read:** GPT-6.2 Sol (Codex, read-only) on 11 December 2026, pooled with cards 262 to 271; four material findings: the whole-tree exit restates Open decision 1 (left there); the `--staged` card source and the Test file boundary each got a grammar row, judged under criterion 2; the opt-out reading of malformed and duplicate declarations got a grammar row and two frozen refusals in `none_marker_reads_metadata` (new digest); `panel-run-tree-smoke.sh`, which needs `ps -o pgid=` and never reaches the gate, was dropped from Checks.
+- **Open decisions:** none
+- **Cold read:** GPT-6.2 Sol (Codex, read-only) on 11 December 2026, pooled with cards 262 to 271; four material findings: the whole-tree exit restated the open decision the operator later settled (see Constraints); the `--staged` card source and the Test file boundary each got a grammar row, judged under criterion 2; the opt-out reading of malformed and duplicate declarations got a grammar row and two frozen refusals in `none_marker_reads_metadata` (new digest); `panel-run-tree-smoke.sh`, which needs `ps -o pgid=` and never reaches the gate, was dropped from Checks.
 
 ## Surfacing concern
 
@@ -76,6 +76,10 @@ These refusals must not weaken; each has a frozen case:
 - An opt-out smoke named by a card that declares a real digest, a malformed digest, or `None` and then a digest on a second field line is refused (`none_marker_reads_metadata`).
 - A card with no Contract test section and a matching field line still passes the staged gate, and a stale one is refused (`no_section_card`, and card 129's frozen `tests/contract-gate-smoke.sh` in Checks).
 - `--verify-card` still exits non-zero when another file breaks the freeze, with or without `--base`, and `--worktree` and `--staged` are unchanged apart from Deliverables 1 and 2 (`verify_card_labels_others`).
+
+Decided by the operator on 11 December 2026:
+
+- `--verify-card` keeps its whole-tree exit status: a violation in any other file still makes it exit non-zero, with or without `--base`, because card 199's frozen case (b) and the tick's contract-check verdict rely on it. P-20261128-f3a0 is met by labelling the output (Deliverable 3), not by changing the exit. Exiting by the named oracle alone is not carded; it would need card 199's oracle re-frozen first.
 
 Also:
 
@@ -152,7 +156,7 @@ Also:
 
 ## Out of scope
 
-Changing `--verify-card`'s exit status (Open decision 1). Skipping untracked files in any mode. Judging mode-only changes differently in `--worktree` or `--verify-card`. The gate's rename handling (`--diff-filter=ACM` drops renamed paths), which is a separate question. Docs and skill text: `docs/dispatch-contract.md` and the oracle skill are not edited by this card. Editing card 249 or any other card.
+Changing `--verify-card`'s exit status (decided by the operator, see Constraints). Skipping untracked files in any mode. Judging mode-only changes differently in `--worktree` or `--verify-card`. The gate's rename handling (`--diff-filter=ACM` drops renamed paths), which is a separate question. Docs and skill text: `docs/dispatch-contract.md` and the oracle skill are not edited by this card. Editing card 249 or any other card.
 
 ## Budget
 
