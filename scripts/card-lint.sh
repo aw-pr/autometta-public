@@ -414,9 +414,17 @@ def lint_card(argument):
             findings.append(("effort", f"lower {role} effort to high, or add '- **Effort approved:** <the operator's request>'"))
             break
 
-    # Before the 6.3 rollout an older pin was the intended default.
+    # Grandfather dated cards from before the Astra and Sol policy change.
     authored = metadata_value(metadata, "Authored") or ""
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", authored) or authored >= "2026-12-11":
+        verifier = metadata_value(metadata, "Verifier") or ""
+        sol_versions = re.findall(r"\bgpt-(\d+)(?:[.-](\d+))?[ -]sol\b", verifier, re.IGNORECASE)
+        if any(version != ("6", "1") for version in sol_versions):
+            findings.append((
+                "sol-verifier",
+                "Pin Sol verification to gpt-6.1-sol. Review the pin when Sol 6.3 is available.",
+            ))
+
         for role in ("Worker", "Verifier", "Fixer", "Referee"):
             identity = metadata_value(metadata, role) or ""
             if role == "Fixer" and identity == worker_identity:

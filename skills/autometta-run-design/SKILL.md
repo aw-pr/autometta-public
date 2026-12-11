@@ -61,6 +61,11 @@ verifier caught. A card that failed for lack of reasoning depth, not for
 inconsistency, is the case to raise effort, and only with the operator's
 yes.
 
+Pin Sol verification to `gpt-6.1-sol`. Sol 6.2 remains available as a
+worker. The operator reported extra acceptance tests in Sol 6.2 verdicts.
+Review verification when Sol 6.3 is available. Keep the pin until the
+operator changes it.
+
 When you choose Astra for a new worker, verifier, fixer or referee, use
 `gpt-6.3-astra` unless the operator specifies another release. Resolve the
 identity with `agent-whoami --model gpt-6.3-astra` even when starting from

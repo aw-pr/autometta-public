@@ -294,4 +294,21 @@ for row, expected in zip(rows, (["Worker", "Fixer"], ["Verifier", "Referee"], []
 assert rows[0]["worker"] == "GPT-6.2 Astra <gpt-6-2-astra@local>"
 PYTHON
 
+variant 48-sol62-worker \
+  '- **Authored:** 2026-10-12' '- **Authored:** 2026-12-11' \
+  '- **Worker:** Codex GPT-5.6 Terra <codex-gpt-5-6-terra@local>' '- **Worker:** GPT-6.2 Sol <gpt-6-2-sol@local>'
+"$lint" --strict "$repo/stage-cards/48-sol62-worker.md" >/dev/null || fail 'Sol 6.2 remains a worker'
+for release in 1 2 3; do
+  id="49-sol6$release-verifier"
+  variant "$id" \
+    '- **Authored:** 2026-10-12' '- **Authored:** 2026-12-11' \
+    '- **Worker:** Codex GPT-5.6 Terra <codex-gpt-5-6-terra@local>' '- **Worker:** Claude Opus 5.5 <claude-opus-5-5@local>' \
+    '- **Verifier:** Claude Sonnet 5.5 <claude-sonnet-5-5@local>' "- **Verifier:** GPT-6.$release Sol <gpt-6-$release-sol@local>"
+  if [[ "$release" == 1 ]]; then
+    "$lint" --strict "$repo/stage-cards/$id.md" >/dev/null || fail 'pinned Sol verifier refused'
+  else
+    expect_only "$id" sol-verifier
+  fi
+done
+
 printf 'PASS: card-lint finds each card-defect class once, and only when it is there\n'
