@@ -197,8 +197,10 @@ closing the episode. A refusal is a reason to inspect the reported condition.
    chat may already have acted, so re-check current state before a mutation.
 2. **Read each one, with its evidence.** `scripts/escalations.sh show <id>`
    names the worker envelope, the verifier artefact, the UAT folder and the
-   logs. Open them; the summary line is only the headline. Work one
-   escalation at a time, oldest first.
+   logs. Open them; the summary line is only the headline. Read `Attempt:`,
+   `Pinned:`, `Spent:` and `Failed criteria:` under the stage escalation's
+   summary and check current state before acting. Work one escalation at a
+   time, oldest first.
 3. **Classify.** Exactly one of:
    - **Frozen-contract conflict:** the contract test's assertions contradict
      a criterion, or cannot be met as written.

@@ -13,6 +13,7 @@ escalations_dir() {
 escalation_write() (
   local repo="$1" stage="$2" kind="$3" summary="$4" detail="${5:-}" admission="${6:-}"
   local dir stamp created base path tmp envelope verifier suffix=1
+  local stage_row="" recorded="" alert facts
   dir="$(escalations_dir)" || return 1
   mkdir -p "$dir/pending" "$dir/processed" || return 1
   stamp="$(date -u +%Y%m%dT%H%M%SZ)" || return 1
@@ -21,12 +22,129 @@ escalation_write() (
   tmp="$(mktemp "$dir/pending/.write.XXXXXX")" || return 1
   trap 'rm -f "$tmp"' EXIT
 
+  if [[ -n "$stage" ]]; then
+    if [[ -f "$repo/state/state.yaml" ]]; then
+      stage_row="$(yq -o=json '.' "$repo/state/state.yaml" 2>/dev/null \
+        | jq -c --arg id "$stage" '.stages[]? | select(.id == $id)')" || stage_row=""
+      recorded="$(jq -r '.verifier_artefact // empty' <<<"$stage_row")" || recorded=""
+    fi
+    verifier="${recorded:-state/verifiers/$stage.json}"
+    [[ "$verifier" == /* ]] || verifier="$repo/$verifier"
+  fi
+
   {
     printf '%s\n' '---'
     jq -nr --arg repo "$repo" --arg stage "$stage" --arg kind "$kind" --arg created "$created" \
       '{repo:$repo, stage:$stage, kind:$kind, created:$created}
        | to_entries[] | "\(.key): \(.value | tojson)"' || return 1
     printf '%s\n\n%s\n' '---' "$summary"
+    if [[ -n "$stage" ]]; then
+      for alert in "${AUTOMETTA_ALERT_STAGE_STATUSES[@]}"; do
+        [[ "$kind" == "$alert" ]] || continue
+        facts="$(python3 -B - "$escalations_script_dir/lib" "$repo" "$stage" "$verifier" \
+          3<<<"$stage_row" <<'PY'
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from attempt_ledger import cost_rows
+from reassessment import failure_details, field
+
+
+def attempt_fact(repo, stage, row):
+    try:
+        recorded = row.get("card")
+        if recorded:
+            card = repo / recorded
+        else:
+            candidates = (repo / directory / f"{stage}.md" for directory in
+                          ("stage-cards", "docs/stages", "examples/self-host"))
+            card = next(path for path in candidates if path.exists())
+        metadata = card.read_text(encoding="utf-8")
+        attempt = field(metadata, "Recovery attempt")
+        limit = field(metadata, "Recovery attempts")
+        if not all(re.fullmatch(r"[1-9][0-9]{0,5}", number) for number in (attempt, limit)):
+            return "unavailable"
+    except (OSError, StopIteration, TypeError, ValueError):
+        return "unavailable"
+    return f"{attempt} of {limit}, {max(0, int(limit) - int(attempt))} left"
+
+
+def pin_fact(row):
+    if row is None:
+        return "unavailable"
+    branch = row.get("wip_branch")
+    commit = row.get("wip_commit")
+    started = row.get("wip_worker_started_at")
+    if branch and commit and started and started == row.get("started_at"):
+        return f"{branch} at {commit}"
+    return "not pinned"
+
+
+def spend_fact(repo, stage):
+    usable = unread = total = 0
+    try:
+        for row in cost_rows(repo):
+            if row.get("stage_id") != stage:
+                continue
+            tokens = row.get("total_tokens")
+            if type(tokens) is int and tokens >= 0:
+                usable += 1
+                total += tokens
+            else:
+                unread += 1
+    except (OSError, RecursionError):
+        return "unavailable"
+    if not usable:
+        return "unavailable"
+    prefix = "at least " if unread else ""
+    return f"{prefix}{total} tokens"
+
+
+def criteria_fact(verifier):
+    try:
+        report = json.loads(verifier.read_bytes())
+    except FileNotFoundError:
+        return " no verifier artefact"
+    except (OSError, ValueError, RecursionError):
+        return " unavailable"
+    criteria = report.get("criteria") if isinstance(report, dict) else None
+    if not isinstance(criteria, list):
+        return " unavailable"
+    failures = []
+    for criterion in criteria:
+        if (not isinstance(criterion, dict) or type(criterion.get("id")) is not int
+                or not isinstance(criterion.get("name"), str)):
+            return " unavailable"
+        verdict = criterion.get("verdict")
+        if verdict not in ("FAIL", "NOT JUDGED"):
+            continue
+        failure_class = ("not judged" if verdict == "NOT JUDGED"
+                         else failure_details(criterion)["failure_class"] or "unclassified")
+        name = " ".join(criterion["name"].split())
+        failures.append(f"- {criterion['id']} {failure_class}: {name}")
+    return "\n" + "\n".join(failures) if failures else " none"
+
+
+repo, stage, verifier = Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
+with os.fdopen(3) as state:
+    try:
+        row = json.load(state)
+    except (ValueError, RecursionError):
+        row = None
+print(f"Attempt: {attempt_fact(repo, stage, row or {})}")
+print(f"Pinned: {pin_fact(row)}")
+print(f"Spent: {spend_fact(repo, stage)}")
+print(f"Failed criteria:{criteria_fact(verifier)}")
+PY
+        )" || facts=$'Attempt: unavailable\nPinned: unavailable\nSpent: unavailable\nFailed criteria: unavailable'
+        printf '\n%s\n' "$facts"
+        break
+      done
+    fi
     if [[ -n "$admission" ]]; then
       printf '\n%s\n' "$admission"
     fi
@@ -44,14 +162,6 @@ escalation_write() (
         jq -r '"status: \(.status // "unknown")\nnotes: \(.notes // "")"' "$envelope" 2>/dev/null \
           || printf 'Worker envelope could not be read as JSON.\n'
       fi
-      verifier="state/verifiers/$stage.json"
-      if [[ -f "$repo/state/state.yaml" ]]; then
-        local recorded
-        recorded="$(yq -o=json '.' "$repo/state/state.yaml" 2>/dev/null \
-          | jq -r --arg id "$stage" '.stages[]? | select(.id == $id) | .verifier_artefact // empty')" || recorded=""
-        [[ -z "$recorded" ]] || verifier="$recorded"
-      fi
-      [[ "$verifier" == /* ]] || verifier="$repo/$verifier"
       if [[ -f "$verifier" ]]; then
         printf '\nVerifier artefact: %s\n' "$verifier"
       fi

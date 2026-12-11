@@ -516,6 +516,16 @@ is its `halt_reason` and `halted_at`. The gitignored
 reported again, including after acknowledgement. The scan leaves queue and
 budget state untouched, and a failed escalation write never fails the tick.
 
+Stage escalation files record four facts under the summary:
+
+- `Attempt:` gives the recovery attempt, limit and attempts left from the stage card.
+- `Pinned:` gives the branch and commit recorded for the current attempt in `state/state.yaml`.
+- `Spent:` totals tokens across the stage's roles and attempts in `state/cost-log.jsonl` and marks a partial total as `at least`.
+- `Failed criteria:` lists failed and unjudged criteria from the verifier artefact.
+
+Unreadable facts are marked `unavailable`, with no zero substituted for missing
+data.
+
 Use `scripts/escalations.sh list` to list pending ids oldest first,
 `scripts/escalations.sh show <id>` to read one, and
 `scripts/escalations.sh ack <id> [note]` to append a note and acknowledgement
