@@ -18,7 +18,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol worker at high effort for the scoped change and Opus CLI verifier for independent contract and evidence review. The serial subscription run keeps the pairing used for stages 262 to 279.
-- **Open decisions:** Wave 2 start decisions pending.
+- **Open decisions:** none
 - **Cold read:** Claude Opus 5.5, read-only, 11 December. Checked failed-start wording and the parser separately. Kept one bounded set of fallback traces for the verifier.
 - **Depends on:** 280-pause-accounting, 281-pause-lifecycle, 282-repo-halt-reset
 
@@ -45,6 +45,8 @@ Keep quota deferrals and reset times observable when the scheduler moves past a 
 ## Constraints
 
 Keep stepping past reserve, pace, cutoff and unknown-data refusals. Preserve quota thresholds and order among eligible cards, dependency and budget gates, and the existing repo-wide fallback when no alternate can run. Keep parser changes distinct from selection changes.
+
+The selector may pass any of the listed refusals only for another eligible card. Never relax the refused card’s own gates.
 
 ## Checks
 
