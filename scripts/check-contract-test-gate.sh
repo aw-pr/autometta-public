@@ -69,50 +69,52 @@ card_path_from_marker() {
     }'
 }
 
+index_content() {
+  git show ":$1"
+}
+
 # To-be-committed content of a path: the staged index entry if present,
 # otherwise the working-tree file.
 staged_content() {
-  if git show ":$1" >/dev/null 2>&1; then
-    git show ":$1"
-  else
-    cat -- "$1"
-  fi
+  index_content "$1" 2>/dev/null || cat -- "$1"
 }
 
 working_content() {
   cat -- "$1"
 }
 
-# Every path declared as a "Test file:" line in any stage card on disk,
-# paired with the card that names it, as "<path>\t<card>". Reads
-# to-be-committed content so a card and the test it names can be staged in
-# the same commit. Same glob set list-cards.sh uses, so a card is found
-# under whichever layout (current or legacy) the repo actually has.
+card_paths_on_disk() {
+  local card
+  for card in stage-cards/*.md docs/stages/*.md examples/self-host/*.md; do
+    if [ -f "$card" ]; then
+      printf '%s\0' "$card"
+    fi
+  done
+}
+
+# Pair each "Test file:" path with the card that names it, as "<path>\t<card>".
 test_file_declarations() {
-  local reader="${1:-staged_content}" pattern card
-  for pattern in stage-cards/*.md docs/stages/*.md examples/self-host/*.md; do
-    for card in $pattern; do
-      [ -f "$card" ] || continue
-      "$reader" "$card" \
-        | awk '
-            /^[[:space:]]*-[[:space:]]+\*\*Test file:\*\*/ {
-              line = $0
-              gsub(/[*`]/, "", line)
-              sub(/^.*Test file:[[:space:]]*/, "", line)
-              print line
-            }' \
-        | tr ',' '\n' \
-        | while IFS= read -r path; do
-            path="$(printf '%s' "$path" \
-              | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
-                    -e 's/[[:space:]]*([^)]*)[[:space:]]*$//')"
-            [ -n "$path" ] || continue
-            case "$path" in
-              None|'<<fill at dispatch>>'|'<<contract-test-path-or-None>>') continue ;;
-            esac
-            printf '%s\t%s\n' "$path" "$card"
-          done
-    done
+  local reader="$1" card
+  while IFS= read -r -d '' card; do
+    "$reader" "$card" \
+      | awk '
+          /^[[:space:]]*-[[:space:]]+\*\*Test file:\*\*/ {
+            line = $0
+            gsub(/[*`]/, "", line)
+            sub(/^.*Test file:[[:space:]]*/, "", line)
+            print line
+          }' \
+      | tr ',' '\n' \
+      | while IFS= read -r path; do
+          path="$(printf '%s' "$path" \
+            | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+                  -e 's/[[:space:]]*([^)]*)[[:space:]]*$//')"
+          [ -n "$path" ] || continue
+          case "$path" in
+            None|'<<fill at dispatch>>'|'<<contract-test-path-or-None>>') continue ;;
+          esac
+          printf '%s\t%s\n' "$path" "$card"
+        done
   done
 }
 
@@ -123,7 +125,7 @@ digest_block() {
   block="$(extract_block)" || rc=$?
   case "$rc" in
     3) die "no $MARKER_BEGIN marker found" ;;
-    4) die "more than one frozen block in file; one block per test" ;;
+    4) die "${2:+$2: }more than one frozen block in file; one block per test" ;;
     5) die "${path:+$path: }no $MARKER_END marker found after $MARKER_BEGIN" ;;
   esac
   printf '%s' "$block" | shasum -a 256 | awk '{print "sha256:" $1}'
@@ -166,6 +168,12 @@ def metadata_field(text, key, space=r"[^\S\n]*"):
     return values[0] if values else ""
 
 
+def parse_test_path(test):
+    if not test or "," in test or "<<" in test:
+        raise ValueError("missing or malformed Test file declaration")
+    return re.sub(r"\s+\([^)]*\)\s*$", "", test)
+
+
 def contract_declaration(text):
     section = contract_section(text)
     if section is None:
@@ -178,18 +186,22 @@ def contract_declaration(text):
         if declared and not none.fullmatch(declared):
             raise ValueError("no-oracle card declares an assertions digest")
         return True, None, declared
-    if not test or "," in test or "<<" in test:
-        raise ValueError("missing or malformed Test file declaration")
-    return True, re.sub(r"\s+\([^)]*\)\s*$", "", test), declared
+    return True, parse_test_path(test), declared
 
 
 mode = sys.argv[1]
-if mode in ("digest", "opt-out"):
+if mode in ("digest", "opt-out", "test-path"):
     try:
         with open(3, encoding="utf-8") as card_input:
             text = card_input.read()
         section = contract_section(text)
-        declared = metadata_field(text if section is None else section, "Assertions digest")
+        metadata = text if section is None else section
+        if mode == "test-path":
+            test = metadata_field(metadata, "Test file", r"\s*")
+            if not none.fullmatch(test or metadata.strip().replace("`", "")):
+                print(parse_test_path(test))
+            raise SystemExit(0)
+        declared = metadata_field(metadata, "Assertions digest")
     except ValueError as exc:
         if mode == "opt-out":
             print(exc)
@@ -287,26 +299,63 @@ cmd_verify_card() {
   esac
 }
 
+read_gate_diff() {
+  local status=0
+  git diff --raw -z --no-abbrev -M --diff-filter=ACMR "$@" || status=$?
+  # An empty record ends the stream and carries Git's exit status.
+  printf '\0%s\0' "$status"
+}
+
+path_in_changes() {
+  local path="$1" changed_path
+  shift
+  for changed_path in "$@"; do
+    [[ "$path" != "$changed_path" ]] || return 0
+  done
+  return 1
+}
+
 cmd_gate() {
-  local mode="$1" changed untracked f card recomputed declared violations=0 declarations naming_card naming_cards content
+  local mode="$1" base="${2:-HEAD}" untracked f card recomputed declared violations=0
+  local declarations naming_card naming_cards content reader source original_card original_digest owner_path
+  local selected_declarations index_declarations
+  local raw status=1 i count=0
+  local diff_args=() entry=() paths=() sources=()
   local named_test="${3:-}" violation_suffix=
 
   case "$mode" in
     staged)
-      changed="$(git diff --cached --raw --no-abbrev --diff-filter=ACM | awk -F '\t' '
-        { split($1, entry, " ") }
-        substr(entry[1], 2) == entry[2] || entry[3] != entry[4] { print $NF }
-      ')" || return $?
+      diff_args=(--cached)
       content=staged_content
       ;;
     worktree)
-      changed="$(git diff "${2:-HEAD}" --name-only --diff-filter=ACM)" || return $?
+      diff_args=("$base")
       content=working_content
       ;;
     *) die "internal error: unknown gate mode $mode" ;;
   esac
 
-  declarations="$(test_file_declarations "$content")" || return $?
+  while IFS= read -r -d '' raw; do
+    if [ -z "$raw" ]; then
+      IFS= read -r -d '' status || return 1
+      break
+    fi
+    IFS=' ' read -r -a entry <<<"${raw#:}"
+    IFS= read -r -d '' f || return 1
+    source=
+    if [[ "${entry[4]}" == R* ]]; then
+      source="$f"
+      IFS= read -r -d '' f || return 1
+    elif [[ "$mode" == staged && "${entry[0]}" != "${entry[1]}" && "${entry[2]}" == "${entry[3]}" ]]; then
+      continue
+    fi
+    paths[count]="$f"
+    sources[count]="$source"
+    count=$((count + 1))
+  done < <(read_gate_diff "${diff_args[@]}")
+  [ "$status" -eq 0 ] || return "$status"
+
+  declarations="$(card_paths_on_disk | test_file_declarations "$content")" || return $?
 
   if [ "$mode" = worktree ]; then
     untracked="$(git ls-files --others --exclude-standard)" || return $?
@@ -314,15 +363,21 @@ cmd_gate() {
       [ -n "$f" ] || continue
       naming_card="$(awk -F'\t' -v f="$f" '$1 == f { print $2; exit }' <<<"$declarations")"
       case "$f" in
-        scripts/*-smoke.sh) changed="$(printf '%s\n%s\n' "$changed" "$f" | awk 'NF && !seen[$0]++')" ;;
-        *) [ -n "$naming_card" ] && changed="$(printf '%s\n%s\n' "$changed" "$f" | awk 'NF && !seen[$0]++')" ;;
+        scripts/*-smoke.sh) ;;
+        *) [ -n "$naming_card" ] || continue ;;
       esac
+      if [ "$count" -gt 0 ] && path_in_changes "$f" "${paths[@]}"; then
+        continue
+      fi
+      paths[count]="$f"
+      sources[count]=
+      count=$((count + 1))
     done <<EOF
 $untracked
 EOF
   fi
 
-  if [ -z "$changed" ]; then
+  if [ "$count" -eq 0 ]; then
     if [ "$mode" = staged ]; then
       warn "no staged files to inspect; use --worktree for unstaged dispatch changes"
     else
@@ -331,34 +386,66 @@ EOF
     exit 2
   fi
 
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
+  for ((i=0; i<count; i++)); do
+    f="${paths[i]}"
+    source="${sources[i]}"
+    reader="$content"
+    selected_declarations="$declarations"
+    original_card=
+    original_digest=
+    if [ -n "$source" ]; then
+      original_card="$(git show "$base:$source" | card_path_from_marker)" || return $?
+      if [ "$mode" = staged ]; then
+        reader=index_content
+        if [ -z "${index_declarations+x}" ]; then
+          index_declarations="$(git ls-files -z -- ':(glob)stage-cards/*.md' \
+            ':(glob)docs/stages/*.md' ':(glob)examples/self-host/*.md' \
+            | test_file_declarations "$reader")" || return $?
+        fi
+        selected_declarations="$index_declarations"
+      fi
+    fi
 
-    naming_cards="$(printf '%s\n' "$declarations" | awk -F'\t' -v f="$f" '$1 == f { print $2 }')"
+    naming_cards="$(printf '%s\n' "$selected_declarations" | awk -F'\t' -v f="$f" '$1 == f { print $2 }')"
     naming_card="$(awk 'NF { print; exit }' <<<"$naming_cards")"
     case "$f" in
       scripts/*-smoke.sh) ;;
-      *) [ -n "$naming_card" ] || continue ;;
+      *)
+        if [[ -z "$naming_card" && "$source" != scripts/*-smoke.sh ]]; then
+          [ -n "$original_card" ] || continue
+          owner_path="$(git show "$base:$original_card" 2>/dev/null | card_metadata test-path)" || continue
+          [ "$owner_path" = "$source" ] || continue
+        fi
+        ;;
     esac
     violation_suffix=
     if [[ -n "$named_test" && "$f" != "$named_test" ]]; then
       violation_suffix=' (not the named oracle)'
     fi
 
-    if "$content" "$f" | has_matching_line "$MARKER_NONE"; then
-      if "$content" "$f" | has_matching_line "$MARKER_BEGIN"; then
+    if [ -n "$source" ]; then
+      original_digest="$(git show "$base:$source" | digest_block "$source" 2>/dev/null)" || original_digest=
+    fi
+
+    if "$reader" "$f" | has_matching_line "$MARKER_NONE"; then
+      if "$reader" "$f" | has_matching_line "$MARKER_BEGIN"; then
         warn "$f: cannot carry both $MARKER_NONE and $MARKER_BEGIN markers"
         violations=$((violations + 1)); continue
       fi
 
-      if ! "$content" "$f" | has_matching_line "^[[:space:]]*#[[:space:]]*${MARKER_NONE}[[:space:]]+reason=[^[:space:]]"; then
+      if ! "$reader" "$f" | has_matching_line "^[[:space:]]*#[[:space:]]*${MARKER_NONE}[[:space:]]+reason=[^[:space:]]"; then
         warn "$f: $MARKER_NONE marker needs a reason=<text>"
+        violations=$((violations + 1)); continue
+      fi
+
+      if [ -n "$original_digest" ]; then
+        warn "$f: $MARKER_NONE cannot replace the frozen block from $source"
         violations=$((violations + 1)); continue
       fi
 
       while IFS= read -r card; do
         [ -n "$card" ] || continue
-        declared="$("$content" "$card" | card_metadata opt-out)" || declared="${declared:-unreadable Assertions digest declaration}"
+        declared="$("$reader" "$card" | card_metadata opt-out)" || declared="${declared:-unreadable Assertions digest declaration}"
         if [ -n "$declared" ]; then
           warn "$f: $MARKER_NONE contradicts $card, which declares $declared"
           violations=$((violations + 1)); break
@@ -369,19 +456,23 @@ EOF
       continue
     fi
 
-    if "$content" "$f" | has_matching_line "$MARKER_BEGIN"; then
-      card="$("$content" "$f" | card_path_from_marker)"
+    if "$reader" "$f" | has_matching_line "$MARKER_BEGIN"; then
+      card="$("$reader" "$f" | card_path_from_marker)"
       if [ -z "$card" ]; then
         warn "$f: $MARKER_BEGIN marker has no card=<path>"
         violations=$((violations + 1)); continue
       fi
 
-      recomputed="$("$content" "$f" | digest_block "$f")" || { violations=$((violations + 1)); continue; }
-      if ! "$content" "$card" >/dev/null 2>&1; then
+      recomputed="$("$reader" "$f" | digest_block "$f" "${source:+$f}")" || { violations=$((violations + 1)); continue; }
+      if ! "$reader" "$card" >/dev/null 2>&1; then
         warn "$f: card $card does not exist"
         violations=$((violations + 1)); continue
       fi
-      declared="$("$content" "$card" | card_metadata digest)" || declared=
+      if [[ -n "$original_digest" && "$original_card" != "$card" ]]; then
+        warn "$f: cannot change the frozen block's owner from ${original_card:-an undeclared card} to $card"
+        violations=$((violations + 1)); continue
+      fi
+      declared="$("$reader" "$card" | card_metadata digest)" || declared=
 
       if [ -z "$declared" ]; then
         warn "$f: card $card has no 'Assertions digest' line"
@@ -389,12 +480,23 @@ EOF
       fi
 
       if [ "$recomputed" != "$declared" ]; then
-        if grep -qx -- "$card" <<<"$changed"; then
+        if path_in_changes "$card" "${paths[@]}"; then
           warn "$f: assertions changed but card $card still declares $declared (recomputed $recomputed); update the card's 'Assertions digest' line in this commit"
         else
           warn "$f: frozen assertions changed but their card $card is not in this commit (declared $declared, recomputed $recomputed)"
         fi
-        violations=$((violations + 1))
+        violations=$((violations + 1)); continue
+      fi
+      if [ -n "$original_digest" ]; then
+        if [[ "$recomputed" != "$original_digest" ]] && ! path_in_changes "$card" "${paths[@]}"; then
+          warn "$f: frozen assertions changed but their card $card is not in this commit"
+          violations=$((violations + 1)); continue
+        fi
+        owner_path="$("$reader" "$card" | card_metadata test-path)" || owner_path=
+        if [ "$owner_path" != "$f" ]; then
+          warn "$f: card $card must name the rename destination as its Test file"
+          violations=$((violations + 1)); continue
+        fi
       fi
       continue
     fi
@@ -406,13 +508,13 @@ EOF
     # fail-open defect this rewrite closes.
     if [ -n "$naming_card" ]; then
       warn "$f: no $MARKER_BEGIN marker found, but $naming_card names it as this stage's contract test"
+    elif [ -n "$source" ]; then
+      warn "$f: no $MARKER_BEGIN marker found after rename from $source"
     else
       warn "$f: no $MARKER_BEGIN marker found, but scripts/*-smoke.sh files are contract-test candidates"
     fi
     violations=$((violations + 1))
-  done <<EOF
-$changed
-EOF
+  done
 
   violation_suffix=
   [ "$violations" -eq 0 ] || die "$violations contract-test freeze violation(s); see messages above"
