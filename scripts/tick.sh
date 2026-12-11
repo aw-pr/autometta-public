@@ -2963,71 +2963,70 @@ push_awaiting_run_branch() {
   printf 'pushed\n'
 }
 
+state_branch_capture() {
+  local p
+  for p in state/state.yaml state/budget.json state/facts-pending.jsonl; do
+    if [[ -f "$p" ]] && git add -f -- "$p" >/dev/null 2>&1; then
+      captured+=( "$p" )
+    fi
+  done
+  for p in state/verifiers state/envelopes state/handoffs; do
+    if [[ -e "$p" ]] && git add -- "$p" >/dev/null 2>&1; then
+      captured+=( "$p" )
+    fi
+  done
+}
+
 commit_state_branch() {
   local repo_root="$1"
-  local index_file
-  index_file="$(mktemp)"
-  rm -f "$index_file"
   if ! (
-    cd "$repo_root"
-    export GIT_INDEX_FILE="$index_file"
+    cd "$repo_root" || exit 1
+    local object_dir scratch tree parent
+    object_dir="$(git rev-parse --path-format=absolute --git-path objects)" || exit 1
+    scratch="$(mktemp -d)" || exit 1
+    trap 'rm -rf -- "$scratch"' EXIT
+    export GIT_INDEX_FILE="$scratch/index"
     local -a captured=()
-    local p
-    for p in state/state.yaml state/budget.json state/facts-pending.jsonl; do
-      if [[ -f "$p" ]] && git add -f -- "$p" >/dev/null 2>&1; then
-        captured+=( "$p" )
-      fi
-    done
-    for p in state/verifiers state/envelopes state/handoffs; do
-      if [[ -e "$p" ]] && git add -- "$p" >/dev/null 2>&1; then
-        captured+=( "$p" )
-      fi
-    done
-    local tree parent
-    tree="$(git write-tree)"
     parent="$(git rev-parse -q --verify "${state_snapshot_ref}^{commit}" 2>/dev/null || true)"
     if [[ -n "$parent" ]]; then
-      local parent_tree
-      parent_tree="$(git rev-parse -q --verify "${parent}^{tree}" 2>/dev/null || true)"
-      if [[ "$parent_tree" == "$tree" ]]; then
-        exit 0
-      fi
-      # Bookkeeping-only short-circuit (card 114). The raw-tree compare
-      # above never matches while tick_count/last_tick_at/idle_ticks_used
-      # bump every fire, so every idle tick paid a real commit. Build two
-      # throwaway comparison trees -- this fire's captured content and the
-      # parent commit's, each with only those fields stripped -- and skip
-      # the commit when THAT comparison also finds nothing changed. Every
-      # other captured path (verifiers/envelopes/handoffs/facts-pending,
-      # and the rest of state.yaml/budget.json) still participates in the
-      # comparison unchanged, so a real content change still commits; only
-      # the decision to commit is affected, never what a real commit holds.
-      local norm_index_file
-      norm_index_file="$(mktemp)"
-      rm -f "$norm_index_file"
-      local norm_current_tree norm_parent_tree
-      norm_current_tree="$(
-        cp "$index_file" "$norm_index_file"
-        GIT_INDEX_FILE="$norm_index_file" state_branch_stage_normalized "."
-        GIT_INDEX_FILE="$norm_index_file" git write-tree
-      )"
-      norm_parent_tree="$(
-        : > "$norm_index_file"
-        GIT_INDEX_FILE="$norm_index_file" git read-tree "${parent}^{tree}" 2>/dev/null
-        local parent_scratch
-        parent_scratch="$(mktemp -d)"
-        mkdir -p "$parent_scratch/state"
-        git show "${parent}:state/state.yaml" > "$parent_scratch/state/state.yaml" 2>/dev/null || true
-        git show "${parent}:state/budget.json" > "$parent_scratch/state/budget.json" 2>/dev/null || true
-        GIT_INDEX_FILE="$norm_index_file" state_branch_stage_normalized "$parent_scratch"
-        rm -rf "$parent_scratch"
-        GIT_INDEX_FILE="$norm_index_file" git write-tree
-      )"
-      rm -f "$norm_index_file"
-      if [[ -n "$norm_current_tree" && "$norm_current_tree" == "$norm_parent_tree" ]]; then
+      # The comparison can read the real store, including in a linked
+      # worktree, while all new blobs and trees go to the scratch store.
+      local comparison
+      comparison="$(
+        mkdir -p "$scratch/objects/info" "$scratch/parent/state" || exit 1
+        printf '%s\n' "$object_dir" > "$scratch/objects/info/alternates" || exit 1
+        export GIT_OBJECT_DIRECTORY="$scratch/objects"
+        export GIT_INDEX_FILE="$scratch/compare-index"
+        state_branch_capture
+        local current_tree parent_tree
+        current_tree="$(git write-tree)" || exit 1
+        parent_tree="$(git rev-parse --verify "${parent}^{tree}")" || exit 1
+        if [[ "$current_tree" == "$parent_tree" ]]; then
+          printf 'unchanged\n'
+          exit 0
+        fi
+
+        # Strip only the odometer fields from both trees. Every other
+        # captured path still participates in the comparison.
+        state_branch_stage_normalized "."
+        current_tree="$(git write-tree)" || exit 1
+        export GIT_INDEX_FILE="$scratch/parent-index"
+        git read-tree "$parent_tree" || exit 1
+        git show "${parent}:state/state.yaml" > "$scratch/parent/state/state.yaml" 2>/dev/null || true
+        git show "${parent}:state/budget.json" > "$scratch/parent/state/budget.json" 2>/dev/null || true
+        state_branch_stage_normalized "$scratch/parent"
+        parent_tree="$(git write-tree)" || exit 1
+        if [[ "$current_tree" == "$parent_tree" ]]; then
+          printf 'unchanged\n'
+        fi
+      )" || exit 1
+      if [[ "$comparison" == unchanged ]]; then
         exit 0
       fi
     fi
+
+    state_branch_capture
+    tree="$(git write-tree)" || exit 1
     # IFS is newline/tab in this script, so join the list in a subshell
     # rather than letting ${captured[*]} fold it onto separate lines.
     local body
@@ -3049,7 +3048,6 @@ commit_state_branch() {
   ); then
     log "commit_state_branch: state snapshot failed for ${repo_root} (non-fatal)"
   fi
-  rm -f "$index_file"
   return 0
 }
 

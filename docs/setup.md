@@ -295,6 +295,16 @@ before the app loads on the same commit, record the runtime error and when it
 was observed. A product assertion has a verdict once the probe succeeds and
 the assertion actually runs.
 
+### Object store
+
+When checking object-store behaviour, create a scratch tree with
+`git worktree add`. A linked worktree shares the repository's object store,
+whereas a clone has its own.
+
+Git's automatic maintenance silently skips the repository while a stale
+`objects/maintenance.lock` exists. Remove a stale lock only when no Git
+process is running in the repository.
+
 ## 4. Scheduling
 
 macOS uses one fleet LaunchAgent, `com.autometta.tick.fleet`, installed once per
