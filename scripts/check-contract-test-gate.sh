@@ -34,8 +34,9 @@ IFS=$'\n\t'
 MARKER_BEGIN='AUTOMETTA-CONTRACT-BEGIN'
 MARKER_END='AUTOMETTA-CONTRACT-END'
 MARKER_NONE='AUTOMETTA-CONTRACT-NONE'
+violation_suffix=
 
-warn() { printf 'contract-gate: %s\n' "$*" >&2; }
+warn() { printf 'contract-gate: %s%s\n' "$*" "${violation_suffix:-}" >&2; }
 die()  { warn "$*"; exit 1; }
 
 # Frozen block = lines strictly between the two markers, read from stdin.
@@ -65,14 +66,6 @@ card_path_from_marker() {
     !found && index($0, b) {
       for (i = 1; i <= NF; i++)
         if ($i ~ /^card=/) { sub(/^card=/, "", $i); print $i; found=1; break }
-    }'
-}
-
-# First sha256:... token on an "Assertions digest" line, backticks stripped.
-declared_digest() {
-  awk '
-    !found && /Assertions digest/ {
-      for (i = 1; i <= NF; i++) { t = $i; gsub(/`/, "", t); if (t ~ /^sha256:/) { print t; found=1; break } }
     }'
 }
 
@@ -142,44 +135,45 @@ cmd_print() {
   digest_block < "$1"
 }
 
-named_oracle() {
-  python3 -I - "$1" "$0" "$2" <<'PYTHON'
+card_metadata() {
+  python3 -I - "$@" 3<&0 <<'PYTHON'
 import json
+from os.path import normpath
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-card = Path(sys.argv[1]).resolve()
-root = Path.cwd().resolve()
+none = re.compile(r"None(?:\s*\([^\n]*\)|\s*[:\-].*)?\.?", re.IGNORECASE)
 
 def fail(message):
     print(f"contract-gate: {message}", file=sys.stderr)
     raise SystemExit(1)
 
-if not card.is_file():
-    fail(f"stage card does not exist: {card}")
-text = card.read_text(encoding="utf-8")
-
-
-def contract_declaration(text):
+def contract_section(text):
     sections = re.findall(r"^## Contract tests?[ \t]*\r?$(.*?)(?=^## |\Z)", text,
                           re.MULTILINE | re.DOTALL | re.IGNORECASE)
     if len(sections) > 1:
         raise ValueError("more than one Contract test section")
-    if not sections:
+    return sections[0] if sections else None
+
+
+def metadata_field(text, key, space=r"[^\S\n]*"):
+    values = re.findall(rf"^{space}-?{space}{key}:{space}(.*?){space}$",
+                        text.replace("*", "").replace("`", ""), re.MULTILINE)
+    if len(values) > 1:
+        raise ValueError(f"duplicate {key} declaration")
+    return values[0] if values else ""
+
+
+def contract_declaration(text):
+    section = contract_section(text)
+    if section is None:
         return False, None, None
 
-    section = sections[0]
-    fields = {}
-    for key in ("Test file", "Assertions digest"):
-        values = re.findall(r"^\s*-?\s*" + key + r":\s*(.*?)\s*$",
-                            section.replace("*", "").replace("`", ""), re.MULTILINE)
-        if len(values) > 1:
-            raise ValueError(f"duplicate {key} declaration")
-        fields[key] = values[0] if values else ""
-    test, declared = fields["Test file"], fields["Assertions digest"]
-    none = re.compile(r"None(?:\s*\([^\n]*\)|\s*[:\-].*)?\.?", re.IGNORECASE)
+    # Preserve the named-oracle reader's handling of wrapped fields.
+    test = metadata_field(section, "Test file", r"\s*")
+    declared = metadata_field(section, "Assertions digest", r"\s*")
     if none.fullmatch(test or section.strip().replace("`", "")):
         if declared and not none.fullmatch(declared):
             raise ValueError("no-oracle card declares an assertions digest")
@@ -187,11 +181,34 @@ def contract_declaration(text):
     if not test or "," in test or "<<" in test:
         raise ValueError("missing or malformed Test file declaration")
     return True, re.sub(r"\s+\([^)]*\)\s*$", "", test), declared
+
+
+mode = sys.argv[1]
+if mode in ("digest", "opt-out"):
+    try:
+        with open(3, encoding="utf-8") as card_input:
+            text = card_input.read()
+        section = contract_section(text)
+        declared = metadata_field(text if section is None else section, "Assertions digest")
+    except ValueError as exc:
+        if mode == "opt-out":
+            print(exc)
+        raise SystemExit(1)
+    if mode == "digest" or not none.fullmatch(declared):
+        print(declared)
+    raise SystemExit(0)
+
+card = Path(sys.argv[2]).resolve()
+root = Path.cwd().resolve()
+if not card.is_file():
+    fail(f"stage card does not exist: {card}")
+text = card.read_text(encoding="utf-8")
+
 try:
     section, test, declared = contract_declaration(text)
 except ValueError as exc:
     fail(str(exc))
-if sys.argv[3] == "declaration":
+if mode == "declaration":
     print(json.dumps([test, declared]))
     raise SystemExit(0)
 if test is None:
@@ -226,12 +243,14 @@ else:
         expected = root / card.relative_to(Path(result.stdout.strip()).resolve())
     if (root / owners[0]).resolve() != expected.resolve():
         fail(f"{test}: marker belongs to {owners[0]}, not the supplied card")
-    result = subprocess.run(["bash", sys.argv[2], "print", str(path)],
+    result = subprocess.run(["bash", sys.argv[3], "print", str(path)],
                             text=True, capture_output=True)
     actual = result.stdout.strip()
     print(f"contract-gate: named oracle {test}; declared={declared}; actual={actual}")
     if result.returncode or actual != declared:
         fail(f"{test}: named oracle digest mismatch")
+    with open(4, "w", encoding="utf-8") as verified_path:
+        print(normpath(test), file=verified_path)
 PYTHON
 }
 
@@ -242,8 +261,9 @@ cmd_verify_card() {
   elif [[ $# -ne 1 ]]; then
     die "usage: check-contract-test-gate.sh --verify-card <card> [--base <full-dispatch-sha>]"
   fi
-  local rc=0 named_rc=0
-  named_oracle "$1" verify || named_rc=$?
+  local rc=0 named_rc=0 named_test
+  # Keep the checker's stdout visible while capturing the verified path.
+  { named_test="$(card_metadata verify "$1" "$0" 4>&1 >&3)" || named_rc=$?; } 3>&1
   case "$named_rc" in
     0|2) ;;
     *) return "$named_rc" ;;
@@ -255,19 +275,28 @@ cmd_verify_card() {
     printf 'contract-gate: no oracle and no worktree revision; change gate not applicable\n'
     return 0
   fi
-  (cmd_gate worktree "$base") || rc=$?
+  (cmd_gate worktree "$base" "$named_test") || rc=$?
   case "$rc" in
     0|2) printf 'contract-gate: combined card and worktree check PASS\n' ;;
-    *) return "$rc" ;;
+    *)
+      if [ -n "$named_test" ]; then
+        printf 'contract-gate: named oracle %s PASS\n' "$named_test"
+      fi
+      return "$rc"
+      ;;
   esac
 }
 
 cmd_gate() {
   local mode="$1" changed untracked f card recomputed declared violations=0 declarations naming_card naming_cards content
+  local named_test="${3:-}" violation_suffix=
 
   case "$mode" in
     staged)
-      changed="$(git diff --cached --name-only --diff-filter=ACM)" || return $?
+      changed="$(git diff --cached --raw --no-abbrev --diff-filter=ACM | awk -F '\t' '
+        { split($1, entry, " ") }
+        substr(entry[1], 2) == entry[2] || entry[3] != entry[4] { print $NF }
+      ')" || return $?
       content=staged_content
       ;;
     worktree)
@@ -311,6 +340,10 @@ EOF
       scripts/*-smoke.sh) ;;
       *) [ -n "$naming_card" ] || continue ;;
     esac
+    violation_suffix=
+    if [[ -n "$named_test" && "$f" != "$named_test" ]]; then
+      violation_suffix=' (not the named oracle)'
+    fi
 
     if "$content" "$f" | has_matching_line "$MARKER_NONE"; then
       if "$content" "$f" | has_matching_line "$MARKER_BEGIN"; then
@@ -325,7 +358,7 @@ EOF
 
       while IFS= read -r card; do
         [ -n "$card" ] || continue
-        declared="$("$content" "$card" | declared_digest || true)"
+        declared="$("$content" "$card" | card_metadata opt-out)" || declared="${declared:-unreadable Assertions digest declaration}"
         if [ -n "$declared" ]; then
           warn "$f: $MARKER_NONE contradicts $card, which declares $declared"
           violations=$((violations + 1)); break
@@ -348,7 +381,7 @@ EOF
         warn "$f: card $card does not exist"
         violations=$((violations + 1)); continue
       fi
-      declared="$("$content" "$card" | declared_digest || true)"
+      declared="$("$content" "$card" | card_metadata digest)" || declared=
 
       if [ -z "$declared" ]; then
         warn "$f: card $card has no 'Assertions digest' line"
@@ -381,6 +414,7 @@ EOF
 $changed
 EOF
 
+  violation_suffix=
   [ "$violations" -eq 0 ] || die "$violations contract-test freeze violation(s); see messages above"
 }
 
@@ -389,7 +423,7 @@ main() {
     print)        shift; cmd_print "$@" ;;
     ""|--staged)  cmd_gate staged ;;
     --worktree)    cmd_gate worktree ;;
-    --read-declaration) named_oracle "$2" declaration ;;
+    --read-declaration) card_metadata declaration "$2" ;;
     --verify-card) shift; cmd_verify_card "$@" ;;
     *)             die "unknown argument: $1 (use 'print <file>', --staged, --worktree, or --verify-card <card>)" ;;
   esac
