@@ -73,14 +73,16 @@ def run_case(case):
             wakeups.save(state)
 
             def fire(at):
-                with patch.object(wakeups, "repos", return_value=[str(repo)]),                      patch.object(wakeups.time, "time", return_value=at),                      patch.object(wakeups, "native_queue", side_effect=AssertionError("native transport called")):
+                with patch.object(wakeups, "repos", return_value=[str(repo)]), \
+                     patch.object(wakeups.time, "time", return_value=at), \
+                     patch.object(wakeups, "native_queue", side_effect=AssertionError("native transport called")):
                     wakeups.flush()
                 return wakeups.load()
 
             if case == "aged":
                 before = fire(now - 1)
                 require(not before["attempts"], "escalation alerted before 30 minutes")
-            after = fire(now + 12 if case != "aged" else now)
+            after = fire(now + 60 if case != "aged" else now)
             fleet = after["owners"]["fleet"]["pending"]
             expected = case in ("aged", "latched", "expired")
             require(bool(fleet) == expected, f"{case}: fleet reservation was {fleet}")

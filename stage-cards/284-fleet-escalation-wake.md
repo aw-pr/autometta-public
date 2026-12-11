@@ -18,8 +18,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol worker at high effort for the scoped change and Opus CLI verifier for independent contract and evidence review. The serial subscription run keeps the pairing used for stages 262 to 279.
-- **Open decisions:** Wave 2 start decisions pending.
-- **Cold read:** Independent review pending.
+- **Open decisions:** none
+- **Cold read:** Claude Opus 5.5, read-only, 11 December. Defined the episode key, age override, expired delivery and capacity controls. Increased timing slack.
 - **Path claims:** scripts/lib/wakeups.py, scripts/escalations.sh
 
 ## Surfacing concern
@@ -45,6 +45,8 @@ Route one bounded action to the fleet owner when an escalation remains unanswere
 
 Use creation time for the inclusive 30-minute threshold. A processed escalation is answered. Keep healthy owners preferred for ordinary events. A latched transport or outstanding batch older than the existing wake expiry makes that owner stuck. A fresh pending batch alone does not qualify. Coalesce escalation and fallback for the same live action, preserve owner latch and pending state, and retain per-chat, per-flush, cooldown and rolling caps. No new transport or polling loop.
 
+A pending escalation still unanswered at 30 minutes goes to the fleet even with a healthy repo owner. Fallback for ordinary actions requires a latch or a pending batch older than MAX_AGE (15 minutes). Use the affected canonical repo, stage and current failure episode, matching the pending record to that episode by kind and creation time. Reject stale or ambiguous matches. For the overlap case use the temporary broker and mocked clock from the smoke. Require no duplicate for the live episode. In the no-owner case verify both no reservation and no native queue call. Also repeat with exhausted daily capacity and active cooldown. No limit changes.
+
 ## Checks
 
 - red: bash scripts/fleet-escalation-wake-contract-smoke.sh
@@ -57,14 +59,10 @@ Use creation time for the inclusive 30-minute threshold. A processed escalation 
 1. Both seats run the Checks. The fleet receives an action at 30 minutes, or via fallback for latched and expired owners. No early age, fresh pending, processed or capacity-blocked reservation. A healthy owner keeps its normal wake. Each qualifying case reserves once across another flush.
 2. The independent verifier exercises one overlapping escalation and fallback episode and absence of a live fleet owner using the fixture broker. Require at most one fleet reservation across overlap, release and replay, and no transport without an eligible owner. Record the concrete action keys and state before and after. Missing evidence fails.
 
-## Outstanding decision
-
-Confirm the 30-minute threshold and one notification per live episode.
-
 ## Contract test
 
 - **Test file:** `scripts/fleet-escalation-wake-contract-smoke.sh`
-- **Assertions digest:** `sha256:ae9aa0b065d50e2114268ee877070c1985d88638f509ee8238d5e93a660c0233`
+- **Assertions digest:** `sha256:3ab5b59f4a6741026242c1af89e86b2888ade598462c996ea9016e57bbbd8a1f`
 - **Oracle proof:** On `5f6e226`, the red Check exited 1. The production writer created the pending escalation and the broker made no fleet reservation at 30 minutes. A disposable routing stand-in exercised actual broker batching and action deduplication, including latched, expired, fresh, healthy, processed and exhausted-capacity cases.
 - **Residual risk:** The stand-in used a fixture-only escalation key. Canonical overlap identity, processed races and live fleet owner eligibility need independent candidate evidence.
 - **Preparation receipt:** All 3 labelled green Checks passed on `5f6e226` with isolated fixtures. See `docs/reviews/2026-12-11-wave-2-baseline.md` for the shared exclusions. Record the final replay against the committed admission revision in the preparation receipt.
