@@ -482,7 +482,7 @@ def lint_card(argument):
         for path in tier_paths
     )
     if harness_core and worker_identity and not re.search(
-        r"\b(?:claude[ -](?:opus[ -]5[.-]5|fable[ -]5[.-]\d+)|gpt-6(?:[.-]2[ -](?:sol|astra)|[ -]astra))\b",
+        r"\b(?:claude[ -](?:opus[ -]5[.-]5|fable[ -]5[.-]\d+)|gpt-6(?:[.-]2[ -]sol|(?:[.-][23])?[ -]astra))\b",
         worker_identity,
         flags=re.IGNORECASE,
     ):
