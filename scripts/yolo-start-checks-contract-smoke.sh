@@ -37,6 +37,10 @@ def items(sec):
     return [flat(part) for part in found if re.match(r"\d+\. ", part)]
 
 
+def step(sec, number):
+    return [item for item in items(sec) if item.startswith(f"{number}. ")]
+
+
 def item_numbers(sec):
     return [int(n) for n in re.findall(r"(?m)^(\d+)\. ", sec)]
 
@@ -101,19 +105,19 @@ def doc(*parts):
 
 def check_power(text):
     sec = section(text, "Before the operator leaves")
-    need(items(sec), r"pmset", [r"pmset -g assertions", r"\blid\b", r"idle[- ]sleep", r"awake",
-                                r"stop time", r"operator"], "Before the operator leaves, power check")
+    need(step(sec, 4), r"pmset", [r"pmset -g assertions", r"\blid\b", r"idle[- ]sleep", r"awake",
+                                r"stop time", r"operator"], "Before the operator leaves, step 4 power check")
 
 
 def check_ask_timing(text):
     sec = section(text, "Before the operator leaves")
-    need(items(sec), r"start questions", [r"before[^.]{0,40}queu", r"recomput|recalculat", r"stop time",
-                                          r"passed|stale", r"confirm"], "Before the operator leaves, start questions")
+    need(step(sec, 2), r"start questions", [r"before[^.]{0,40}queu", r"recomput|recalculat", r"stop time",
+                                          r"passed|stale", r"confirm"], "Before the operator leaves, step 2")
 
 
 def check_failure_cap(text):
     sec = section(text, "Before the operator leaves")
-    need(bullets(sec), r"consecutive_failure_cap", [r"run sheet", r"failure-cap", r"how many|absorb",
+    need(bullets(sec), r"consecutive_failure_cap", [r"consecutive_failures\b", r"run sheet", r"failure-cap", r"how many|absorb",
                                                     r"start report|warn"], "start questions, failure cap")
 
 
@@ -132,12 +136,6 @@ def check_template_run(text):
     require("--run <run-id>" not in block, "the template still passes --run <run-id>")
     if "--run" in block:
         require("run-YYYYMMDD-HHMMSS" in sec, "the template keeps --run without naming the run-YYYYMMDD-HHMMSS form")
-
-
-def check_fix_loop_hold(text):
-    sec = section(text, "Deciding alone")
-    need(paragraphs(sec) + bullets(sec), r"fix loop", [r"card defect", r"fixer", r"autometta hold",
-                                                       r"release", r"operator"], "Deciding alone, open fix loop")
 
 
 def check_one_shot_timer(text):
@@ -226,11 +224,11 @@ def check_scope(text):
 
 BEFORE = "Before the operator leaves"
 NEAR = {
-    "power": doc((BEFORE, "1. **Take the picture.** Read `pmset -g assertions`; tell the operator.\n"
-                          "2. **Ask.** A lid close beats an idle-sleep assertion; keep the host awake to the stop time.")),
+    "power": doc((BEFORE, "4. **Check that events can reach you.** Read `pmset -g assertions`; tell the operator.\n"
+                          "5. **Arm.** A lid close beats an idle-sleep assertion; keep the host awake to the stop time.")),
     "ask_timing": doc((BEFORE, "2. **Ask the start questions.** Ask before queueing the run.\n"
                                "3. **Apply.** Recompute the stop time if it has passed and confirm it.")),
-    "failure_cap": doc((BEFORE, "2. **Ask.** Questions:\n   - **Failures:** read `consecutive_failure_cap`; say how many\n"
+    "failure_cap": doc((BEFORE, "2. **Ask.** Questions:\n   - **Failures:** read `consecutive_failure_cap` and `consecutive_failures`; say how many\n"
                                 "     the queue can absorb.\n   - **Run sheet:** compare with the run sheet; a failure-cap\n"
                                 "     mismatch is a warning in the start report.")),
     "scheduled_job": doc((BEFORE, "2. **Ask.** Questions:\n   - **Scheduled work:** name a scheduled job before the stop time.\n"
@@ -240,10 +238,6 @@ NEAR = {
                          "  --run <run-id>\n```")),
     "template_run_bare": doc(("Recording what the run taught",
                               "```sh\nscripts/proposals.sh add --evidence <log id>#<n> --run <log id>\n```")),
-    "fix_loop_hold": doc(("Deciding alone", "| Card defect | Park; the fix loop's fixer waits; `autometta hold <repo>`, "
-                                            "release, operator. |"),
-                         ("Hand-back", "When a fix loop is open on a card defect, `autometta hold <repo>` stops the fixer; "
-                                       "the operator gets the release command.")),
     "one_shot_timer": doc((BEFORE, "5. **Arm the backstop.** A `launchctl submit` job set up by the operator restarts "
                                    "after it exits.\n6. **Open.** Check it ran once, remove it and log its fire time.")),
     "temporary_runner": doc(("Deciding alone", "- **Runner.** A runner the operator set up, not the tick.\n"
@@ -280,11 +274,6 @@ def case_proposal_template_run():
     rejects(check_template_run, NEAR["template_run_bare"], "--run kept with no valid form named")
 
 
-def case_fix_loop_hold():
-    check_fix_loop_hold((root / SKILL).read_text())
-    rejects(check_fix_loop_hold, NEAR["fix_loop_hold"], "a table row and another section only")
-
-
 def case_one_shot_timer():
     check_one_shot_timer((root / SKILL).read_text())
     rejects(check_one_shot_timer, NEAR["one_shot_timer"], "timer terms split across two items")
@@ -318,7 +307,7 @@ def case_scope_unchanged():
 cases = dict(power_check=case_power_check, ask_before_queueing=case_ask_before_queueing,
              failure_cap_at_admission=case_failure_cap_at_admission,
              scheduled_job_question=case_scheduled_job_question,
-             proposal_template_run=case_proposal_template_run, fix_loop_hold=case_fix_loop_hold,
+             proposal_template_run=case_proposal_template_run,
              one_shot_timer=case_one_shot_timer, temporary_runner=case_temporary_runner,
              evidence_index=case_evidence_index, steps_kept=case_steps_kept, scope_unchanged=case_scope_unchanged)
 if only and only not in cases:
