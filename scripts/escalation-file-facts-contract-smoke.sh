@@ -27,13 +27,14 @@ fail() { printf 'FAIL: 262-escalation-file-states-the-facts: %s\n' "$1" >&2; exi
 #   31-verdict   verifier_failed. Card says attempt 3 of 10; the attempt ledger
 #                holds 2 worker starts, the wip ref says attempt 1 and
 #                verifier_attempts is 4, so only the card gives 3. Pinned this
-#                attempt. Cost log: 1000000 + 500000 + one unread row; the
-#                row's own tokens field says 123. Three criteria not passed.
+#                attempt. Cost log: 1000000 + 500000 and three unread rows
+#                (null, a string, a boolean); the row's own tokens field says
+#                123. Three criteria not passed.
 #   32-requeued  failed. Card 10 of 10. Its pin belongs to an earlier attempt
 #                (wip_worker_started_at is not started_at). Cost 2000 + 3000.
 #                No verifier artefact.
-#   33-bare      stalled. No card, no pin, no cost rows, an artefact with no
-#                criteria array.
+#   33-bare      stalled. No card, no pin, one cost row with no token count,
+#                an artefact with no criteria array.
 #   34-garbled   verifier_failed. Card has Recovery attempt but no Recovery
 #                attempts line. Artefact is not JSON. No cost rows.
 build_fixture() {
@@ -95,6 +96,9 @@ YAML
 {"stage_id":"31-verdict","role":"worker","total_tokens":1000000,"cost_usd_est":1.0}
 {"stage_id":"31-verdict","role":"verifier","total_tokens":500000,"cost_usd_est":0.5}
 {"stage_id":"31-verdict","role":"verifier","total_tokens":null,"cost_usd_est":null}
+{"stage_id":"31-verdict","role":"fixer","total_tokens":"lots","cost_usd_est":null}
+{"stage_id":"31-verdict","role":"referee","total_tokens":true,"cost_usd_est":null}
+{"stage_id":"33-bare","role":"worker","total_tokens":null,"cost_usd_est":null}
 not json at all
 {"stage_id":"32-requeued","role":"worker","total_tokens":2000,"cost_usd_est":0.01}
 {"stage_id":"32-requeued","role":"verifier","total_tokens":3000,"cost_usd_est":0.01}
@@ -169,10 +173,11 @@ case_spent() {
   build_fixture
   local f
   f="$(esc_file 31-verdict verifier_failed)"
-  has_line "$f" "Spent: at least 1500000 tokens" "spent (one unread cost row)"
+  has_line "$f" "Spent: at least 1500000 tokens" "spent (null, string and boolean rows are unread)"
   ! grep -qE '^Spent: (at least )?123 ' "$f" || fail "spent: the stage row's tokens field was used instead of the cost log"
   has_line "$(esc_file 32-requeued failed)" "Spent: 5000 tokens" "spent (all rows read)"
-  has_line "$(esc_file 33-bare stalled)" "Spent: unavailable" "spent (no cost rows)"
+  has_line "$(esc_file 33-bare stalled)" "Spent: unavailable" "spent (no row with a token count)"
+  has_line "$(esc_file 34-garbled verifier_failed)" "Spent: unavailable" "spent (no cost rows)"
 }
 
 case_criteria() {
