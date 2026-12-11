@@ -198,7 +198,7 @@ These reminders are part of the cached rubric block.
 
 - Evaluate the **dirty working tree** only, not a committed snapshot.
 - Ground every verdict in concrete file:line evidence.
-- Do not commit. Do not mutate any file outside the artefact path.
+- Do not commit. Include independent evidence in `additional_findings`. The SDK runner saves the JSON report to the artefact path.
 - In your report, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED.
 - For each FAIL entry, set `failure_class` using the rubric's repair order, describe the wider set of cases in `defect_class`, and cite the criterion, rule or constraint in `breaks`.
 - Give each breached constraint and each failed required check its own FAIL entry after the card's numbered criteria, quoting the constraint or naming the check in `breaks`.
@@ -392,6 +392,7 @@ def build_static_block(verifier_identity: str = VERIFIER_IDENTITY) -> str:
         .replace("<<verifier-tier>>", verifier_identity)
         .replace("<<orchestrator-identity>>", "verify-sdk.py")
         .replace("<<family-specific-notes-or-none>>", "None")
+        .replace("<<evidence-directory>>", "none (include evidence in `additional_findings`)")
         # Replace stage-specific placeholders with descriptive labels so the
         # block remains valid prose without per-stage content.
         .replace("<<stage-id>>", "{stage_id}")

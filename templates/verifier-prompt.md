@@ -34,7 +34,9 @@ The same exclusion covers the substitution the dispatch may make in a run worktr
 
 ## Output destination
 
-Write your JSON report to the verifier artefact path named in "This dispatch". The tick uses `overall` to decide whether to commit and checks that a single verifier's PASS has no `NOT JUDGED` or undeclared `OPERATOR` entries. An overall FAIL, including a PASS corrected on intake, enters failure recovery. Do not commit. Do not mutate any file outside the artefact path.
+Across the repository, the run worktree and the subscriber's `state/`, write only your JSON report at the verifier artefact path and any independent evidence files the card requests under the evidence directory named in "This dispatch". Cite each evidence file in your report. Files saved in that directory satisfy criteria asking for the same files at another location. If the evidence directory is `none`, include the evidence in `additional_findings`. You may create disposable temporary directories outside the repository with `mktemp -d` for your own fixtures. Keep fixture files out of your evidence citations.
+
+The tick uses `overall` to decide whether to commit and checks that a single verifier's PASS has no `NOT JUDGED` or undeclared `OPERATOR` entries. An overall FAIL, including a PASS corrected on intake, enters failure recovery. Do not commit.
 
 ## Output contract
 
@@ -64,7 +66,7 @@ Write exactly one JSON report to the artefact path with this shape:
 }
 ```
 
-Do not emit prose outside the JSON report. Do not alter files outside the verifier artefact path.
+Do not emit prose outside the JSON report.
 
 <<established-facts-section>>
 
@@ -81,4 +83,5 @@ here. -->
 - Stage id: `<<stage-id>>`
 - Stage card: `<<stage-card-path>>`
 - Verifier artefact path: `<<artefact-path>>`
+- Evidence directory: <<evidence-directory>>
 - Family-specific notes: <<family-specific-notes-or-none>>

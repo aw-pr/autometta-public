@@ -165,12 +165,18 @@ PANEL_OUTCOME=""
 
 render_panel_prompt() {
   local card_path="$1" work_dir="$2" stage_id="$3" artefact_path="$4"
+  local read_only="${5:-0}"
+  local evidence_directory="\`state/uat/$stage_id/verifier/\`"
+  if [[ "$read_only" == 1 ]]; then
+    evidence_directory='none (include evidence in `additional_findings`)'
+  fi
   local tmpl="$work_dir/templates/verifier-prompt.md"
   [[ -f "$tmpl" ]] || tmpl="$script_dir/../templates/verifier-prompt.md"
   sed \
     -e "s|<<stage-id>>|$(sed_replacement_escape "$stage_id")|g" \
     -e "s|<<stage-card-path>>|$(sed_replacement_escape "$card_path")|g" \
     -e "s|<<artefact-path>>|$(sed_replacement_escape "$artefact_path")|g" \
+    -e "s|<<evidence-directory>>|$(sed_replacement_escape "$evidence_directory")|g" \
     -e "s|<<verifier-tier>>|$(sed_replacement_escape "$PANELLIST_CODEX")|g" \
     -e "s|<<orchestrator-identity>>|spawn-verifier-panel.sh|g" \
     -e "s|<<family-specific-notes-or-none>>|Write the verifier artefact JSON to the artefact-path shown above. stdin redirect already applied.|g" \
@@ -185,6 +191,7 @@ render_panel_prompt() {
 run_panel() {
   local card_path="$1" repo_root="$2" work_dir="$3" stage_id="$4" panel_dir="$5"
   local synth_path="$6" synth_log="$7" budget_secs="$8" poll_interval="$9"
+  local read_only="${10:-0}"
   local logs_dir="$repo_root/state/logs"
   local p0_out="$panel_dir/opus.json"
   local p1_out="$panel_dir/sonnet.json"
@@ -229,7 +236,7 @@ run_panel() {
   # Panellist 2: Codex via CLI. The verifier prompt tells Codex to write the
   # JSON artefact directly to p2_out.
   local codex_prompt
-  codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$p2_out")"
+  codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$p2_out" "$read_only")"
   codex_prompt+="$PANEL_LESSONS"
 
   if [[ -n "$PANEL_CODEX_HOME_OVERRIDE" ]]; then
@@ -458,7 +465,7 @@ main() {
   [[ -z "$base_tip" ]] || base_tip_argv=("$base_option" "$base_tip")
   PANEL_CONTRACT_CONTEXT="$(cd "$work_dir" && python3 "$script_dir/verify-sdk.py" --contract-context "$card_path" ${base_tip_argv[@]+"${base_tip_argv[@]}"})" || {
     local context_rc=$?
-    render_panel_prompt "$card_path" "$work_dir" "$stage_id" "state/verifiers/${stage_id}.panel/codex.json"
+    render_panel_prompt "$card_path" "$work_dir" "$stage_id" "state/verifiers/${stage_id}.panel/codex.json" "$read_only"
     log_msg "required contract check failed; panel dispatch stopped before acceptance"
     if (( context_rc == CONTRACT_CHECK_REFUSED_STATUS )) && [[ "$base_option" == --base-tip ]] && classified_refusal "$PANEL_CONTRACT_CONTEXT"; then
       contract_refusal_reported=1
@@ -554,7 +561,7 @@ main() {
     # shellcheck disable=SC2064
     trap "panel_exit_rc=\$?; rm -rf -- '$tmp_panel_dir'; reserve_refusal_status \$panel_exit_rc" EXIT
     run_panel "$card_path" "$repo_root" "$work_dir" "$stage_id" "$tmp_panel_dir" \
-      "$tmp_panel_dir/synthesis.json" "" "$budget_secs" "$poll_interval"
+      "$tmp_panel_dir/synthesis.json" "" "$budget_secs" "$poll_interval" "$read_only"
     cat "$tmp_panel_dir/synthesis.json"
     case "$PANEL_OUTCOME" in
       PASS) exit 0 ;;

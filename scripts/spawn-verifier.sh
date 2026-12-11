@@ -135,6 +135,7 @@ render_prompt() {
     -e "s|<<stage-id>>|$(sed_replacement_escape "$stage_id")|g" \
     -e "s|<<stage-card-path>>|$(sed_replacement_escape "$card_path")|g" \
     -e "s|<<artefact-path>>|$(sed_replacement_escape "$artefact_path")|g" \
+    -e "s|<<evidence-directory>>|$(sed_replacement_escape "\`state/uat/$stage_id/verifier/\`")|g" \
     -e "s|<<verifier-tier>>|$(sed_replacement_escape "$verifier_identity")|g" \
     -e "s|<<orchestrator-identity>>|phat-controller|g" \
     -e "s|<<family-specific-notes-or-none>>|$(sed_replacement_escape "$family_notes")|g" \
