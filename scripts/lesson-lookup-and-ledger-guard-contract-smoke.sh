@@ -130,8 +130,14 @@ refused() {
   before="$(memory_sum "$keg")"
   "$@" >"$tmp/out" 2>"$tmp/err" || status=$?
   [[ $status -ne 0 ]] || fail "$where" "$label exited 0 and wrote outside a checkout"
+  [[ $status -eq 1 ]] || fail "$where" "$label refused with exit $status, want 1"
+  [[ "$(grep -c . "$tmp/err")" == 1 ]] || fail "$where" "$label refusal is not one stderr line: $(head -n3 "$tmp/err" | tr '\n' '|')"
   grep -Fq PROPOSALS_LEDGER_PATH "$tmp/err" \
     || fail "$where" "$label refusal does not name PROPOSALS_LEDGER_PATH: $(head -n1 "$tmp/err")"
+  grep -Fq 'autometta_root' "$tmp/err" \
+    || fail "$where" "$label refusal does not name autometta_root: $(head -n1 "$tmp/err")"
+  grep -Fq "$keg/memory/proposals.jsonl" "$tmp/err" \
+    || fail "$where" "$label refusal does not name the ledger path: $(head -n1 "$tmp/err")"
   [[ "$(memory_sum "$keg")" == "$before" ]] || fail "$where" "$label changed the keg ledger"
 }
 
@@ -149,6 +155,13 @@ case_keg_refuses_writes() {
   done
   IFS=' ' read -r -a args <<<"${write_cmds[0]}"
   refused keg_refuses_writes "autometta proposals add" "$keg/bin/autometta" proposals "${args[@]}"
+  refused keg_refuses_writes "proposals.sh add with an empty PROPOSALS_LEDGER_PATH" \
+    env PROPOSALS_LEDGER_PATH= "$keg/scripts/proposals.sh" "${args[@]}"
+  ovr="$tmp/override-launcher.jsonl"
+  cp "$seed" "$ovr"
+  PROPOSALS_LEDGER_PATH="$ovr" "$keg/bin/autometta" proposals "${args[@]}" >/dev/null 2>"$tmp/err" \
+    || fail keg_refuses_writes "autometta proposals add with PROPOSALS_LEDGER_PATH set failed: $(head -n1 "$tmp/err")"
+  [[ "$(grep -c . "$ovr")" == 6 ]] || fail keg_refuses_writes "autometta proposals add did not append to the override ledger"
 }
 
 # A real checkout to point at: a copy whose top level is a git work tree.
