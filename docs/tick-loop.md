@@ -623,8 +623,13 @@ closes earlier stage evidence only within the same project, stage and run
 identity. A finished run can fold its routine notices; it cannot hide an
 unresolved stage failure or awaiting integration. Missing run identities form
 a separate legacy group and never borrow closure from another run finishing.
-Unconfirmed or unresolved evidence stays detailed. Fleet quota broadcasts are
-never folded into completed history.
+A later dispatch of a worker for the same project and stage closes notices
+from the replaced attempt. A superseded or parked stage's condensed history
+folds to one line. A stage is parked when its status is `failed`, `stalled` or
+`verifier_failed` and it has neither an open fix loop nor a role start with
+no matching finish for that role and agent. A parked stage keeps its newest
+actionable notice in full if it has not already been closed. Fleet quota
+broadcasts are never folded into completed history.
 
 Pending escalations take priority, followed during catch-up by outstanding
 failures and integrations, then routine notices. Each group is oldest first.
