@@ -38,6 +38,8 @@ need(re.search(r"worker.{0,80}(exit|complete)", body) and "final envelope" in bo
      and re.search(r"(interim|passing test).{0,110}(not enough|insufficient|does not)", body)
      and re.search(r"(hash|checksum).{0,100}(before|prior).{0,80}(rehears|measur)", body),
      "rehearsal guidance lacks final handoff and source binding")
+need(re.search(r"(hash|checksum).{0,180}(compare|check|match|verify).{0,80}after", body),
+     "remeasure the source after rehearsal")
 need("state/.tick.lock" in repair and "requeue-stage.sh" in repair and "--keep-budget" in normalise(guide),
      "existing lock, repair or budget guidance disappeared")
 PY

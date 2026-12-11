@@ -18,8 +18,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol worker at high effort for the scoped change and Opus CLI verifier for independent contract and evidence review. The serial subscription run keeps the pairing used for stages 262 to 279.
-- **Open decisions:** Wave 2 start decisions pending.
-- **Cold read:** Independent review pending.
+- **Open decisions:** none
+- **Cold read:** Claude Opus 5.5, read-only, 11 December. Protected section headings through 282 and required a source hash comparison after measurement.
 - **Depends on:** 282-repo-halt-reset
 
 ## Surfacing concern
@@ -45,6 +45,8 @@ Give the requeue operator a sequence that binds a durable card, surviving tick a
 
 Keep existing lock, attempts and budget guidance and the scoped reset from 282. Make the pairing instructions chronologically consistent. An interim passing test or the envelope file while its writer still runs is insufficient. Record source revision and bytes or hashes before measurement, and check they match afterwards. Do not add a new tick launcher or alter escalation guidance.
 
+Use the scheduled fleet LaunchAgent as the normal route. Confirm the re-brief and pairing before requeue, then check queued identities against the committed card before any start. Compare source hashes after the measurement and discard stale evidence. The verifier checks heading compatibility and command order against the landed 282 revision.
+
 ## Checks
 
 - red: bash scripts/requeue-handoff-guidance-contract-smoke.sh
@@ -59,7 +61,7 @@ Keep existing lock, attempts and budget guidance and the scoped reset from 282. 
 ## Contract test
 
 - **Test file:** `scripts/requeue-handoff-guidance-contract-smoke.sh`
-- **Assertions digest:** `sha256:5a4ed16887ef8341b20f93bfc272e23ba785158909964c972769f416c0135b82`
+- **Assertions digest:** `sha256:47b41ac9ac50ff5a222e31bda1ab237a0e047906ee754c1a6099235a5d17699a`
 - **Oracle proof:** On `5f6e226`, the red Check exited 1. The checked-in skill lacked the pre-requeue committed re-brief instruction. A disposable wording control passed the ordering, process group, final envelope and source hash assertions.
 - **Residual risk:** The oracle measures the actual skill text. The independent verifier must judge the normal and repair flows for contradictory timing rules.
 - **Preparation receipt:** All 2 labelled green Checks passed on `5f6e226` with isolated fixtures. See `docs/reviews/2026-12-11-wave-2-baseline.md` for the shared exclusions. Record the final replay against the committed admission revision in the preparation receipt.
