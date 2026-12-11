@@ -18,7 +18,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol worker at medium effort for the scoped change and Opus CLI verifier for independent contract and evidence review. The serial subscription run keeps the pairing used for stages 262 to 279.
-- **Open decisions:** Wave 2 start decisions pending.
+- **Open decisions:** none
 - **Cold read:** Claude Opus 5.5, read-only, 11 December. Added live lock contention and reverse flag order. Specified canonical targets, busy refusal and operator guidance.
 - **Depends on:** 280-pause-accounting, 281-pause-lifecycle
 
@@ -45,6 +45,8 @@ Allow an explicit reset of one enabled repo's halt and polling counters, preserv
 ## Constraints
 
 Retain the no-argument fleet form and its explicit token-reset option. The scoped form refuses `--reset-tokens` and refuses disabled, unknown or absent repos. Require a path resolving to exactly one enabled registration by canonical path. Reject duplicates and either argument order for a scoped token reset. Fail closed on a live repo lock before mutation. Preserve every other repo byte-for-byte.
+
+Keep the Procedure, Before re-queuing a verifier FAIL and Related unhalt-only case headings in the requeue skill intact. The following guidance card reads those anchors.
 
 ## Checks
 
