@@ -31,6 +31,13 @@ another model-driven controller loop.
 - `state/heartbeat.json`: latest watchdog report (per-agent flags for
   `silent` log mtime, `over-budget` and `token-outlier`, plus the recent
   per-role token baselines).
+- `state/usage-starts/<agent-id>.json`: the subscription usage reading taken
+  when a dispatch starts, kept so its cost-log row can report the movement
+  even if the liveness file has gone.
+- `state/repair-claims/<stage-id>.json`: the orchestration chat's current
+  repair claim on a failed stage (`autometta phat-controller repair-activity`).
+- `state/escalated-episodes.json`: the failure episodes already raised as
+  escalations, so one episode is escalated once.
 - `state/quota-window.json`: the tick's latest sanitised provider-window
   reading. It carries only source, fetch time and window labels, utilisation
   and reset times. It never carries a publisher payload or credential.
@@ -44,7 +51,7 @@ another model-driven controller loop.
 
 ## Commands
 
-Print the current controller status:
+Print the current status of every subscriber:
 
 ```sh
 autometta status
@@ -56,7 +63,11 @@ For the whole fleet on one screen:
 scripts/fleet-watch.sh
 ```
 
-It prints one row per enabled subscriber (the stage in flight, queue depth, blocked stages, consecutive failures, spend and tick counters against their caps, any halt or pause, the wake-up owner and its lease, waiting escalations), then the quota windows with the age of each reading, then a list of signals. It reads state and writes nothing. A signal is an observation, such as `queue-empty`, `no-live-owner` or `escalation-waiting`; it never names an action. `--json` prints the same picture as data. `--since-digest <digest>` prints one line when the signals that wait for someone are unchanged, which keeps a master chat's check-in cheap (`skills/watch-the-watchers`). Signals that resolve themselves, such as a pause or a session window at its line, are marked `~` and left out of the digest. The picture also lists the last few Claude session windows from the tick's own log: the peak each reached, what was left unused at its reset, how long it sat at or over the line where new cards stop, and the holds and provider limit exits inside it. That is the evidence for moving `window_reserve.percent`. `scripts/fleet-watch-smoke.sh` covers it against a fixture fleet.
+It prints one row per enabled subscriber (the stage in flight, queue depth, blocked stages, consecutive failures, spend and tick counters against their caps, any halt or pause, the wake-up owner and its lease, waiting escalations), then the quota windows with the age of each reading, then a list of signals. It reads state and writes nothing. A signal is an observation, such as `queue-empty`, `no-live-owner` or `escalation-waiting`; it never names an action. `--json` prints the same picture as data. `--since-digest <digest>` prints one line when the signals that wait for someone are unchanged, which keeps a master chat's check-in cheap (`skills/watch-the-watchers`). Signals that resolve themselves, such as a pause or a session window at its line, are marked `~` and left out of the digest. A routine wake held back for a chat prints as a `held routine wake:` line, and raises the signal `routine-wake-held` when that chat also has an action waiting. The picture also lists the last few Claude session windows from the tick's own log: the peak each reached, what was left unused at its reset, how long it sat at or over the line where new cards stop, and the holds and provider limit exits inside it. That is the evidence for moving `window_reserve.percent`. `scripts/fleet-watch-smoke.sh` covers it against a fixture fleet.
+
+Other read-only commands answer one question each. `autometta graph [--repo <repo-path>]` shows dependency readiness and blockers ([dependency graph](dependency-graph.md)). `autometta wake status` prints the wake-up state as JSON (owners, leases, recent attempts and any held routine wake), and `autometta wake limits` the bounds in force ([wake-ups](tick-loop.md#bounded-native-idle-wake-ups)). `autometta drain status` shows any drain in force and the repos it covers ([budget drains](budget.md)). `autometta cost-tolerance show [REPO]` shows the selected cost-tolerance profile beside the caps in force; it is read-only and no gate enforces the profile yet.
+
+The preparation meter measures what a chat spends preparing a card. `autometta prep-start CARD` starts it, `autometta prep-stop` or queueing that card ends it, and `autometta prep-usage` prints the receipt from the transcripts named. It is passive: it raises no notice and never interrupts a chat. See [the cost log](cost-log.md#preparation-meter).
 
 To summarise a run at its finish or halt boundary, `scripts/run-summary.sh REPO RUN_ID finished|halted` prints one JSON summary to stdout and writes nothing (see `docs/tick-loop.md`, "Portable run summary").
 
@@ -83,7 +94,7 @@ zero. Fixer rounds have their own count.
 | `verdict` | `tick.sh` when it consumes the verifier artefact. Keyed by the report's SHA-256. |
 | `requeued` | `requeue-stage.sh` after the state reset. Keyed by UTC time and script PID. |
 | `reassessed` | `phat-controller reassess` after arming the stage. Keyed by the decision file's SHA-256. |
-| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. |
+| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. `candidate` is null for a dispute, a blocked round or a round with no valid envelope. |
 | `landed` | `tick.sh` after the PASS commit is available, before integration. Keyed by commit SHA. |
 
 Readers skip lines that do not parse. Event summaries skip event types they
@@ -99,12 +110,39 @@ null, including verdict failure classes.
 
 ### What an operator now has
 
+- **[Cat Herdr](https://github.com/aw-pr/cat-herdr)** is the recommended day-to-day view: every Claude Code and Codex chat in tmux, with Autometta's runs, cards, alerts and notices, on one screen. It is a separate tool, installed separately (`brew install aw-pr/cat-herdr/cat-herdr`; it needs tmux and `yq` version 4), and it reads the same files as everything below. The views below are built in, need nothing extra and are the detail views; the table after this list says what only they show.
 - **`autometta status`** is the quickest fleet snapshot when one command and no persistent screen is enough.
-- **The tickers** open through `autometta attach <repo>` and suit a passive watch of one repo, its controller log, or the fleet page.
-- **`autometta tui <repo>`** is the detailed live view for the current run, card history and pending escalations.
+- **The tickers** open through `autometta attach <repo>` and suit a passive watch of one repo, its controller log, or the fleet page. They are where heartbeat flags, hold, pause and drain rows, and spend and loss appear.
+- **`autometta tui <repo>`** is the detailed live view for the current run, card history and pending escalations, with fix-loop counters and per-dispatch tokens.
 - **`autometta failures <repo>`** (or `--fleet`) is the reach-for surface when the question is what failed, how often and what it cost.
 - **The HTML dashboard** from `autometta dashboard --open` is the broad fleet and trend view when a browser is more useful than a terminal.
 - **The escalations folder** is how the tick reaches the operator without an attached session: `scripts/escalations.sh list` and the SessionStart hook show what is pending (see `docs/tick-loop.md`, "Escalations").
+
+Cat Herdr reads the Autometta home (`subscribers/*.yaml`, `escalations/pending`, `lifecycle-events/`, `wakeups/state.json`) and each repo's `state/state.yaml`, `state/budget.json`, `state/cost-log.jsonl`, `state/active-agents/` and stage cards. It does not read the heartbeat report or the dashboard aggregate, which sets the split:
+
+| Question | Cat Herdr | Built-in view |
+| --- | --- | --- |
+| Which chats are open, and which is working or idle? | yes | no |
+| Live and finished runs, flat or by repo | yes | `autometta tui`, dashboard |
+| A card's state, including worker, verify, fix and referee | yes | `autometta tui`, repo ticker |
+| Worker and verifier models and effort; attempts against the ceiling | yes | `autometta tui` |
+| Total tokens and share of the card's estimate | yes | `autometta tui`, dashboard |
+| Full card text | yes | `autometta tui` (`o`) |
+| Pending escalations, halts, awaiting integration, next card needed | yes (Alerts) | `scripts/escalations.sh list`, tickers |
+| Lifecycle notices | yes (Notices) | the lifecycle hooks |
+| Which chat owns a wake-up registration and whether it is listening | yes | `autometta wake status`, `scripts/fleet-watch.sh` |
+| Heartbeat flags: silent, over budget, token outlier | no | tickers, `state/heartbeat.json` |
+| Repo pause, operator hold and drain rows | no | repo and fleet tickers, `autometta status` |
+| Spend and loss in USD, today and over seven days, and the cap in force | no | repo ticker, `autometta failures`, dashboard |
+| Fix-loop counters and attempt ledger history | no | `autometta tui`, `autometta attempts show` |
+| Per-dispatch tokens, cache share, burn and live tool activity | no | `autometta tui`, dashboard |
+| Fleet signals and their digest | no | `scripts/fleet-watch.sh` |
+| Quota window readings and session-window history | its own opt-in usage probes only | tickers, dashboard, `scripts/fleet-watch.sh` |
+| Trend charts and first-attempt rates | no | dashboard, `autometta first-attempts` |
+| The tick log | no | `log` window of `autometta attach` |
+| `--json` output for scripts | no | `autometta failures`, `graph`, `first-attempts`, `scripts/fleet-watch.sh` |
+
+The Cat Herdr column comes from a review of its source on 2026-12-11 and will drift as that tool changes; its own README is the authority.
 
 The HTML dashboard renders both times in its header in the browser's local
 timezone, so its generation time and freshness clock can be compared directly.
@@ -112,7 +150,7 @@ The aggregator still writes `generated_at` to `data.json` as a UTC ISO stamp;
 hover over the generation time in the header to see that full UTC value.
 
 The TUI has run and history pages. On the run page the number row
-focuses a panel, matching the `[0]`-`[4]` labels the boxes carry; on the
+focuses a panel, matching the `[0]`-`[5]` labels the boxes carry (`[5]` is Status updates); on the
 history page, where no numbered panels are drawn, it switches page as the footer's tab
 strip says, and escape returns to the run page from anywhere. Focus `0` is the
 card detail pane, which carries the stage card under the metadata and scrolls
@@ -120,13 +158,19 @@ with `j`/`k`; `o` pages that card read-only in a tmux window, and `O` opens it i
 the desktop's default viewer, which can usually write to it. The escalations
 panel title carries the pending count from `scripts/escalations.sh list`.
 
-The pinned card shows worker attempts used against the recovery ceiling
-(`?` if unknown), the last twelve verdicts and any fixer rounds from
-`attempts_ledger`. An ellipsis marks earlier verdicts. It also shows
-cache-inclusive tokens, estimated cost in USD and the attempts covered by
-`stage_totals`. `verifier runs` counts verifier dispatches against the
-verifier cap (three by default). The attempt count above it tracks worker
-dispatches against the card's `Recovery attempts` ceiling.
+The pinned card shows `attempts_ledger.attempts` against
+`attempts_ledger.ceiling` (`?` if unknown) with up to the last twelve
+verdicts. An ellipsis marks earlier verdicts. The separate **Fix loops**
+field shows `attempts_ledger.fixer_rounds` against
+`attempts_ledger.fixer_ceiling` (`?` if unknown). Card 228 defines that
+effective ceiling as the card's `Fix rounds` limit bounded by the recovery
+attempts left after counting the current attempt. A dash (`-`) means no
+fix loop has opened. The web dashboard sorts its **Fix loops** column
+numerically by `fixer_rounds` within each side of the queue boundary.
+
+The pinned card also shows cache-inclusive tokens, estimated cost in USD
+and the attempts covered by `stage_totals`. `verifier runs` counts verifier
+dispatches against the verifier cap (three by default).
 
 The **This run** panel shows cache-inclusive tokens, estimated cost, attempts
 and any fixer rounds from `current_run.run_totals`. In both totals, tokens
@@ -139,7 +183,7 @@ Queued rows come from the aggregate payload's `queue` field and are display-only
 the cursor remains confined to live agents.
 
 The TUI polls the same `aggregate-dashboard.sh --repo` seam as the repo ticker
-every five seconds, but does so on a background thread so input remains
+every five seconds (override with `AUTOMETTA_TUI_INTERVAL`), but does so on a background thread so input remains
 responsive during a read. The footer clock and adjacent pulse advance once per
 second between those polls. They prove that the TUI renderer is alive, not that
 the tick loop is running or that its data is fresh. A still pulse means the TUI
@@ -206,6 +250,11 @@ Open or create the viewer manually:
 autometta attach <repo-path>
 ```
 
+Cat Herdr is the recommended day-to-day view of chats and runs. This viewer
+stays the place for heartbeat flags, spend and loss, hold, pause and drain
+rows and the tick log, and it is the whole view on a machine without Cat
+Herdr.
+
 The per-repo tmux viewer has three windows. Window 0 is `tui`
 (`autometta tui <repo>`), the view an operator lands on. The `repo` window is
 one pane, one process, one repo: **the repo ticker** (`scripts/repo-ticker.sh`, card 63),
@@ -230,23 +279,31 @@ It answers one question, "do I need to intervene?", in five sections:
   running dispatch's live share (`40% of typical`, amber from 200%, red when
   the heartbeat flags a token outlier), the acting family and identity,
   elapsed against the card's declared wall-clock budget, tokens spent on the
-  stage so far, and, while verifying, the attempt count against the cap.
+  stage so far, and the ledger's worker attempts and fix loops in separate
+  fields with the same counts and ceilings as the pinned card. While
+  verifying, `verifier runs` shows `verifier_attempts` against
+  `verifier_attempt_cap`. For a stage without a ledger, the ticker shows
+  the verifier count as `attempt` while verifying.
   Elapsed against budget is real time spent, not work done, and never clamps
   at 99% or 100%; a stage past its budget reads `OVER BUDGET` with the true
   percentage. The live share is spend against a typical dispatch, not work
   done either, and half of all dispatches pass 100%. A narrow pane drops the
-  token count first, then the live share. When nothing is live, it reads
-  `idle`.
+  token count first, then the live share, verifier runs, fix loops and
+  worker attempts in that order. When nothing is live, it reads `idle`.
 - `NEXT`: a counts line (stages done, outstanding, and how many of those are
   escalated), then the next few queued stages with the family that will
   work each.
 - `ESCALATIONS`: only what is waiting on a human right now: a halt or pause
-  with its reason, and any stage sitting in `stalled` or `verifier_failed`
-  (not `failed`; see `scripts/alert-statuses.sh`, the one definition every
-  renderer in the tree shares) with its preserved `wip_branch` pin. A
+  with its reason, and any stage sitting in `failed`, `verifier_failed` or
+  `stalled` (`superseded` is deliberately excluded; see
+  `scripts/alert-statuses.sh`, the one definition every renderer in the tree
+  shares) with its preserved `wip_branch` pin. A
   re-queued stage is back to `pending` and so is correctly absent. A live
   `token-outlier` heartbeat flag also appears here with the current token
-  figure and its multiple of that role's median. The whole section, header
+  figure and its multiple of that role's median. An operator hold
+  (`autometta hold`) appears as `HELD` once it is in force and as `HOLD`
+  while it is scheduled for a later cutoff or armed for the next pause. The
+  whole section, header
   included, renders nothing when there is nothing outstanding.
 - `SPEND AND LOSS`: tokens and estimated cost spent today, lost today
   (non-pass dispatch spend), lost over the last seven days, and the
@@ -298,6 +355,8 @@ the fleet-wide page by default was the wrong default for a session that is
 already scoped to one repo ("I rarely if ever will want a fleet view",
 operator feedback, 2026-08-25), so the fleet-wide page is a few
 `tmux next-window` presses away, never the first thing an operator sees.
+Cat Herdr's repo tree on its Runs view is the nearest equivalent for a
+glance across repos; it carries no fleet totals and no spend against the cap.
 
 The fleet page (`scripts/lib/fleet-ticker-render.py`, the sibling of the repo
 ticker's renderer) reads only `${AUTOMETTA_HOME}/dashboard/data.json`, the
@@ -320,7 +379,7 @@ card 63 shipped.
 
 A separate tmux background job runs the existing dashboard aggregator every
 `AUTOMETTA_FLEET_REFRESH_INTERVAL` seconds (default 120), feeding the
-fleet-wide window; the repo-scoped landing window re-runs
+fleet-wide window; the repo-scoped `repo` window re-runs
 `aggregate-dashboard.sh --repo` on every frame instead, the same as any other
 subscriber's `status` window. The page prints the snapshot's exact generation
 time and age. A missing snapshot or one older than
@@ -362,21 +421,30 @@ past a window reset, the reader runs
 in an empty temporary directory. The command makes no model turn and the
 reader accesses no credential. A successful read publishes Autometta's own
 `claude.json`, replacing any link to an external publisher. A failed read
-keeps the previous reading. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
+keeps the previous reading and records the failure time in `claude-live-backoff.json`.
+The reader waits five minutes before retrying. Set
+`AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS` to change that interval in seconds
+or to zero to retry on the next read. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
 the live read or `AUTOMETTA_CLAUDE_BIN` to choose the executable.
 
 For Codex, the same reader may inspect local rollout JSONL because that source
 is not rate limited. It uses the newest local `rate_limits` event and exposes
 the same window shape. If the Claude live read fails or is off, an absent,
 malformed or stale snapshot is `unknown` with a reason. Missing Codex rollout
-evidence can also give an unknown reading. The logs and dashboards show the
-reason for an unknown reading. Under a hold reserve, a stale or malformed
+evidence can also give an unknown reading.
+Unknown is not zero utilisation: it is logged and displayed legibly.
+Under a hold reserve, a stale or malformed
 Claude snapshot or a failed reader holds that card for the tick without
 pausing the queue. An absent snapshot admits. Unknown
 Codex evidence holds new Codex cards under the default admission gate and
 admits only under the legacy reserve policy. An observed Claude session reset
 is published once as a fleet-wide notice (see
 [Lifecycle notices](./tick-loop.md#lifecycle-notices)).
+
+A repo paused for the window reserve does not wait out its recorded reset
+when the reading moves first: the tick clears the pause as soon as a fresh
+reading shows the named window back outside the reserve. A pause after a
+provider refusal runs to its recorded deadline.
 
 ## Per-agent liveness registry
 
@@ -400,8 +468,16 @@ the key stays exempt. This makes the registry symmetric across the worker /
 verifier pairing: codex-worker / claude-verifier and the reverse both get
 accurate stuck-detection without false positives. Dead
 processes are moved to `state/recent-agents/` with `outcome: exited`. The
-watchdog surfaces stalls and budget overruns; it never kills for those. The
-one thing it does kill is a runaway token outlier, described below.
+watchdog surfaces stalls and budget overruns; it never kills for those. It
+kills in two cases. One is a runaway token outlier, described below. The
+other is a Codex run that has moved the weekly window by its run cap or more
+since it started, where weekly pacing set one: the entry is flagged
+`quota-run-cap-killed` with `outcome: killed-quota-run-cap`. The cap is
+account-wide, so concurrent Codex runs share it.
+
+Separately, the tick can kill a streaming dispatch whose log stays silent for
+`AUTOMETTA_SILENCE_KILL_SECONDS`. The default is 0, which turns that check
+off, because quiet local compute can outlast any silence limit.
 
 For token spend, the heartbeat reads the running family transcript once at
 the heartbeat cadence. It compares live uncached tokens (fresh input plus
@@ -523,24 +599,32 @@ above any plausible stage turnaround.
 
 Stale run worktrees (`<repo>-run-<stage>`) are swept by
 `scripts/reap-worktrees.sh`, which `sweep_repo_retention` calls after every
-tick. Card 33 recorded that nothing collected a worktree left behind by a
-stage that neither completed nor was re-queued; card 39 is that reaper.
+tick. A hold message names the open fix loop, live fixer or live referee
+that still needs the worktree. A live PID on the stage row or in a matching
+active-agent registration holds it even when the loop is closed.
 
-It removes a worktree only when its stage is finished with it, and the
-removal itself goes through `requeue-stage.sh --worktree-only` so there is
-one implementation of it rather than four. It leaves standing, and reports:
+Before removal, `fixer envelope preserved` reports that the reaper saved
+`state/fixers/<stage>.json` under
+`state/uat/<stage>/fix/<round>/envelope-before-reap.json` and pinned the
+run tip at `refs/autometta/fixes/<stage>/reaped-<round>`. This applies
+when the envelope is newer than the committer time of `wip_commit` and
+its bytes are absent from the stage's fix archive. A failed write leaves
+the worktree standing and the reaper reports the reason.
+
+The reaper uses `requeue-stage.sh --worktree-only` for removal. Its other
+keep rules include the following.
 
 | Condition | Why it stays |
 |---|---|
-| stage is `in_progress` | a live worker owns the tree |
-| uncommitted work, other than the known `state/` symlink | on a verifier FAIL the worker's diff is uncommitted by design, and it is the whole of what the operator inspects |
-| run branch holds commits not on the base branch | the stage passed but base had moved, so this is the only local copy of that commit; recorded as `integration.state: awaiting` |
+| stage is current or `in_progress` | dispatch still owns the tree |
+| uncommitted work, other than the known `state/` symlink | removing the tree could discard those changes |
+| run branch has commits outside base without a matching WIP pin | those commits still need the branch. A completed stage is recorded as `integration.state: awaiting` |
+| failed or stalled stage's pinned run tip is its reassessment candidate | further verification uses that checkout |
 | no such stage in `state.yaml` | something else made it |
 
-A reported worktree is reported again on every tick until someone deals with
-it. `autometta status` prints an `awaiting integration` line for each stage
-in the third case, which is the one that needs a person rather than a
-deletion. Run the reaper by hand with `--dry-run` to see what it would do.
+`autometta status` prints an `awaiting integration` line for completed
+stages that still need to land. Run the reaper by hand with `--dry-run` to
+see what it would do.
 
 ## Design constraints
 

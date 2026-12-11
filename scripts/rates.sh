@@ -75,6 +75,8 @@ tier_for_identity() {
 # nothing when the model is not listed, so the caller falls back to its tier.
 rate_for_model() {
   case "$1" in
+    # Claude API reference cached on 3 November 2026.
+    claude-fable-5-2)                      printf '8.0 0.20 40.0\n' ;;
     claude-fable-5-1)                      printf '10.0 0.25 50.0\n' ;;
     claude-fable-5)                        printf '10.0 1.0 50.0\n' ;;
     claude-opus-5-5)                       printf '4.0 0.2 20.0\n' ;;

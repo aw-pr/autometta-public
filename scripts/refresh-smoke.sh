@@ -42,7 +42,7 @@ tmp_root="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/autometta-refresh-smoke.XXXXXX")" &
 cleanup() { rm -rf "$tmp_root"; }
 trap cleanup EXIT
 
-export PHAT_CONTROLLER_HOME="$tmp_root/controller"
+export AUTOMETTA_HOME="$tmp_root/controller" PHAT_CONTROLLER_HOME="$tmp_root/controller"
 export AUTOMETTA_ROOT="$autometta_root"
 export GIT_AUTHOR_NAME="smoke" GIT_AUTHOR_EMAIL="smoke@local"
 export GIT_COMMITTER_NAME="smoke" GIT_COMMITTER_EMAIL="smoke@local"

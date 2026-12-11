@@ -223,7 +223,7 @@ Three layers, all in `scripts/tick.sh`:
 2. `state_apply_json` writes a rolling `state/state.yaml.bak` before every replacement, the only recovery point for a gitignored file.
 3. A top-of-tick integrity guard (`_process_repo_locked`) refuses to dispatch against a corrupt/empty `state.yaml`: it auto-restores from `state.yaml.bak` when that is valid, otherwise halts with reason `state-corrupt` rather than proceeding or silently re-initialising.
 
-Open follow-up: `commit_state_branch` still cannot persist `state.yaml` while `state/` is gitignored; the durable backup is the local `.bak`. A real off-disk copy would need either a force-added state file on the state branch or an explicit export step.
+Follow-up, closed by card 39 (`ad26b87`): as first written, this lesson recorded that `commit_state_branch` could not persist `state.yaml` while `state/` was gitignored, which left the local `.bak` as the only durable backup. `commit_state_branch` now builds the snapshot in a throwaway index (its own `GIT_INDEX_FILE`, `git add -f`, `write-tree`, `commit-tree`), so `state/state.yaml`, `state/budget.json` and the pending facts spool reach the state branch whatever the gitignore says. The `.bak` and the integrity guard stay as the first line of recovery. See `docs/tick-loop.md` section (j).
 
 ## Headless gotcha 11: `op read` blocks forever on a TCC prompt no one can approve
 

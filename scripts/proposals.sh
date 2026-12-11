@@ -25,6 +25,8 @@
 #   proposals.sh dismiss --repo NAME --evidence REF[,REF] --note TEXT [--stage ID]
 #   proposals.sh unlifted
 #   proposals.sh lint [FILE]
+#   proposals.sh match REPO CARD --role author|worker|verifier [--json]
+#   proposals.sh match REPO --role orchestrator [--json]
 #
 # Every writing verb needs the recording agent's identity, in git author
 # form, from --agent or $AUTOMETTA_AGENT. There is no default: a line with an
@@ -43,7 +45,7 @@ schema_path="$repo_root/schemas/proposals-ledger.json"
 ledger_path="${PROPOSALS_LEDGER_PATH:-$repo_root/memory/proposals.jsonl}"
 
 usage() {
-  sed -n '14,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '/^# Usage:/,/^#$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -354,9 +356,10 @@ def specificity(proposal, paths, tags):
     return max(scores, default=(0, 0))
 
 
-def matching_lessons(ledger, repo, card_text, source_repo, registry, role):
+def matching_lessons(ledger, repo, card_text, source_repo, registry, role, json_output):
     opened, latest = load_proposals(ledger)
-    paths, tags = card_selectors(card_text)
+    paths, tags = ((), {"orchestration"}) if role == "orchestrator" else card_selectors(card_text)
+    uncapped = role == "orchestrator" and json_output
     keys = source_keys(repo, registry)
     vendor = vendor_stamp(repo)
     candidates = []
@@ -387,7 +390,11 @@ def matching_lessons(ledger, repo, card_text, source_repo, registry, role):
         normalised = " ".join(unicodedata.normalize("NFC", advice).casefold().split())
         row = advice_row(pid, advice)
         size = len(row.encode("utf-8"))
-        if normalised in seen or size > remaining:
+        if normalised in seen:
+            continue
+        if not uncapped and size > remaining:
+            if role == "orchestrator":
+                seen.add(normalised)
             continue
         entry = {"id": pid, "advice": advice}
         if role == "author" and same_repo:
@@ -400,7 +407,7 @@ def matching_lessons(ledger, repo, card_text, source_repo, registry, role):
         rows.append(row)
         seen.add(normalised)
         remaining -= size
-        if len(entries) == 3:
+        if not uncapped and len(entries) == 3:
             break
     return entries, HEADER + "".join(rows) + "\n" if rows else ""
 
@@ -419,19 +426,23 @@ else:
     registry = list(zip(arguments[:count:2], arguments[1:count:2]))
     parser = argparse.ArgumentParser(prog="autometta lessons match", allow_abbrev=False)
     parser.add_argument("repo", type=Path)
-    parser.add_argument("card", type=Path)
-    parser.add_argument("--role", choices=("author", "worker", "verifier"), required=True)
+    parser.add_argument("card", type=Path, nargs="?")
+    parser.add_argument("--role", choices=("author", "worker", "verifier", "orchestrator"), required=True)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(arguments[count:])
+    if args.role == "orchestrator" and args.card is not None:
+        parser.error("the orchestrator role takes no CARD")
+    if args.role != "orchestrator" and args.card is None:
+        parser.error(f"the {args.role} role requires a CARD")
     try:
         repo = args.repo.resolve(strict=True)
-        if not repo.is_dir() or not args.card.is_file():
+        if not repo.is_dir() or (args.card is not None and not args.card.is_file()):
             raise ValueError("REPO must be a directory and CARD a regular file")
-        card = args.card.read_text(encoding="utf-8")
+        card = args.card.read_text(encoding="utf-8") if args.card is not None else None
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
     try:
-        entries, block = matching_lessons(Path(ledger), repo, card, Path(source_repo), registry, args.role)
+        entries, block = matching_lessons(Path(ledger), repo, card, Path(source_repo), registry, args.role, args.json)
     except (OSError, ValueError, RuntimeError, TypeError):
         entries, block = [], ""
     output = json.dumps(entries, ensure_ascii=False) + "\n" if args.json else block
@@ -557,6 +568,8 @@ for root in roots:
     repo = root_path.name
     receipts = stage_receipts(root_path)
     for artefact in sorted((root_path / "state" / "verifiers").glob("*.json")):
+        if artefact.name.endswith((".as-written.json", "-classify.json")):
+            continue
         try:
             raw = artefact.read_bytes()
             data = json.loads(raw.decode("utf-8"))

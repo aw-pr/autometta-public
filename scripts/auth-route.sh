@@ -32,6 +32,7 @@ IFS=$'\n\t'
 #   - --print-mode: prints the resolved mode word itself (subscription |
 #     api | local) instead of the pairs, for a caller that needs to branch
 #     its dispatch command on the route rather than just fetch credentials.
+#   - --print-mode-source: prints the validated mode and its source, tab-separated.
 #
 # Resolution order (most specific wins):
 #   1. AUTOMETTA_<FAMILY>_MODE_<ROLE> env var override (when --role is given)
@@ -57,7 +58,7 @@ IFS=$'\n\t'
 # via the service-account token and exec's the child with a sanitised env.
 
 usage() {
-  printf 'usage: %s <family> [--print-mode] [--role worker|verifier]\n' "$(basename "$0")" >&2
+  printf 'usage: %s <family> [--print-mode|--print-mode-source] [--role worker|verifier]\n' "$(basename "$0")" >&2
   printf '  family: codex | claude\n' >&2
   exit 1
 }
@@ -65,17 +66,18 @@ usage() {
 [[ $# -ge 1 ]] || usage
 family="$1"
 shift
-print_mode_only=0
+output=pairs
 role=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --print-mode) print_mode_only=1; shift ;;
+    --print-mode) output=mode; shift ;;
+    --print-mode-source) output="mode-source"; shift ;;
     --role)
       [[ $# -ge 2 ]] || usage
       role="$2"
       case "$role" in
         worker|verifier) ;;
-        *) printf 'auth-route: unknown role %q (expected worker | verifier)\n' "$role" >&2; exit 1 ;;
+        *) printf 'auth-route: expected role worker or verifier\n' >&2; exit 1 ;;
       esac
       shift 2
       ;;
@@ -87,7 +89,7 @@ case "$family" in
   codex)  ref_var="OP_REF_OPENAI_API_KEY"; env_name="OPENAI_API_KEY" ;;
   claude) ref_var="OP_REF_ANTHROPIC_API_KEY"; env_name="ANTHROPIC_API_KEY" ;;
   *)
-    printf 'auth-route: unknown family %q\n' "$family" >&2
+    printf 'auth-route: expected family codex or claude\n' >&2
     exit 1
     ;;
 esac
@@ -103,30 +105,35 @@ family_upper="$(printf '%s' "$family" | tr '[:lower:]' '[:upper:]')"
 
 # 1. per-role env override
 override_var="AUTOMETTA_${family_upper}_MODE"
+manifest_key="auth.${family}.mode"
 mode=""
 mode_source=""
 if [[ -n "$role" ]]; then
   role_override_var="AUTOMETTA_${family_upper}_MODE_$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]')"
   mode="${!role_override_var:-}"
-  [[ -n "$mode" ]] && { override_var="$role_override_var"; mode_source="env:$role_override_var"; }
+  [[ -n "$mode" ]] && mode_source="env:$role_override_var"
 fi
 
 # 2. family-wide env override
 if [[ -z "$mode" ]]; then
   mode="${!override_var:-}"
-  mode_source="env:$override_var"
+  [[ -n "$mode" ]] && mode_source="env:$override_var"
 fi
 
 # 3. manifest, per-role key then family-wide
 if [[ -z "$mode" && -f "$manifest" ]] && command -v yq >/dev/null 2>&1; then
   if [[ -n "$role" ]]; then
-    mode="$(yq -r ".auth.${family}.${role}.mode // \"\"" "$manifest" 2>/dev/null || true)"
-    [[ -n "$mode" ]] && mode_source="manifest:$manifest (auth.${family}.${role}.mode)"
+    role_key="auth.${family}.${role}.mode"
+    mode="$(yq -r ".${role_key} // \"\"" "$manifest" 2>/dev/null || true)"
+    if [[ -n "$mode" ]]; then
+      manifest_key="$role_key"
+      override_var="$role_override_var"
+    fi
   fi
   if [[ -z "$mode" ]]; then
-    mode="$(yq -r ".auth.${family}.mode // \"\"" "$manifest" 2>/dev/null || true)"
-    [[ -n "$mode" ]] && mode_source="manifest:$manifest"
+    mode="$(yq -r ".${manifest_key} // \"\"" "$manifest" 2>/dev/null || true)"
   fi
+  [[ -n "$mode" ]] && mode_source="manifest:$manifest_key"
 fi
 
 # 4. default
@@ -135,16 +142,24 @@ if [[ -z "$mode" ]]; then
   mode_source="default"
 fi
 
-if [[ "$mode" == "local" && "$family" != "codex" ]]; then
-  printf 'auth-route: auth.%s.mode: local is refused; the local route is codex-family only (a Claude-family local route would need a different CLI and a different card)\n' \
-    "$family" >&2
-  exit 1
-fi
+case "$mode" in
+  subscription|api) ;;
+  local)
+    if [[ "$family" != "codex" ]]; then
+      printf 'auth-route: %s: local is refused for %s (Codex only)\n' "$mode_source" "$family" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    printf 'auth-route: %s: invalid mode for %s (expected subscription, api or local)\n' "$mode_source" "$family" >&2
+    exit 1
+    ;;
+esac
 
-if [[ "$print_mode_only" -eq 1 ]]; then
-  printf '%s\n' "$mode"
-  exit 0
-fi
+case "$output" in
+  mode) printf '%s\n' "$mode"; exit 0 ;;
+  mode-source) printf '%s\t%s\n' "$mode" "$mode_source"; exit 0 ;;
+esac
 
 case "$mode" in
   subscription)
@@ -174,26 +189,21 @@ case "$mode" in
     # mode is the silent-flip vector (the manifest is gitignored and
     # agent-writable), so warn loudly and name the source at dispatch time.
     if [[ "$mode_source" == manifest:* ]]; then
-      printf 'auth-route: WARNING family=%s resolved to METERED api billing from %s — this spends metered API credit, NOT subscription quota. If unintended, set %s=subscription or remove auth.%s.mode from the manifest.\n' \
-        "$family" "$mode_source" "$override_var" "$family" >&2
+      printf 'auth-route: WARNING family=%s resolved to METERED api billing from %s. If unintended, set %s=subscription or remove %s from the manifest.\n' \
+        "$family" "$mode_source" "$override_var" "$manifest_key" >&2
     else
       printf 'auth-route: note family=%s using metered api billing (source=%s)\n' \
         "$family" "$mode_source" >&2
     fi
     # fall through to ref emission below
     ;;
-  *)
-    printf 'auth-route: invalid mode %q for family %s (expected subscription | api | local)\n' \
-      "$mode" "$family" >&2
-    exit 1
-    ;;
 esac
 
 # api mode — emit the NAME=ref pair for op-fetch to resolve.
 ref_value="${!ref_var:-}"
 if [[ -z "$ref_value" || "$ref_value" == op://YOUR_VAULT/* ]]; then
-  printf 'auth-route: %s is unset or unresolved placeholder for family=%s\n' \
-    "$ref_var" "$family" >&2
+  printf 'auth-route: %s: %s is unset or unresolved placeholder for family=%s\n' \
+    "$mode_source" "$ref_var" "$family" >&2
   printf 'auth-route: copy templates/op-refs.local.sh.tpl to op-refs.local.sh and set the real ref\n' >&2
   exit 1
 fi

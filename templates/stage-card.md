@@ -19,6 +19,10 @@ Stage card template, part of the dispatch-contract pattern library. Reusable in 
 - **Fixes:** <<stage-id this card repairs; optional, omit otherwise>>
 - **Supersedes:** <<stage-id this card replaces; optional, omit otherwise>>
 - **Proposal:** <<P-YYYYMMDD-xxxx id from memory/proposals.jsonl when this card lands an approved harness proposal; optional, omit otherwise>>
+- **Capabilities:** <<exact comma-separated tags for live lesson matching, such as browser-evidence; optional, omit otherwise>>
+<!-- Optional operator review. List one or more acceptance criterion numbers, separated by commas, in Metadata. For example:
+    - **Operator criteria:** 2, 9
+The verifier records OPERATOR for these criteria. The landing notice names them for the operator to check. Omit the line when the verifier judges every criterion. -->
 
 <!--
 Dispatch happens in an ephemeral worktree cut from the base branch (`git worktree add ../<repo>-run-<stage-id> -b autometta/<stage-id> <base-branch>`), never in the shared checkout; on PASS the orchestrator fast-forward-merges the run branch back into the base branch (or pushes it, if base moved, and notes that in HANDOFF). Pin both fields to branch names, never commit SHAs. -->
@@ -30,7 +34,10 @@ Dispatch happens in an ephemeral worktree cut from the base branch (`git worktre
 - **Requires agent home:** <<true if a role spawns an agent session that needs to write under the Claude home directory, for example the per-session directory Claude Code creates at startup; omit otherwise. Reads of $HOME are already permitted, so this grants write access only, to the `session-env` directory inside it, and the sandbox mode is unchanged. Without it an SDK session dies on "EPERM ... mkdir '~/.claude/session-env/<session-id>'".>>
 <!-- Add `- **Worktree dependencies:** local-copy` under Metadata when the
 worker and verifier need a private copy of the subscriber's node_modules.
-Omit it to use the usual worktree setup. -->
+Omit it to use the usual worktree setup. Card-test gives each declared Check
+a fresh private copy when that setup would supply the subscriber's node_modules.
+If an implicit copy cannot be prepared safely, the affected Checks earn a WARN.
+The frozen runner uses a copy when local-copy is declared. -->
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
@@ -39,7 +46,7 @@ limits override this default. Diagnose and repair before requeue; preserve
 failed evidence and append actual dispatches to a Recovery log. Existing
 budget/quota gates remain binding. See skills/autometta-escalations.
 Optional fix loop lines, omitted unless a card needs to change a default:
-`Fix rounds` (10 when absent, falling back to Recovery attempts), `Loop
+`Fix rounds` (defaults to attempts left, so attempt 1 of 10 allows 9 rounds), `Loop
 allowance` (three times the leading figure in Spend basis when absent) and
 `Amendment authority` (decide-and-flag when absent; park records a proposed
 amendment for the operator instead of applying it). -->
@@ -102,6 +109,10 @@ Omit the line for ordinary landings and planned automatic progression.
 <!--
 A card is not queued until Open decisions reads `none`. Every design question the card has not settled is listed here as a numbered open question; each answer is written into the card section it belongs to (Objective, Constraints, Acceptance criteria), never left in chat. `scripts/card-lint.sh --strict` enforces this. `scripts/add-stage.sh` does not read the line. -->
 - **Open decisions:** <<none-or-numbered-open-questions>>
+<!-- To declare a known gap, add `- **Seat gap:** check N: CAUSE` under
+Metadata, once per affected Checks row. Number the rows from 1 in card order
+and give the cause. This covers only the worker-seat replay. Card-test records
+GAP when that replay runs and its result differs from the expected colour. -->
 
 ## Surfacing concern
 
@@ -137,12 +148,33 @@ All files listed here must be created or modified. Paths are relative to repo ro
 its acceptance value, operator-approved range and units, and the regression
 command that must still pass. See “Tuning after landing” in docs/dispatch-contract.md. -->
 
+<!-- Replace the examples below with literal commands and the expected exits
+on the committed HEAD pinned by card-test. Keep explanations with the criteria.
+A red check must run and fail for the intended reason. If a check changes
+colour after a prerequisite, use `- red/green after 21-backend: COMMAND` and
+include that full stage ID in Depends on. The first colour applies while the
+prerequisite is unlanded. The second applies once it is completed, is no
+longer awaiting integration and its recorded landing commit (the rebased tip
+when present) is on the replay HEAD. Uncertain evidence earns a WARN and
+skips that command. After prerequisites land, replay again and confirm the
+stage's intended red still fails for the intended reason. Replay colours
+describe the baseline. The acceptance criteria below judge the candidate. -->
+
+## Checks
+
+- red: bash scripts/example-contract-smoke.sh
+- green: bash scripts/example-regression-smoke.sh
+
 ## Acceptance criteria
 
-The verifier will check each of these. Failure of any one is a failure of the stage.
+The verifier checks each criterion except those declared in `Operator criteria`. Failure of any criterion assigned to the verifier is a failure of the stage.
 
 <!--
-Each criterion names the seat that judges it and the command that produces its evidence. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion. -->
+Each criterion names the seat that judges it and the command that produces its evidence. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion.
+A criterion proving a new file names its exact path and compares its content
+with the base using a hash or byte comparison. Stacked replay stages files, so
+use index staging only when staging itself is a deliverable. Record the status
+before and after replay. -->
 
 <<numbered-list-of-acceptance-criteria>>
 
@@ -154,8 +186,8 @@ Required for any stage with executable acceptance (see the autometta-oracle skil
 - **Test file:** <<contract-test-path-or-None>>
 - **Assertions digest:** <<sha256-of-frozen-block-or-None>>
 <!--
-Oracle proof: which assertion fails today on the base and why, and that a throwaway reference passed every assertion, or why that step was skipped. -->
-- **Oracle proof:** <<fails-today-at-and-reference-result>>
+Oracle proof records the assertion that fails on the base and why. Add positive proof if a named risk on the card calls for it. -->
+- **Oracle proof:** <<base-assertion-and-observed-failure>>
 
 ## Out of scope
 
@@ -165,7 +197,12 @@ Oracle proof: which assertion fails today on the base and why, and that a throwa
 
 - **Worker wall-clock:** <<worker-wall-clock-budget>>
 - **Verifier wall-clock:** <<verifier-wall-clock-budget>>
-- **Spend basis:** <<spend-basis>>
+<!--
+Spend basis must begin with a token figure the fix loop can parse, followed by
+the reasoning. Use digits with a trailing `M` and an optional decimal point,
+such as `4M` or `1.5M`. A prose opening such as `About 4M` or `One attempt is`
+stops the fix loop opening. Only one line may begin `- **Spend basis:**`. -->
+- **Spend basis:** <<token figure first, such as 4M, then the reasoning>>
 
 ## Dispatch envelope
 

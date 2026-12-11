@@ -49,12 +49,18 @@ choices and exceptions rather than extending this runbook.
 
 5. Write a small, independently verifiable stage card using the
    [stage-card template](../templates/stage-card.md). Settle open decisions,
-   run each acceptance command on the base, and freeze any executable oracle
-   with its digest before queueing. The
+   freeze one case per criterion and testable constraint, then record the
+   base red and digest. Fill in `## Checks` with literal commands and their
+   expected red or green outcomes. Obtain one independent cross-family cold
+   read by default and record any authorised pairing exception. A larger
+   test, reference implementation, code map or conventions survey needs a
+   named risk on the card first. The
    [card-review](../skills/autometta-card-review/SKILL.md) and
    [oracle](../skills/autometta-oracle/SKILL.md) skills own that preparation.
    Run `scripts/card-lint.sh --strict <stage-card-path>` from the Autometta
-   checkout; `add-stage` does not run it for you. Give
+   checkout, commit the card and oracle on the base, then run
+   `autometta card-test REPO CARD`. Inspect any FAIL and any WARN about
+   an unavailable seat. The receipt is advisory at queue insertion. Give
    adjacent cards disjoint path claims only when they may safely pipeline; the
    queue rules are in [setup](setup.md#queueing-path-claims).
 
@@ -107,6 +113,11 @@ editing the checkout does not update it; until you refresh deliberately, run
 
 ## Daily drive
 
+For watching chats and runs through the day, the recommended view is
+[Cat Herdr](https://github.com/aw-pr/cat-herdr), a separate tool. The
+commands below are built in, work without it and carry the detail it does
+not; [observability](observability.md#what-an-operator-now-has) compares them.
+
 1. Start with the fleet summary after an overnight run. It shows subscribed
    repositories, the active stage, halts and queue depth; see
    [observability](observability.md#commands).
@@ -134,7 +145,9 @@ editing the checkout does not update it; until you refresh deliberately, run
 
 4. If a dependent card is still pending, ask why before touching state. The
    graph names each blocking parent and its reason. A failed parent, a
-   budget halt and a quota admission hold are different stops. A quota hold
+   budget halt, a quota admission hold and an operator hold are different
+   stops. An operator hold shows in `autometta status` as `operator hold:`
+   and ends only with `autometta release REPO`. A quota hold
    can lift when a fresh reading permits dispatch; a latched budget halt needs
    its cause resolved. See
    [inspecting a stopped run](dependency-graph.md#inspecting-a-stopped-run).
@@ -197,6 +210,12 @@ editing the checkout does not update it; until you refresh deliberately, run
    Set `window_reserve.claude_window: 5-hour` when this reserve is specifically
    for Claude's session rather than its weekly allowance. A new card is checked
    when either its worker or verifier uses the Claude subscription.
+   A provider limit refusal pauses the repo to the provider's stated reset.
+   Where the refusal gives none, the pause runs to the reset in a fresh quota
+   reading, and where that is missing too it lasts one hour. A
+   reserve pause ends on the first fresh reading outside the reserve. A quota
+   hold holds its card, and the tick starts a later admissible card before it
+   pauses the repo.
    Set `window_reserve.overnight.stop_outside: true` to stop new workers
    outside the window regardless of quota; this curfew defaults off.
    An overnight percentage of zero allows spending freely inside it. A stage

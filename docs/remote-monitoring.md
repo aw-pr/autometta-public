@@ -31,7 +31,7 @@ These four constraints are not advisory. They apply to every monitoring routine 
 
 ### Public mirror health
 
-Compares `origin/publish` HEAD to `public/main` HEAD. A clean lag (public/main is an ancestor of origin/publish) is normal and exits 0. A divergence (public/main has commits not reachable from origin/publish) exits 1 and triggers a PR. The script fetches both remotes before comparing; a stale local ref is not evidence of divergence.
+Compares `origin/publish` HEAD to `public/main` HEAD. The script fetches both remotes before comparing; a stale local ref is not evidence of divergence. It exits 0 when the two are in sync, when `public/main` is an ancestor of `origin/publish` (normal lag), or when the only commits on `public/main` outside `origin/publish` are clean forge PR merges. A clean PR merge has two parents, the same tree as its second parent, and that second parent on `origin/publish`, so it adds no content. The output then counts the merges and, when `publish` has not moved past them, prints the fast-forward that absorbs them (`docs/PUBLISH-WORKFLOW.md`, Normal publish). Anything else on `public/main` (a direct commit, a merge that changes content, a merge of a head that is not on `publish`) exits 1, names the commit and triggers a PR. `scripts/check-public-mirror-smoke.sh` covers each case on a throwaway repo.
 
 ### Brew install pipeline
 

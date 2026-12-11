@@ -5,7 +5,6 @@
 Required commands:
 
 - `bash` 3.2+ (macOS default is fine; the scripts do not use bash 4+ features)
-- `brew` (for the Homebrew-local install; checkout execution is an alternative)
 - `jq`
 - `git`
 - `codex`
@@ -15,7 +14,11 @@ Required commands:
 - `agent-whoami` (an external helper from `mcp-hub/scripts`, the operator's tooling repo, which is not published; `tick.sh` attributes state-branch commits with it, so a public clone needs its own `agent-whoami` on `PATH` that prints a `Name <slug@local>` identity, including for `--model <id>`)
 - `op-fetch` (an external credential/environment wrapper) and `op` (the 1Password CLI; every dispatch is wrapped by `op-fetch`, see section 7)
 
-Optional: `tmux`, for the `autometta attach` viewer. `autometta check-deps` fails closed on any required command and warns on the optional one.
+Optional: `tmux`, for the `autometta attach` viewer, and `brew`, which only the Homebrew-local installer needs (running from the checkout is the alternative). `autometta check-deps` fails closed on any required command, warns when `tmux` is missing and does not probe `brew`.
+
+Python packages: the tick's run history, its lifecycle notices and `scripts/run-summary.sh` import PyYAML, which no requirements file lists, and `fix-collect` and `scripts/validate-verifier-artefacts.sh` need `jsonschema` from `scripts/requirements-sdk.txt` as well as the SDK verifier routes do. `check-deps` probes neither; see the [machine dependency inventory](machine-dependencies.md).
+
+Recommended, and separate from this repo: [Cat Herdr](https://github.com/aw-pr/cat-herdr), the day-to-day view of chats and runs (`brew install aw-pr/cat-herdr/cat-herdr`). It needs `tmux` and `yq` version 4, both already in this list. Nothing in Autometta depends on it.
 
 `agent-whoami` and `op-fetch` are not bundled with this clone. Provision them
 on `PATH` before using the loop; installing the vendor CLIs alone is not
@@ -58,10 +61,22 @@ This creates `${AUTOMETTA_HOME:-$HOME/.autometta}` with:
 - `log/`
 - `config.yaml`
 - `subscribers/template.yaml`
+- `phat-controller-mandate.yaml`, copied from
+  `templates/phat-controller-mandate.yaml.tpl` with mode 0600 when absent
 
 `config.yaml` records the installed Autometta root as `autometta_root`. For a
 checkout run, that is the source checkout; for the Homebrew-local install, that
-is the packaged install root. The script is idempotent and safe to re-run.
+is the packaged install root. The script is idempotent and safe to re-run. It
+runs `check-deps` first and stops if a required command is missing.
+
+`config.yaml` also carries `token_cap_total`, the daily token cap every
+subscribed repo inherits unless its own `state/budget.json` sets one. On a
+terminal `init-host` asks for it (`Daily token cap per repo [100000000]`).
+`AUTOMETTA_HOST_TOKEN_CAP` answers without the prompt, and a run with no
+terminal takes that value or the default without asking. An existing
+`token_cap_total` line is left as it is. The mandate file is what makes the provider-window reserve bind: as
+installed it holds new work at a 20% reserve, and `window_reserve.percent: 0`
+switches that off.
 
 On an existing host, the first run moves `~/.phat-controller` to
 `~/.autometta` when the new home does not yet exist, then leaves the relative
@@ -78,13 +93,72 @@ and set Codex's `features.hooks = true`. Verify with
 new or changed escalations and lifecycle notices during active chats. Optional
 `scripts/wakeups.sh enable` registration adds native idle wake-ups with batching,
 one outstanding message per chat and a 120-second fleet cooldown. The rolling
-fleet caps are 15/hour and 72/day, of which routine wakes may use up to six/hour
-and 24/day. Confirmed actions get priority and can wait past the 15-minute
-routine expiry while the decision and registration remain live. Add `--fleet`
-for a fleet fallback. The host remains off until enabled. Use
+fleet caps default to 15/hour and 72/day, of which routine wakes may use up to
+six/hour and 24/day; one chat may take 24 routine wakes a day and one card
+four wakes an hour. `scripts/wakeups.sh limits` prints the bounds in force,
+`limits --set NAME=VALUE` changes one within its allowed range and
+`limits --clear` returns to the defaults. Confirmed actions get priority and can wait past the 15-minute
+routine expiry while the decision and registration remain live. Automatic
+registration is limited to the subscriber repo containing the working directory.
+With a chat session, `enable` defaults to that repo. Outside a subscriber repo,
+specify `--repo <path>` or `--fleet`. Only an explicit `enable --fleet` can claim
+the fleet slot. Use `scripts/wakeups.sh release <family> --session <id>` to close
+all the session's slots after acknowledging any outstanding wakes.
+A registration lasts 48 hours. With a chat session, `enable --lease-until <UTC time>`
+sets the expiry up to seven days ahead, and `scripts/wakeups.sh renew` from
+an operator terminal renews all live owners without a delivery error.
+The host remains off until enabled. Use
 `scripts/wakeups.sh disable` to turn it off. The CLI
-exposes the same controls as `autometta wake` once this revision is installed.
+exposes the same controls as `autometta wake`.
 See [Escalations](tick-loop.md#escalations) for scope and delivery semantics.
+
+### Optional: launchers for fleet start-up
+
+`scripts/fleet-spinup.sh` and the `autometta-fleet-run` skill start one
+orchestration chat per subscriber. They do not start `claude` or `codex`
+themselves. Each chat is started by a launcher command found on `PATH`, and
+the launchers are the operator's own scripts. They are not part of this repo,
+`autometta check-deps` does not look for them, and nothing else in Autometta
+needs them. Without one, the plan stops with `launcher <name> is not on PATH`
+and exit 2 before anything is launched.
+
+To use fleet start-up, supply launchers that meet this contract. It is all the
+script relies on:
+
+- A launcher is called from the subscriber's repo root as
+  `<launcher> <name>-orch --no-attach -e <effort> <prompt>`.
+- It starts a durable interactive chat in a detached tmux session, in that
+  directory, with the prompt as the chat's first message. The launcher decides
+  the model. The prompt names a brief file, so nothing is typed into a pane.
+- It names the session `<name>-orch-<suffix>`, where the suffix is the
+  launcher's own name without its first character: `tcl` called for `my-repo`
+  gives `my-repo-orch-cl`. The plan looks for that session to decide whether a
+  chat already exists.
+- It exits 0 within 180 seconds and prints the session name as its last line
+  of output. With no output the script assumes the name above. A non-zero
+  exit is reported as `failed`, with the launcher's stderr as the reason.
+- The session still exists after `AUTOMETTA_FLEET_SETTLE_SECONDS` (default 8).
+  Otherwise the row is reported as `died`.
+
+The model names an operator can say map to these launcher names:
+
+| Family | Model | Launcher |
+| --- | --- | --- |
+| `claude` | `opus` (the default) | `tcl` |
+| `claude` | `fable` | `tclf` |
+| `claude` | `sonnet` | `tcls` |
+| `codex` | `sol` | `tcxs` |
+| `codex` | `terra` | `tcxt` |
+| `codex` | `luna` | `tcxl` |
+| `codex` | `astra` (the Codex default) | `tcxa` |
+
+Put scripts with those names on `PATH`, or name your own. Any other value of
+`--model`, given together with `--family`, is taken as a launcher name.
+`AUTOMETTA_FLEET_CLAUDE_LAUNCHER` and `AUTOMETTA_FLEET_CODEX_LAUNCHER` change
+the launcher used when no model is named. A Codex launcher has to start a
+socket-backed session for native idle wake-ups to reach the chat. The skill
+also mentions `ta`, `pa` and `ags` for attaching to a started session; they
+are the operator's shortcuts, and `tmux attach -t <session>` does the same job.
 
 ## 3. Per-repo subscription
 
@@ -164,7 +238,11 @@ remain serial; new cards should declare that choice and pass
 `scripts/card-lint.sh --strict` before queueing. `add-stage` validates claims
 and the format of a named contract test's digest, but does not run card lint
 or prove the digest matches the file. Use the contract gate and card lint for
-that check. Claims are a dispatch precondition,
+that check. Strict lint applies the same admission rules, so a card that
+passes it is not refused here for its Gate, Path claims, Depends on or
+Dispatch line. `add-stage` also warns when the card has no fresh passing
+`autometta card-test` receipt, and ends the preparation meter if one was
+started for this card. Neither blocks the insertion. Claims are a dispatch precondition,
 not a landing guarantee: after N passes, the tick checks both actual diffs and
 escalates rather than rebasing on any file overlap or conflict.
 
@@ -195,8 +273,10 @@ the source with files or relative links that stay inside `node_modules`. For a
 copy error, check source permissions and free space. The tick logs the cause
 and leaves the stage pending without consuming a worker attempt. A complete
 copy is moved into place in one step and excluded through Git's local
-`info/exclude`. The verifier uses the same run worktree. The check and copy use
-local files. The existing network and provider gates still apply to dispatch.
+`info/exclude`. The verifier uses the same run worktree. With `local-copy`,
+`autometta card-test` gives each replay clone the same private dependency copy.
+The check and copy use local files. The existing network and provider gates
+still apply to dispatch.
 
 ### Acceptance environment
 
@@ -314,7 +394,7 @@ cat state/state.yaml
 cat state/budget.json
 ```
 
-Check the controller at a glance:
+Check every subscriber at a glance:
 
 ```sh
 autometta status
@@ -331,6 +411,8 @@ Open or create the tmux viewer:
 ```sh
 autometta attach .
 ```
+
+If Cat Herdr is installed, its Runs view (`r`) appears once the Autometta home exists and lists this repo's runs once a card is queued; it is the recommended day-to-day view, and the viewer above and the terminal UI below are the built-in detail views ([observability](observability.md#what-an-operator-now-has)).
 
 Open the full-screen terminal UI:
 
@@ -517,13 +599,19 @@ AUTOMETTA_CLAUDE_MODE=api autometta tick
 autometta auth status            # mode + ref provenance per family
 autometta auth check codex       # also preflights Ollama when mode=local
 autometta auth check claude
+autometta auth check codex --role worker
+autometta auth check claude --role verifier
 ```
 
-In API mode, `auth check` calls `op-fetch --print` against the configured ref. If the service-account token resolves it, the dispatch path will too; the resolved key is redacted and never written to disk. Subscription mode reports that no key fetch is needed. Codex local mode runs the same Ollama server and model preflight as the spawn scripts.
+With `--role`, the check uses dispatch precedence. It checks the role's environment override, then the family environment override, then the role and family manifest keys, and finally the subscription default. A refusal identifies the setting that selected the route. Without `--role`, the check uses family-level settings as before.
+
+In API mode, `auth check` verifies that `op-fetch` can resolve the configured ref and checks the sibling `CODEX_HOME` for Codex. The diagnostic omits the ref and credential. Subscription mode requires no key fetch. Codex local mode runs the spawn's Ollama preflight for the selected role's model. The family-only local check probes both models.
+
+For serial, pipeline and stacked starts, the tick checks both card identities after the existing hold, quota, budget and network gates have cleared. It checks the local model selected by the card identity where applicable. If either role fails preflight, the tick logs the role and reason and leaves the stage pending without creating a run worktree or reserving a worker start.
 
 ### How it dispatches
 
-`scripts/spawn-worker.sh` and `scripts/spawn-verifier.sh` source `op-refs.sh`, ask `scripts/auth-route.sh <family>` for the NAME=ref pair (empty when subscription or codex local), then invoke `op-fetch <pairs> -- codex exec ...` / `op-fetch <pairs> -- claude -p ...`. In subscription mode no key is fetched but the child still gets the sanitised env. In api mode a single key is fetched and injected with nothing else from the parent shell. For codex, the spawn scripts additionally ask `scripts/auth-route.sh codex --print-mode` for the resolved mode word so they can pick the `--oss --local-provider=ollama -m <model>` argv when it resolves `local`.
+`scripts/spawn-worker.sh` and `scripts/spawn-verifier.sh` source `op-refs.sh`, ask `scripts/auth-route.sh <family> --role <role>` for the NAME=ref pair, then invoke `op-fetch <pairs> -- codex exec ...` / `op-fetch <pairs> -- claude -p ...`. Codex subscription and local routes fetch no key. Claude subscription can fetch the optional OAuth token. The child always receives the sanitised environment. In API mode a single key is fetched and injected. For Codex, the spawn scripts also pass `--print-mode` to choose the `--oss --local-provider=ollama -m <model>` arguments when the route resolves to `local`.
 
 For **codex in api mode**, the spawn script also exports `CODEX_HOME=$AUTOMETTA_CODEX_HOME` (default `~/.codex-api-only`) and passes it through op-fetch via `--pass CODEX_HOME`. Without that isolation, codex prefers `~/.codex/auth.json` (`auth_mode: "chatgpt"`) and silently bills the subscription regardless of the injected `OPENAI_API_KEY`. The spawn fails closed if the sibling CODEX_HOME is missing or has the wrong `auth_mode`.
 
@@ -550,7 +638,7 @@ op-fetch $auth_pairs -- claude -p "$prompt" </dev/null >log 2>&1 &
 The billing route says whose credential a verifier spends; the transport says which harness spends it. `scripts/spawn-verifier.sh` resolves it per family in `resolve_verifier_transport`: the `AUTOMETTA_CLAUDE_TRANSPORT` / `AUTOMETTA_CODEX_TRANSPORT` env override first, then `verifier.<family>.transport` in `.autometta.local.yaml` (`cli`, `sdk` or `agent-sdk`), and with neither set the SDK route by default when its preconditions hold (the SDK script present, the python packages from `scripts/requirements-sdk.txt` importable, a usable credential for the resolved auth mode), otherwise `cli`. Every resolution then passes the route guard in `scripts/models.sh`, which downgrades a surface the credential cannot serve to `cli` rather than dispatching into a provider error. Probe without spending a token:
 
 ```sh
-pip install -r scripts/requirements-sdk.txt          # once, for the SDK routes
+pip install -r scripts/requirements-sdk.txt          # once, for the SDK routes, fix-collect and artefact validation
 scripts/spawn-verifier.sh --print-transport claude .  # e.g. "sdk (default-sdk)" or "cli (fallback-cli: ...)"
 ```
 

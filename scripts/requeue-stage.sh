@@ -18,12 +18,10 @@
 # tree, which this script refused to touch rather than discard; that no
 # longer applies since dispatch never touches repo_root.)
 #
-# --worktree-only removes the run worktree and run branch and does nothing
-# else: no state reset, no halt clearing, no envelope purge. It exists so
-# every caller that needs a stage's worktree gone -- a re-queue, tick.sh's
-# teardown after an ff-merge, tick.sh re-cutting a stale one at dispatch,
-# and reap-worktrees.sh collecting one nobody came back for -- shares this
-# one implementation rather than four copies of the same four git commands.
+# --worktree-only removes only the run worktree and run branch. It refuses
+# removal during an open fix loop or while a fixer or referee is live.
+# Requeue, teardown after an ff-merge, re-cutting a stale worktree and
+# routine reaping share the same removal implementation.
 #
 # --force is required to re-queue a superseded stage. superseded records an
 # operator's decision that the card should not run, so putting it back in the
@@ -53,7 +51,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$script_dir/budget.sh"
 IFS=$' \t\n'
 
-usage() { sed -n '2,44p' "$0"; exit 2; }
+usage() { sed -n '2,/^# Example:/p' "$0"; exit 2; }
 
 original_args=("$@")
 worktree_only=false
@@ -83,8 +81,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     "$script_dir/requeue-stage.sh" "${original_args[@]}"
 fi
 
-# Removing a worktree needs neither yq nor jq, and --worktree-only is called
-# from housekeeping paths that must not fail a tick over a missing tool.
+# The full reset also edits state and budget after the ownership check.
 if [ "$worktree_only" = false ]; then
   for tool in yq jq; do
     command -v "$tool" >/dev/null 2>&1 || { echo "requeue: $tool is required" >&2; exit 1; }
@@ -238,7 +235,7 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
               | if $prior.cap == null then del(.verifier_attempt_cap, .verifier_attempt_cap_reason)
                 else .verifier_attempt_cap = $prior.cap | .verifier_attempt_cap_reason = $prior.reason end
             else . end
-          | del(.reassessment, .fixer_pid, .fixer_identity, .fixer_started_at, .fixer_round, .fixer_tokens, .fix_loop,
+          | del(.reassessment, .fixer_pid, .fixer_identity, .fixer_started_at, .fixer_tokens, .fix_loop,
                 .referee_pid, .referee_started_at, .referee_trigger)
           | .verifier_attempts = 0
           | .completed_at = null
@@ -282,10 +279,10 @@ if [ "$keep_budget" = false ] && [ -f "$budget_json" ]; then
   if [ -n "$blown" ]; then
     echo "requeue: $stage_id reset to pending, but NOT clearing the halt." >&2
     echo "requeue: spend caps still exhausted: $blown" >&2
-    jq -r '"requeue:   tokens \(.tokens_spent)/\(.token_cap_total), ticks \(.clock_ticks_used)/\(.clock_tick_cap), wall \(.wall_clock_elapsed_seconds)/\(.wall_clock_cap_seconds)"' "$budget_json" >&2
+    jq -r --arg cap "$(budget_effective_token_cap "$repo_root")" '"requeue:   tokens \(.tokens_spent)/\($cap), ticks \(.clock_ticks_used)/\(.clock_tick_cap)"' "$budget_json" >&2
     echo "requeue: the next UTC window resets the counters; or clear them now with" >&2
     echo "requeue:   autometta tick --reset-halt [--reset-tokens]" >&2
-    echo "requeue: (--reset-tokens is required for a token or wall-clock breach);" >&2
+    echo "requeue: (--reset-tokens is required for a token breach);" >&2
     echo "requeue: or raise the cap" >&2
     echo "requeue: deliberately in $budget_json. Do not clear .halted by hand." >&2
     exit 3

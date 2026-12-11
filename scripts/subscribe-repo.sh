@@ -94,8 +94,6 @@ else
   "tokens_spent": 0,
   "lifetime_tokens_spent": 0,
   "breaches": [],
-  "wall_clock_cap_seconds": 3600,
-  "wall_clock_elapsed_seconds": 0,
   "clock_tick_cap": 100,
   "clock_ticks_used": 0,
   "consecutive_failure_cap": 3,

@@ -6,14 +6,14 @@ description: >-
   parallelism plan. Use when the operator asks to "design a run", "plan the
   batch", "queue up a batch", or hands over a set of goals to turn into
   cards. This is the planning half; queueing and minding the live queue
-  belong to add-stage.sh and the phat-controller skill.
+  belong to add-stage.sh and the autometta-escalations skill.
 ---
 
 # Designing a run
 
 A run is designed once, before the first card is queued. Everything below is
 decided here and written down (in the cards and in the queue order), so the
-tick and the controller execute a plan rather than improvising one.
+tick and the orchestration chat execute a plan rather than improvising one.
 
 ## 1. Decompose into cards
 
@@ -21,6 +21,14 @@ One observable outcome per card, in the shape of `templates/stage-card.md`.
 Before writing a criterion, name the seat that will judge it and the command
 that produces its evidence (lessons gotcha 16). Never let a smoke supply the
 value it is testing.
+
+Plan one frozen case per criterion and testable constraint. Record the base
+red and digest, fill in `## Checks` with the expected outcome of each command,
+and run strict lint. Commit the card and oracle, then run
+`autometta card-test REPO CARD`. Review its advisory receipt before queueing.
+Allow for one independent cross-family cold read by default and record any
+authorised pairing exception. A larger test, reference implementation, code
+map or conventions survey needs a named risk on the card first.
 
 **Instrumentation and alarm cards dispatch first.** The 2026-08-25 run
 queued the outlier alarm behind the heavy refactor it should have been
@@ -62,14 +70,6 @@ gets there sooner. `card-lint` prints a `frontier-tier` NOTE (never an
 error) for either pin; answer it in the pairing rationale by saying why the
 role needs the tier.
 
-**Prefer GPT-6.1 Sol to GPT-6.2 Sol as verifier.** From 22 November, GPT-6.2 Sol
-verdicts in this repo ran 27 FAIL to 1 PASS, against 4 to 7 for GPT-6.1 Sol.
-Card 199 failed eight times under it, then passed on its first GPT-6.1 Sol
-verdict. As a worker GPT-6.2 Sol has the best record here (8 PASS to 3 FAIL),
-so keep it there. Open-ended criteria in the same period confound the figure,
-so this holds until the weekly review decides P-20261130-4abc. `card-lint`
-prints a `verifier-model` NOTE for a GPT-6.2 Sol verifier.
-
 ## 3. Gates
 
 Draw the dependency DAG before ordering the list. Any stage that reads what
@@ -77,6 +77,8 @@ another stage writes names it on a `- **Depends on:**` line; a legacy
 `- **Gate:** stage-completed:` line is refused on a card that also has
 `Depends on`. A card with neither omits both lines (`Gate: none` is refused at
 queue time).
+Queue order alone gives no ordering guarantee, so declare `Depends on` when
+one card must follow another.
 Cleanup and migration cards that need a quiet tree gate on `queue-empty`.
 
 ## 4. The parallelism plan
@@ -85,7 +87,8 @@ Declared here, per adjacent pair of stages, and only ever these classes:
 
 - **`serial`** (declared with `- **Dispatch:** serial`; there is no
   default, `add-stage.sh` refuses a card that carries neither this line nor
-  `Path claims`): worker N+1 dispatches after stage N lands.
+  `Path claims`): worker N+1 normally dispatches after stage N lands.
+  A later card can start first while an earlier card is held by quota.
   Correct whenever the pair shares files, either stage touches `tick.sh` or
   `scripts/lib/`, or either card's scope is open-ended.
 - **`pipeline`**: worker N+1 may dispatch while verifier N is still
@@ -148,6 +151,11 @@ worker families and cross-family verification, the tail worker can sit on the
 head verifier's provider, and the provider-window reserve gate holds that
 overlap where headroom is thin. Provider settings do not change.
 
+When a card re-pins a regression by changing an existing frozen test's
+expected result, include every card that runs that regression in the batch
+dependency check. Each of those cards declares `Depends on` for the card
+that re-pinned it.
+
 **Mechanical status.** The bounded pipeline mechanism exists. Queue insertion
 parses each card's `Path claims:` line, and the tick may overlap worker N+1
 with verifier N only after checking claims, alternating families and two-p95
@@ -160,8 +168,14 @@ drain.
 
 ## 5. Spend plan
 
+Size preparation by tier during the
+[preparation trial](../autometta-card-review/SKILL.md#preparation-trial).
+An ordinary card need only allow for the preparation steps it will run.
+
 Estimate the batch from `state/cost-log.jsonl` (median per role, and the
-p95 for the headroom rule). If the operator authorises a drain, size its
+p95 for the headroom rule). `autometta cost-tolerance show <repo>` prints the
+caps in force and their sources beside the selected profile; it is read-only
+and no gate enforces the profile yet, so plan against the caps. If the operator authorises a drain, size its
 total cap to cover recorded window spend plus the estimate and one outlier,
 and set its expiry **inside** the current UTC window: a drain that
 spans the boundary converts the self-healing daily reset into a 24-hour
@@ -169,11 +183,10 @@ halt (run-lessons entry, 2026-08-25 morning). A re-brief is not a discount;
 budget attempt 2 at attempt 1's scale unless the re-brief only corrects
 details on a preserved tree.
 
-Preparation is part of this spend plan, not free orchestration overhead.
-Record its allowance and actual usage separately from worker/verifier estimates,
-including cache reads, reference experiments and review sessions. Use the
-checkpoint and bounded-attempt rules in `autometta-card-review`; changing seats
-or restarting a chat does not replenish that allowance. Prefer the smallest
+Record preparation separately from worker/verifier estimates, including cache
+reads, reference experiments and review sessions. The preparation meter
+measures without a cap. Record actual usage with the admission receipt in
+`autometta-card-review`. Prefer the smallest
 useful preflight that makes one bounded attempt actionable. Preserve independent
 verification and final acceptance instead of paying for a full implementation
 in a preparation session. Explain material differences between dashboard
@@ -211,7 +224,8 @@ all ten fit, and existing budgets remain binding. The escalation chat
 diagnoses and repairs each failure through the standard recovery policy;
 no automatic blind rerun or new model polling loop is created.
 
-Spend sizing counts the fix loop. A card's `Fix rounds` (default 10) and
+Spend sizing counts the fix loop. A card's `Fix rounds` (defaulting to the
+attempts left after counting the current worker attempt) and
 `Loop allowance` (default three times the leading figure in its `Spend basis`)
 bound its worst case beyond the first attempt, and `Amendment authority`
 (default `decide-and-flag`) decides whether a referee may change a frozen test
@@ -221,7 +235,8 @@ needs a tighter bound sets the lines explicitly.
 ## 6. Hand over
 
 Queue the cards with `add-stage.sh` in gate order, confirm the ticker's
-NEXT section shows the intended order, and hand the queue to the tick and
+NEXT section (or the run's card list in Cat Herdr's Runs view, where it is
+installed) shows the intended order, and hand the queue to the tick and
 the operator's escalation chat. The design session's remaining job is feedback, re-briefs
 and landing-boundary commits, not driving dispatches by hand.
 

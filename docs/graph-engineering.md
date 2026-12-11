@@ -121,6 +121,12 @@ not an OpenAI product; there is no native OpenAI answer to the graph plane.
 
 ## Verdict
 
+> **Dated note (2026-12-11).** This verdict is the August 2026 baseline, kept
+> as written. The deficit it names, the typed knowledge layer, was closed by
+> the fact ledger in cards 82-85 (see the dated note above and
+> [fact-ledger.md](fact-ledger.md)). Read "the one real deficit" and "the
+> missing half" as the state at assessment, not as an outstanding gap.
+
 Autometta is a strong substrate for graph engineering: better than either
 vendor on evaluation grounding, provenance, and vendor-neutrality, since
 both native stacks assume a single family while the playbook's "workers

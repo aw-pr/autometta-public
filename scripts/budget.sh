@@ -262,48 +262,70 @@ print("all" if not repos else
   return 0
 }
 
-# budget_effective_token_cap <repo-root> [--read-only]: the cap that actually binds, as a
-# positive integer. Every token comparison in this file goes through it, so
-# there is one resolution order rather than one per call site.
-budget_effective_token_cap() {
-  local repo_root="$1"
-  local drain_cap
-  if drain_cap="$(budget_drain_active "$repo_root" "${2:-}" 2>/dev/null)" && [[ -n "$drain_cap" ]]; then
-    printf '%s' "$drain_cap"
+# Resolve the value and its source together so a drain expiring during a
+# report cannot give the resting cap a drain label.
+_budget_resolve_token_cap() {
+  local repo_root="$1" cap budget_path
+  if cap="$(budget_drain_active "$repo_root" "${2:-}" 2>/dev/null)"; then
+    printf '%s %s' "$cap" drain
     return 0
   fi
-  local budget_path own=""
   budget_path="$(budget_file "$repo_root")"
-  if [[ -f "$budget_path" ]]; then
-    own="$(jq -r '.token_cap_total // empty' "$budget_path" 2>/dev/null || true)"
-  fi
-  if _budget_is_positive_int "$own"; then
-    printf '%s' "$own"
+  cap="$(jq -r '.token_cap_total // empty' "$budget_path" 2>/dev/null || true)"
+  if _budget_is_positive_int "$cap"; then
+    printf '%s %s' "$cap" repo
     return 0
   fi
-  budget_host_token_cap
+  cap="$(_budget_host_cap_declared)"
+  if _budget_is_positive_int "$cap"; then
+    printf '%s %s' "$cap" host-default
+  else
+    printf '%s %s' "$AUTOMETTA_TOKEN_CAP_FLOOR" floor
+  fi
 }
 
-# budget_cap_source <repo-root>: which rule won, for the log and the
-# dashboard. Never branches anything.
+budget_effective_token_cap() {
+  local resolution
+  resolution="$(_budget_resolve_token_cap "$@")" || return 1
+  printf '%s' "${resolution% *}"
+}
+
 budget_cap_source() {
-  local repo_root="$1"
-  if budget_drain_active "$repo_root" >/dev/null 2>&1; then
-    printf 'drain'
-    return 0
-  fi
-  local own="" budget_path
+  local resolution
+  resolution="$(_budget_resolve_token_cap "$@")" || return 1
+  printf '%s' "${resolution#* }"
+}
+
+# Advisory readers see every current overrun. The tick requests changes only
+# and remembers just the binding caps, so growing spend does not repeat a log.
+budget_overrun() {
+  local repo_root="$1" mode="$2" budget_path resolution report caps
   budget_path="$(budget_file "$repo_root")"
-  if [[ -f "$budget_path" ]]; then
-    own="$(jq -r '.token_cap_total // empty' "$budget_path" 2>/dev/null || true)"
+  [[ -f "$budget_path" ]] || return 0
+  resolution="$(_budget_resolve_token_cap "$repo_root" "$mode")" || return 1
+  report="$(jq -cr --argjson cap "${resolution% *}" --arg source "${resolution#* }" --arg mode "$mode" '
+    [select(.halted != true) |
+      (if .tokens_spent >= $cap then
+         {name:"token-cap", cap:$cap, detail:"token-cap \(.tokens_spent)/\($cap) (\($source))"}
+       else empty end),
+      (if .clock_tick_cap != null and .clock_ticks_used >= .clock_tick_cap then
+         {name:"tick-cap", cap:.clock_tick_cap, detail:"tick-cap \(.clock_ticks_used)/\(.clock_tick_cap)"}
+       else empty end)
+    ] as $hits
+    | ($hits | map({key:.name,value:.cap}) | from_entries) as $caps
+    | select($mode == "--read-only" or $caps != (.overrun_reported // {}))
+    | [($caps | tojson), ($hits | map(.detail) | join(", "))] | @tsv
+  ' "$budget_path")" || return 1
+  [[ -n "$report" ]] || return 0
+  caps="${report%%$'\t'*}"
+  if [[ "$mode" != "--read-only" ]]; then
+    if [[ "$caps" == '{}' ]]; then
+      budget_write_atomic "$repo_root" 'del(.overrun_reported)'
+      return $?
+    fi
+    budget_write_atomic "$repo_root" '.overrun_reported = $caps' --argjson caps "$caps" || return 1
   fi
-  if _budget_is_positive_int "$own"; then
-    printf 'repo'
-  elif _budget_is_positive_int "$(_budget_host_cap_declared)"; then
-    printf 'host-default'
-  else
-    printf 'floor'
-  fi
+  printf '%s' "${report#*$'\t'}"
 }
 
 # budget_check_caps: inspect the per-repo budget.json and decide whether
@@ -313,7 +335,7 @@ budget_cap_source() {
 #   0 — no halt condition; caller may proceed.
 #   1 — a real cap was hit on this read. The specific cap name is written
 #       to the global BUDGET_CHECK_LAST_HIT (one of: token-cap,
-#       wall-clock-cap, tick-cap, idle-tick-cap, failure-cap). The caller is
+#       tick-cap, idle-tick-cap, failure-cap). The caller is
 #       expected to pass that value to budget_halt as the halt_reason.
 #   2 — the repo was already halted before this call. halt_reason is
 #       preserved verbatim in budget.json; the caller MUST NOT call
@@ -347,7 +369,7 @@ budget_check_caps() {
     return 3
   fi
 
-  local halted token_hit wall_hit tick_hit idle_hit fail_hit token_cap
+  local halted token_hit tick_hit idle_hit fail_hit token_cap
   halted="$(jq -r '.halted // false' "$budget_path")" || return 3
 
   if [[ "$halted" == "true" ]]; then
@@ -358,7 +380,6 @@ budget_check_caps() {
   # own and inherit the host default, and a drain may be raising it tonight.
   token_cap="$(budget_effective_token_cap "$repo_root")"
   token_hit="$(jq -r --argjson cap "$token_cap" '.tokens_spent >= $cap' "$budget_path")"
-  wall_hit="$(jq -r '.wall_clock_elapsed_seconds >= .wall_clock_cap_seconds' "$budget_path")"
   tick_hit="$(jq -r '.clock_ticks_used >= .clock_tick_cap' "$budget_path")"
   # idle_tick_cap is absent by default and an absent cap never binds: an idle
   # repo must be able to sit through a whole window without halting. Written
@@ -369,7 +390,6 @@ budget_check_caps() {
 
   local hits=""
   [[ "$token_hit" == "true" ]] && hits="${hits}token-cap "
-  [[ "$wall_hit"  == "true" ]] && hits="${hits}wall-clock-cap "
   [[ "$tick_hit"  == "true" ]] && hits="${hits}tick-cap "
   [[ "$idle_hit"  == "true" ]] && hits="${hits}idle-tick-cap "
   [[ "$fail_hit"  == "true" ]] && hits="${hits}failure-cap "
@@ -433,7 +453,7 @@ budget_gate_dispatch() {
 # currently exhausted, or nothing when the repo has budget left. Empty output
 # is the "safe to dispatch" answer.
 #
-# Deliberately excludes failure-cap. The three caps here bound spend, and no
+# Deliberately excludes failure-cap. The two caps here bound spend, and no
 # operator action short of raising a cap or waiting for the window can make
 # them true again; consecutive_failures is a judgement about whether the work
 # is going anywhere, and re-queueing is exactly the operator saying it is.
@@ -447,7 +467,6 @@ budget_spend_caps_blown() {
   [[ -f "$budget_path" ]] || return 0
   jq -r --argjson cap "$(budget_effective_token_cap "$repo_root")" '
     [ (if .tokens_spent >= $cap then "token-cap" else empty end),
-      (if .wall_clock_elapsed_seconds >= .wall_clock_cap_seconds then "wall-clock-cap" else empty end),
       (if .clock_ticks_used >= .clock_tick_cap then "tick-cap" else empty end)
     ] | join(" ")
   ' "$budget_path"
@@ -567,17 +586,7 @@ budget_reset_failures() {
   budget_write_atomic "$repo_root" '.consecutive_failures = 0'
 }
 
-# budget_ensure_window: auto-reset a halted-or-at-cap budget at the start
-# of a new run window (a UTC calendar day). If state/budget.json's
-# window_started_at is not today, all counters (including
-# consecutive_failures) are zeroed, halted/halt_reason/halted_at are
-# cleared, caps are left untouched, and window_started_at is stamped to
-# today. A log line is emitted only when a reset actually recovers a
-# halted-or-at-cap budget, so a routine no-op day is silent.
-#
-# Within the same window this is a no-op: a halt or cap hit still holds for
-# the rest of the window, and consecutive_failures keeps accumulating and
-# can still halt the loop mid-window via budget_check_caps.
+# Reset daily counters and preserve a closing breach in the same write.
 budget_ensure_window() {
   local repo_root="$1"
   local budget_path today stored
@@ -586,73 +595,76 @@ budget_ensure_window() {
     printf 'budget_ensure_window: %s is missing or unreadable; not writing\n' "$budget_path" >&2
     return 1
   fi
-  today="$(date -u +%F)"
+  today="$(date -u +%F)" || return 1
   stored="$(jq -r '.window_started_at // empty' "$budget_path")" || return 1
   if [[ "$stored" == "$today" ]]; then
     return 0
   fi
-  local recovered token_cap
-  token_cap="$(budget_effective_token_cap "$repo_root")"
-  recovered="$(jq -r --argjson cap "$token_cap" '
-    (.halted == true)
-    or (.tokens_spent >= $cap)
-    or (.wall_clock_elapsed_seconds >= .wall_clock_cap_seconds)
-    or (.clock_ticks_used >= .clock_tick_cap)
-    or ((.idle_tick_cap // null) != null and (.idle_ticks_used // 0) >= .idle_tick_cap)
-    or (.consecutive_failures >= .consecutive_failure_cap)
-  ' "$budget_path")"
-
-  # Preserve the evidence before the counters that carry it are zeroed. The
-  # reset is legitimate -- a new day must be able to resume a repo that
-  # halted for a real reason -- but it must not be the thing that destroys
-  # the only record of how far the previous window overran. Recorded first
-  # so a crash between here and the write leaves the breach on disk rather
-  # than a clean-looking budget.
-  if [[ "$recovered" == "true" ]]; then
-    local over
-    over="$(jq -r --argjson cap "$token_cap" '
-      [ (if .tokens_spent >= $cap then "token-cap" else empty end),
-        (if .wall_clock_elapsed_seconds >= .wall_clock_cap_seconds then "wall-clock-cap" else empty end),
-        (if .clock_ticks_used >= .clock_tick_cap then "tick-cap" else empty end),
-        (if (.idle_tick_cap // null) != null and (.idle_ticks_used // 0) >= .idle_tick_cap then "idle-tick-cap" else empty end),
-        (if .consecutive_failures >= .consecutive_failure_cap then "failure-cap" else empty end)
-      ] | join(" ")
-    ' "$budget_path")"
-    budget_record_breach "$repo_root" "window-reset" "$over" || return 1
-  fi
-
-  local tmp_path jq_filter
-  tmp_path="${budget_path}.tmp.$$"
-  if [[ "$recovered" == "true" ]]; then
-    # Halted or at cap: this is the window boundary the reset exists for.
-    jq_filter='
-      .tokens_spent = 0
-      | .wall_clock_elapsed_seconds = 0
-      | .clock_ticks_used = 0
-      | .idle_ticks_used = 0
-      | .consecutive_failures = 0
-      | .halted = false
-      | .halt_reason = null
-      | .halt_reasons = null
-      | .halted_at = null
-      | .window_started_at = $today
-    '
-  else
-    # Healthy budget crossing a window boundary mid-run: just stamp the
-    # window, do not zero live counters out from under an in-progress run.
-    jq_filter='.window_started_at = $today'
-  fi
-  if ! jq --arg today "$today" "$jq_filter" "$budget_path" > "$tmp_path"; then
-    rm -f "$tmp_path"
-    printf 'budget_ensure_window: jq failed on %s; not writing\n' "$budget_path" >&2
-    return 1
-  fi
-  _budget_replace_from "$tmp_path" "$budget_path" || return 1
-  if [[ "$recovered" == "true" ]]; then
+  local token_cap over halted ts
+  token_cap="$(budget_effective_token_cap "$repo_root")" || return 1
+  over="$(jq -r --argjson cap "$token_cap" "$budget_cap_hits_filter" "$budget_path")" || return 1
+  halted="$(jq -r '.halted // false' "$budget_path")" || return 1
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
+  budget_write_atomic "$repo_root" "$budget_breach_filter"'
+    if .halted == true or $reasons != "" then
+      record_breach | .consecutive_failures = 0 | .halted = false
+      | .halt_reason = null | .halt_reasons = null | .halted_at = null
+    else . end
+    | .tokens_spent = 0 | .clock_ticks_used = 0 | .idle_ticks_used = 0
+    | .window_started_at = $today
+    | del(.wall_clock_cap_seconds, .wall_clock_elapsed_seconds, .overrun_reported)
+  ' --arg today "$today" --arg ts "$ts" --arg reasons "$over" --arg cleared_by window-reset \
+    --argjson cap "$token_cap" --arg retain "$BUDGET_BREACH_RETAIN" || return 1
+  if [[ "$halted" == true || -n "$over" ]]; then
     printf 'budget_ensure_window: new window (%s) for %s, auto-resetting halted/at-cap budget (caps unchanged); breach carried over: %s, lifetime tokens %s\n' \
       "$today" "$repo_root" "${over:-none}" \
       "$(jq -r '.lifetime_tokens_spent // 0' "$budget_path")" >&2
   fi
+}
+
+# Compare normalised UTC timestamps so a due cutoff takes effect between ticks.
+budget_hold_filters='
+  def effective_hold:
+    .operator_hold | if .state == "scheduled" and .at <= (now | todateiso8601)
+    then . + {state:"held", held_at:.at} else . end;
+  def hold_detail:
+    if .state == "held" then "held since " + .held_at
+    elif .state == "scheduled" then "cutoff at " + .at
+    elif .state == "armed" then "armed for the next pause"
+    else empty end;'
+
+budget_hold_detail() {
+  jq -r "$budget_hold_filters effective_hold | hold_detail" "$(budget_file "$1")"
+}
+
+budget_hold_in_force() {
+  jq -e "$budget_hold_filters effective_hold.state == \"held\"" "$(budget_file "$1")" >/dev/null
+}
+
+budget_apply_hold_cutoff() {
+  local repo="$1" due
+  due="$(jq -r "$budget_hold_filters
+    select(.operator_hold.state == \"scheduled\" and effective_hold.state == \"held\")
+    | .operator_hold.at" "$(budget_file "$repo")")" || return 1
+  if [[ -n "$due" ]]; then
+    budget_write_atomic "$repo" '.operator_hold |= (. + {state:"held", held_at:.at, cause:"cutoff"})' || return 1
+    printf '%s\n' "$due"
+  fi
+}
+
+budget_set_hold() {
+  local repo="$1" state="$2" at="$3" stamp="$4"
+  budget_write_atomic "$repo" "$budget_hold_filters"'
+    if effective_hold.state == "held" then . else
+      .operator_hold = {state:$state, set_at:$stamp, at:(if $state == "scheduled" then $at else null end),
+      held_at:(if $state == "held" then $stamp else null end),
+      cause:(if $state == "held" then "operator" else null end), pause_reason:null}
+    end
+  ' --arg state "$state" --arg stamp "$stamp" --arg at "$at"
+}
+
+budget_release_hold() {
+  budget_write_atomic "$1" 'del(.operator_hold)'
 }
 
 # budget_pause_until: suspend dispatch until an epoch second, because the
@@ -670,8 +682,12 @@ budget_pause_until() {
     printf 'budget_pause_until: rejecting non-numeric epoch %q\n' "$until_epoch" >&2
     return 0
   fi
-  budget_write_atomic "$repo_root" \
-    ".paused_until = ${until_epoch} | .paused_reason = $(printf '%s' "$reason" | jq -Rs .)"
+  budget_write_atomic "$repo_root" '
+    .paused_until = ($until | tonumber) | .paused_reason = $reason
+    | if .operator_hold.state == "armed" and $session_pause then
+        .operator_hold += {state:"held", cause:"pause", held_at:(now | todateiso8601), pause_reason:$reason}
+      else . end
+  ' --arg until "$until_epoch" --arg reason "$reason" --argjson session_pause "${4:-true}"
 }
 
 # budget_pause_active: succeed (0) when dispatch is currently suspended.
@@ -696,6 +712,30 @@ budget_pause_active() {
 # not grow without limit on a long-lived repo; the oldest are dropped first.
 BUDGET_BREACH_RETAIN="${BUDGET_BREACH_RETAIN:-50}"
 
+budget_cap_hits_filter='
+    [ (if .tokens_spent >= $cap then "token-cap" else empty end),
+      (if .clock_ticks_used >= .clock_tick_cap then "tick-cap" else empty end),
+      (if (.idle_tick_cap // null) != null and (.idle_ticks_used // 0) >= .idle_tick_cap then "idle-tick-cap" else empty end),
+      (if .consecutive_failures >= .consecutive_failure_cap then "failure-cap" else empty end)
+    ] | join(" ")
+'
+
+budget_breach_filter='def record_breach:
+    .breaches = (((.breaches // []) + [{
+        at: $ts,
+        cleared_by: $cleared_by,
+        reasons: ($reasons | split(" ") | map(select(. != ""))),
+        window_started_at: .window_started_at,
+        tokens_spent: .tokens_spent,
+        token_cap_total: $cap,
+        clock_ticks_used: .clock_ticks_used,
+        clock_tick_cap: .clock_tick_cap,
+        idle_ticks_used: (.idle_ticks_used // 0),
+        idle_tick_cap: .idle_tick_cap,
+        consecutive_failures: .consecutive_failures,
+        consecutive_failure_cap: .consecutive_failure_cap
+      }]) | .[-($retain | tonumber):]);'
+
 # budget_record_breach: append one immutable record of a cap breach to
 # .breaches, capturing the counters and the caps as they stood.
 #
@@ -713,24 +753,7 @@ budget_record_breach() {
   local reasons="${3:-}"
   local ts
   ts="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-  budget_write_atomic "$repo_root" '
-    .breaches = (((.breaches // []) + [{
-        at: $ts,
-        cleared_by: $cleared_by,
-        reasons: ($reasons | split(" ") | map(select(. != ""))),
-        window_started_at: .window_started_at,
-        tokens_spent: .tokens_spent,
-        token_cap_total: $cap,
-        wall_clock_elapsed_seconds: .wall_clock_elapsed_seconds,
-        wall_clock_cap_seconds: .wall_clock_cap_seconds,
-        clock_ticks_used: .clock_ticks_used,
-        clock_tick_cap: .clock_tick_cap,
-        idle_ticks_used: (.idle_ticks_used // 0),
-        idle_tick_cap: .idle_tick_cap,
-        consecutive_failures: .consecutive_failures,
-        consecutive_failure_cap: .consecutive_failure_cap
-      }]) | .[-($retain | tonumber):])
-  ' --arg ts "$ts" --arg cleared_by "$cleared_by" --arg reasons "$reasons" \
+  budget_write_atomic "$repo_root" "$budget_breach_filter record_breach" --arg ts "$ts" --arg cleared_by "$cleared_by" --arg reasons "$reasons" \
     --arg retain "$BUDGET_BREACH_RETAIN" \
     --argjson cap "$(budget_effective_token_cap "$repo_root")"
 }
@@ -772,10 +795,34 @@ budget_halt() {
     python3 "$budget_script_dir/lib/lifecycle_events.py" halt "$repo_root" 2>/dev/null || true
   fi
   case "$reason" in
-    token-cap|wall-clock-cap|tick-cap|idle-tick-cap|failure-cap)
+    token-cap|tick-cap|idle-tick-cap|failure-cap)
       budget_record_breach "$repo_root" "halt" "$reasons"
       ;;
   esac
+}
+
+# A guarded resume may clear only the original verifier configuration latch.
+budget_verifier_fault_filter="$budget_hold_filters"'
+  def matching_verifier_fault:
+    .halted == true and .halted_at == $at
+    and .halt_reason == "dispatch-configuration-fault"
+    and .halt_reasons == ["dispatch-configuration-fault"]
+    and effective_hold.state != "held"
+    and ((.paused_until // 0 | tonumber) <= now);'
+
+budget_matches_verifier_fault() {
+  budget_readable "$1" &&
+    jq -e --arg at "$2" "$budget_verifier_fault_filter matching_verifier_fault" "$(budget_file "$1")" >/dev/null
+}
+
+budget_clear_verifier_fault() {
+  budget_write_atomic "$1" "$budget_verifier_fault_filter"'
+    if matching_verifier_fault then
+      .halted = false | .halt_reason = null | .halt_reasons = null | .halted_at = null
+      | .halt_logged_at = null | .halt_logged_reason = null
+      | .verifier_route_recovered_at = $at
+    else error("verifier fault no longer matches") end
+  ' --arg at "$2"
 }
 
 # budget_reset_halt: the operator's recovery command, as opposed to the
@@ -811,21 +858,14 @@ budget_reset_halt() {
 
   local over token_cap
   token_cap="$(budget_effective_token_cap "$repo_root")"
-  over="$(jq -r --argjson cap "$token_cap" '
-    [ (if .tokens_spent >= $cap then "token-cap" else empty end),
-      (if .wall_clock_elapsed_seconds >= .wall_clock_cap_seconds then "wall-clock-cap" else empty end),
-      (if .clock_ticks_used >= .clock_tick_cap then "tick-cap" else empty end),
-      (if (.idle_tick_cap // null) != null and (.idle_ticks_used // 0) >= .idle_tick_cap then "idle-tick-cap" else empty end),
-      (if .consecutive_failures >= .consecutive_failure_cap then "failure-cap" else empty end)
-    ] | join(" ")
-  ' "$budget_path")"
+  over="$(jq -r --argjson cap "$token_cap" "$budget_cap_hits_filter" "$budget_path")"
   if [[ -n "$over" ]]; then
     budget_record_breach "$repo_root" "reset-halt" "$over"
   fi
 
   local token_clause=""
   if [[ "$reset_tokens" == "true" ]]; then
-    token_clause=' | .tokens_spent = 0 | .wall_clock_elapsed_seconds = 0'
+    token_clause=' | .tokens_spent = 0'
   fi
   budget_write_atomic "$repo_root" "
     .clock_ticks_used = 0
@@ -837,9 +877,7 @@ budget_reset_halt() {
   # because everything else was just zeroed.
   local remaining
   remaining="$(jq -r --argjson cap "$token_cap" '
-    [ (if .tokens_spent >= $cap then "token-cap" else empty end),
-      (if .wall_clock_elapsed_seconds >= .wall_clock_cap_seconds then "wall-clock-cap" else empty end)
-    ] | join(" ")
+    if .tokens_spent >= $cap then "token-cap" else "" end
   ' "$budget_path")"
 
   if [[ -z "$remaining" ]]; then

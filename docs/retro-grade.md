@@ -20,6 +20,22 @@ autometta retro-grade --last 20
 
 Live submission goes through `op-fetch` with `OP_REF_ANTHROPIC_API_KEY`, then runs `python3 scripts/retro-grade-batch.py`. There is no live API fallback. If submission fails, no report is written.
 
+## Options
+
+`autometta retro-grade` (`scripts/retro-grade.sh`) is a thin wrapper over `scripts/retro-grade-batch.py`, and it forwards fewer options than the Python script accepts.
+
+| Option | Default | Through `autometta retro-grade` | Meaning |
+|---|---|---|---|
+| `--last N` | 20 | Yes | Number of completed stages to grade. Must be greater than zero. |
+| `--dry-run` | Off | Yes | Write the payload and exit, with no credentials. |
+| `--model ID` | `claude-sonnet-5-5` | No | Anthropic model for the batch messages. |
+| `--repo PATH` | The autometta root | No | The repository whose completed stages are graded. |
+| `--timeout-seconds N` | 90000 (25 hours) | No | Hard wall-clock cap for polling a live batch. |
+
+The wrapper refuses any other argument with exit 1, so `--model`, `--repo` and `--timeout-seconds` are reachable only by running `scripts/retro-grade-batch.py` directly. A live run made that way needs `ANTHROPIC_API_KEY` supplied through `op-fetch`, as the wrapper does.
+
+`AUTOMETTA_RETRO_GRADE_TIMEOUT_SECONDS` sets the default for `--timeout-seconds`. It applies to a dry run and to a direct run of the Python script. It does not reach a live run through the wrapper, because `op-fetch` starts the child with a sanitised environment that leaves the variable out.
+
 ## Cost
 
 The default is `--last 20` to keep spend predictable. Anthropic batch pricing is lower than live calls, and this job can wait for the batch SLA rather than spending on interactive latency.
@@ -51,4 +67,4 @@ Retro-grade is advisory only. It never edits `state/state.yaml`, never overwrite
 
 ## Timeout
 
-Polling has a hard cap, defaulting to 25 hours. If the batch has not ended before that cap, the command exits non-zero and prints the batch id for manual recovery. Partial results are not written as a report.
+Polling has a hard cap, defaulting to 25 hours (see [Options](#options) for how to change it). If the batch has not ended before that cap, the command exits non-zero and prints the batch id for manual recovery. Partial results are not written as a report.

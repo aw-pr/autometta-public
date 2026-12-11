@@ -29,6 +29,40 @@ def claim_file(repo, stage):
     return repo / "state/repair-claims" / (stage + ".json")
 
 
+def live_pid(pid):
+    if isinstance(pid, str) and pid.isdecimal():
+        pid = int(pid)
+    if type(pid) is not int or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass  # The process exists under another user.
+    return True
+
+
+def check_fix_loop(repo, row):
+    stage = row["id"]
+    if (row.get("fix_loop") or {}).get("state") == "open":
+        raise ValueError(f"{stage}: worktree held for open fix loop")
+    for role in ("fixer", "referee"):
+        if live_pid(row.get(role + "_pid")):
+            raise ValueError(f"{stage}: worktree held for live {role}")
+    for entry in (repo / "state/active-agents").glob("*.json"):
+        try:
+            agent = json.loads(entry.read_bytes())
+        except FileNotFoundError:
+            continue
+        role = agent.get("role")
+        if role not in ("fixer", "referee"):
+            continue
+        matches = agent.get("stage_id") == stage or Path(agent.get("card_path") or "").stem == stage
+        if matches and live_pid(agent.get("pid")):
+            raise ValueError(f"{stage}: worktree held for live {role}")
+
+
 def current_claim(repo, row):
     if row.get("status") not in BLOCKED:
         return None
@@ -199,10 +233,13 @@ def main():
                 claim.update(updated_at=now, expires_at=now + seconds + LEASE_SECONDS)
                 save_claim(claim_file(repo, stage), claim)
             return
-        if claim_file(repo, stage).exists():
+        housekeeping = mode in ("housekeeping", "check-housekeeping")
+        if housekeeping or claim_file(repo, stage).exists():
             _, row = stage_state(repo, stage)
+            if housekeeping:
+                check_fix_loop(repo, row)
             claim = current_claim(repo, row)
-            if mode in ("housekeeping", "check-housekeeping"):
+            if housekeeping or mode == "check-unclaimed":
                 require(not claim, "repair worktree retained until handoff or release")
             else:
                 owner_check(claim, int(time.time()))
@@ -212,7 +249,7 @@ def main():
             os.set_inheritable(fd, True)
             os.execvp("bash", ["bash", "-c", 'script=$1; shift; source "$script" "$@"',
                                "autometta-locked-requeue", *args])
-        require(mode in ("check-owner", "check-housekeeping"), "unknown repair activity operation")
+        require(mode in ("check-owner", "check-unclaimed", "check-housekeeping"), "unknown repair activity operation")
     finally:
         os.close(fd)
 

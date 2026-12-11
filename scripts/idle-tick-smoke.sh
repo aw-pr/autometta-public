@@ -47,8 +47,8 @@ repo_root="$(cd "$script_dir/.." && pwd)"
 # Cap resolution consults the live controller home (host default, drain
 # mode), so an active drain on the real host would unblow every fixture
 # cap here. Pin the controller home to an empty sandbox first.
-PHAT_CONTROLLER_HOME="$(mktemp -d)"
-export PHAT_CONTROLLER_HOME
+PHAT_CONTROLLER_HOME="$(mktemp -d "${TMPDIR:-/tmp}/autometta-smoke.XXXXXX")"
+export AUTOMETTA_HOME="$PHAT_CONTROLLER_HOME" PHAT_CONTROLLER_HOME
 
 # shellcheck source=./budget.sh
 source "$script_dir/budget.sh"
@@ -69,7 +69,7 @@ check() {
 eq() { [[ "$1" == "$2" ]] && printf 'ok\n' || printf 'expected %q, got %q\n' "$1" "$2"; }
 
 tmp_root="$(mktemp -d)"
-trap 'rm -rf "$tmp_root"' EXIT
+trap 'rm -rf "$tmp_root" "$PHAT_CONTROLLER_HOME"' EXIT
 
 # A subscriber budget with aegis-guardrails' caps: one stage, that stage
 # completed, nothing to dispatch, 400 ticks a day available.

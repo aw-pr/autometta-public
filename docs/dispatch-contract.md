@@ -65,6 +65,48 @@ neither. A dependency card (`Depends on`) may opt in to overlap with
 `- **Dispatch:** pipeline` plus claims; see `docs/dependency-graph.md`. Historic
 queued cards without claims remain serial and are not rewritten.
 
+Beyond the worker, verifier, branches and budget, the template carries the
+metadata lines below. Most are optional and omitted unless the card needs
+them; the template itself writes `Recovery attempts`, `Recovery attempt`,
+`Verifier panel` and `Spend basis` on every new card.
+`templates/stage-card.md` holds the authoritative wording.
+
+| Line | When the line is absent | What it does |
+|---|---|---|
+| `Fixer` | The worker | Names the fixer for the fix loop. Must use the worker's family. |
+| `Fixer effort` | `medium` | Reasoning effort for the fixer. |
+| `Referee` | The frontier model in the other family from the fixer | Names the referee. |
+| `Referee effort` | `high` | Reasoning effort for the referee. |
+| `Amendment authority` | `decide-and-flag` | `decide-and-flag` or `park`. The stricter of the card and run settings applies. See [Referee rulings](#referee-rulings). |
+| `Worker effort`, `Verifier effort` | The CLI or transport default | `low`, `medium` or `high`. |
+| `Effort approved` | None | Quotes the operator's request. Required beside any effort line set to `xhigh` or `max`. |
+| `Operator criteria` | The verifier judges every criterion | Comma-separated criterion numbers the operator checks. The verifier records `OPERATOR` for them. See [verification.md](verification.md#verdict-values). |
+| `Recovery attempts`, `Recovery attempt` | The template writes 10 and 1. On an older card without the lines, the fix-round ceiling assumes 10 and 1, while the mechanical retry and reassessment assume a limit of 3. | Total worker attempts allowed, and the current one. |
+| `Fix rounds` | The attempts left | Round ceiling for the fix loop, 0 to 100. |
+| `Loop allowance` | Three times the leading figure in `Spend basis` | Spend bound for the fix loop. |
+| `Spend basis` | None; required for a fix loop | Budget line that begins with a token figure such as `4M`, then the reasoning. |
+| `Fixes`, `Supersedes` | None | The stage id this card repairs or replaces. Feeds the fact ledger. |
+| `Proposal` | None | The `P-YYYYMMDD-xxxx` id from `memory/proposals.jsonl` when the card lands an approved harness proposal. |
+| `Capabilities` | None | Exact comma-separated tags for live lesson matching. |
+| `Requires GUI` | Sandboxed | `true` when a role must reach the window server. Grants that agent full machine access. |
+| `Requires network` | Sandboxed | `true` when a role must reach the network from a shell command. Opens only the socket and keeps the filesystem sandbox. |
+| `Requires agent home` | Sandboxed | `true` when a role spawns an agent session that writes under the Claude home directory. Grants write access to its `session-env` directory only. |
+| `Worktree dependencies` | The usual worktree setup | `local-copy` gives worker and verifier a private copy of the subscriber's `node_modules`. |
+| `Verifier panel` | `false` | `true` selects the [verifier panel](verifier-panel.md). |
+| `Gate` | Ungated | `stage-completed: <stage-id>` or `queue-empty`. Not allowed on a dependency card. |
+| `Depends on`, `Dispatch`, `Path claims` | See the paragraph above | The dependency graph and the scheduling choice: `serial`, `pipeline` or `stacked`. |
+| `Landing action` | Ordinary landing | `queue-successor` when the card hands back for preparation or restack of a successor. |
+
+`add-stage.sh` records two digests on the stage when it queues a card:
+`queued_card_sha256`, the SHA-256 of the card file, and
+`queued_assertions_digest`, the card's declared assertions digest, or null
+for a card with no frozen test. Each worker dispatch compares both with the
+live card. A difference does not stop the dispatch. The spawn logs one
+`card changed since queue: <stage-id>: ...` line and publishes one lifecycle
+notice per revision of the card, so a card edited after queueing is visible
+to the chat that owns the run. A dispatch does not overwrite the queue-time
+values.
+
 ### Step 2: Worker prompt assembly
 
 The orchestrator assembles a worker prompt from `templates/worker-prompt.md`. The prompt names the stage card path, the worker tier, and any family-specific notes the worker needs (for example, that it should not write outside its sandbox).
@@ -90,6 +132,8 @@ The acceptance command runs in the verifier's environment, not the worker's. A v
 The verifier returns a structured report: which criteria passed, which failed, evidence for each. The report is consumed by the orchestrator; the verifier does not act on its own findings. A failing verifier report is the orchestrator's signal to re-brief, surface to the user, or abandon the stage, depending on the failure budget.
 
 Each FAIL entry names its `failure_class` (`environment`, `card`, `oracle` or `implementation`, in repair order), describes the wider set of cases in `defect_class`, and cites the criterion, rule or constraint in `breaks`. Give each breached constraint and each failed required check its own FAIL entry after the card's numbered criteria. Quote the constraint or name the check in `breaks`. Put findings outside the card's criteria, rules and constraints in `additional_findings`, where they do not affect the verdict. The schema keeps the classification fields optional for compatibility.
+
+A criterion's verdict is `PASS`, `FAIL`, `NOT JUDGED` (the verifier could not judge it) or `OPERATOR` (the card's `Operator criteria` line assigns it to the operator). On intake the tick asks once for any failure class a FAIL entry lacks, and corrects a single report that says PASS while holding a `NOT JUDGED` or undeclared `OPERATOR` entry to FAIL. [verification.md](verification.md#verdict-values) has the table and the intake rules.
 
 Cross-family verification is the default. Worker in family A, verifier in family B. Two independent training distributions reduce the chance both will hallucinate the same green.
 
@@ -136,7 +180,7 @@ so a pair can overshoot the cap by up to two p95s.
 
 The orchestrator reads the diff in full. Not the summary, not the verifier's report alone, the actual diff. The orchestrator is the only party with full context across the stage; it is the last point at which a divergence between intent and output can be caught.
 
-If the diff is correct and acceptance has passed, the stage is done. If either is in doubt, the orchestrator re-briefs the same tier once; on a second failure, it surfaces to the user.
+If the diff is correct and acceptance has passed, the stage is done. If either is in doubt, a manually driven pass-1 stage defaults to one re-brief at the same tier, then surfaces to the user on a second failure. Under the tick the failure budget is the card's: a bounded [fix loop](tick-loop.md#fix-loop) first, then up to `Recovery attempts` diagnosed worker attempts (ten by default), as described under [Pass-2 layer](#pass-2-layer) and in [verification.md](verification.md#failure-budget-and-re-brief-policy).
 
 ### Step 7: Commit
 
@@ -186,8 +230,8 @@ stage attempt ledger.
 
 **The orchestrator commits, not the worker.** The worker leaves a dirty working tree as its deliverable; the verifier evaluates that dirty tree and writes its artefact; the orchestrator reads the artefact's `overall` field and acts:
 
-- `overall: PASS`: orchestrator stages the non-state working-tree changes and commits with `--author=<worker-identity>`, plain `Co-Authored-By` trailers for the orchestrator and verifier, and the `Autometta-Orchestrator` / `Autometta-Worker` / `Autometta-Verifier` role trailers (see the attribution note above). The commit subject is `<stage-id>: <headline>`, where the headline comes from the verifier artefact's `headline` field if present, otherwise from the stage card's title line. The stage moves to `completed`; the commit SHA is recorded in `state/state.yaml`.
-- In a single verifier report or an individual panellist artefact, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel vote. On `overall: FAIL`, or if `overall` is missing or malformed, the orchestrator withholds the delivery commit, moves the stage to `verifier_failed`, clears `current_stage`, and leaves the dirty working tree intact for operator review.
+- `overall: PASS`: orchestrator stages the non-state working-tree changes and commits with `--author=<worker-identity>`, plain `Co-Authored-By` trailers for the orchestrator and verifier, and the `Autometta-Orchestrator` / `Autometta-Worker` / `Autometta-Verifier` role trailers (see the attribution note above). The commit subject is `<stage-id>: <headline>`. The tick reads the headline from a `headline` field on the verifier artefact if one is present, otherwise from the stage card's title line, otherwise it writes `worker output accepted`. `schemas/verifier.json` does not define `headline` and refuses unknown fields, and neither `templates/verifier-prompt.md` nor the SDK rubric asks for one, so in practice the card title supplies it. The stage moves to `completed`; the commit SHA is recorded in `state/state.yaml`.
+- In a single verifier report, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED. In an individual panellist artefact it is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel vote. On `overall: FAIL`, including a PASS corrected on intake, or if `overall` is missing or malformed, the orchestrator withholds the delivery commit. The tick pins the attempt on a `wip/<stage>-attempt-<n>` branch when it can and records `wip_branch` and `wip_commit` on the stage. A FAIL the bounded [fix loop](tick-loop.md#fix-loop) can take goes to a fixer or the referee first. Otherwise the stage moves to `verifier_failed`, `current_stage` is cleared, and the run worktree is kept for review.
 - Backward-compat: if a worker on an older prompt self-committed before the verifier ran, the working tree on a PASS artefact will be clean. The tick logs a deprecated-path warning and marks the stage `completed` without erroring. New stages should rely on the orchestrator commit path so the `Co-Authored-By: <verifier>` trailer appears in `git log`.
 
 **Committed is not integrated.** The commit lands on the stage's run branch, inside its own worktree. Whether it reaches the base branch depends on whether base moved between dispatch and PASS, and during an active session it usually has: any orchestrator commit to base produces it. Both outcomes are written to the stage's `integration` record in `state/state.yaml`.
@@ -203,9 +247,15 @@ This concentrates the commit decision at the one point where the verifier verdic
 
 The chat or tick holding the current repair claim in phase `fixing` can dispatch a fixer on the preserved commit. The fixer uses the worker's family, sandbox and auth route. It may edit the implementation within the card's deliverables. Git metadata, the card and frozen assertion blocks are outside its write authority.
 
-Each dispatch increments the stage's `fixer_round`. The current card's `Fix rounds` sets the limit, falling back to `Recovery attempts` or 10. The card's implementation attempt stays at its previous value. The fixer records a reproduction, defect class, sweep and passing result for each failed criterion, or returns a dispute with evidence or a reason it is blocked.
+Each dispatch increments the stage's cumulative `fixer_round`, which survives a requeue. The ceiling defaults to `Recovery attempts` (default 10) minus `Recovery attempt` (default 1), with a minimum of 0. An explicit `Fix rounds` from 0 to 100 can lower that ceiling. At 0 the FAIL goes straight to escalation. The card's implementation attempt stays at its previous value. The fixer records a reproduction, defect class, sweep and passing result for each repaired criterion. A `dispute` requires at least one disputed criterion with its claim and evidence. It may also carry a non-empty `criteria` list for successful repairs, with the same entry schema and limits as `fixed`. A `blocked` result carries the reason the fixer could not proceed.
 
-The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed` until the claim holder arms reassessment for independent verification. The tick calls the same repair operations when it owns a round of the [fix loop](tick-loop.md#fix-loop). A landed fixer commit retains the fixer's authorship.
+The fixer checks overall scope with `git diff <dispatch base> --` and the repair-only delta with `git diff <starting commit> --`, using the supplied revisions. Both compare with the current working tree and include uncommitted tracked changes. If a frozen command uses `HEAD` and reports a scope failure that disagrees with the dispatch-base comparison, the fixer runs it as written and retains the failure. The dispute records the command and result, both comparisons and their revisions, and why they differ. The fixer leaves the oracle and `HEAD` untouched.
+
+The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed` until the claim holder arms reassessment for independent verification. The tick calls the same repair operations when it owns a round of the [fix loop](tick-loop.md#fix-loop). Reassessment accepts a fixer decision once, for the stage's latest round and on the fixer's own commit. Collection reports a fixer that exits without a valid envelope as failed whatever the run worktree holds. A landed fixer commit retains the fixer's authorship.
+
+To preserve historical evidence, a `dispute` receipt may include `notes`, `validation`, or both. Each field, when present, contains 1 to 20 entries. Each note is a string of 1 to 4000 characters. Each validation record has exactly two fields, `command` and `observed`, each a string of 1 to 4000 characters. These fields are permitted only on disputes.
+
+The collector routes a valid receipt by its declared status and leaves the original receipt intact. For `dispute`, it holds any candidate under the round's held ref and reports the dispute claim and evidence. Supporting `criteria`, `notes` and `validation` remain in the receipt for diagnosis. Only an accepted `fixed` receipt produces the repair decision used to arm reassessment.
 
 ## Contract tests: freezing acceptance as executable assertions
 
@@ -217,7 +267,7 @@ This closes the gap a requirements document leaves open. A prose doc and the cod
 
 Three roles touch the contract test, and no role both writes the assertions and satisfies them:
 
-- **Orchestrator authors and records the assertions (step 1).** They are written from the card's intent before any implementation exists, and their digest is recorded on the card before it is queued. `scripts/add-stage.sh` refuses a card that names a test file without a `sha256:` assertions digest. A card with no contract test remains valid. This queue-time check would have caught cards 113, 114 and 124 in the 108-124 batch; card 124 landed with a worker-authored test. The worker does not author its own oracle, so the test cannot be tautological: it asserts what the card intended, not what the code happens to do. Before queueing, the orchestrator also proves the block red on the base and green against a throwaway reference, and records that on the card's `Oracle proof` line.
+- **Orchestrator authors and records the assertions (step 1).** Freeze one case per criterion and testable constraint. Record the first failing assertion on the base and its cause under `Oracle proof`, and record the digest. `scripts/add-stage.sh` refuses a card that names a test file without a `sha256:` assertions digest. A larger test, reference implementation, code map or conventions survey needs a named risk on the card first.
 - **Worker satisfies the assertions (step 3), without editing them.** The worker may add fixtures, imports, and scaffolding around the frozen block, but the assertion lines between the markers are read-only to it. A worker that believes an assertion is wrong surfaces a blocker (worker prompt step 6) rather than editing the assertion to suit its implementation.
 - **Verifier runs the assertions and guards the freeze (steps 4-5).** The acceptance command is the contract test. The verifier also checks that the frozen block was not weakened: it recomputes the block digest and compares it to the digest the card declares. A changed assertion whose new digest is not recorded in the card is an automatic FAIL, independent of whether the other criteria pass. Under the tick the verifier never sees that case: the required contract check refuses the candidate before the verifier starts, and the tick records the FAIL verdict with the checker's output (see The gate).
 
@@ -245,7 +295,7 @@ The digest is a fingerprint of the exact assertion lines between the markers. Be
 
 ### The gate
 
-`scripts/check-contract-test-gate.sh` is the mechanical enforcement. Its standalone verbs are:
+`scripts/check-contract-test-gate.sh` enforces the freeze. Its verdict is independent of file size. Its standalone verbs are:
 
 | Invocation | What it checks | Empty change set |
 |---|---|---|
@@ -253,6 +303,8 @@ The digest is a fingerprint of the exact assertion lines between the markers. Be
 | No arguments, or `--staged` | Changed candidates in the index against HEAD | Exit 2 |
 | `--worktree` | Changed candidates in the working tree and index, plus untracked candidates | Exit 2 |
 | `--verify-card <card>` | The supplied card's named oracle, then the worktree change gate | Exit 0 if the named check succeeds |
+
+`print` and the gates refuse a frozen block with no `AUTOMETTA-CONTRACT-END` marker after its BEGIN marker.
 
 Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` files. Other changed paths are skipped regardless of marker text. The combined command also checks the named oracle when it is unchanged or committed: the test must exist in the subscriber worktree, carry one complete block owned by the supplied card, and have a printed digest equal to the card's valid declaration. Explicit `None` cards remain valid, as do legacy prose cards without a Contract test section. For these no-oracle cards only, the change gate is not applicable outside a Git worktree or before HEAD exists. Malformed declarations, missing tests, wrong owners, digest mismatches and invalid unrelated changed candidates fail. Only the standalone worktree gate's exit 2 for an empty change set is accepted by the combined command; real checker errors fail.
 
@@ -262,7 +314,7 @@ Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` 
   cd '/path/to/subscriber worktree' && '/path/to/autometta/scripts/check-contract-test-gate.sh' --verify-card '/path/to/stage-cards/NN-foo.md'
   ```
 
-  The card may live in the subscriber's main checkout; the named test is always read from the run worktree. Under the tick the command also carries `--base <dispatch_base_tip>`, the stage's recorded dispatch base, so a change the worker committed is gated as an uncommitted one is. Single and panel CLI prompts preserve subscriber prose and append this command with an executed receipt that explicitly supersedes stale repo-relative instructions. CLI verifiers repeat the command independently. All SDK transports use the shared per-stage context builder, which supplies the command, exit code and observed digest evidence to verifiers without a shell. These paths and results stay outside the cacheable rubric. A failed required check stops dispatch or SDK context construction before a PASS can be accepted. Under the tick, a check that refuses the candidate tree but passes a detached copy of the stage's recorded `dispatch_base_tip` fails the attempt rather than the repo: the spawn exits 65, and the tick writes a FAIL verdict naming the check, with its command, exit status, the checked test path and its output as evidence, and takes the ordinary FAIL path (work preserved on its `wip/` ref, `verifier_failed`, no halt). A check that cannot run, a checker line on stderr that is not its own, a base tree that fails it as well, a refusal at a stage with no recorded base tip and a refusal at a reassessed stage remain a dispatch configuration fault (`docs/tick-loop.md`). Record the command, exit code, test path, declared and actual digests, and routed result in the verifier artefact; missing evidence prevents PASS.
+  The card may live in the subscriber's main checkout; the named test is always read from the run worktree. When the stage records a dispatch base, the tick includes `--base <dispatch_base_tip>` in the command, including on reassessment. This checks committed and uncommitted changes against the same base. Single and panel CLI prompts preserve subscriber prose and append this command with an executed receipt that explicitly supersedes stale repo-relative instructions. CLI verifiers repeat the command independently. All SDK transports use the shared per-stage context builder, which supplies the command, exit code and observed digest evidence to verifiers without a shell. These paths and results stay outside the cacheable rubric. A failed required check stops dispatch or SDK context construction before a PASS can be accepted. Outside reassessment, a check that refuses the candidate tree three times and passes a detached copy of the stage's recorded `dispatch_base_tip` fails the attempt rather than the repo: the spawn exits 65, and the tick writes a FAIL verdict naming the check, with its command, exit status, the checked test path and its output as evidence, and takes the ordinary FAIL path (work preserved on its `wip/` ref, `verifier_failed`, no halt). A check that cannot run, a checker line on stderr that is not its own, a base tree that fails it as well, a refusal at a stage with no recorded base tip and a refusal at a reassessed stage remain a dispatch configuration fault (`docs/tick-loop.md`). Record the command, exit code, test path, declared and actual digests, and routed result in the verifier artefact; missing evidence prevents PASS.
 - **At commit (backstop).** The orchestrator can chain the staged gate into pre-commit alongside the publish-guard scan. Because the orchestrator is the only party that commits (step 7), this covers every stage that lands.
 
 Scaffolding changes that preserve the frozen block keep its digest unchanged and pass. The freeze check does not execute assertions: run the card's acceptance commands separately.
@@ -299,8 +351,60 @@ unfilled placeholders, unresolved decisions, unexplained same-family pairings,
 missing budgets or required headings, missing inputs, unclaimed deliverables,
 absolute home-directory paths, and invalid contract-test declarations. Its
 default mode warns and exits successfully; `--strict` refuses any card with a
-finding. Run a new card through `scripts/card-lint.sh --strict <card>` before
-passing it to `scripts/add-stage.sh`.
+finding. It reports every missing input, not only the first. It applies the
+admission rules of `add-stage`, so an unparseable Gate, Path claims, Depends
+on or Dispatch line is a lint finding before it is a queue refusal. It
+refuses a Spend basis that does not begin with a token figure such as `4M`
+or `1.5M`, which the fix loop could not parse. `card-lint.sh [--strict]
+--json <card>` prints the findings and the card's declared checks as JSON.
+Run a new card through `scripts/card-lint.sh --strict <card>` before
+queueing. Obtain one independent cross-family cold read by default and record
+any authorised pairing exception on the card.
+
+### Test the card before dispatch
+
+Under one top-level `## Checks` heading, put one unindented `- red: COMMAND`
+or `- green: COMMAND` per line. Use literal shell commands from the repository
+root. Keep explanations with the criteria. Green expects exit zero. Red
+expects the command to run and fail for the reason given in the criterion.
+An empty or absent section earns a lint NOTE.
+
+For a check whose expected exit changes when a prerequisite lands, use
+`- red/green after STAGE-ID: COMMAND` with a full stage ID from the card's
+Depends on metadata. The first colour applies while the dependency is
+unlanded. The second applies when the dependency is completed, is no longer
+awaiting integration and its recorded landing commit is an ancestor of the
+pinned replay HEAD (including HEAD itself). Card-test reads the subscriber's
+`state/state.yaml` and uses the recorded rebased tip, stage commit or
+integration head, in that order. A known commit off that HEAD counts as
+unlanded. Missing or invalid evidence earns a dependency-specific WARN and
+skips that command. Other rows are evaluated as usual. After prerequisites
+land, replay on the updated base and confirm that the stage's intended red
+still fails for the intended reason. Replay colours describe the baseline.
+The acceptance criteria and the candidate's frozen test judge the candidate.
+
+Commit the card and test on the intended dispatch base, then run
+`autometta card-test REPO CARD`. It pins the subscriber's committed HEAD when
+invoked, checks the card bytes against that commit, runs strict lint and the
+named contract gate, and expects a runnable frozen test to fail on that base.
+It runs each declared command in a fresh local clone with a disposable home.
+Each disposable checkout gets a fresh, private `TMPDIR` at most 24 bytes long.
+Declared Checks and the frozen runner each get a fresh private copy of
+`node_modules` when the card declares `Worktree dependencies: local-copy`.
+Declared Checks also get a private copy when the usual worktree setup would
+supply the subscriber's install. Both forms use the run worktree's symlink
+validation. An implicit copy that cannot be prepared safely earns a WARN on
+each affected Check. An explicit copy failure or invalid declaration earns a
+FAIL. A frozen test with no replay runner earns a WARN, and its red proof rests
+on the card's red Checks. Checks run as trusted host shell commands. When either
+seat is Codex, the command also runs under the workspace sandbox. An
+unavailable sandbox earns a WARN. Each check has a 600-second timeout,
+adjustable with `--timeout SECS`.
+
+Read the results in order. A FAIL gives exit 1. The receipt at
+`state/card-tests/<stage-id>.json` records the card hash and base commit.
+Queue insertion warns when the receipt is missing, unreadable, stale or
+contains a FAIL. A fresh receipt containing only PASS and WARN is quiet.
 
 ### When a contract test is not warranted
 
@@ -308,7 +412,7 @@ Not every stage earns one. A pure-prose stage with no structural acceptance, a t
 
 ## The five headless gotchas
 
-These are the failure modes documented in the source projects (fractals-from-the-90s, agentic-rag-kimble). Each one has bitten in production at least once. The contract mitigates each at a specific step; do not assume any one of them goes away on its own.
+These are the original five, the failure modes documented in the source projects (fractals-from-the-90s, agentic-rag-kimble). The list has since grown to twenty-three, each with its incident and mitigation in `docs/lessons.md`; the five below are the ones the seven steps were designed around. Each one has bitten in production at least once. The contract mitigates each at a specific step; do not assume any one of them goes away on its own.
 
 ### 1. Stdin hang
 
@@ -460,8 +564,7 @@ field carries one of the following canonical strings. The set is
 closed: every call to `budget_halt` in the loop writes one of these,
 and nothing else overwrites a pre-existing reason on subsequent ticks:
 
-- `token-cap`: `tokens_spent >= token_cap_total`.
-- `wall-clock-cap`: `wall_clock_elapsed_seconds >= wall_clock_cap_seconds`.
+- `token-cap`: `tokens_spent` reaches the resolved token cap.
 - `tick-cap`: `clock_ticks_used >= clock_tick_cap`. Work ticks only: a
   tick that found nothing to do charges `idle_ticks_used` instead.
 - `idle-tick-cap`: `idle_ticks_used >= idle_tick_cap`. Only reachable
@@ -492,20 +595,28 @@ from before the backport is historical only; `budget_ensure_window`
 clears it at the start of the next run window regardless of reason (see
 "Budget window auto-reset" below), so it is not sticky.
 
+`halt_reason` names the first cap reached and is kept for compatibility.
+`halt_reasons` (`schemas/budget.json`) is the array beside it that lists
+every cap that was over at the same check, so a tick breach is not hidden
+behind a token breach. For a halt that is not a cap, it holds the bare
+category alone, for example `dispatch-configuration-fault` without the log
+line `halt_reason` carries. Both fields are cleared together.
+
 `budget_check_caps` distinguishes "real cap hit this tick" (return code
-1; one of the first five strings is selected via the
+1; one of the first four strings is selected via the
 `BUDGET_CHECK_LAST_HIT` side channel) from "already halted on a previous
 tick" (return code 2; caller must preserve the recorded reason rather
 than overwrite it).
 
-**`budget_ensure_window` is the only thing that clears a halt.** Nothing
-else in the loop unlatches one, by design: two clearing paths in one file
-is how a halt stops meaning anything, and the budget file is the only
-safety the design has. An operator clears a halt by editing
-`state/budget.json`, or `scripts/requeue-stage.sh` clears a `failure-cap`
-halt as part of re-queueing (and refuses, non-zero, if a spend cap is
-still blown). A halt whose cause is no longer true is not re-tested
-mid-window; it holds until the window rolls.
+**`budget_ensure_window` is the only thing in the tick that clears a
+halt.** Nothing else in the loop unlatches one, by design: two clearing
+paths in one file is how a halt stops meaning anything, and the budget file
+is the only safety the design has. An operator clears a halt with
+`autometta tick --reset-halt` (add `--reset-tokens` for a token breach), and
+`scripts/requeue-stage.sh` clears one as part of re-queueing. It refuses
+with exit 3, leaving the halt latched, while a spend cap is still exhausted.
+Do not edit `state/budget.json` by hand. A halt whose cause is no longer
+true is not re-tested mid-window; it holds until the window rolls.
 
 The rc-2 log line is rate-limited rather than emitted every tick.
 `budget_should_log_halt` (`scripts/budget.sh`) allows one line per
@@ -547,10 +658,11 @@ cannot delete the only ref that holds them. A clean worktree with nothing
 ahead of the base has nothing to preserve. A preservation error is loud but non-fatal: the tick
 leaves the worktree standing and completes the FAIL transition.
 
-A preserve stays inside its run worktree. The tick force-adds the paths a
-card's Deliverables section names so that ignored deliverables are kept,
-but it resolves each one to a physical path first and skips, with a log
-line, any that lands outside the worktree: a card quoting an absolute path
+A preserve stays inside its run worktree. The tick keeps an ignored file when
+the card names it or names an ignored directory containing it, such as
+`build/`. Naming an ordinary directory such as `scripts/` leaves its ignored
+`__pycache__` files out. The tick resolves each named path to a physical
+path and logs any it skips outside the worktree: a card quoting an absolute path
 or a bare slash in that section no longer sends the preserve walking the
 disk (`docs/lessons.md` gotcha 21).
 
@@ -577,8 +689,9 @@ A stricter existing operator limit wins.
 Before the chat is involved, the tick runs a bounded fix loop
 (`docs/tick-loop.md`, Fix loop). When every failed criterion is an
 implementation defect, a fixer repairs the preserved candidate and a fresh
-verifier judges it, for up to `Fix rounds` rounds (default 10) inside a `Loop
-allowance` of spend. Cases the loop cannot settle go to a referee, whose
+verifier judges it inside a `Loop allowance` of spend. The `Fix rounds` ceiling
+defaults to the attempts left after counting the current worker attempt.
+Cases the loop cannot settle go to a referee, whose
 `Amendment authority` defaults to `decide-and-flag`. The chat works what the
 loop leaves behind.
 
@@ -603,7 +716,7 @@ not the chat's. The list is owned by
 `docs/proposals/orchestrator-role-review.md`. The operator may step outside it
 only in the conversation and by explicitly authorising it.
 
-Two of the five are enforced mechanically. Re-briefs and proposed amendments
+Two of these are enforced mechanically. Re-briefs and proposed amendments
 go through an append-only guard that restores the card and refuses if the
 write would have changed a single existing byte, and pushing inherits
 `git-push-check`'s verdict rather than adding policy: `PUSH` act, `ASK`
@@ -611,17 +724,14 @@ escalate and carry on with other work, `HOLD` stop and report.
 
 ### Budget window auto-reset
 
-`budget_ensure_window` (in `scripts/budget.sh`) runs at the start of
-`_process_repo_locked`, before `budget_check_caps`. It compares
-`state/budget.json`'s `window_started_at` (a UTC calendar date) to today;
-on a mismatch, a *halted or at-cap* budget has every counter, including
-`consecutive_failures`, zeroed, `halted`/`halt_reason`/`halted_at`
-cleared, and caps left untouched, with a log line recording the reset. A
-healthy budget crossing the same boundary is only re-stamped, not zeroed,
-so an in-progress run spanning midnight UTC is unaffected. Within a
-window this is a no-op: a halt or cap hit (including `failure-cap`) still
-holds, and `consecutive_failures` keeps accumulating and can still halt
-the loop mid-window.
+`budget_ensure_window` runs before the pause and budget checks. On the first
+tick with a missing or outdated `window_started_at`, every repo starts a new
+UTC calendar day with zero tokens, work ticks and idle ticks. A dispatch is
+charged on the day it is reaped. A healthy repo keeps its consecutive failure
+count. A halted or at-cap repo records a closing breach, clears its halt and
+resets its failures in the same write. Caps, lifetime spend, breach history,
+dispatch receipts and pause fields survive. Within the day the window check
+leaves the budget untouched.
 
 ### Which token cap binds: host default, repo override, drain
 
@@ -669,6 +779,8 @@ A drain is host-level, per run, and self-expiring:
 autometta drain start --cap 400000000 --hours 8 --reason "weekly window drain"
 autometta drain start --lift --hours 6          # up to AUTOMETTA_DRAIN_LIFT_CAP
 autometta drain start --cap 400000000 --repo /path/to/repo   # repeatable; default is all
+autometta drain start --lift --hours 6 --ignore-reserve      # also suspend the window reserve
+autometta drain start --cap 600000000 --replace              # revoke the drain in force
 autometta drain status
 autometta drain end
 ```
@@ -689,52 +801,43 @@ autometta drain end
 - **Not a halt clearer.** A halt already latched survives the drain with its
   original `halt_reason`. Raising a cap is not a licence to unlatch a halt that
   was correctly taken; that stays `tick.sh --reset-halt`.
+- **One drain at a time.** A second `start` while a drain is in force joins
+  it when the cap and `--ignore-reserve` setting match and the new expiry is
+  no earlier: the repo scopes are merged, and the original cap and expiry are
+  kept. Any other request is refused. `--replace` is the explicit way to
+  revoke the drain in force and write a new one.
+- **Reserve is separate.** A drain raises the token cap only. Add
+  `--ignore-reserve` to suspend the `window_reserve` hold for the life of
+  that drain and no longer. That flag carries one refusal of its own: when
+  `window_reserve.overnight.stop_outside` is `true`, an `--ignore-reserve`
+  drain whose `--hours` would still be running past the end of the next
+  overnight window is refused at `start`, because a drain must not outlive
+  the window that permits it. A drain without the flag is not checked against
+  the window. See `docs/tick-loop.md` section (k).
 
 `scripts/cap-resolution-smoke.sh` asserts all of the above offline, including
 the expiry and the refusal from the incident.
 
 ### Token accounting
 
-`state/budget.json` carries `tokens_spent` and an optional `token_cap_total`. The
-loop increments `tokens_spent` after each worker and verifier phase by
-parsing the captured CLI log; `token-cap` then becomes an enforceable
-halt reason rather than a decorative field.
+`state/budget.json` carries `tokens_spent` and an optional `token_cap_total`.
+The loop adds each finished role's usage to `tokens_spent`, which is what
+makes `token-cap` an enforceable halt reason. [cost-log.md](cost-log.md) is
+the full account of how usage is read and itemised; this section states only
+what the budget needs.
 
-- **Who increments.** `tick.sh` is the sole writer. The spawn scripts
-  (`spawn-worker.sh`, `spawn-verifier.sh`) source `budget.sh` but cannot
-  account in-band because they background the worker / verifier process
-  and exit immediately so the cron tick is not blocked by a 30-minute
-  run.
-- **When.** Post-exit, on the same tick that reaps the phase:
-  - Worker phase: when `worker_pid` was recorded on a previous tick but
-    `kill -0` now fails. Accounting fires once, then `worker_pid` is
-    cleared in `state.yaml` so subsequent ticks (still waiting on the
-    verifier) do not double-count.
-  - Verifier phase: when the verifier artefact is present at
-    `state/verifiers/<stage-id>.json`. Accounting fires immediately
-    before `_process_verifier_artefact`, which clears `current_stage`
-    on exit. If a prior verifier crashed without writing an artefact and
-    is being re-dispatched, its log is accounted for and `verifier_pid`
-    is cleared before the fresh dispatch.
-- **From what.** `budget_parse_tokens_from_log` (in `scripts/budget.sh`)
-  scans the captured stdout/stderr log for either family format:
-  - Codex two-line: a line that is exactly `tokens used`, followed by a
-    line whose first token is a digit run (commas tolerated).
-  - Claude inline: any line containing `Total tokens:` followed by a
-    digit run (commas and spaces tolerated).
-  When both appear in one log, for example a worker that retried, the
-  **last match wins**. Earlier numbers are treated as cumulative
-  subtotals or aborted-attempt counts; only the final figure is the
-  authoritative usage. The parser is pure awk, bash 3.2-compatible, no
-  python / node dependency.
-- **Failure mode.** A missing log, a log with no token line, or a
-  non-numeric capture is **non-fatal**: the parser logs a warning to
-  stderr and returns without mutating `tokens_spent`. The phase is
-  treated as having spent zero, which is a known undercount; the
-  `wall-clock-cap` and `tick-cap` paths still provide a backstop.
-- **Cap enforcement is automatic.** The next `budget_check_caps` after
-  the increment will surface the `token-cap` halt reason if
-  `tokens_spent >= budget_effective_token_cap`. No new gate is added.
+| Question | Answer |
+|---|---|
+| Who charges | The tick, for workers and verifiers, on the tick that reaps the role. `phat-controller.sh` charges a fixer at `fix-collect` and a referee when its ruling is collected, whether a chat or the tick's fix loop called the verb. The spawn scripts never charge: they background the process and exit. |
+| When | Once per dispatch, after exit. A worker is charged when its recorded `worker_pid` is found dead, and the pid is then cleared. A verifier is charged when its artefact is consumed. A verifier that died without an artefact is charged before it is dispatched again. |
+| From what | `budget_account_tokens_from_dispatch` (`scripts/budget.sh`) reads the harness's own session transcript for the family that ran, in the role's working directory and since its start time. Only when no transcript can be read does it fall back to the log parser, `budget_parse_tokens_from_log`, which takes the last Codex `tokens used` figure or Claude `Total tokens:` line in the captured log. A panel is the exception: the tick reads the sum in the synthesis log ([verifier-panel.md](verifier-panel.md#cost)). |
+| What counts | Input including cached input, plus output. |
+| Replay safety | An interrupted role (a quota-refused worker, an aborted verifier) is charged under a `dispatch_id` and saved in `dispatch_charges` in the same budget write, so a replay cannot charge it twice. Receipts survive window resets. |
+| Unknown usage | Non-fatal. Nothing is added to `tokens_spent`, the cost row records `usage_status: unknown`, and the phase is undercounted; `tick-cap` remains the backstop. |
+| Enforcement | No separate gate. The next `budget_check_caps` or `budget_gate_dispatch` after the charge halts on `token-cap` once `tokens_spent >= budget_effective_token_cap`. |
+
+The same reap writes one line per role to `state/cost-log.jsonl`. That log
+itemises the spend; it never replaces the budget ledger.
 
 ## Which autometta runs: root resolution
 
@@ -1026,10 +1129,30 @@ separate, later card.
 
 ## Referee rulings
 
-A chat or the tick calls `phat-controller referee REPO STAGE [TRIGGER [VERDICT]]` on a preserved failure. The referee runs in the other family from the fixer. It reads the failure history and writes its ruling and proof artefacts under `state/uat/<stage>/referee/<round>/`. The controller checks the dispatch snapshot and commits permitted changes. A fresh verifier judges every proposed landing against the Objective.
+A chat or the tick calls `phat-controller referee REPO STAGE [TRIGGER [VERDICT]]` on a preserved failure. An open fix loop refuses the `chat` trigger. The referee runs in the other family from the fixer. It reads the failure history and writes its ruling and proof artefacts under `state/uat/<stage>/referee/<round>/`. The controller checks the dispatch snapshot and commits permitted changes. A fresh verifier judges every proposed landing against the Objective.
 
 The dispatch record at `state/uat/<stage>/referee/<round>.dispatch.json`, its SHA-256 on the stage and the authority in the committed card make changes to the recorded inputs tamper-evident against an unsandboxed referee.
 
-The default amendment authority is `decide-and-flag`. A card at its dispatch base or the run state can select `park`, in which case the controller records a proposed amendment for the operator. Corrections and tightenings require four proofs. Every applied change to the frozen test or a criterion creates a hand-back entry in `state/referee-flags.jsonl`. Read these with `phat-controller referee-flags REPO [--since TIME]`.
+The default amendment authority is `decide-and-flag`. If either the card at
+its dispatch base or the run selects `park`, an `amend` ruling that changes a
+criterion's meaning is recorded as a proposal for the operator to decide.
+Under `decide-and-flag`, the controller applies and flags that ruling. A
+`correct` or `tighten` ruling preserves the criterion's meaning and can be
+applied under either authority, including `park`.
+
+Both test changes require four proofs. For `correct`, identify the existing
+requirement, show a valid case rejected before the correction, show it accepted
+after, and show an invalid case still rejected after. For `tighten`, identify
+the existing requirement, show an invalid case accepted before tightening,
+show it rejected after, and show a valid case still accepted after. Tightening
+must keep the existing frozen lines in order.
+
+For every applied change to the frozen test or a criterion, the controller
+appends a `## Referee ruling` section to the card and creates a hand-back
+entry in `state/referee-flags.jsonl`. Test changes update the card's assertions
+digest and record both digests in the ruling section and commit trailer. The
+flag records whether the ruling changed the criterion's meaning. Read the
+hand-back with `phat-controller referee-flags REPO [--since TIME]` and send
+the candidate through fresh independent verification.
 
 The command prints one JSON result. Exit 0 means a referee started or its ruling supplied a reassessment decision or fixer brief. Exit 3 covers a live referee, refusal, or a ruling that parks. Exit 1 reports a missing ruling or an operational failure.

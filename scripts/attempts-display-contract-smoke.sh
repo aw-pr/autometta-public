@@ -38,7 +38,7 @@ def stage(sid, status, ledger, totals, attempts):
             "card": "stage-cards/%s.md" % sid, "tokens": 0, "verifier_attempts": attempts,
             "started_at": "2026-11-30T10:00:00Z", "attempts_ledger": ledger, "stage_totals": totals}
 s70 = stage("70-ledger-stage", "completed",
-            {"source": "live", "attempts": 3, "ceiling": 10, "fixer_rounds": 1, "sequence": seq,
+            {"source": "live", "attempts": 3, "ceiling": 10, "fixer_ceiling": 7, "fixer_rounds": 1, "sequence": seq,
              "landed": {"commit": "a" * 40, "total_tokens": 4200000, "cost_usd_est": 3.0, "unread_rows": 1, "unpriced_rows": 2}},
             {"tokens": 4200000, "cost_usd_est": 3.0, "attempts": 3, "fixer_rounds": 1, "unread_rows": 1, "unpriced_rows": 2,
              "by_role": {"worker": 3050000, "verifier": 900000, "fixer": 250000}}, 2)
@@ -122,7 +122,7 @@ case_tui_stage() {
   payload "$scratch/polls.json"; local f; f="$(frame "$scratch/polls.json" 119 40 '2,j,j')"
   has "$f" '70-ledger-stage  done' "(tui-stage) the fixture did not pin stage 70"
   f="$(pane "$f")"
-  for s in 'attempt 3/10' 'F F P' '1 fixer round' '4,200k+' '$3.00+'; do has "$f" "$s" "(tui-stage) the 119-column frame lacks '$s' for the pinned stage"; done
+  for s in 'attempt 3/10' 'F F P' 'fix loops 1/7' '4,200k+' '$3.00+'; do has "$f" "$s" "(tui-stage) the 119-column frame lacks '$s' for the pinned stage"; done
 }
 
 case_tui_verifier_runs() {
@@ -161,7 +161,8 @@ case_web_row() {
   local out row; out="$(web_doc)" || fail "(web-row) dashboard.js did not render the fixture"
   jq -e '.headers | index("Attempts") != null' <<<"$out" >/dev/null || fail "(web-row) the stages table has no Attempts column"
   row="$(web_row "$out" 70-ledger-stage)"
-  for s in 'attempt 3/10' 'F F P' '1 fixer round'; do has "$row" "$s" "(web-row) stage 70's row lacks '$s'"; done
+  jq -e '. as $doc | (.headers | index("Fix loops")) as $i | $i != null and any(.rows[]; (.key | contains("70-ledger-stage")) and .cells[$i] == "1/7")' <<<"$out" >/dev/null || fail "(web-row) expected 1/7 in the Fix loops cell"
+  for s in 'attempt 3/10' 'F F P'; do has "$row" "$s" "(web-row) stage 70's row lacks '$s'"; done
   has "$(web_row "$out" 71-second-stage)" 'attempt 1/?' "(web-row) stage 71's row lacks 'attempt 1/?'"
 }
 

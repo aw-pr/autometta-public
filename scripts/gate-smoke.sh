@@ -10,6 +10,19 @@ tmp_root="$(mktemp -d)"
 trap 'rm -rf "$tmp_root"' EXIT
 
 export PHAT_CONTROLLER_HOME="$tmp_root/controller"
+export AUTOMETTA_HOME="$PHAT_CONTROLLER_HOME"
+export HOME="$tmp_root/home"
+export AI_QUOTA_DIR="$tmp_root/quota" AI_QUOTA_NOW_EPOCH=2000000000
+export AUTOMETTA_CODEX_SESSIONS="$tmp_root/sessions"
+export AUTOMETTA_CLAUDE_LIVE_READ=0 AUTOMETTA_CODEX_LIVE_READ=0
+mkdir -p "$HOME" "$AI_QUOTA_DIR" "$AUTOMETTA_CODEX_SESSIONS"
+cat > "$AI_QUOTA_DIR/codex.json" <<'JSON'
+{
+  "fetched_at": "2033-05-18T03:33:20Z",
+  "source": "gate-smoke",
+  "windows": [{"key":"secondary","label":"Weekly","utilization":10,"resets_at":"2033-05-25T03:33:20Z"}]
+}
+JSON
 mkdir -p "$PHAT_CONTROLLER_HOME/subscribers" "$PHAT_CONTROLLER_HOME/log" "$tmp_root/stub"
 
 fail=0
@@ -29,6 +42,7 @@ eq() { [[ "$1" == "$2" ]] && printf 'ok\n' || printf 'expected %q, got %q\n' "$1
 # envelope its worker wrote on 2026-08-24, so the second tick records the old
 # false failure rather than merely proving that a process started.
 printf '#!/bin/sh\nexit 0\n' > "$tmp_root/stub/tmux"
+printf '#!/bin/sh\necho 192.0.2.1\n' > "$tmp_root/stub/dig"
 cat > "$tmp_root/stub/op-fetch" <<'SH'
 #!/bin/sh
 case "$*" in
@@ -47,7 +61,7 @@ JSON
 esac
 exit 0
 SH
-chmod +x "$tmp_root/stub/tmux" "$tmp_root/stub/op-fetch"
+chmod +x "$tmp_root/stub/tmux" "$tmp_root/stub/op-fetch" "$tmp_root/stub/dig"
 
 write_budget() {
   local repo="$1"

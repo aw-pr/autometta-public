@@ -199,7 +199,7 @@ These reminders are part of the cached rubric block.
 - Evaluate the **dirty working tree** only, not a committed snapshot.
 - Ground every verdict in concrete file:line evidence.
 - Do not commit. Do not mutate any file outside the artefact path.
-- In your report, `overall` is FAIL exactly when at least one criteria entry is FAIL.
+- In your report, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED.
 - For each FAIL entry, set `failure_class` using the rubric's repair order, describe the wider set of cases in `defect_class`, and cite the criterion, rule or constraint in `breaks`.
 - Give each breached constraint and each failed required check its own FAIL entry after the card's numbered criteria, quoting the constraint or naming the check in `breaks`.
 - Return exactly one JSON object matching the artefact schema above.
@@ -410,6 +410,7 @@ def build_static_block(verifier_identity: str = VERIFIER_IDENTITY) -> str:
     )
 
 
+CONTRACT_REFUSAL_RUNS = 3
 CONTRACT_CHECK_REFUSED_STATUS = 65  # EX_DATAERR: the candidate tree alone fails the check
 _GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                      "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
@@ -500,15 +501,19 @@ def _base_tree_run(root: Path, card: Path, base_tip: str) -> dict[str, Any] | No
         return _run_contract_checker(copy.resolve(), card, base_tip, env)
 
 
-def contract_check_context(card: Path, base_tip: str | None = None) -> tuple[str, int]:
+def contract_check_context(card: Path, base_tip: str | None = None, *, reassessed: bool = False) -> tuple[str, int]:
     """Execute the installed checker in the subscriber tree, without providers.
 
     With base_tip, the candidate is checked against that dispatch base, and a
-    refusal is followed by the same checker in a detached copy of base_tip.
+    steady refusal outside reassessment is followed by the same checker in a detached copy of base_tip.
     The status is CONTRACT_CHECK_REFUSED_STATUS only when that copy passes.
     """
     root = Path.cwd().resolve()
-    run = _run_contract_checker(root, card, base_tip)
+    for attempt in range(1, CONTRACT_REFUSAL_RUNS + 1):
+        run = _run_contract_checker(root, card, base_tip)
+        verdict = _checker_verdict(run)
+        if verdict != "refusal":
+            break
     command, code, evidence = run["command"], run["code"], run["evidence"]
     receipt = (
         "## Required contract check (dispatch override)\n\n"
@@ -532,16 +537,17 @@ def contract_check_context(card: Path, base_tip: str | None = None) -> tuple[str
         "check still outstanding in the criterion evidence. If the fallback cannot "
         "run, record the blocker. Continue checking the other criteria.\n"
     )
+    if attempt > 1 and verdict == "pass" and code == 0:
+        receipt += f"Earlier candidate runs refused the check. Candidate run {attempt} passed.\n"
     if (root / "state/uat" / card.stem / "reassessments").is_dir():
         from lib.reassessment import verifier_context
         try:
             receipt += verifier_context(root, card.stem)
         except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as exc:
             return receipt + f"Reassessment handoff unavailable: {exc}\n", 1
-    verdict = _checker_verdict(run)
     if verdict == "fault":
         return receipt + _fault_note("candidate tree", run), 1
-    if not base_tip:
+    if not base_tip or reassessed:
         return receipt, code
     if verdict == "pass":
         return receipt, (0 if code == 0 else 1)
@@ -821,13 +827,15 @@ def main() -> int:
 if __name__ == "__main__":
     if len(sys.argv) in (3, 5) and sys.argv[1] == "--contract-context":
         base_tip = None
+        reassessed = False
         if len(sys.argv) == 5:
-            if sys.argv[3] != "--base-tip" or not re.fullmatch(r"[0-9a-f]{40}", sys.argv[4]):
-                print("usage: verify-sdk.py --contract-context <card> [--base-tip <full-sha>]",
+            if sys.argv[3] not in ("--base-tip", "--reassessment-base-tip") or not re.fullmatch(r"[0-9a-f]{40}", sys.argv[4]):
+                print("usage: verify-sdk.py --contract-context <card> [(--base-tip | --reassessment-base-tip) <full-sha>]",
                       file=sys.stderr)
                 raise SystemExit(1)
             base_tip = sys.argv[4]
-        context, code = contract_check_context(Path(sys.argv[2]), base_tip)
+            reassessed = sys.argv[3] == "--reassessment-base-tip"
+        context, code = contract_check_context(Path(sys.argv[2]), base_tip, reassessed=reassessed)
         print(context)
         # 65 means the candidate alone was refused; only the classification
         # with a base tip returns it, never a checker's own status.

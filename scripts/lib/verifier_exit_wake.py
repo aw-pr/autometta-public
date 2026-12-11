@@ -1,4 +1,4 @@
-"""Wait for a recorded verifier PID and publish a best-effort scan hint."""
+"""Wait for a recorded verifier or repair-role PID and publish a scan hint."""
 
 from contextlib import closing
 import json
@@ -9,8 +9,36 @@ import sys
 import time
 
 
-def main(repo, entry, registration_id, pid, stage, budget):
-    if pid <= 0:
+def start_observer(repo, entry, registration, stage):
+    subprocess.Popen(
+        [sys.executable, __file__, repo, str(entry), registration["registration_id"],
+         str(registration["pid"]), stage, str(registration["budget_seconds"]), registration["role"]],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        close_fds=True, start_new_session=True,
+    )
+
+
+def registration_matches(registration, pid, stage, role):
+    return (
+        isinstance(registration, dict)
+        and registration.get("role") == role
+        and registration.get("pid") == pid
+        and isinstance(registration.get("card_path"), str)
+        and Path(registration["card_path"]).stem == stage
+    )
+
+
+def start_registered_repair(repo, pid, stage, role):
+    if pid <= 0 or role not in ("fixer", "referee"):
+        return
+    entry = Path(repo) / "state" / "active-agents" / f"{pid}.json"
+    registration = json.loads(entry.read_text(encoding="utf-8"))
+    if registration_matches(registration, pid, stage, role) and registration.get("registration_id"):
+        start_observer(repo, entry, registration, stage)
+
+
+def main(repo, entry, registration_id, pid, stage, budget, role="verifier"):
+    if pid <= 0 or not registration_id or role not in ("verifier", "fixer", "referee"):
         return
     scripts = Path(__file__).resolve().parent.parent
     budget = int(budget) or 600
@@ -29,14 +57,15 @@ def main(repo, entry, registration_id, pid, stage, budget):
     def current_registration():
         state = run(["yq", "-o=json", ".", str(Path(repo) / "state" / "state.yaml")], capture=True)
         recorded = any(
-            row.get("id") == stage and row.get("status") == "in_progress"
-            and row.get("verifier_pid") == pid
+            row.get("id") == stage and row.get(f"{role}_pid") == pid
+            and (role != "verifier" or row.get("status") == "in_progress")
             for row in json.loads(state.stdout).get("stages", [])
         )
         if not recorded:
             return False
         registration = json.loads(Path(entry).read_text(encoding="utf-8"))
-        return isinstance(registration, dict) and registration.get("registration_id") == registration_id
+        return (registration_matches(registration, pid, stage, role)
+                and registration.get("registration_id") == registration_id)
 
     subscriber('tick_request_dir_safe "$(tick_request_dir)" && enabled_subscriber_for_repo "$2"')
     if not current_registration():
@@ -50,7 +79,7 @@ def main(repo, entry, registration_id, pid, stage, budget):
         try:
             queue.control([watch], 0, 0)
         except ProcessLookupError:
-            # The spawn may already have reaped a fast verifier.
+            # The dispatch process may exit before its PID is published.
             pass
         else:
             events = queue.control(None, 1, max(0, deadline - time.monotonic()))
@@ -62,10 +91,14 @@ def main(repo, entry, registration_id, pid, stage, budget):
 
 
 if __name__ == "__main__" and sys.platform == "darwin":
-    repo, entry, registration_id, pid, stage, budget = sys.argv[1:]
     try:
-        main(repo, entry, registration_id, int(pid), stage, budget)
-    except (OSError, ValueError, subprocess.SubprocessError):
+        if sys.argv[1] == "--registered-repair":
+            repo, pid, stage, role = sys.argv[2:]
+            start_registered_repair(repo, int(pid), stage, role)
+        else:
+            repo, entry, registration_id, pid, stage, budget, *role = sys.argv[1:]
+            main(repo, entry, registration_id, int(pid), stage, budget, *role)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         # Registration, observation and delivery are advisory. The timer
         # will reconcile an exit even if any of them fail.
         pass

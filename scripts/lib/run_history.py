@@ -18,7 +18,7 @@ from lifecycle_events import run_finished
 REF = "refs/autometta/run-history"
 RENDERER = Path(__file__).resolve().parents[1] / "run-summary.sh"
 RUN = re.compile(r"run-[0-9]{8}-[0-9]{6}")
-CAPS = {"token-cap", "tick-cap", "idle-tick-cap", "wall-clock-cap", "failure-cap"}
+CAPS = {"token-cap", "tick-cap", "idle-tick-cap", "failure-cap"}
 AUTHOR = {"GIT_AUTHOR_NAME": "Phat Controller", "GIT_AUTHOR_EMAIL": "phat-controller@local"}
 
 

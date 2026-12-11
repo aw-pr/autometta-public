@@ -4,10 +4,11 @@ set -euo pipefail
 IFS=$'\n\t'
 
 smoke_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+tmp_root="$(mktemp -d)"
+export AUTOMETTA_HOME="$tmp_root/controller" PHAT_CONTROLLER_HOME="$tmp_root/controller"
 # shellcheck source=./tick.sh
 source "$smoke_dir/tick.sh"
 
-tmp_root="$(mktemp -d)"
 repo_root="$tmp_root/subscriber"
 stage_id="99-state-symlink-smoke"
 work_dir="$tmp_root/subscriber-run-$stage_id"

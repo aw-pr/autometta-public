@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -37,7 +38,7 @@ class EscalationContextTests(unittest.TestCase):
             (self.home / "subscribers" / (repo.name + ".yaml")).write_text(
                 f'repo_path: "{repo}"\nweight: 1\nenabled: true\n'
             )
-        self.env = dict(os.environ, AUTOMETTA_HOME=str(self.home),
+        self.env = dict(os.environ, AUTOMETTA_HOME=str(self.home), PHAT_CONTROLLER_HOME=str(self.home),
                         AUTOMETTA_ESCALATIONS=str(self.pending.parent))
         self.env.pop("AUTOMETTA_ESCALATION_HOOK", None)
 
@@ -49,7 +50,16 @@ class EscalationContextTests(unittest.TestCase):
     def invoke(self, event="UserPromptSubmit", family="claude", session="session-one", **kwargs):
         payload = dict(session_id=session, hook_event_name=event, cwd=str(self.repo))
         payload.update(kwargs)
-        result = subprocess.run([str(HOOK), "--live", family], input=json.dumps(payload),
+        wrapper = """import runpy, sys
+lib, hook, family = sys.argv[1:]
+sys.path.insert(0, lib)
+import session_context
+session_context.headless_ancestor = lambda: False
+sys.argv = [hook, family]
+runpy.run_path(hook, run_name="__main__")
+"""
+        command = [sys.executable, "-c", wrapper, str(SCRIPTS / "lib"), spec.origin, family]
+        result = subprocess.run(command, input=json.dumps(payload),
             env=self.env, text=True, capture_output=True, check=True, timeout=10)
         self.assertEqual(result.stderr, "")
         if not result.stdout:

@@ -19,12 +19,28 @@ lesson learned in stage 12 that nothing can query does not reach stage 40.
 
 `scripts/tick.sh` is the only automated writer, and it writes at exactly two
 moments. On a verifier PASS it records a `verified-by` line naming the
-verifier that cleared the stage, and, when the card or the commit subject
-names an earlier stage this one repairs, a `fixed-by` or `supersedes` line
-for that. On a verifier FAIL it records a `failed-criterion` line citing the
-verifier envelope. Nothing else in the loop appends, and no worker should:
+verifier that cleared the stage, the stage's `measured` spend facts, and,
+when the card or the commit subject names an earlier stage this one repairs
+or replaces, a `fixed-by` or `supersedes` line for that. The object of that
+`supersedes` line is the older stage's id. On a verifier FAIL it records a `failed-criterion` line citing the
+verifier envelope, with one exception: a FAIL that holds a `NOT JUDGED` or
+`OPERATOR` entry and no `FAIL` entry names no failed criterion and queues
+nothing. Nothing else in the loop appends, and no worker should:
 a worker writes deliverables, and the ledger is a statement about work that
 has already been judged.
+
+In every fact and commit message it writes, the tick makes absolute paths
+inside the subscriber checkout or stage worktree repo-relative. Either root
+becomes `.`. Other paths under the home directory start with `~/`. The tick
+redacts evidence before shortening it and redacts spooled facts on landing.
+
+Recording is opt-in by directory. The tick writes facts only for a repo that
+has a `memory/` directory (`facts_ledger_enabled` in `scripts/tick.sh`). On a
+PASS it tests the run worktree, so the directory has to be tracked on the
+base branch; on a FAIL it tests the subscriber checkout. A subscriber without
+`memory/` lands and fails stages exactly as before; the verdict facts are
+skipped, `verified-by` and the repair relations on a PASS and
+`failed-criterion` on a FAIL.
 
 The tick reads a repair relation from a card metadata line when the card
 declares one,
@@ -100,6 +116,7 @@ it, which is why both exist.
 The ledger is never edited and never reordered. A wrong fact is corrected by
 appending two lines: the replacement fact, then a `supersedes` line carrying
 the same `subject`, whose `object` is the `source` of the line being retired
+(unlike the tick's stage-level `supersedes`, which names a stage id)
 and whose own `source` is the commit making the correction. A reader
 gathering facts about a subject drops any line whose `source` is named that
 way. Editing in place would break every `source` a reader has already cited,

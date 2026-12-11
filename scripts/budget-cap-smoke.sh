@@ -36,8 +36,9 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Cap resolution consults the live controller home (host default, drain
 # mode), so an active drain on the real host would unblow every fixture
 # cap here. Pin the controller home to an empty sandbox first.
-PHAT_CONTROLLER_HOME="$(mktemp -d)"
-export PHAT_CONTROLLER_HOME
+PHAT_CONTROLLER_HOME="$(mktemp -d "${TMPDIR:-/tmp}/autometta-smoke.XXXXXX")"
+trap 'rm -rf "$PHAT_CONTROLLER_HOME"' EXIT
+export AUTOMETTA_HOME="$PHAT_CONTROLLER_HOME" PHAT_CONTROLLER_HOME
 
 # shellcheck source=./budget.sh
 source "$script_dir/budget.sh"

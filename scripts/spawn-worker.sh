@@ -30,7 +30,7 @@ source "$script_dir/quota-window.sh"
 # Exit codes: 1 is a dispatch configuration fault (bad card, missing tool,
 # unresolved auth route). 4 is the provider-window reserve refusing to start
 # a new card because this family's window is past the reserve line; nothing
-# was spawned and nothing was written. A tick never sees 4 (it applies the
+# was spawned and no stage state was written. A tick never sees 4 (it applies the
 # gate itself and marks its spawns AUTOMETTA_RESERVE_GATED=1); a manual
 # orchestrator does, and may override with AUTOMETTA_IGNORE_RESERVE=1.
 
@@ -158,6 +158,44 @@ update_stage_worker_pid() {
     "$state_path"
 }
 
+notice_changed_card() {
+  local repo_root="$1" state_path="$2" stage_id="$3" card_path="$4"
+  local queued queued_card queued_assertions run_id current_card test_file current_assertions changes=""
+  [[ -f "$state_path" ]] || return 0
+  queued="$(STAGE_ID="$stage_id" yq -r '
+    .stages[] | select(.id == strenv(STAGE_ID) and .queued_card_sha256 != null) |
+    [.queued_card_sha256, (.queued_assertions_digest // "null"), (.run_id // "")] | @tsv
+  ' "$state_path" 2>/dev/null)" || return 0
+  [[ -n "$queued" ]] || return 0
+  IFS=$'\t' read -r queued_card queued_assertions run_id <<<"$queued"
+
+  current_card="$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' <"$card_path")" || return 0
+  test_file="$(sed -n 's/^- \*\*Test file:\*\* //p' "$card_path" | head -n1)" || return 0
+  test_file="${test_file#\`}"
+  test_file="${test_file%\`}"
+  current_assertions=null
+  if [[ -n "$test_file" && "$test_file" != "None" ]]; then
+    current_assertions="$(sed -n 's/^- \*\*Assertions digest:\*\* //p' "$card_path" | head -n1)" || return 0
+    current_assertions="${current_assertions#\`}"
+    current_assertions="${current_assertions%\`}"
+    [[ "$current_assertions" =~ ^sha256:[0-9a-f]{64}$ ]] || current_assertions=null
+  fi
+
+  if [[ "$queued_card" != "$current_card" ]]; then
+    changes=" card sha256 ${queued_card:0:12} -> ${current_card:0:12}"
+  fi
+  if [[ "$queued_assertions" != "$current_assertions" ]]; then
+    queued_assertions="${queued_assertions#sha256:}"
+    current_assertions="${current_assertions#sha256:}"
+    changes+=" assertions digest ${queued_assertions:0:12} -> ${current_assertions:0:12}"
+  fi
+  [[ -n "$changes" ]] || return 0
+  local summary="card changed since queue: ${stage_id}:${changes}"
+  log_msg "$summary"
+  python3 -B "$script_dir/lib/lifecycle_events.py" card-changed "$repo_root" \
+    "$current_card" "$stage_id" "$run_id" "$summary" "$card_path" 2>/dev/null || true
+}
+
 main() {
   local role=worker auth_role=worker
   if [[ "${1:-}" == --role && ( "${2:-}" == fixer || "${2:-}" == referee ) ]]; then
@@ -184,6 +222,9 @@ main() {
   local worker_identity stage_id family prompt log_path pid effort
   worker_identity="$(extract_worker_identity "$card_path")"
   stage_id="$(extract_stage_id "$card_path")"
+  if [[ "$role" == worker ]]; then
+    notice_changed_card "$repo_root" "$state_path" "$stage_id" "$card_path"
+  fi
   family="$(worker_family "$worker_identity")"
   if [[ "$role" == fixer ]]; then
     local fixer
@@ -202,7 +243,7 @@ main() {
     auth_role=verifier
   fi
   if ! quota_spawn_permits "$repo_root" "$family" "$card_path"; then
-    log_msg "worker ${stage_id} (${family}) not started: ${QUOTA_GATE_REASON}"
+    log_msg "$role ${stage_id} (${family}) not started: ${QUOTA_GATE_REASON}"
     log_msg "  no new card starts past its quota gate; AUTOMETTA_IGNORE_RESERVE=1 overrides only the legacy reserve"
     exit 4
   fi
@@ -217,7 +258,7 @@ main() {
   fi
   effort_argv_for_family "$family" "$effort"
   if [[ ${#AUTOMETTA_EFFORT_ARGV[@]} -gt 0 ]]; then
-    log_msg "worker effort: ${effort} (${stage_id})"
+    log_msg "$role effort: ${effort} (${stage_id})"
   fi
   local requires_gui codex_sandbox requires_network requires_agent_home
   if [[ "$role" == referee ]]; then
@@ -229,17 +270,17 @@ main() {
   fi
   codex_sandbox="$(resolve_codex_sandbox_for_card "$repo_root" "$requires_gui")"
   if [[ "$codex_sandbox" == "danger-full-access" ]]; then
-    log_msg "worker runs codex unsandboxed: card declares Requires GUI (${stage_id})"
+    log_msg "$role runs codex unsandboxed: card declares Requires GUI (${stage_id})"
   fi
   [[ "$role" != referee ]] || codex_sandbox=workspace-write
   codex_network_argv_for_card "$requires_network" "$codex_sandbox"
   codex_approval_argv
   if [[ ${#AUTOMETTA_CODEX_NETWORK_ARGV[@]} -gt 0 ]]; then
-    log_msg "worker keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
+    log_msg "$role keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
   fi
   codex_agent_home_argv_for_card "$requires_agent_home" "$codex_sandbox"
   if [[ ${#AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]} -gt 0 ]]; then
-    log_msg "worker may write the agent home dir: card declares Requires agent home (${stage_id})"
+    log_msg "$role may write the agent home dir: card declares Requires agent home (${stage_id})"
   fi
   if [[ "$role" == referee ]]; then
     local referee_dir
@@ -365,7 +406,7 @@ main() {
       ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} claude --model "$(claude_model_for_identity "$worker_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
       ;;
     *)
-      log_msg "unsupported worker family for identity: ${worker_identity}"
+      log_msg "unsupported $role family for identity: ${worker_identity}"
       exit 1
       ;;
   esac

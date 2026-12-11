@@ -43,7 +43,7 @@ sessions="$fixture/codex-sessions"
 mkdir -p "$controller/subscribers" "$controller/dashboard" \
   "$target_repo/state/active-agents" "$target_repo/state/recent-agents" \
   "$cold_repo/state/active-agents" "$cold_repo/state/recent-agents" \
-  "$sessions/2026/08/25"
+  "$sessions/2026/08/25" "$fixture/home" "$fixture/quota"
 
 cat > "$target_repo/state/cost-log.jsonl" <<'EOF'
 {"stage_id":"ordinary-1","role":"worker","total_tokens":1824717,"usage_status":"recorded"}
@@ -87,6 +87,11 @@ EOF
 printf 'repo_path: "%s"\nenabled: true\n' "$target_repo" \
   > "$controller/subscribers/replay-repo.yaml"
 export PHAT_CONTROLLER_HOME="$controller"
+export AUTOMETTA_HOME="$controller"
+export HOME="$fixture/home" AI_QUOTA_DIR="$fixture/quota"
+export AUTOMETTA_CODEX_SESSIONS="$sessions"
+export AUTOMETTA_CODEX_LIVE_READ=0 AUTOMETTA_CLAUDE_LIVE_READ=0
+export AUTOMETTA_OUTLIER_KILL_MULTIPLE=0 AUTOMETTA_OUTLIER_TOTAL_KILL_MULTIPLE=0
 export AUTOMETTA_CODEX_TRANSCRIPT_ROOTS="$sessions"
 
 printf '== live outlier ==\n'
@@ -113,8 +118,9 @@ check "repo ticker ESCALATIONS carries the live warning" \
   "$([[ "$escalations" == *"OUTLIER"* && "$escalations" == *"63-one-ticker"* ]] && printf ok || printf '%s' "$escalations")"
 check "ticker names the figure, multiple and role baseline" \
   "$([[ "$escalations" == *"45.8M"* && "$escalations" == *"25.1x worker median"* ]] && printf ok || printf '%s' "$escalations")"
+tick_heartbeat="$(sed -n '/^run_heartbeat() {/,/^}/p' "$script_dir/tick.sh")"
 check "tick routes heartbeat warning text through its existing logger" \
-  "$({ grep -q 'heartbeat_output=.*heartbeat.sh' "$script_dir/tick.sh" && grep -q 'log "heartbeat: \$heartbeat_line"' "$script_dir/tick.sh"; } && printf ok || printf missing)"
+  "$([[ "$tick_heartbeat" == *'heartbeat_output="$('*'"$script_dir/heartbeat.sh" "$repo_root"'*'log "heartbeat: $heartbeat_line"'*'done <<<"$heartbeat_output"'* ]] && printf ok || printf missing)"
 
 printf '\n== cold start ==\n'
 head -n 4 "$target_repo/state/cost-log.jsonl" > "$cold_repo/state/cost-log.jsonl"
@@ -132,9 +138,14 @@ check "fewer than five comparable rows emits no warning" \
 check "cold-start report records no baseline and no outlier flag" \
   "$(jq -r 'if .baselines.worker.comparable_rows == 3 and .baselines.worker.median_tokens == null and all(.entries[]; (.flags | index("token-outlier")) == null) then "ok" else "warned" end' "$cold_repo/state/heartbeat.json")"
 
-wait "$agent_pid"
+agent_rc=0
+wait "$agent_pid" || agent_rc=$?
 agent_pid=""
-check "the warned agent runs to natural completion" "ok"
+if (( agent_rc == 0 )); then
+  check "the warned agent runs to natural completion" ok
+else
+  check "the warned agent runs to natural completion" "exit $agent_rc"
+fi
 
 if ((fail_count > 0)); then
   printf '\nFAIL outlier-warning smoke: %d assertion(s) failed\n' "$fail_count"

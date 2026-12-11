@@ -3,8 +3,8 @@ set -euo pipefail
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=resolve-root.sh
-. "$script_dir/resolve-root.sh"
+# shellcheck source=budget.sh
+. "$script_dir/budget.sh"
 controller_home="$(autometta_controller_home)"
 subscribers_dir="$controller_home/subscribers"
 controller_log_dir="$controller_home/log"
@@ -145,6 +145,32 @@ print_awaiting_integration() {
   ' "$state_file" 2>/dev/null || true
 }
 
+print_operator_hold() {
+  local detail
+  if detail="$(budget_hold_detail "$1" 2>/dev/null)" && [[ -n "$detail" ]]; then
+    printf '  operator hold: %s\n' "$detail"
+  fi
+}
+
+live_agent_lines() {
+  local repo_root="$1"
+  local entry fields pid role family stage
+  for entry in "$repo_root"/state/active-agents/*.json; do
+    [[ -f "$entry" && -r "$entry" ]] || continue
+    fields="$(jq -ers '
+      select(length == 1) | .[0] | select(type == "object")
+      | select(.pid | type == "number" and . > 0 and . <= 2147483647 and . == floor)
+      | select(all(.role, .family, .card_path; type == "string" and length > 0))
+      | [.pid, .role, .family, (.card_path | split("/") | last | rtrimstr(".md"))]
+      | @tsv
+    ' "$entry" 2>/dev/null)" || continue
+    IFS=$'\t' read -r pid role family stage <<< "$fields"
+    if [[ -n "$stage" ]] && kill -0 "$pid" 2>/dev/null; then
+      printf '  in flight: %s %s %s %s\n' "$role" "$family" "$pid" "$stage"
+    fi
+  done
+}
+
 print_repo() {
   local subscriber_file="$1"
   local enabled repo_root repo_name state_file budget_file current_stage halted halt_reason tick_count failures status worker_pid verifier_pid pid_summary log_path
@@ -156,14 +182,21 @@ print_repo() {
   budget_file="$repo_root/state/budget.json"
 
   if [[ "$enabled" != "true" ]]; then
-    if (( status_width < 80 )); then print_compact_repo "$repo_name" off - - - -
-    else printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "off" "-" "-" "-" "-"; fi
+    local agent_lines
+    agent_lines="$(live_agent_lines "$repo_root")"
+    status="-"
+    [[ -z "$agent_lines" ]] || status="in-flight"
+    if (( status_width < 80 )); then print_compact_repo "$repo_name" off - "$status" - -
+    else printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "off" "-" "$status" "-" "-"; fi
+    [[ -z "$agent_lines" ]] || printf '%s\n' "$agent_lines"
+    print_operator_hold "$repo_root"
     return 0
   fi
 
   if [[ ! -f "$state_file" ]]; then
     if (( status_width < 80 )); then print_compact_repo "$repo_name" missing - - - "$state_file"
     else printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "missing" "-" "-" "-" "$state_file"; fi
+    print_operator_hold "$repo_root"
     return 0
   fi
 
@@ -173,6 +206,10 @@ print_repo() {
   tick_count="$(state_value "$state_file" '.tick_count // 0')"
   failures="-"
   if [[ -f "$budget_file" ]]; then
+    if jq -e '.halted == true' "$budget_file" >/dev/null 2>&1; then
+      halted=true
+      halt_reason="$(jq -r '.halt_reason // "unknown"' "$budget_file")"
+    fi
     failures="$(jq -r '.consecutive_failures // 0' "$budget_file" 2>/dev/null || printf '-')"
   fi
 
@@ -212,6 +249,11 @@ print_repo() {
     print_compact_repo "$repo_name" on "$current_stage" "$status" "tick:${tick_count}/fail:${failures}" "$pid_summary"
   else
     printf '%-24s %-8s %-18s %-14s %-18s %s\n' "$repo_name" "on" "$current_stage" "$status" "ticks:${tick_count}/fail:${failures}" "$pid_summary $log_path"
+  fi
+  print_operator_hold "$repo_root"
+  local overrun
+  if overrun="$(budget_overrun "$repo_root" --read-only)" && [[ -n "$overrun" ]]; then
+    printf '  budget overrun: %s\n' "$overrun"
   fi
   [[ -z "$repair_lines" ]] || printf '%s\n' "$repair_lines"
   if [[ -r "$repo_root/state/quota-window.json" ]]; then

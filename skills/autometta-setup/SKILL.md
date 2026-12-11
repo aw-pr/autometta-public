@@ -149,7 +149,7 @@ Pass 2 adds the autonomous tick loop. Install the `autometta` CLI from the canon
 
 Headline checklist (refer to `docs/setup.md` in Autometta for details):
 
-1. Confirm dependencies: `bash` 3.2+, `jq`, `git`, `codex`, `claude`, `python3`, `yq`, `agent-whoami`, `op-fetch` and `op` (1Password CLI); `tmux` is optional, for the attach viewer. `autometta check-deps` does this in one shot.
+1. Confirm dependencies: `bash` 3.2+, `jq`, `git`, `codex`, `claude`, `python3`, `yq`, `agent-whoami`, `op-fetch` and `op` (1Password CLI); `tmux` is optional, for the attach viewer. `autometta check-deps` does this in one shot. Cat Herdr (https://github.com/aw-pr/cat-herdr) is the recommended day-to-day view of chats and runs; it is a separate optional install that needs `tmux` and `yq` version 4, and the built-in viewer, terminal UI and dashboard work without it.
 2. Run `scripts/install-homebrew-local.sh` from the Autometta checkout.
 3. Run `autometta init <target-repo-root>` to create host state if needed and register the repo.
 4. Confirm the target repo has a gitignored `.autometta.local.yaml` manifest.
@@ -163,10 +163,11 @@ If `state/budget.json` halts mid-run, `autometta tick --reset-halt` clears it. T
 
 Every subscribed repo picks a verification tier per family in
 `.autometta.local.yaml` (`auth.<family>.mode`), and the choice should start
-from measurement, not folklore: Autometta's own "Billing routes" table in
-`README.md` (backed by `docs/verifier-bake-off.md`) is the current
-recommendation, and it applies unchanged to an adopter repo. Point a new
-subscriber at that table rather than restating the numbers here: they will
+from measurement, not folklore: section 7 of Autometta's `docs/setup.md`
+describes the routes, and the Recommendation section of
+`docs/verifier-bake-off.md` is the measured, dated
+recommendation. It applies unchanged to an adopter repo. Point a new
+subscriber at those two rather than restating the numbers here: they will
 drift out of step with the bake-off's own re-runs if duplicated. The
 one-line version: `auth.codex.mode: local` (`gpt-oss:120b`) is the
 measurement-backed free default for mechanical-acceptance stages; keep a
@@ -183,7 +184,7 @@ Code and Codex lifecycle hooks. Without mcp-hub, run Autometta's
 `--check --family all` verifies the hook entries without changing settings.
 Hooks deliver new or changed escalations and lifecycle notices at session start, on user prompts and
 after tools. Optional `scripts/wakeups.sh enable` registration adds native Claude
-`asyncRewake` and Codex queue delivery. Use `--fleet` for a fleet fallback.
+`asyncRewake` and Codex queue delivery. Use `--fleet` to explicitly claim the fleet slot.
 One outstanding wake per chat and a 120-second fleet cooldown apply within
 rolling fleet caps of 15/hour and 72/day. Routine wakes may use up to six/hour
 and 24/day and expire after 15 minutes. Confirmed actions take priority and can
@@ -211,6 +212,7 @@ Most adopters should not choose a token cap at all. `autometta init-host` asks f
 - **What the daily cap is for.** Catching a runaway, not budgeting a project. It is the number that stops a loop which has started spending without producing, and nothing about a healthy run should ever approach it.
 - **Why it is a host decision.** The machine has one provider window and the caps compete for it, so a number chosen per repo is a number chosen without seeing the others. Autometta's own fleet ended up carrying 3,000,000 / 8,000,000 / 100,000,000 / 150,000,000 across five subscribers, and nothing recorded why any of them held. That spread was accumulated history, not policy.
 - **When a repo should override.** Only where it genuinely differs, and say so in the commit that sets it: a repo doing deliberately cheap doc work, or one whose stages are known to be far larger than the fleet average. Setting `token_cap_total` in `state/budget.json` wins over the host default.
+- **Cost tolerance is a reading, not a control.** `autometta cost-tolerance show <repo>` prints the selected profile (`low`, `medium` or `high`, default `high`) beside the caps in force and where each comes from. It is read-only and no gate enforces the profile yet, so the caps above are still what binds.
 - **A missing cap inherits, it does not free.** Resolution runs drain, then repo, then host default, then a floor of 20,000,000. There is no unlimited resting state.
 
 **A drain is not a raised cap.** Deliberately spending the provider window down overnight is a different intent from catching a runaway, and it gets its own mode rather than a bigger number in `budget.json`:

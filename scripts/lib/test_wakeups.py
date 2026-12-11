@@ -3,6 +3,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import hashlib
 import importlib.util
 import json
 import os
@@ -213,6 +214,77 @@ class WakeupTests(unittest.TestCase):
     def set_limits(self, chosen):
         (wakeups.directory() / "limits.json").write_text(json.dumps(chosen))
 
+    def test_chat_share_counts_only_matching_routine_attempts_in_the_last_day(self):
+        self.set_limits(dict(chat_routine_daily_cap=1))
+        older = self.now - wakeups.HOUR
+        self.state["attempts"] = [
+            dict(at=self.now - wakeups.DAY, session="chat"),
+            dict(at=older, session="chat", family="claude"),
+            dict(at=older, session="other", family="codex"),
+            {"at": older, "session": "chat", "class": "action"},
+        ]
+        jobs = wakeups.reserve_next(self.state, [self.event()], self.now, wakeups.limits(),
+                                   in_flush=False, ready=lambda owner: True)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(self.state["attempts"][-1]["family"], "codex")
+        self.owner["pending"] = None
+        now = self.now + wakeups.COOLDOWN
+        event = self.event(1, at=now - 20)
+        self.assertEqual(self.dispatch([event], now), [])
+        self.assertEqual(wakeups.held_routine(self.state, [event], now)[0]["reason"], "chat routine daily cap")
+
+    def test_held_broadcast_counts_once_and_uses_first_scope_with_a_held_event(self):
+        fleet = wakeups.register(self.state, "fleet", "codex", "chat", self.now - 100, self.socket_path)
+        fleet["error"] = "delivery failed"
+        broadcast = self.event(repo="fleet", kind="quota_window_cleared")
+        later = self.event(1, at=self.now - 15, repo=self.other)
+        before = json.dumps(self.state)
+        rows = wakeups.held_routine(self.state, [later, broadcast], self.now)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["scope"], rows[0]["events"], rows[0]["reason"]),
+                         (str(self.repo), 2, "delivery error latched"))
+        self.assertEqual(json.dumps(self.state), before)
+        self.owner["seen"][broadcast["id"]] = self.now
+        rows = wakeups.held_routine(self.state, [later, broadcast], self.now)
+        self.assertEqual((rows[0]["scope"], rows[0]["events"]), ("fleet", 2))
+
+    def test_held_reasons_follow_the_fleet_limits_in_priority_order(self):
+        event = self.event()
+        self.state["attempts"] = [dict(at=self.now - 200, session="chat", cards=[wakeups.card_key(event)])]
+        chosen = dict(hourly_cap=1, daily_cap=1, routine_hourly_cap=1, routine_daily_cap=1,
+                      chat_routine_daily_cap=1, card_hourly_cap=1, cooldown_seconds=201)
+        for key, reason in (("cooldown_seconds", "fleet cooldown"), ("hourly_cap", "fleet hourly cap"),
+                            ("daily_cap", "fleet daily cap"), ("routine_hourly_cap", "fleet routine hourly cap"),
+                            ("routine_daily_cap", "fleet routine daily cap"),
+                            ("chat_routine_daily_cap", "chat routine daily cap"), ("card_hourly_cap", "card hourly cap")):
+            with self.subTest(key=key):
+                self.set_limits(chosen)
+                self.assertEqual(wakeups.held_routine(self.state, [event], self.now)[0]["reason"], reason)
+                del chosen[key]
+        self.set_limits(chosen)
+        self.assertEqual(wakeups.held_routine(self.state, [event], self.now), [])
+
+    def test_held_cards_and_debounce_exclude_events_ready_for_reservation(self):
+        self.set_limits(dict(card_hourly_cap=1))
+        capped = self.event()
+        self.state["attempts"] = [dict(at=self.now - 200, cards=[wakeups.card_key(capped)])]
+        young = self.event(1, at=self.now - 3, stage="02-next")
+        mature = self.event(2, stage="03-ready")
+        held, = wakeups.held_routine(self.state, [capped, young], self.now)
+        self.assertEqual((held["events"], held["reason"]), (2, "debounce"))
+        held, = wakeups.held_routine(self.state, [capped, young, mature], self.now)
+        self.assertEqual((held["events"], held["reason"]), (1, "card hourly cap"))
+
+    def test_status_reports_unknown_when_the_event_store_cannot_be_read(self):
+        events = wakeups.home() / "lifecycle-events"
+        events.mkdir()
+        (events / "unreadable.json").write_text("{")
+        state_path = wakeups.directory() / "state.json"
+        before = state_path.read_bytes()
+        result = subprocess.check_output([wakeups.SCRIPTS / "wakeups.sh", "status"], text=True)
+        self.assertIsNone(json.loads(result)["held_routine"])
+        self.assertEqual(before, state_path.read_bytes())
+
     def test_operator_limits_replace_the_defaults_only_while_the_file_is_valid(self):
         defaults = {key: getattr(wakeups, name) for key, (name, _, _) in wakeups.LIMITS.items()}
         self.assertEqual(wakeups.limits(), defaults)
@@ -307,7 +379,7 @@ class WakeupTests(unittest.TestCase):
         self.assertIsNone(wakeups.take_claude(self.state, "claude-chat", self.now))
         owner["pending"]["status"] = "ready"
         self.assertIsNone(wakeups.take_claude(self.state, "claude-chat", self.now + wakeups.MAX_AGE + 1))
-        self.assertEqual(owner["pending"]["status"], "expired")
+        self.assertIsNone(owner["pending"])
         self.state["enabled"] = False
         self.assertIsNone(wakeups.take_claude(self.state, "claude-chat", self.now))
 
@@ -316,13 +388,7 @@ class WakeupTests(unittest.TestCase):
         wakeups.register(self.state, str(self.repo), "claude", "chat", self.now - 100)
         self.dispatch([self.event()])
         payload = dict(session_id="chat", hook_event_name="Stop", cwd=str(self.repo))
-        command = [str(wakeups.SCRIPTS / "wakeups.sh")]
-        try:
-            mock_ancestry = session_context.headless_ancestor()
-        except PermissionError:
-            mock_ancestry = True
-        if mock_ancestry:
-            command = [sys.executable, "-c", """
+        command = [sys.executable, "-c", """
 from pathlib import Path
 import runpy
 import sys
@@ -408,6 +474,109 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             waits = [hook for groups in expected["hooks"].values() for group in groups for hook in group["hooks"]
                      if hook.get("asyncRewake")]
             self.assertEqual(len(waits), 3 if family == "claude" else 0)
+
+    def test_installer_upgrades_all_old_waiters_once(self):
+        settings = self.root / "settings.json"
+        command = [str(wakeups.SCRIPTS / "install-escalation-hook.sh"), "--settings", str(settings)]
+        def install(*args):
+            return subprocess.run(command + list(args), capture_output=True, text=True)
+        self.assertEqual(install().returncode, 0)
+        current = json.loads(settings.read_text())
+        for groups in current["hooks"].values():
+            for group in groups:
+                for hook in group["hooks"]:
+                    if hook.get("asyncRewake"):
+                        hook["timeout"] = wakeups.LEASE
+        settings.write_text(json.dumps(current))
+        self.assertEqual(install("--check").returncode, 1)
+        self.assertEqual(install().returncode, 0)
+        self.assertEqual(install("--check").returncode, 0)
+        waits = [hook["timeout"] for groups in json.loads(settings.read_text())["hooks"].values()
+                 for group in groups for hook in group["hooks"] if hook.get("asyncRewake")]
+        self.assertEqual(len(waits), 3)
+        self.assertTrue(all(timeout > wakeups.LEASE_MAX for timeout in waits))
+
+    def test_broker_recognises_an_already_running_legacy_waiter(self):
+        self.state["owners"].clear()
+        owner = wakeups.register(self.state, str(self.repo), "claude", "old-chat", self.now - 100)
+        wakeups.save(self.state)
+        key = hashlib.sha256(b"old-chat").hexdigest()
+        path = wakeups.directory() / (key + ".waiter.lock")
+        with subprocess.Popen([sys.executable, "-c", """
+import fcntl, sys
+with open(sys.argv[1], 'a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print('armed', flush=True)
+    sys.stdin.read()
+""", str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as old:
+            try:
+                self.assertEqual(old.stdout.readline().strip(), "armed")
+                with patch.object(sys, "argv", ["wakeups", "flush"]), patch.object(wakeups, "repos", return_value=[]), \
+                     patch.object(wakeups, "records", return_value=[self.event()]):
+                    self.assertEqual(wakeups.main(), 0)
+                self.assertEqual(wakeups.load()["owners"][str(self.repo)]["pending"]["status"], "ready")
+            finally:
+                old.terminate()
+        self.assertFalse(wakeups.transport_ready(owner))
+
+    def test_idle_delivery_after_renewal_and_native_waiter_loss(self):
+        self.state["owners"].clear()
+        owner = wakeups.register(self.state, str(self.repo), "claude", "chat", self.now)
+        owner["expires_at"] = owner["lease_until"] = self.now + wakeups.LEASE_MAX
+        wakeups.save(self.state)
+        clock = self.root / "clock"
+        clock.write_text(str(self.now))
+        def start():
+            proc = subprocess.Popen([sys.executable, "-c", """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import wakeups
+wakeups.time.time = lambda: float(Path(sys.argv[2]).read_text())
+wakeups.interactive = lambda _: True
+sys.exit(wakeups.wait(dict(session_id="chat", hook_event_name="Stop")))
+""", str(wakeups.SCRIPTS / "lib"), str(clock)], stderr=subprocess.PIPE, text=True)
+            self.addCleanup(proc.communicate)
+            self.addCleanup(proc.kill)
+            deadline = time.monotonic() + 5
+            while not wakeups.transport_ready(owner):
+                self.assertIsNone(proc.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.01)
+            return proc
+
+        def flush(at):
+            with patch.object(sys, "argv", ["wakeups", "flush"]), patch.object(wakeups, "repos", return_value=[]), \
+                 patch.object(wakeups, "records", return_value=[self.event(at=at - 20)]), \
+                 patch.object(wakeups.time, "time", return_value=at):
+                self.assertEqual(wakeups.main(), 0)
+
+        first = start()
+        late = self.now + 13 * wakeups.HOUR
+        clock.write_text(str(late))
+        flush(late)
+        self.assertIn(wakeups.PREFIX, first.communicate(timeout=5)[1])
+        self.assertEqual(first.returncode, 2)
+        with patch.object(wakeups, "interactive", return_value=True):
+            wakeups.observe(dict(session_id="chat", hook_event_name="Stop", turn_id="ack"), "claude")
+        old = start()
+        old.kill()
+        old.wait(timeout=5)
+        state = wakeups.load()
+        at = self.now + wakeups.LEASE_MAX - 3600
+        for _ in range(3):
+            wakeups.renew(state, at)
+            at += 6 * wakeups.HOUR
+        wakeups.save(state)
+        clock.write_text(str(at))
+        flush(at)
+        self.assertEqual(wakeups.load()["attempts"], [])
+        self.assertIsNone(wakeups.load()["owners"][str(self.repo)]["pending"])
+        replacement = start()
+        flush(at)
+        self.assertIn(wakeups.PREFIX, replacement.communicate(timeout=5)[1])
+        self.assertEqual(replacement.returncode, 2)
+        self.assertEqual(wakeups.load()["owners"][str(self.repo)]["pending"]["status"], "delivered")
 
     def test_disable_enable_and_explicit_acknowledgement_preserve_spend_limits(self):
         self.dispatch([self.event()])
@@ -528,13 +697,29 @@ class WakeupPolicyTests(unittest.TestCase):
         with patch.object(wakeups, "repos", return_value=self.repos), \
              patch.object(wakeups.time, "time", return_value=self.now + offset), \
              patch.object(wakeups, "native_queue", side_effect=AssertionError("unexpected native queue")) as send:
-            wakeups.flush()
+            wakeups.flush(ready=lambda owner: True)
         send.assert_not_called()
         return wakeups.load()
 
     def clear(self, state, repo):
         state["owners"][str(repo)]["pending"] = None
         wakeups.save(state)
+
+    def test_held_routine_reports_a_live_action_on_another_scope_of_the_chat(self):
+        routine, action = self.repos
+        self.routine(routine)
+        action_ids = self.block(action)
+        self.assertTrue(action_ids)
+        state = wakeups.load()
+        state["owners"][str(action)]["session"] = routine.name
+        state["owners"][str(action)]["error"] = "queue failed"
+        events = lifecycle_events.records(self.repos)
+        held, = wakeups.held_routine(state, events, self.now + 20)
+        self.assertEqual((held["scope"], held["reason"], held["action_waiting"]),
+                         (str(routine), "delivery error latched", True))
+        state["seen_actions"].update(dict.fromkeys(action_ids, self.now))
+        held, = wakeups.held_routine(state, events, self.now + 20)
+        self.assertFalse(held["action_waiting"])
 
     def test_mixed_history_action_wins_last_slot_and_hour_releases(self):
         routine, action = self.repos
@@ -685,6 +870,21 @@ state_apply_json "$2/state/state.yaml" '.stages[0].status = "stalled"'
         state = self.flush(1050)
         self.assertEqual(state["attempts"], [])
         self.assertEqual(state["owners"][str(second)]["registered_at"], self.now + 40)
+
+    def test_unclaimed_action_rechecked_after_listener_returns(self):
+        repo = self.repos[0]
+        self.block(repo)
+        state = self.flush(20)
+        first = state["owners"][str(repo)]["pending"]["id"]
+        now = self.now + wakeups.MAX_AGE + 21
+        self.assertIsNone(wakeups.take_claude(state, repo.name, now))
+        wakeups.save(state)
+        state = self.flush(now - self.now)
+        pending = state["owners"][str(repo)]["pending"]
+        self.assertNotEqual(first, pending["id"])
+        self.assertEqual(len(state["attempts"]), 2)
+        self.assertEqual(wakeups.take_claude(state, repo.name, now), pending["message"])
+        self.assertIsNone(wakeups.take_claude(state, repo.name, now))
 
     def test_original_action_can_wait_a_full_daily_window_under_a_renewed_lease(self):
         repo = self.repos[0]

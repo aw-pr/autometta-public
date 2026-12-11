@@ -15,6 +15,7 @@ import time
 RETENTION_SECONDS = 7 * 86400
 CATCHUP_SECONDS = 15 * 60
 QUOTA_CLEARED = "quota_window_cleared"
+CARD_CHANGED_SINCE_QUEUE = "card_changed_since_queue"
 BLOCKED_STATUSES = ("stalled", "verifier_failed", "failed")
 QUEUE_SUCCESSOR = "queue-successor"
 
@@ -86,6 +87,8 @@ def records(repos):
 
 
 def actionable(record):
+    if record.get("kind") == CARD_CHANGED_SINCE_QUEUE:
+        return False
     return (record.get("kind") in ("stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_finished")
             or str(record.get("result", "")).lower() in ("fail", "partial", "unknown", "failed", "verifier_failed", "stalled"))
 
@@ -325,13 +328,17 @@ def stage_changes(repo, before, after):
             kind, summary = "stage_awaiting_integration", "Verifier PASS; awaiting integration, not landed"
         else:
             kind, summary = "stage_finished", "Stage completed; integration was not recorded"
+        details = {}
+        if kind in ("stage_landed", "stage_awaiting_integration") and stage.get("operator_criteria"):
+            details["operator_criteria"] = stage["operator_criteria"]
+            summary += ". The operator has criteria to check (" + ", ".join(stage["operator_criteria"]) + ")."
         landing_action = stage.get("landing_action") if kind == "stage_landed" else None
         episode = (stage_wake_episode(kind, stage)
                    if kind == "stage_awaiting_integration" or landing_action == QUEUE_SUCCESSOR else None)
         emit(repo, kind, episode or stage_notice_episode(kind, stage),
              stage["id"], summary=summary, commit=commit, integration=outcome, run_id=stage.get("run_id"),
              wake_action=bool(episode), landing_action=landing_action,
-             evidence=str(Path(repo) / "state/state.yaml"))
+             evidence=str(Path(repo) / "state/state.yaml"), **details)
     for run_id in {s.get("run_id") for s in stages}:
         current = [s for s in stages if s.get("run_id") == run_id]
         previous = [s for s in before.get("stages", []) if s.get("run_id") == run_id]
@@ -346,6 +353,10 @@ def main():
         mode, repo, *args = sys.argv[1:]
         if mode == "state":
             stage_changes(repo, json.loads(Path(args[0]).read_text()), json.loads(Path(args[1]).read_text()))
+        elif mode == "card-changed":
+            revision, stage, run_id, summary, card = args
+            emit(repo, CARD_CHANGED_SINCE_QUEUE, revision, stage, run_id=run_id or None,
+                 summary=summary, evidence=card, wake_action=False)
         elif mode == "halt":
             budget = json.loads((Path(repo) / "state/budget.json").read_text())
             if budget.get("halted") is not True:

@@ -261,20 +261,9 @@ fi
 variant 44-sol62-verifier \
   '- **Worker:** Codex GPT-5.6 Terra <codex-gpt-5-6-terra@local>' '- **Worker:** Claude Opus 5.5 <claude-opus-5-5@local>' \
   '- **Verifier:** Claude Sonnet 5.5 <claude-sonnet-5-5@local>' '- **Verifier:** GPT-6.2 Sol <gpt-6-2-sol@local>'
-sol62_out="$("$lint" --strict "$repo/stage-cards/44-sol62-verifier.md")" \
-  || fail "verifier-model: a GPT-6.2 Sol verifier fails --strict; it must only advise"
-printf '%s\n' "$sol62_out" | grep -q 'NOTE .*verifier-model: GPT-6.2 Sol .* is the Verifier' \
-  || fail "verifier-model: a GPT-6.2 Sol verifier carries no note: $sol62_out"
-variant 45-sol62-worker \
-  '- **Worker:** Codex GPT-5.6 Terra <codex-gpt-5-6-terra@local>' '- **Worker:** GPT-6.2 Sol <gpt-6-2-sol@local>'
-if "$lint" --strict "$repo/stage-cards/45-sol62-worker.md" | grep -q verifier-model; then
-  fail "verifier-model: a GPT-6.2 Sol worker carries the verifier note"
-fi
-variant 46-sol61-verifier \
-  '- **Worker:** Codex GPT-5.6 Terra <codex-gpt-5-6-terra@local>' '- **Worker:** Claude Opus 5.5 <claude-opus-5-5@local>' \
-  '- **Verifier:** Claude Sonnet 5.5 <claude-sonnet-5-5@local>' '- **Verifier:** GPT-6.1 Sol <gpt-6-1-sol@local>'
-if "$lint" --strict "$repo/stage-cards/46-sol61-verifier.md" | grep -q verifier-model; then
-  fail "verifier-model: a GPT-6.1 Sol verifier carries the note"
-fi
+sol62_out="$("$lint" --strict "$repo/stage-cards/44-sol62-verifier.md" 2>&1)" \
+  && [[ "$sol62_out" != *verifier-model* ]] \
+  && printf '%s\n' "$sol62_out" | grep -Eq '^card-lint: OK ' \
+  || fail "a GPT-6.2 Sol verifier must be reported OK under --strict without a verifier-model note: $sol62_out"
 
 printf 'PASS: card-lint finds each card-defect class once, and only when it is there\n'

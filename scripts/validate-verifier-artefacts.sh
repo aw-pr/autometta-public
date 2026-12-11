@@ -9,10 +9,16 @@ schema_path="$repo_root/schemas/verifier.json"
 if [[ $# -gt 0 ]]; then
   files=("$@")
 else
-  files=("$repo_root"/state/verifiers/*.json)
+  files=()
+  for file in "$repo_root"/state/verifiers/*.json; do
+    case "$file" in
+      *.as-written.json|*-classify.json) ;;
+      *) files+=("$file") ;;
+    esac
+  done
 fi
 
-python3 - "$schema_path" "${files[@]}" <<'PY'
+python3 - "$schema_path" ${files[@]+"${files[@]}"} <<'PY'
 from __future__ import annotations
 
 import json

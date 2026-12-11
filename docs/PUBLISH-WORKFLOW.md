@@ -45,6 +45,33 @@ reviewable PR; it does not replace the human merge decision with a sentinel or
 attestation flag. Keep the public default branch protected on the forge as
 well as locally. No force-push or guard bypass belongs in this workflow.
 
+After the public PR merges, fast-forward `publish` to the merge so the next
+PR starts from what the public branch holds. The forge's merge commit has
+`publish` as its second parent and the same tree, so this is a fast-forward
+with no new commit; `publish-sync.sh` keeps its watermark and the next PR
+shows only new work:
+
+```sh
+git fetch public main
+git push . public/main:publish     # refuses anything but a fast-forward
+git push origin publish            # private backup
+```
+
+Do it before the next `publish-sync.sh --apply`. If `publish` has already
+moved on, skip it: that PR's merge commit stays outside `publish` until the
+next merge, which descends from `publish` and is absorbed then.
+`scripts/monitoring/check-public-mirror.sh` accepts unabsorbed PR merges and
+prints this command when it applies.
+
+Then close out the publish checklist according to what the PR ships.
+
+- **Versioned PR.** Use [Tagging a release](#tagging-a-release) for the
+  announced version and the published commit that contains it. Before marking
+  the release complete, verify on the public repository that the version tag
+  resolves to that commit and that a published GitHub release exists for the
+  same tag.
+- **Ordinary PR.** Confirm the PR merged. No release is owed.
+
 The replay helper may report a conflict or a tree mismatch. Stop and inspect
 it; do not skip a public change merely to make the gate pass. Its final public
 paths must match the intended source, with only the declared private paths
@@ -55,12 +82,13 @@ removed. See mcp-hub's `docs/PUBLISH-SYNC.md` for the helper's detailed contract
 Releases are **tags on the linear history plus GitHub release notes**, not squashed commits. Preserve the atomic, per-agent-authored commits: the cross-family commit trail is part of what this repo demonstrates, so there is no per-release squash.
 
 ```sh
-git tag -a vX.Y.Z -m "vX.Y.Z - <summary>" <commit>   # annotate the published commit
+published_commit='PUBLISHED_COMMIT_SHA'             # substitute the full public commit SHA
+git tag -a vX.Y.Z -m "vX.Y.Z - <summary>" "$published_commit"
 git push origin vX.Y.Z                                # private backup
 # The gate blocks tag pushes to PUB (only the PR-source branch may be pushed
 # in pr mode, only main in direct mode), so make the public
-# release via gh, which creates the tag server-side at main's tip:
-gh release create vX.Y.Z --repo PUB_MATCH --target main \
+# release via gh, which creates the tag server-side at the published commit:
+gh release create vX.Y.Z --repo PUB_MATCH --target "$published_commit" \
   --title "vX.Y.Z - <summary>" --notes "<release notes>"
 ```
 
@@ -102,7 +130,7 @@ Other guard keys:
 | `publishguard.privatefile` | `HANDOFF.md` | Repeatable. A path that must not be in any tree pushed to PUB; the push is rejected if it is. |
 | `publishguard.historymode` | `preserve` | `preserve` or `squash`; informational in the hook, surfaced in its error text. `install-guards.sh` seeds it. |
 
-`scripts/install-guards.sh` reads these and writes the `git publish` alias (`push PRIV publish && PUBLISH_GUARD_OK=1 push PUB publish:main`). The alias only completes on a `direct` boundary; under `pr` its second push is the one the hook rejects, so use the "Normal publish" recipe instead. If `publicmatch` or `publicremote` are unset, the alias is left inert and the pre-push hook is a no-op on all remotes. That is the correct state on a fresh clone before the operator has set the public-remote details.
+`scripts/install-guards.sh` reads these and writes two aliases. `git publish-pr` pushes `publish` to PRIV, pushes it to PUB as the PR source and prints the `gh pr create` command to run next. `git publish` is the same PR flow under the default `pr` boundary; under `direct` it is the sentinel push (`push PRIV publish && PUBLISH_GUARD_OK=1 push PUB publish:main`). Neither alias runs `gh`, and under `pr` neither pushes public `main`. The "Normal publish" recipe above is the same flow written out. If `publicmatch` or `publicremote` are unset, no alias is written and the pre-push hook is a no-op on all remotes. That is the correct state on a fresh clone before the operator has set the public-remote details.
 
 ## What is private, and how
 
@@ -111,11 +139,14 @@ Other guard keys:
   and runtime contents under `state/`. Tracked state README/marker files describe
   the contract; they are not live runtime snapshots.
 - **Tracked private records:** `HANDOFF.md`, `RUNBOOK.md`, `runs/` and `archive/`
-  remain portable on the private working line. Declare these file or directory
-  paths with repeatable `publishguard.privatefile` settings. The replay helper
-  strips them; the pre-push guard rejects their presence in the candidate tree.
+  remain portable on the private working line. So do the proposals ledger
+  (`memory/proposals.jsonl`), whose evidence points at runs in private
+  repositories, and the review notes under `docs/reviews/`. Declare these file
+  or directory paths with repeatable `publishguard.privatefile` settings. The
+  replay helper strips them; the pre-push guard rejects their presence in the
+  candidate tree.
 - **Public review material:** `stage-cards/`, templates, smoke tests, design
-  notes and shared `memory/` are part of the public project. Keep actual home
+  notes and the rest of shared `memory/` are part of the public project. Keep actual home
   paths, credentials and private service references out of them. Test fixtures
   and configuration examples must use placeholders.
 
@@ -128,7 +159,7 @@ leaving a local setting that the next policy refresh will undo.
 ## Fresh-clone setup (one time)
 
 1. `bash scripts/install-guards.sh` - installs every hook in `scripts/git-hooks/` and seeds a toothless `.publish-guard.local` from the example. The gate stays inert until step 2.
-2. Set the `publishguard.*` keys above, then re-run `bash scripts/install-guards.sh` to write the `git publish` alias.
+2. Set the `publishguard.*` keys above, then re-run `bash scripts/install-guards.sh` to write the `git publish` and `git publish-pr` aliases.
 3. Edit `.publish-guard.local` with your real home-dir patterns, username, and email. Never commit it.
 4. Add the remotes if they are missing:
    ```sh
@@ -145,6 +176,12 @@ leaving a local setting that the next policy refresh will undo.
 ## When to re-audit
 
 Run the `repo-publish-audit` skill before publishing if more than ten-ish commits have landed on `dev` since the last publish, after any `.gitignore` change, after any change to `scripts/git-hooks/*`, or after editing `.publish-guard.local`. A fast-forward exposes the **history** of the commits it brings, not just the current tree, so the audit covers the range `PUB/main..dev`, not only the working tree.
+
+## Open notes for the next publish
+
+Read these before a publish and raise each with the operator. Remove a note once it is settled.
+
+None open.
 
 ## History note (the first publish, done once)
 

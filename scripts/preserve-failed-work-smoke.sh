@@ -7,7 +7,7 @@ IFS=$'\n\t'
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixture="$(mktemp -d)"
 trap 'chmod -R u+w "$fixture" 2>/dev/null || true; rm -rf "$fixture"' EXIT
-export PHAT_CONTROLLER_HOME="$fixture/controller"
+export AUTOMETTA_HOME="$fixture/controller" PHAT_CONTROLLER_HOME="$fixture/controller"
 mkdir -p "$PHAT_CONTROLLER_HOME/log"
 # tick.sh resolves its controller paths while it is sourced, so the fixture
 # root must be exported first.

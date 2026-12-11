@@ -62,7 +62,9 @@
             "type": "string",
             "enum": [
               "PASS",
-              "FAIL"
+              "FAIL",
+              "NOT JUDGED",
+              "OPERATOR"
             ],
             "description": "Criterion verdict."
           },

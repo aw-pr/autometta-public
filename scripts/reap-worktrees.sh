@@ -23,6 +23,9 @@
 #      an awaiting integration record.
 #   4. A worktree whose stage is not in state.yaml at all is reported, not
 #      removed. Something else made it; it is not ours to collect.
+#   5. An open fix loop or a live fixer or referee holds the worktree.
+#      Preserve any newer, uncollected fixer envelope and pin the run tip
+#      before removing an otherwise eligible worktree.
 #
 # What it does remove: a worktree whose stage is finished with it -- clean
 # tree, run branch fully contained in base (or gone) -- via
@@ -32,10 +35,8 @@
 #
 # Usage: reap-worktrees.sh <repo-root> [--dry-run]
 #
-# Prints one line per worktree it acts on or reports, and nothing for the
-# ones it silently leaves alone. Called after every tick by
-# sweep_repo_retention, where it is best-effort housekeeping and never a
-# gate; run it by hand with --dry-run to see what it would do.
+# Called after every tick by sweep_repo_retention as best-effort
+# housekeeping. Run it by hand with --dry-run to see what it would do.
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -84,6 +85,64 @@ stage_field() {
 
 current_stage="$(jq -r '.current_stage // ""' "$state_snapshot" 2>/dev/null || printf '')"
 
+preserve_fixer_envelope() {
+  local stage="$1" wip="$2" tip="$3" envelope="$repo_root/state/fixers/$1.json"
+  [[ -n "$wip" && -f "$envelope" ]] || return 0
+  python3 -B - "$repo_root" "$stage" "$wip" "$tip" "$envelope" "$dry_run" <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+repo, stage, wip, tip, source, dry = sys.argv[1:]
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+def preserve():
+    stamp = int(git("show", "-s", "--format=%ct", wip))
+    with open(source, "rb") as envelope:
+        if os.fstat(envelope.fileno()).st_mtime_ns <= stamp * 10**9:
+            return
+        data = envelope.read()
+    archive = (Path(repo) / "state").resolve() / "uat" / stage / "fix"
+    for path in archive.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        if path.stat().st_size == len(data) and path.read_bytes() == data:
+            return
+    number = json.loads(data)["round"]
+    if type(number) is not int or number < 1:
+        raise ValueError("invalid fixer round")
+    dest = archive / str(number) / "envelope-before-reap.json"
+    if dest.resolve() != dest or dest.exists():
+        raise ValueError(f"archive path already occupied or redirected: {dest}")
+    if not tip:
+        raise ValueError("run branch has no tip to pin")
+    ref = f"refs/autometta/fixes/{stage}/reaped-{number}"
+    if dry == "true":
+        print(f"reap: {stage}: would preserve fixer envelope and pin {ref}")
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # Publish the copy only after the pin succeeds. A retry can reuse that
+    # same pin if the archive write failed, without replacing other evidence.
+    with tempfile.NamedTemporaryFile(dir=archive.parent) as tmp:
+        tmp.write(data)
+        tmp.flush()
+        existing = git("for-each-ref", "--format=%(objectname)", ref)
+        git("update-ref", ref, tip, tip if existing else "")
+        os.link(tmp.name, dest)
+    print(f"reap: {stage}: fixer envelope preserved for round {number}")
+
+try:
+    preserve()
+except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+    sys.exit(f"cannot preserve fixer envelope: {exc}")
+PY
+}
+
 # Registered-but-gone worktrees are administrative litter with no directory
 # behind them; git's own prune is the right tool and removes nothing on disk.
 git -C "$repo_root" worktree prune >/dev/null 2>&1 || true
@@ -99,6 +158,14 @@ consider() {
   if [[ -z "$status" ]]; then
     say "${stage_id}: no such stage in state.yaml, left standing (${work_dir})"
     return 0
+  fi
+  local reason held=false
+  if ! reason="$(repair_worktree_available "$repo_root" "$stage_id" check-housekeeping 2>&1)"; then
+    if [[ "$reason" == "repair activity: $stage_id: worktree held for "* ]]; then
+      say "${reason#repair activity: }"
+      return 0
+    fi
+    held=true
   fi
   if [[ "$status" == "in_progress" || "$stage_id" == "$current_stage" ]]; then
     return 0
@@ -116,7 +183,8 @@ consider() {
     fi
   fi
 
-  if ! repair_worktree_available "$repo_root" "$stage_id"; then
+  if $held; then
+    [[ -z "$reason" ]] || printf '%s\n' "$reason" >&2
     say "$stage_id: worktree held for failure recovery"
     return 0
   fi
@@ -212,6 +280,12 @@ consider() {
     fi
   fi
 
+  local evidence
+  if ! evidence="$(preserve_fixer_envelope "$stage_id" "$wip_commit" "$run_tip" 2>&1)"; then
+    say "$stage_id: $evidence; worktree left standing"
+    return 0
+  fi
+  [[ -z "$evidence" ]] || printf '%s\n' "$evidence"
   if $dry_run; then
     say "${stage_id}: would reap ${work_dir} (status=${status})"
     return 0

@@ -229,10 +229,13 @@ def tightened(old, new):
         first, = (i for i, line in enumerate(all_lines) if begin in line)
         last, = (i for i, line in enumerate(all_lines) if end in line)
         require(first < last, "invalid frozen block")
-        return all_lines[first:last + 1]
+        return all_lines[:first], all_lines[first:last + 1], all_lines[last + 1:]
 
-    remaining = iter(lines(new))
-    return all(any(line == old_line for line in remaining) for old_line in lines(old))
+    prefix, frozen, suffix = lines(old)
+    new_prefix, new_frozen, new_suffix = lines(new)
+    require(prefix == new_prefix and suffix == new_suffix, "tightening changed lines outside the frozen block")
+    remaining = iter(new_frozen)
+    return all(any(line == old_line for line in remaining) for old_line in frozen)
 
 
 def commit_files(undo, root, changes, message, trailers, author):
@@ -265,8 +268,6 @@ def changed_card(card, data, old, new, ruling):
 
 
 def apply(repo, stage, work, card, state, row, plan, stepped_identity):
-    record, _ = checked_dispatch(repo, stage, card, state, row)
-    dispatch = record["stage"]
     number = row["referee_round"]
     folder = round_path(repo, stage, number)
     rel_folder = folder.relative_to(repo)
@@ -276,6 +277,8 @@ def apply(repo, stage, work, card, state, row, plan, stepped_identity):
         return dict(stage_id=stage, round=number, status="failed", next="park", kind=None,
                     reason="referee exited without " + ruling, ruling=ruling, decision=None,
                     brief=None, fixer_identity=None, flagged=False, old_digest=None, new_digest=None)
+    record, _ = checked_dispatch(repo, stage, card, state, row)
+    dispatch = record["stage"]
     require(path.is_file(), "ruling must be a regular file")
     data = contents(path)
     validate_ruling(data)

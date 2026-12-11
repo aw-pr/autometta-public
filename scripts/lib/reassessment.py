@@ -48,17 +48,43 @@ def receipt_path(repo, stage, row):
     return repo / "state/uat" / stage / "reassessments" / sha(json.dumps(fields).encode())
 
 
-def episode(repo, stage, row, archive):
-    report = repo / "state/verifiers" / (stage + ".json")
-    # A crash after retiring the report but before committing state is resumable.
-    if not report.exists() and archive.exists():
-        report = archive / "verifier.json"
+def archived_report(folder, recorded, base, preserved):
+    candidates = []
+    for path in folder.glob("*/decision.json"):
+        report = path.with_name("verifier.json")
+        if (not report.is_file() or path.parent.is_symlink() or path.is_symlink()
+                or report.is_symlink()):
+            continue
+        if path.parent != recorded:
+            try:
+                prior = contents(path)["episode"]
+            except (ValueError, TypeError, KeyError):
+                continue
+            if (not isinstance(prior, dict) or not base or not preserved or
+                    (prior.get("dispatch_base"), prior.get("preserved")) != (base, preserved)):
+                continue
+        candidates.append((path.stat().st_mtime_ns, report))
+    return max(candidates)[1] if candidates else None
+
+
+def read_episode(repo, stage, row, archive):
     previous = row.get("reassessment") or {}
-    return dict(repo=str(repo), stage=stage, run=row.get("run_id"), worker_started=row.get("started_at"),
-                dispatch_base=row.get("dispatch_base_tip"), blocked_at=row.get("blocked_at"), verifier_started=row.get("verifier_started_at"),
-                verifier_attempts=row.get("verifier_attempts"), status=row["status"],
-                preserved=previous.get("candidate") or row.get("wip_commit"),
-                report_sha256=sha(report.read_bytes()) if report.exists() else None)
+    preserved = previous.get("candidate") or row.get("wip_commit")
+    base = row.get("dispatch_base_tip")
+    report = repo / "state/verifiers" / (stage + ".json")
+    if not report.exists():
+        recorded = repo / previous["archive"] if previous.get("archive") else None
+        report = archived_report(archive.parent, recorded, base, preserved)
+    data = report.read_bytes() if report else None
+    binding = dict(repo=str(repo), stage=stage, run=row.get("run_id"), worker_started=row.get("started_at"),
+                   dispatch_base=base, blocked_at=row.get("blocked_at"), verifier_started=row.get("verifier_started_at"),
+                   verifier_attempts=row.get("verifier_attempts"), status=row["status"], preserved=preserved,
+                   report_sha256=sha(data) if data is not None else None)
+    return binding, report, data
+
+
+def episode(repo, stage, row, archive):
+    return read_episode(repo, stage, row, archive)[0]
 
 
 def field(card, name):
@@ -82,12 +108,77 @@ def loop_field(card, name):
     return value[1:-1] if value.startswith("`") and value.endswith("`") else value
 
 
-def fixer_round_limit(card):
+def operator_criteria(card):
+    if card is None or not card.is_file():
+        return []
+    metadata = re.search(r"^## Metadata[ \t]*\n(.*?)(?=^## |\Z)", card.read_text(), re.M | re.S)
+    if metadata is None:
+        return []
+    declarations = re.findall(r"^- \*\*Operator criteria:\*\*[ \t]*(.*)$", metadata[1], re.M)
+    if len(declarations) != 1:
+        return []
+    ids = [value.strip() for value in declarations[0].split(",")]
+    return ids if all(re.fullmatch(r"[1-9][0-9]*", value) for value in ids) else []
+
+
+def split_verifier_criteria(criteria, card):
+    failed, not_judged, operator = [], [], []
+    declared = operator_criteria(card) if any(c.get("verdict") == "OPERATOR" for c in criteria) else []
+    declared_numbers = {int(value): value for value in declared}
+    for criterion in criteria:
+        verdict = criterion.get("verdict")
+        criterion_id = criterion.get("id")
+        declared_id = str(criterion_id)
+        if verdict == "OPERATOR" and type(criterion_id) in (int, float):
+            declared_id = declared_numbers.get(criterion_id)
+        if verdict == "OPERATOR" and declared_id in declared:
+            operator.append(declared_id)
+        elif verdict in ("NOT JUDGED", "OPERATOR"):
+            not_judged.append(dict(id=criterion.get("id"), name=criterion.get("name"),
+                                   verdict="NOT JUDGED", evidence=criterion.get("evidence")))
+        elif verdict != "PASS":
+            failed.append(criterion)
+    return failed, not_judged, list(dict.fromkeys(operator))
+
+
+def verifier_intake(path, original, card):
+    raw = path.read_bytes()
+    try:
+        report = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return []
+    if not isinstance(report, dict) or "panellists" in report:
+        return []
+    criteria = report.get("criteria")
+    if not isinstance(criteria, list):
+        return []
+    _, not_judged, operator = split_verifier_criteria([c for c in criteria if isinstance(c, dict)], card)
+    if not_judged and report.get("overall") != "FAIL":
+        # Publish the original first so an interrupted intake can be retried
+        # without ever sealing bytes whose provenance was lost.
+        report["overall"] = "FAIL"
+        for target, data in ((original, raw), (path, (json.dumps(report, indent=2) + "\n").encode())):
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix="." + target.name + ".", delete=False) as stream:
+                temporary = Path(stream.name)
+                try:
+                    stream.write(data)
+                    stream.close()
+                    temporary.replace(target)
+                finally:
+                    temporary.unlink(missing_ok=True)
+    return operator if report.get("overall") == "PASS" else []
+
+
+def fixer_round_limit(card, loop=None):
+    limit = max(0, number(card, "Recovery attempts", 10) - number(card, "Recovery attempt", 1))
     value = loop_field(card, "Fix rounds")
-    if value is None:
-        return number(card, "Recovery attempts", 10)
-    require(re.fullmatch(r"[0-9]+", value) and 1 <= int(value) <= 100, "invalid Fix rounds")
-    return int(value)
+    if value is not None:
+        digits = re.fullmatch(r"0*([0-9]{1,3})", value)
+        require(digits and int(digits[1]) <= 100, "invalid Fix rounds")
+        limit = min(limit, int(digits[1]))
+    if loop and loop.get("state") == "open":
+        limit = min(limit, loop["rounds_limit"])
+    return limit
 
 
 def token_figure(value, label):
@@ -101,15 +192,20 @@ def token_figure(value, label):
     return int(tokens)
 
 
+def spend_basis_tokens(card):
+    basis = loop_field(card, "Spend basis")
+    if basis is None:
+        return None
+    figure = (basis.split(maxsplit=1) or [""])[0]
+    if figure.startswith("`") and figure.endswith("`"):
+        figure = figure[1:-1]
+    return token_figure(figure, "Spend basis")
+
+
 def fix_loop_settings(card):
     limit = fixer_round_limit(card)
     allowance = loop_field(card, "Loop allowance")
-    basis = loop_field(card, "Spend basis")
-    if basis is not None:
-        figure = (basis.split(maxsplit=1) or [""])[0]
-        if figure.startswith("`") and figure.endswith("`"):
-            figure = figure[1:-1]
-        basis = token_figure(figure, "Spend basis")
+    basis = spend_basis_tokens(card)
     if allowance is not None:
         allowance = token_figure(allowance, "Loop allowance")
     else:
@@ -156,6 +252,24 @@ def card_comparison(card, route, fixer=False):
     return text.strip()
 
 
+def declared_contract_tests(repo, revision):
+    layouts = ("stage-cards", "docs/stages", "examples/self-host")
+    result = subprocess.run(
+        ["git", "-C", repo, "grep", "-h", "-E", r"^[[:space:]]*-[[:space:]]+\*\*Test file:\*\*",
+         revision, "--", *[f":(glob){layout}/*.md" for layout in layouts]],
+        stdout=subprocess.PIPE, text=True)
+    if result.returncode != 1:
+        result.check_returncode()
+    paths = set()
+    for line in result.stdout.splitlines():
+        declarations = line.split("Test file:", 1)[1].translate(str.maketrans("", "", "*`"))
+        for entry in declarations.split(","):
+            path = re.sub(r"\s*\([^)]*\)\s*$", "", entry).strip()
+            if path and path not in {"None", "<<fill at dispatch>>", "<<contract-test-path-or-None>>"}:
+                paths.add(path)
+    return paths
+
+
 def frozen_blocks(repo, revision, path):
     obj = revision + ":" + path
     if subprocess.run(["git", "-C", repo, "cat-file", "-e", obj], stderr=subprocess.DEVNULL).returncode:
@@ -166,14 +280,16 @@ def frozen_blocks(repo, revision, path):
     current = None
     for line in blob.splitlines(keepends=True):
         if begin in line:
-            require(current is None, "ambiguous frozen block: " + path)
+            require(current is None and not blocks and line.count(begin) == 1, "ambiguous frozen block: " + obj)
             current = []
+        if end in line:
+            require(current is not None and line.count(end) == 1 and begin not in line, "ambiguous frozen block: " + obj)
         if current is not None:
             current.append(line)
             if end in line:
                 blocks.append(b"".join(current))
                 current = None
-    require(current is None, "unterminated frozen block: " + path)
+    require(current is None, "unterminated frozen block: " + obj)
     return blocks
 
 
@@ -227,6 +343,24 @@ def check_referee_decision(repo, stage, card, state, row, decision, previous_car
     return current[:-len(section)]
 
 
+def fixer_round_refusal(current, history, expected_author, actual_author):
+    dispatch_round = ("stage_id", "run_id", "worker_started_at", "fixer_round")
+    for record in history:
+        if (record["decision_digest"] != current["decision_digest"] and
+                all(record[key] == current[key] for key in dispatch_round)):
+            return "spent"
+    if actual_author != expected_author:
+        return "author"
+    return None
+
+
+def fixer_round_record(decision, archive):
+    binding = decision["episode"]
+    return dict(stage_id=binding["stage"], run_id=binding["run"],
+                worker_started_at=binding["worker_started"], fixer_round=decision.get("fixer_round"),
+                decision_digest=archive.name)
+
+
 def validate_decision(repo, stage, card, state, row, decision, binding, archive):
     require(decision["episode"] == binding, "stale episode; inspect this failure again")
     check_deadline(decision)
@@ -272,7 +406,15 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
         round_number = decision["fixer_round"]
         require(route == "repair" and type(round_number) is int and
                 round_number == row.get("fixer_round") and
-                1 <= round_number <= fixer_round_limit(current), "invalid fixer round")
+                1 <= round_number <= fixer_round_limit(current, row.get("fix_loop")), "invalid fixer round")
+        history = (fixer_round_record(contents(path), path.parent)
+                   for path in archive.parent.glob("*/decision.json")
+                   if re.fullmatch("[0-9a-f]{64}", path.parent.name))
+        author = git(repo, "show", "-s", "--format=%an <%ae>", candidate).decode().rstrip("\n")
+        refusal = fixer_round_refusal(fixer_round_record(decision, archive), history,
+                                      row.get("fixer_identity"), author)
+        require(refusal != "spent", "fixer round already spent in another verifier episode")
+        require(refusal != "author", "candidate author differs from the dispatched fixer")
         require(log_only, "append the fixer's Recovery log")
     else:
         limit = number(previous_card, "Recovery attempts", 3)
@@ -301,7 +443,10 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
             require(rel not in paths and oracle not in paths, "repair changes the card or its oracle")
             # The dispatch checker inspects working changes. A committed repair
             # also needs comparison against the preserved tree for other oracles.
+            declared = declared_contract_tests(repo, preserved) | declared_contract_tests(repo, candidate)
             for path in paths:
+                if path not in declared and not re.fullmatch(r"scripts/[^/]*-smoke\.sh", path):
+                    continue
                 require(frozen_blocks(repo, preserved, path) == frozen_blocks(repo, candidate, path),
                         "repair changes a frozen assertion block: " + path)
         if rel in paths:
@@ -323,15 +468,17 @@ def checked_evidence(repo, stage, decision):
     return evidence
 
 
-def archive_episode(repo, stage, card, envelope, archive, decision, binding, row):
+def archive_episode(repo, stage, card, envelope, archive, decision, binding, row, report):
     evidence = checked_evidence(repo, stage, decision)
-    report = repo / "state/verifiers" / (stage + ".json")
     if archive.exists():
         require(contents(archive / "decision.json") == decision and
                 (archive / "evidence.md").read_bytes() == evidence and
                 (archive / "card.md").read_bytes() == card.read_bytes() and
                 (archive / "worker.json").read_bytes() == envelope.read_bytes(),
                 "archived decision differs; inspect the interrupted recovery")
+        if binding["report_sha256"]:
+            require(sha((archive / "verifier.json").read_bytes()) == binding["report_sha256"],
+                    "archived FAIL has changed")
         return
     archive.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=archive.parent) as scratch:
@@ -343,8 +490,9 @@ def archive_episode(repo, stage, card, envelope, archive, decision, binding, row
         shutil.copyfile(card, dest / "card.md")
         shutil.copyfile(envelope, dest / "worker.json")
         if binding["report_sha256"]:
-            require(sha(report.read_bytes()) == binding["report_sha256"], "verdict changed during diagnosis")
-            shutil.copyfile(report, dest / "verifier.json")
+            data = report.read_bytes()
+            require(sha(data) == binding["report_sha256"], "verdict changed during diagnosis")
+            (dest / "verifier.json").write_bytes(data)
         for role in ("worker", "verifier"):
             log = repo / "state/logs" / f"{stage}-{role}.log"
             if log.is_file():
@@ -434,6 +582,13 @@ def inspect_fix_envelope(path, expected, plan, started):
 
 
 def main():
+    if sys.argv[1] == "operator-criteria":
+        print(json.dumps(operator_criteria(Path(sys.argv[2]))))
+        return
+    if sys.argv[1] == "verifier-intake":
+        _, _, path, original, card = sys.argv
+        print(json.dumps(verifier_intake(Path(path), Path(original), Path(card))))
+        return
     if sys.argv[1] == "fix-loop-settings":
         print(json.dumps(fix_loop_settings(Path(sys.argv[2]).read_text())))
         return
@@ -455,12 +610,15 @@ def main():
         require(not cut or row.get("dispatch_base_tip") != cut,
                 f"{stage} is still on its stacked snapshot")
     archive = receipt_path(repo, stage, row)
-    binding = episode(repo, stage, row, archive)
+    binding, report, report_data = read_episode(repo, stage, row, archive)
+    live_report = repo / "state/verifiers" / (stage + ".json")
+    searched = f"Searched {live_report.relative_to(repo)} and {archive.parent.relative_to(repo)}/*/verifier.json."
     candidate = binding["preserved"]
     if mode == "plan":
         from repair_activity import current_view
-        report = repo / "state/verifiers" / (stage + ".json")
-        findings = contents(report).get("criteria", []) if report.is_file() else []
+        verdict_path = str(report.relative_to(repo)) if report else None
+        findings = json.loads(report_data).get("criteria", []) if report else []
+        failed, not_judged, _ = split_verifier_criteria(findings, card)
         attempts_left = verifier_attempts_left(row, binding, cap)
         if not attempts_left and not binding["verifier_attempts"]:
             review = "No verifier attempt was used and no tick verdict binds this episode; requeue rather than reassess."
@@ -469,18 +627,28 @@ def main():
         elif not binding["report_sha256"]:
             review = "Diagnose the missing verdict and test the environment before evidence-only reassessment."
         else:
-            review = "Compare each failed criterion to its reproduction and approved requirement before selecting a route."
+            review_parts = []
+            if failed or not not_judged:
+                review_parts.append("Compare each failed criterion to its reproduction and approved requirement before selecting a route.")
+            if not_judged:
+                review_parts.append("Review the evidence needed to judge each criterion marked NOT JUDGED.")
+            review = " ".join(review_parts)
+        if not binding["report_sha256"]:
+            review += " " + searched
         print(json.dumps(dict(
             review=review, repair_activity=current_view(repo, row), episode=binding, route="park", candidate=candidate, diagnosis="", evidence="", dispatch_before=None,
             verifier_cap=int(cap), verifier_attempts_left=attempts_left,
             implementation_attempt=number(card.read_text(), "Recovery attempt", 1),
             implementation_cap=number(card.read_text(), "Recovery attempts", 3),
-            verifier_report=str(report.relative_to(repo)) if report.is_file() else None,
+            verifier_report=verdict_path, verdict=verdict_path,
+            **({"not_judged_criteria": not_judged} if not_judged else {}),
             failed_criteria=[dict(id=c.get("id"), name=c.get("name"), verdict=c.get("verdict"),
                                   evidence=c.get("evidence"), **failure_details(c))
-                             for c in findings if c.get("verdict") != "PASS"]), indent=2))
+                             for c in failed]), indent=2))
         return
     require(row["status"] in ("verifier_failed", "stalled"), "stage is not awaiting failure recovery")
+    if row["status"] == "verifier_failed":
+        require(report, f"missing matching FAIL. {searched}")
     loop_open = (row.get("fix_loop") or {}).get("state") == "open"
     active = [r for r in state["stages"] if r["status"] == "in_progress"]
     if loop_open:
@@ -511,9 +679,13 @@ def main():
     returned = contents(envelope)
     require(returned.get("stage_id") == stage and returned.get("status") in ("pass", "partial"),
             "no matching returned worker envelope")
-    report = repo / "state/verifiers" / (stage + ".json")
-    if binding["status"] == "verifier_failed":
-        verdict = contents(report if report.exists() else archive / "verifier.json")
+    archived = report is not None and report != live_report
+    if binding["status"] == "verifier_failed" or archived:
+        if archived:
+            archived_digest = contents(report.with_name("decision.json"))["episode"].get("report_sha256")
+            if archived_digest is not None:
+                require(archived_digest == binding["report_sha256"], "archived FAIL has changed")
+        verdict = json.loads(report_data)
         require(verdict.get("overall") == "FAIL" and verdict.get("stage_id") == stage, "missing matching FAIL")
         receipt = row.get("verifier_completed_receipt")
         if receipt:
@@ -540,15 +712,14 @@ def main():
                 raise ValueError("live registered agent for " + stage)
         card_text = card.read_text()
         round_number = row.get("fixer_round", 0) + 1
-        require(1 <= round_number <= fixer_round_limit(card_text), "fixer round limit reached")
-        verdict = report if report.exists() else archive / "verifier.json"
-        print(json.dumps(dict(episode=binding, round=round_number, verdict=str(verdict.relative_to(repo)),
+        require(1 <= round_number <= fixer_round_limit(card_text, row.get("fix_loop")), "fixer round limit reached")
+        print(json.dumps(dict(episode=binding, round=round_number, verdict=str(report.relative_to(repo)),
                               identity=(row.get("fixer_step_up") or {}).get("to") or field(card_text, "Fixer") or field(card_text, "Worker"))))
         return
     decision = contents(Path(args[0]))
     record = validate_decision(repo, stage, card, state, row, decision, binding, archive)
     if mode == "archive":
-        archive_episode(repo, stage, card, envelope, archive, decision, binding, row)
+        archive_episode(repo, stage, card, envelope, archive, decision, binding, row, report)
         record["handoff_sha256"] = handoff_digest(archive)
     print(json.dumps(record))
 

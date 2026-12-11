@@ -131,6 +131,31 @@ extract_stage_id() {
   printf '%s\n' "$base"
 }
 
+fresh_card_test() {
+  python3 -I - "$@" <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+repo, card = (Path(arg).resolve() for arg in sys.argv[1:3])
+stage = sys.argv[3]
+receipt = json.loads((repo / "state" / "card-tests" / (stage + ".json")).read_bytes())
+head = subprocess.check_output(["git", "-C", repo, "rev-parse", "--verify", "HEAD"],
+                               env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+valid = (receipt["stage_id"] == stage and receipt["card"] == card.relative_to(repo).as_posix()
+         and receipt["base_commit"] == head.decode().strip()
+         and receipt["card_sha256"] == hashlib.sha256(card.read_bytes()).hexdigest()
+         and isinstance(receipt["checked_at"], str)
+         and isinstance(receipt["results"], list) and receipt["results"]
+         and all(row["status"] in ("PASS", "WARN", "GAP") and isinstance(row["check"], str)
+                 and isinstance(row["reason"], str) for row in receipt["results"]))
+sys.exit(0 if valid else 1)
+PY
+}
+
 validate_contract_test() {
   local card_path="$1"
   local test_file assertions_digest
@@ -139,6 +164,7 @@ validate_contract_test() {
   test_file="${test_file#\`}"
   test_file="${test_file%\`}"
   if [[ -z "$test_file" || "$test_file" == "None" ]]; then
+    printf 'null\n'
     return 0
   fi
 
@@ -149,6 +175,7 @@ validate_contract_test() {
     log_msg "refusing card ${card_path}: contract test ${test_file} has no valid Assertions digest; run scripts/check-contract-test-gate.sh print ${test_file}"
     exit 1
   fi
+  printf '%s\n' "$assertions_digest"
 }
 
 main() {
@@ -184,8 +211,10 @@ main() {
   fi
 
   local stage_id worker_identity verifier_identity gate_type gate_stage_id gate_json path_claims_json path_claims_state_json depends_on_json dispatch_line landing_action exists_count run_id candidate_json
+  local queued_card_sha256 queued_assertions_digest
   stage_id="$(extract_stage_id "$stage_card_path")"
-  validate_contract_test "$stage_card_path"
+  queued_assertions_digest="$(validate_contract_test "$stage_card_path")"
+  queued_card_sha256="$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' <"$stage_card_path")"
   local readiness_rc=0
   "$script_dir/worktree-readiness.sh" "$repo_root" "$stage_card_path" || readiness_rc=$?
   case "$readiness_rc" in
@@ -288,6 +317,7 @@ main() {
   fi
 
   STAGE_ID="$stage_id" WORKER="$worker_identity" VERIFIER="$verifier_identity" \
+    QUEUED_CARD_SHA256="$queued_card_sha256" QUEUED_ASSERTIONS_DIGEST="$queued_assertions_digest" \
     RUN_ID="$run_id" GATE_JSON="$gate_json" PATH_CLAIMS_STATE_JSON="$path_claims_state_json" DEPENDS_ON_JSON="$depends_on_json" DISPATCH_LINE="$dispatch_line" LANDING_ACTION="$landing_action" yq -i \
     '.stages += [({
       "id": strenv(STAGE_ID),
@@ -295,6 +325,8 @@ main() {
       "status": "pending",
       "worker": strenv(WORKER),
       "verifier": strenv(VERIFIER),
+      "queued_card_sha256": strenv(QUEUED_CARD_SHA256),
+      "queued_assertions_digest": (if strenv(QUEUED_ASSERTIONS_DIGEST) == "null" then null else strenv(QUEUED_ASSERTIONS_DIGEST) end),
       "started_at": null,
       "worker_pid": null,
       "verifier_pid": null,
@@ -309,6 +341,10 @@ main() {
       + (if strenv(LANDING_ACTION) != "" then {"landing_action": "queue-successor"} else {} end)
       + ((strenv(DEPENDS_ON_JSON) | from_json) as $depends
          | if ($depends | length) > 0 then {"depends_on": $depends} else {} end))]' "$state_path"
+  if ! fresh_card_test "$repo_root" "$stage_card_path" "$stage_id" 2>/dev/null; then
+    log_msg "WARN card-test: ${stage_id} has no fresh passing receipt"
+  fi
+  python3 -B "$script_dir/lib/prep-meter.py" complete "$repo_root" "$stage_id" || log_msg "could not close preparation meter"
   log_msg "added: ${stage_id}"
   if [[ "$locked_by_controller" == false ]]; then
     release_repo_lock "$repo_root"

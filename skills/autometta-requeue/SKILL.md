@@ -73,7 +73,12 @@ It removes any run worktree/branch left by a prior attempt at this stage,
 kills any live agent registered against it, purges every per-stage
 artefact the tick could misread as progress, resets the stage record to
 `pending` (zero attempts, null pids/timestamps/token counters), clears
-`current_stage` if it pointed at the stage, and clears the repo's halt.
+`current_stage` if it pointed at the stage, and clears the repo's halt and
+consecutive failures. While a spend cap (tokens or work ticks) is still
+exhausted it resets the stage, leaves the halt latched and exits 3, naming
+the caps: wait for the next UTC window or run
+`autometta tick --reset-halt [--reset-tokens]`, and never clear the halt by
+hand. `--keep-budget` leaves halt and failure state alone.
 The next tick then cuts a fresh worktree and dispatches a fresh worker.
 
 **It refuses (exit 5, naming the files) when the worktree holds unpreserved

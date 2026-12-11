@@ -43,10 +43,10 @@ printf 'enabled: true\nrepo_path: "%s"\n' "$subscriber" > "$controller/subscribe
 
 aggregate() {
   local installed_root="$1"
-  PHAT_CONTROLLER_HOME="$controller" AUTOMETTA_CHECKOUT="$checkout" \
+  AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" AUTOMETTA_CHECKOUT="$checkout" \
     AUTOMETTA_INSTALLED_ROOT="$installed_root" \
     "$script_dir/heartbeat.sh" "$subscriber" >/dev/null
-  PHAT_CONTROLLER_HOME="$controller" "$script_dir/aggregate-dashboard.sh" --repo "$subscriber"
+  AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" "$script_dir/aggregate-dashboard.sh" --repo "$subscriber"
 }
 
 repo_capture() {
@@ -129,7 +129,7 @@ capture_state unreadable "$fixture/no-installed-root" unreadable
 jq '.build_check.checked_at = "2020-01-01T00:00:00Z"' \
   "$subscriber/state/heartbeat.json" > "$fixture/aged-heartbeat.json"
 mv "$fixture/aged-heartbeat.json" "$subscriber/state/heartbeat.json"
-aged_payload="$(PHAT_CONTROLLER_HOME="$controller" "$script_dir/aggregate-dashboard.sh" --repo "$subscriber")"
+aged_payload="$(AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" "$script_dir/aggregate-dashboard.sh" --repo "$subscriber")"
 assert_equals "$(jq -r '.build_check.status' <<<"$aged_payload")" unreadable \
   "an over-age heartbeat verdict remained silently fresh"
 printf 'PASS: an over-age heartbeat verdict becomes unreadable\n'

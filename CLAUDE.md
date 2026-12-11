@@ -14,7 +14,7 @@ State and memory that agents need across sessions live **in the repo**, not in a
 
 ## What this repo is
 
-Autometta is a **pattern library**, not a runtime. v1.1.0: the contract, the loop and the operator surfaces are stable and in daily use; still one human, one machine. The repo contains prose (`README.md`, `docs/`), markdown templates, the skills under `skills/` (`agent-orchestrator`, `autometta-setup`, `autometta-run-design`, `autometta-card-review`, `autometta-oracle`, `autometta-requeue`, `autometta-escalations`, `autometta-learning-log`, `autometta-weekly-review`, `yolo`, `watch-the-watchers`, `phat-controller`), a shared `memory/` store, and the bash scaffolding for the tick loop (`scripts/`, `schemas/`, `state/`). There is no build and no package manifest - do not invent one. The test suite is the set of `scripts/*-smoke.sh` contract tests, run through `scripts/check-contract-test-gate.sh`; a script change that touches a covered contract should extend or add a smoke.
+Autometta is a **pattern library**, not a runtime. v1.2.0: the contract, the loop and the operator surfaces are stable and in daily use; still one human, one machine. The repo contains prose (`README.md`, `docs/`), markdown templates, the skills under `skills/` (`agent-orchestrator`, `autometta-setup`, `autometta-run-design`, `autometta-card-review`, `autometta-oracle`, `autometta-requeue`, `autometta-escalations`, `autometta-learning-log`, `autometta-weekly-review`, `yolo`, `watch-the-watchers`, `autometta-fleet-run`, `phat-controller`), a shared `memory/` store, and the bash scaffolding for the tick loop (`scripts/`, `schemas/`, `state/`). There is no build and no package manifest - do not invent one. The test suite is the set of `scripts/*-smoke.sh` contract tests, run through `scripts/check-contract-test-gate.sh`; a script change that touches a covered contract should extend or add a smoke.
 
 The repo extracts patterns from two prior projects (`fractals-from-the-90s` dispatch contract; `agentic-rag-kimble` pass 28-29 autonomous loop) and packages them for solo single-machine multi-agent CLI work. See `README.md` for the pitch and `docs/philosophy.md` for the long-form scope.
 
@@ -28,7 +28,8 @@ recovery that used to need an agent) and the operator's orchestration chat,
 plus the worker and the verifier it dispatches, and two more dispatched roles:
 a fixer and a referee. Before a stage fails, the tick runs a bounded fix loop:
 a verifier FAIL whose failed criteria are all implementation defects goes to a
-fixer, then to a fresh verifier, for up to `Fix rounds` rounds (default 10)
+fixer, then to a fresh verifier, for up to `Fix rounds` rounds (defaulting
+to the attempts left after counting the current worker attempt)
 inside a `Loop allowance` of spend. A referee rules on what the loop cannot
 settle, with an `Amendment authority` that defaults to `decide-and-flag`. The
 orchestration chat's work is what the loop leaves: escalations, and decisions
@@ -51,7 +52,9 @@ change state; verify the current episode before acting. Notices include role sta
 and exits, landing or awaiting integration, and run completion or halts. Optional
 `scripts/wakeups.sh enable` registration adds bounded idle wake-ups through native
 Claude `asyncRewake` or Codex queue controls. One outstanding batch per chat,
-120-second fleet cooldown and rolling fleet caps prevent event storms. A wake-up
+120-second fleet cooldown and rolling fleet caps prevent event storms. A
+registration lasts 48 hours; `enable --lease-until` sets another end and
+`autometta wake renew` renews live owners from an operator terminal. A wake-up
 never renews its own lease or authorises policy changes. mcp-hub distributes the
 hooks; `scripts/install-escalation-hook.sh
 --check --family all` checks their entries. See `docs/tick-loop.md`, Escalations.
@@ -59,7 +62,7 @@ The scheduled controller agent is retired
 (`docs/proposals/controller-retired.md`); `scripts/phat-controller.sh` remains
 as a set of verbs, not a role.
 
-Pass 2 also ships **agent observability**: a per-agent liveness registry at `state/active-agents/<pid>.json`, a heartbeat watchdog at `scripts/heartbeat.sh` that surfaces stalls / over-budget conditions to `state/heartbeat.json`, a full-window repo ticker (`scripts/repo-ticker.sh`), the `autometta tui` run/history/messages view, and a polling primitive (`scripts/watch-agent.sh`) that any orchestrator-led manual dispatch can block on to catch silent agent deaths. See `docs/observability.md`. Spend is instrumented separately: `tick.sh` appends one cost-log line per dispatched role to `state/cost-log.jsonl` (per-tier `cost_usd_est` from `scripts/rates.sh`, `cached_input_tokens` vs `input_tokens`, `cache_hit_rate`). Schema and the prompt-caching notes are in `docs/cost-log.md`.
+Pass 2 also ships **agent observability**: a per-agent liveness registry at `state/active-agents/<pid>.json`, a heartbeat watchdog at `scripts/heartbeat.sh` that surfaces stalls / over-budget conditions to `state/heartbeat.json` (it kills only a token outlier or a Codex run past its weekly run cap), a full-window repo ticker (`scripts/repo-ticker.sh`), the `autometta tui` run/history view, and a polling primitive (`scripts/watch-agent.sh`) that any orchestrator-led manual dispatch can block on to catch silent agent deaths. The docs recommend Cat Herdr (https://github.com/aw-pr/cat-herdr), a separate tool, as the day-to-day view of chats and runs; the built-ins are the detail views and the only surface without it. See `docs/observability.md`. Spend is instrumented separately: `tick.sh` appends one cost-log line per dispatched role to `state/cost-log.jsonl` (per-tier `cost_usd_est` from `scripts/rates.sh`, `cached_input_tokens` vs `input_tokens`, `cache_hit_rate`). Schema and the prompt-caching notes are in `docs/cost-log.md`.
 
 ## Load-bearing beliefs (read before proposing changes)
 
@@ -114,6 +117,7 @@ Invariants when reviewing or writing scaffolding. This list is numbered on its o
 - `skills/autometta-weekly-review/` - once a week, decide the open harness proposals in `memory/proposals.jsonl` with the operator and card the approved ones (`docs/learning-log.md`).
 - `skills/yolo/` - attend a queued run with the operator away: caps and stop time agreed in one prompt, a written standing authority, a hard stop at a stage's agreed attempt ceiling (ten unless the operator sets more), and a decision log whose lessons go to the proposals ledger.
 - `skills/watch-the-watchers/` - attend the whole fleet from one master chat above the per-repo chats: ceilings agreed in one prompt, one read-only picture (`scripts/fleet-watch.sh`) whose digest decides whether anything needs a look, cover for a repo whose chat has gone deaf, and a fleet log.
+- `skills/autometta-fleet-run/` - start or reconnect one orchestration chat per named subscriber through `scripts/fleet-spinup.sh` (a plan by default, `--launch` to start), in the family, model and effort the operator names, and make the invoking chat their fleet watcher. It needs the operator's own tmux launchers on `PATH` (`docs/setup.md`, section 2).
 - `skills/phat-controller/` - a pointer: the role is retired, work the queue through `autometta-escalations`.
 
 ## Auth routes: subscription vs API key (agents: read this before any dispatch)
@@ -132,19 +136,39 @@ Aligned to the `auth-route-security` skill. Every dispatch goes through `op-fetc
 
 ## Upgrading the local install (agents: read this when picking up a session)
 
-The CLI ships as a local Homebrew tap rendered from this checkout. If the installed version (`autometta --version`) is older than the publish-branch HEAD (run `git rev-parse --short HEAD` in the autometta checkout), the in-flight agent is on a stale toolchain and may not see recent scripts (heartbeat, watch-agent, agent-ticker, install-launchagent, etc.).
+Use `autometta check-build` to check for a stale Homebrew build. It compares
+the installed files with the checkout and reports which tree the fleet tick
+uses based on its launchd job.
 
-Canonical upgrade from any session:
+`autometta --version` reports the effective root and how it was selected.
+The launcher tries a usable `AUTOMETTA_ROOT` environment override first,
+then a usable `autometta_root` from the controller's `config.yaml`, then
+its own tree (Homebrew's `libexec` or the launcher's source checkout). It
+reports that root's short Git HEAD for a checkout, its `VERSION` stamp for
+a packaged build, or `unknown` if neither is available. It also reports
+the launcher's own revision separately. The effective root can point to a
+checkout whatever the installed keg contains.
+
+When the controller configuration wins, the tick runs the scripts in the
+configured tree, including local edits if it points to a checkout. A usable
+`AUTOMETTA_ROOT` in the tick's launchd plist takes precedence. Reinstalling
+packages the installer's checkout into the local tap and replaces the
+Homebrew build. The controller configuration and launchd job keep their
+existing root settings.
+
+Upgrade from the checkout when no dispatch is in flight.
 
 ```sh
 cd /path/to/autometta
 git pull --ff-only
 scripts/install-homebrew-local.sh
-autometta --version             # should match git HEAD short SHA
-autometta attach <repo>         # refreshes the tmux viewer (windows listed in docs/observability.md)
+autometta check-build
 ```
 
-The brew tap is rendered at install time; `brew update` alone is not enough. Re-run `scripts/install-homebrew-local.sh` after every `git pull` of this repo.
+Re-run `scripts/install-homebrew-local.sh` after pulling changes to refresh
+the local tap and build. Use `autometta attach <repo>` to refresh the tmux
+viewer (see `docs/observability.md` for the window list, and for Cat Herdr,
+the recommended day-to-day view where it is installed).
 
 ## Manual orchestrator dispatch pattern
 
@@ -191,6 +215,11 @@ Codex quota holds new cards. Claude keeps its configured reserve (20% by default
 or verifier uses the Claude subscription.
 `AUTOMETTA_CODEX_QUOTA_POLICY=reserve` explicitly selects the legacy Codex policy;
 `AUTOMETTA_IGNORE_RESERVE=1` bypasses only that reserve, not the default cutoff.
+A quota hold holds the card, not the repo: the tick starts a later admissible
+card and pauses the repo only when none qualifies. A reserve pause clears on
+the first fresh reading outside the reserve. A limit-refusal pause runs to the
+provider's stated reset, else the reset in a fresh quota reading (six hours at
+most), else one hour.
 See `docs/tick-loop.md` for completion, freshness and concurrent-use limits.
 
 `op-fetch` resolves any named refs via the 1Password service-account token at `$OP_SERVICE_ACCOUNT_ENV` (default `~/.config/op/service-account.env`) and exec's the child with a sanitised env. No biometric prompt, works under cron / LaunchAgent. See `docs/setup.md` section 7 and `docs/observability.md` for the full surface.

@@ -19,7 +19,7 @@ mkdir -p "$controller/subscribers" "$repo_a" "$repo_b" "$repo_c"
 printf 'enabled: true\nweight: 1\nrepo_path: "%s"\n' "$repo_a" > "$controller/subscribers/repo-a.yaml"
 printf 'enabled: true\nweight: 2\nrepo_path: "%s"\n' "$repo_b" > "$controller/subscribers/repo-b.yaml"
 printf 'enabled: true\nweight: 3\nrepo_path: "%s"\n' "$repo_c" > "$controller/subscribers/repo-c.yaml"
-export PHAT_CONTROLLER_HOME="$controller"
+export AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller"
 
 last_output=""
 last_rc=0

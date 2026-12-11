@@ -4,12 +4,11 @@ IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_source="$(cd "$script_dir/.." && pwd)"
+smoke_tmp="$(mktemp -d)"
+export AUTOMETTA_HOME="$smoke_tmp/controller" PHAT_CONTROLLER_HOME="$smoke_tmp/controller"
 # shellcheck source=./tick.sh
 source "$script_dir/tick.sh"
 
-smoke_tmp="$(mktemp -d)"
-export AUTOMETTA_CONTROLLER_HOME="$smoke_tmp/controller"
-export PHAT_CONTROLLER_HOME="$AUTOMETTA_CONTROLLER_HOME"
 # shellcheck source=./phat-controller.sh
 source "$script_dir/phat-controller.sh"
 

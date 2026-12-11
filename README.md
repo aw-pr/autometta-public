@@ -2,7 +2,7 @@
 
 **Token-maxing is the gateway drug to AI psychosis. Autometta is a lightweight YOLO pattern library for headless agent orchestration on a single machine without constant human oversight. Worker agents code against requirement cards, verified by cross-family agents: Codex verifies Claude, and vice versa.**
 
-![Runtime](https://img.shields.io/badge/runtime-bash%203.2%2B%20%7C%20python%203-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-119%20of%20151%20passing%20on%202026--12--01-yellow) ![Status](https://img.shields.io/badge/status-single--operator%20daily%20use-orange)
+![Runtime](https://img.shields.io/badge/runtime-bash%203.2%2B%20%7C%20python%203-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Tests](https://img.shields.io/badge/tests-193%20of%20213%20smokes%20passing%20on%202026--12--11-yellow) ![Status](https://img.shields.io/badge/status-single--operator%20daily%20use-orange)
 
 Autometta turns requirement cards into implemented, independently checked commits. It runs Claude Code and Codex CLI as worker and verifier pairs on one laptop. A cron-driven tick handles dispatch, budgets and recovery. The human writes the cards and takes the decisions the contract cannot.
 
@@ -155,6 +155,20 @@ Since v1.1.0, in v1.2.0:
 - **Advice and seats.** Relevant lessons are shown at carding and dispatch, and each dispatch records which it was shown. Card lint notes a low-tier worker on a harness-core card. The tick reads Claude quota from Claude Code itself when the exported reading is stale or missing, and queue insertion and verifier hand-offs wake the fleet tick.
 - **Fleet attendance.** The `watch-the-watchers` skill puts one master chat above the per-repo chats. A read-only script, `scripts/fleet-watch.sh`, prints the fleet on one screen with a digest over the signals that wait for someone, so the chat spends a turn only when that digest moves. It covers a repo whose own chat has gone deaf and brings the operator decisions, not events.
 
+Since v1.2.0, on the working line and not yet tagged:
+
+- **An operator hold.** `autometta hold REPO` stops one repo from starting new work now, at a set UTC time or at the next pause, and lets running work finish. `autometta release REPO` lifts it.
+- **A budget that means one day.** The budget file counts tokens and ticks for one UTC calendar day and enforces what it says. The budget file's wall-clock cap is gone; a stage's own time limit is unchanged.
+- **Test the card before dispatch.** `autometta card-test` replays a committed card in a disposable clone: strict lint, the contract gate, the frozen test proven red on its base, and every declared check. The passive preparation meter records the start for an admission receipt. Card lint applies the same admission rules as the queue.
+- **Fix-loop follow-ups.** The round ceiling counts the attempts already spent. The reaper leaves a run worktree alone while its fix loop is open. The tick says why no fix loop opened, and a fixer's disputed evidence is kept. The dashboard shows overall attempts and fix-loop rounds as two columns, and an Active queue filter cuts the stage table down to the current run's work.
+- **Wake-up leases.** A wake-up registration lasts 48 hours as standard. The operator can set a different end and one verb renews every live owner. Each chat has its own routine wake allowance, and a held routine wake shows in the fleet picture.
+- **Hermetic smokes.** The offline suite gives each smoke its own throwaway controller home and fails any smoke that changes the Git config of the checkout it runs from. The contract gate refuses a frozen block with no end marker.
+- **Fleet start-up.** The `autometta-fleet-run` skill and `scripts/fleet-spinup.sh` start or reconnect one orchestration chat per subscriber and hand the fleet watch to the chat that asked. They call the operator's own tmux launchers, which are not in this repo; [setup](docs/setup.md#optional-launchers-for-fleet-start-up) gives the contract a replacement has to meet.
+- **Lessons for orchestration chats.** A chat running a queue is shown the lessons tagged for orchestration as they are recorded, not only the ones matched to a card.
+- **Shorter pauses.** A provider limit refusal pauses the repo to the reset the provider states. Where the refusal gives none, the pause runs to the reset in a fresh quota reading, and where that is missing too it lasts one hour. A reserve pause ends on the first fresh reading that shows its window back outside the reserve. A quota hold holds the card and not the repo: the tick starts a later card that is admissible, and pauses only when none is.
+- **Card preparation.** Card review pins the baselines it checked. A card can declare a known worker-seat gap so `card-test` records it instead of failing. Dispatch flags a card whose text changed after it was queued. Preparation starts through the configured checkout and names the launcher revision, and the preparation meter measures without interrupting. A two-week preparation trial began on 2026-12-08.
+- **Cost tolerance.** `autometta cost-tolerance show` prints the selected profile (`low`, `medium` or `high`, default `high`) beside the caps in force. It is read-only: no gate enforces the profile yet.
+
 Three experiments closed against adoption on the way. A resident SDK controller lost to cron plus tick: the SDK session could not create its own session directory inside the sandbox, and a resident process gives up restartability and outside observation for nothing. A worker SDK route was tried and parked: it could not reach its first tool call without widening the very scope the sandbox exists to hold. A terminal multiplexer was retired once the SDK transport covered what it was probing. The postmortems are under `docs/experiments/`. The SDK survives in one seat, the verifier, with a route guard: the raw Claude API SDK returns 429 on a subscription token while `claude -p` answers on the same one, so that pairing is sent back to the CLI (see [SDK verifiers](docs/sdk-verifier.md)). The bets did not change; the passes since v0.1 have been about making the loop remember what it learnt and refuse to lie about what it checked.
 
 ## What it taught us
@@ -170,7 +184,7 @@ The [lessons](docs/lessons.md) file records twenty-three headless gotchas, each 
 
 ## Evidence and limits
 
-One operator runs this daily across several repositories. The latest tag is v1.2.0, dated 2026-12-01. The tag means the contract, loop and operator surfaces are stable. It does not mean teams or production.
+One operator runs this daily across several repositories. The latest tag is v1.2.0, on the publish of 2026-12-01. The tag means the contract, loop and operator surfaces are stable. It does not mean teams or production.
 
 | Evidence | What it shows |
 | --- | --- |
@@ -213,12 +227,24 @@ autometta auth check codex
 autometta auth check claude
 ```
 
-Watch a run:
+Watch a run. The recommended day-to-day view is [Cat Herdr](https://github.com/aw-pr/cat-herdr), a separate terminal dashboard for Claude Code and Codex sessions in tmux. Once it finds Autometta's home directory it adds the live and finished runs with their stage cards, alerts and notices, and it needs no configuration here. It needs tmux and `yq` version 4; its README covers Linux and the optional extras.
+
+```sh
+brew install aw-pr/cat-herdr/cat-herdr
+cat-herdr
+```
+
+![Cat Herdr listing two chats above an Autometta run unfolded into its stage cards](docs/images/cat-herdr-runs.png)
+
+*Cat Herdr with demo sessions and a demo run.*
+
+The built-in views need nothing beyond this repo and are the only surface on a machine without Cat Herdr. They also carry the detail it does not show: heartbeat flags, hold, pause and drain rows, spend and cost, fix-loop counters, per-dispatch tokens, the fleet-watch digest and the tick log. [Observability](docs/observability.md#what-an-operator-now-has) says which view answers which question.
 
 ```sh
 autometta status
 autometta graph --repo /path/to/target-repo
 autometta tui /path/to/target-repo
+autometta attach /path/to/target-repo
 autometta dashboard --open
 ```
 
@@ -232,14 +258,14 @@ After updating this checkout, rerun `scripts/install-homebrew-local.sh`, then `a
 | Inspect the evidence | [Case study](docs/case-study-logistic-mandelbrot.md), [stage cards](stage-cards/), [benchmark reports](examples/benchmarks/bench-005/), [lessons](docs/lessons.md) |
 | Adopt and operate it | [Runbook](docs/runbook.md), [setup](docs/setup.md), [command manual](MANUAL.md), [deployment](docs/deployment.md) |
 | Understand acceptance and ordering | [Verification](docs/verification.md), [worker envelope](docs/dispatch-envelope.md), [dependency graph](docs/dependency-graph.md) |
-| Watch health and spend | [Observability](docs/observability.md), [dashboard](docs/dashboard.md), [cost log](docs/cost-log.md), [budget drains](docs/budget.md) |
-| Extend verification or shared memory | [SDK verifiers](docs/sdk-verifier.md), [verifier panel](docs/verifier-panel.md), [fact ledger](docs/fact-ledger.md), [learning log](docs/learning-log.md), [graph engineering](docs/graph-engineering.md) |
+| Watch health and spend | [Observability](docs/observability.md), [dashboard](docs/dashboard.md), [cost log](docs/cost-log.md), [budget drains](docs/budget.md), [remote monitoring](docs/remote-monitoring.md) and its [scheduled routines](docs/scheduled-routines.md) |
+| Extend verification or shared memory | [SDK verifiers](docs/sdk-verifier.md), [verifier panel](docs/verifier-panel.md), [fact ledger](docs/fact-ledger.md), [learning log](docs/learning-log.md), [graph engineering](docs/graph-engineering.md), [retro-grade](docs/retro-grade.md) |
 
 `docs/design/`, `docs/proposals/`, `docs/experiments/` and the dated incident records keep the reasoning and the results. A proposal is not evidence that a feature shipped. The vendor comparisons in [prior art](docs/prior-art.md) are context, not buying advice.
 
 ## Development
 
-There is no application build or package manifest. The product is the contract, the templates, the agent skills and the shell and Python scaffolding under `scripts/`, exposed through `bin/autometta`. The contract tests are `scripts/*-smoke.sh`; a few provider integration checks need credentials or a configured host.
+There is no application build or package manifest. The product is the contract, the templates, the agent skills and the shell and Python scaffolding under `scripts/`, exposed through `bin/autometta`. The contract tests are `scripts/*-smoke.sh`, with two more under `tests/`; a few provider integration checks need credentials or a configured host.
 
 Start with the frozen-contract gate, then the offline smokes relevant to the change. For card preparation:
 

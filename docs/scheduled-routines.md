@@ -21,6 +21,7 @@ Cadence: `0 */6 * * *` (every 6 hours).
 Expected outputs:
 - `OK: mirror in sync`: no action.
 - `OK: public/main is N commits behind origin/publish`: no action (normal lag).
+- `OK: public/main is N PR merge commit(s) ahead`: no action; the operator absorbs them at the next publish.
 - `ERROR: divergence detected`: PR filed on `origin/dev`.
 
 ## Routine 2: brew install smoke test (daily)

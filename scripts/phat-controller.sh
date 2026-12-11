@@ -428,11 +428,12 @@ pc_picture_for_repo() {
     --arg repo "$repo_root" \
     --arg generated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson stages "$stages" \
+    --arg overrun "$(budget_overrun "$repo_root" --read-only)" \
     --argjson budget "$budget" \
     --argjson worktrees "$worktrees" \
     --argjson counters "$counters" \
     --argjson alert_statuses "$(alert_stage_statuses_json)" \
-    --argjson journal "$journal_tail" '
+    --argjson journal "$journal_tail" "$budget_hold_filters"'
     {
       repo: $repo,
       generated_at: $generated_at,
@@ -455,6 +456,11 @@ pc_picture_for_repo() {
              [{stage_id: null, signal: "repo_halted",
                detail: (($budget.halt_reason // "unknown") + " window_started_at=" + ($budget.window_started_at // "unknown"))}]
            else [] end)
+        + (if $overrun != "" then
+             [{stage_id: null, signal: "budget_overrun", detail: $overrun}]
+           else [] end)
+        + [($budget | effective_hold | hold_detail) as $detail |
+             {stage_id:null, signal:"operator_hold", detail:$detail}]
         + (if (($budget.paused_until // null) != null) then
              [{stage_id: null, signal: "repo_paused",
                detail: ("paused_until=" + (($budget.paused_until) | tostring))}]
@@ -627,7 +633,12 @@ pc_card_append_text() {
 pc_card_commit() {
   local repo_root="$1" card_path="$2" message="$3"
   local rel_path="${card_path#"$repo_root"/}"
-  if ! ( cd "$repo_root" && git add -- "$rel_path" && git commit --author="$PC_AGENT_IDENTITY" -m "$message" -m "$(pc_controller_trailers)" -- "$rel_path" ) >/dev/null 2>&1; then
+  if ! (
+    cd "$repo_root" || exit 1
+    # A path-limited commit handles a tracked card in Git's temporary index.
+    if [[ "${4:-}" != tracked ]]; then git add -- "$rel_path" || exit 1; fi
+    git commit --author="$PC_AGENT_IDENTITY" -m "$message" -m "$(pc_controller_trailers)" -- "$rel_path"
+  ) >/dev/null 2>&1; then
     log "card-append: ${rel_path} appended but could not be committed (unexpected branch, or a dirty index in ${repo_root}); left on disk for review"
     return 1
   fi
@@ -793,6 +804,18 @@ pc_referee_event() {
     python3 -B "$script_dir/lib/attempt_ledger.py" append "$repo" "$stage" "$payload"
 }
 
+pc_repair_quota_gate() {
+  if [[ "${pc_tick_repair:-false}" != true && -z "${AUTOMETTA_QUOTA_TICK_JSON:-}" ]]; then
+    quota_refresh_tick || true
+  fi
+  quota_gate_role_dispatch "$@"
+}
+
+pc_watch_repair_exit() {
+  # The observer needs the committed PID even if the child has already exited.
+  python3 -B "$script_dir/lib/verifier_exit_wake.py" --registered-repair "$@" >/dev/null 2>&1 || true
+}
+
 pc_referee_dispatch() (
   local repo="$1" stage="$2" trigger="$3" verdict="$4" card="$5" work="$6"
   local yaml="$repo/state/state.yaml" record prepared candidate round identity fixer family pid started dest
@@ -828,7 +851,7 @@ pc_referee_dispatch() (
   trap 'rm -f "$view"' EXIT
   state_json "$yaml" | jq --arg stage "$stage" --arg who "$identity" \
     '(.stages[] | select(.id == $stage)) |= (.worker = $who | .verifier = $who)' >"$view" || return 1
-  quota_gate_role_dispatch "$repo" "$view" "$stage" worker >&2 || return 3
+  pc_repair_quota_gate "$repo" "$view" "$stage" worker >&2 || return 3
   budget_gate_dispatch "$repo" "referee dispatch for $stage" >&2 || return 3
   network_preflight_ok >&2 || return 3
 
@@ -845,7 +868,7 @@ pc_referee_dispatch() (
     AUTOMETTA_REFEREE_AUTHORITY="$(jq -r .referee_authority <<<"$prepared")" \
     AUTOMETTA_REFEREE_DIGEST="$(jq -r .referee_verdict_sha256 <<<"$prepared")" \
     AUTOMETTA_REFEREE_BUDGET_SECONDS="$(verifier_budget_seconds_from_card "$card")" \
-    AUTOMETTA_REFEREE_RULING="$dest/ruling.json" AUTOMETTA_RESERVE_GATED=1 \
+    AUTOMETTA_REFEREE_RULING="$dest/ruling.json" AUTOMETTA_RESERVE_GATED=1 AUTOMETTA_DEFER_REPAIR_EXIT_WAKE=1 \
     "$script_dir/spawn-worker.sh" --role referee "$card" "$repo" "$work" >"$view" || {
       rm -f "$repo/$dest.dispatch.json"; rmdir "$repo/$dest"; return 3
     }
@@ -856,6 +879,7 @@ pc_referee_dispatch() (
     kill -TERM -- "-$pid" 2>/dev/null || true
     return 1
   fi
+  pc_watch_repair_exit "$repo" "$pid" "$stage" referee
   pc_referee_event "$repo" "$stage" referee_dispatched "$(jq -nc --argjson round "$round" --arg trigger "$trigger" '{round:$round,trigger:$trigger}')" >&2 || return 1
   jq -nc --arg id "$stage" --argjson round "$round" --argjson pid "$pid" --arg ruling "$dest/ruling.json" \
     '{status:"dispatched",stage_id:$id,round:$round,pid:$pid,log:("state/logs/" + $id + "-referee.log"),ruling:$ruling}'
@@ -881,7 +905,10 @@ pc_referee_collect() (
   local result="" reason="" status=refused plan fixer step hooks config_index diagnostics
   diagnostics="$(mktemp -d)" || return 1
   trap 'rm -rf "$diagnostics"' EXIT
-  if ! reassessment_tree_matches "$repo" "$stage" "$candidate"; then
+  if [[ ! -e "$repo/$ruling" && ! -L "$repo/$ruling" ]]; then
+    status=failed
+    reason="referee exited without $ruling"
+  elif ! reassessment_tree_matches "$repo" "$stage" "$candidate"; then
     reason="run worktree differs from the referee's preserved commit"
   else
     fixer="$(jq -r '.fixer_step_up.to // empty' <<<"$row")"
@@ -941,6 +968,10 @@ pc_referee_locked() (
     jq -nc --arg stage "$stage" '{status:"refused",stage_id:$stage,next:"park",reason:"stage absent from state"}'
     return 3
   fi
+  if [[ "$trigger" == chat || "${pc_tick_repair:-false}" != true ]] && jq -e '.fix_loop.state == "open"' <<<"$row" >/dev/null; then
+    jq -nc --arg stage "$stage" '{status:"refused",stage_id:$stage,next:"park",reason:"fix loop is open"}'
+    return 3
+  fi
   pid="$(jq -r '.referee_pid // empty' <<<"$row")"
   if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
     jq -nc --arg id "$stage" --argjson row "$row" '{status:"running",stage_id:$id,round:$row.referee_round,pid:$row.referee_pid}'
@@ -969,11 +1000,12 @@ pc_referee_locked() (
 
 pc_fixer_dispatch_gate() {
   local repo="$1" yaml="$2" stage="$3"
+  operator_hold_dispatch_gate "$repo" "$stage" || return 3
   if budget_pause_active "$repo"; then
     log "repo paused"
     return 3
   fi
-  quota_gate_role_dispatch "$repo" "$yaml" "$stage" worker &&
+  pc_repair_quota_gate "$repo" "$yaml" "$stage" worker &&
     budget_gate_dispatch "$repo" "fixer dispatch for $stage" &&
     network_preflight_ok
 }
@@ -1054,11 +1086,13 @@ pc_fix_locked() (
   started_at="$(date -u +%FT%TZ)"
   pid="$(AUTOMETTA_FIX_ROUND="$round" AUTOMETTA_FIX_BASE="$base" AUTOMETTA_FIX_START="$preserved" \
     AUTOMETTA_FIX_VERDICT="$verdict" AUTOMETTA_FIX_BRIEF="$brief_copy" AUTOMETTA_RESERVE_GATED=1 \
+    AUTOMETTA_DEFER_REPAIR_EXIT_WAKE=1 \
     "$script_dir/spawn-worker.sh" --role fixer "$card" "$repo" "$work")" || return 1
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |=
     (.fixer_pid = $pid | .fixer_identity = $identity | .fixer_started_at = $started | .fixer_round = $round)' \
     --arg id "$stage" --argjson pid "$pid" --arg identity "$identity" --arg started "$started_at" --argjson round "$round" || return 1
+  pc_watch_repair_exit "$repo" "$pid" "$stage" fixer
   trap 'rm -f "$saved_claim"' EXIT
   pc_journal_outcome "$repo" "$journal" acted "started fixer round $round, pid $pid"
   printf '%s\n' "$pid" "$repo/state/logs/$stage-fixer.log" "$repo/$result"
@@ -1086,7 +1120,7 @@ pc_record_fixed_round() {
   cp -p "$card" "$scratch/card.before" || return 1
   if pc_card_append_text "$card" "$appendix" &&
      python3 "$script_dir/lib/reassessment.py" check "$@" "$decision" >/dev/null &&
-     pc_card_commit "$repo" "$card" "$stage: record fixer round $round"; then
+     pc_card_commit "$repo" "$card" "$stage: record fixer round $round" tracked; then
     return 0
   fi
   cp -p "$scratch/card.before" "$card" || return 1
@@ -1096,6 +1130,7 @@ pc_record_fixed_round() {
 pc_record_fixer_collection() {
   local code="$1" repo="$2" stage="$3" round="$4" started="$5" identity="$6"
   local status="$7" result="$8" candidate="$9" accepted=false payload
+  case "$status" in dispute|blocked|missing) candidate="" ;; esac
   case "$status" in fixed|dispute|blocked) ;; *) status=none ;; esac
   [[ "$code" != 0 ]] || accepted=true
   payload="$(jq -nc --argjson round "$round" --arg fixer "$identity" --arg started "$started" \
@@ -1175,8 +1210,9 @@ pc_fix_collect_locked() (
   local -x GIT_CONFIG_COUNT=$((config_index + 1))
   local -x "GIT_CONFIG_KEY_${config_index}=core.hooksPath"
   local -x "GIT_CONFIG_VALUE_${config_index}=$hooks"
-  common="$(git -C "$work" rev-parse --path-format=absolute --git-common-dir)" || return 3
   expected="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)" || return 3
+  common="$(git -C "$work" rev-parse --path-format=absolute --git-common-dir)" ||
+    [[ "$status" == missing ]] || return 3
   if [[ ! "$common" -ef "$expected" || -L "$work" || ! "$(git -C "$work" rev-parse --show-toplevel)" -ef "$work" ||
         "$(git -C "$work" symbolic-ref -q --short HEAD)" != "$(run_branch_for_stage "$stage")" ||
         "$(git -C "$work" rev-parse HEAD)" != "$preserved" ]] || ! assert_run_worktree_state_link "$repo" "$stage"; then
@@ -1208,14 +1244,16 @@ pc_fix_collect_locked() (
       dispute|blocked)
         outcome=held; reference=held; collected="$status"
         note="$(jq -r '.blocked_reason // (.disputes[] | "Criterion " + .criterion + ": " + .claim + " (" + .evidence + ")")' "$scratch/envelope")" ;;
-      missing)
-        outcome=failed; code=1; reference=held; collected=none
-        note="no valid fixer envelope ($(jq -r .reason "$scratch/envelope")); inspect $log_path" ;;
+      missing) reference=held ;;
     esac
     if [[ -n "$reference" && -n "$candidate" ]]; then
       git -C "$repo" update-ref "refs/autometta/fixes/$stage/$reference-$round" "$candidate" "" || return 1
       git -C "$work" reset --hard "$preserved" >/dev/null || return 1
     fi
+  fi
+  if [[ "$status" == missing ]]; then
+    outcome=failed; code=1; collected=none
+    note="no valid fixer envelope ($(jq -r .reason "$scratch/envelope")); inspect $log_path"
   fi
   if [[ "${pc_tick_repair:-false}" == true ]]; then
     [[ "$timed_out" != true ]] || collected=none
@@ -1313,13 +1351,13 @@ pc_reassessment_locked() (
     [[ "$(git -C "$repo" rev-parse --verify "$pin")" == "$candidate" ]] || return 3
   fi
   local panel_dir="$repo/state/verifiers/$stage.panel"
-  if [[ -d "$panel_dir" ]]; then
-    [[ ! -e "$repo/$archive/panel" ]] || return 3
-    mv "$panel_dir" "$repo/$archive/panel" || return 1
-  fi
   report="$repo/state/verifiers/$stage.json"
   if [[ -f "$report" ]]; then
     cmp -s "$report" "$repo/$archive/verifier.json" || return 3
+    if [[ -d "$panel_dir" ]]; then
+      [[ ! -e "$repo/$archive/panel" ]] || return 3
+      mv "$panel_dir" "$repo/$archive/panel" || return 1
+    fi
     rm "$report" || return 1
   fi
   state_apply_json "$yaml" '
@@ -1345,6 +1383,106 @@ pc_reassessment_locked() (
 # worker or verifier pid is alive for it -- this verb puts exactly that
 # shape back, and refuses everything it cannot prove. It never repairs a
 # missing worktree; that is requeue's job, not this one's.
+
+pc_arm_verifier() {
+  local state_yaml="$1" stage_id="$2" route_fault="${3:-false}"
+  state_apply_json "$state_yaml" \
+    '(.stages[] | select(.id == $id)) |=
+       (.status = "in_progress" | .stall_marker = null | .worker_pid = null
+        | .verifier_pid = null | .verifier_started_at = null | .verifier_completed_at = null
+        | .verifier_completed_receipt = null | .verifier_artefact = null
+        | if $route_fault then .verifier_route_fault.resume_armed = true else . end)
+     | .current_stage = $id' \
+    --arg id "$stage_id" --argjson route_fault "$route_fault"
+}
+
+pc_resume_verifier_fault_locked() {
+  local repo="$1" stage="$2" halted_at="$3" yaml="$1/state/state.yaml"
+  local snapshot row fault card candidate pid decision_id subscriber registered_repo manifest=""
+  budget_matches_verifier_fault "$repo" "$halted_at" || {
+    log "resume-to-verifier: matching configuration halt is absent or another hold is active"
+    return 3
+  }
+  snapshot="$(state_json "$yaml")" || return 3
+  row="$(jq -ec --arg id "$stage" '
+    .current_stage as $current
+    | select(all(.stages[]; .id == $id or (.status != "in_progress" and .fix_loop.state != "open")))
+    | [.stages[] | select(.id == $id)] | select(length == 1) | .[0]
+    | select(.reassessment == null and .fix_loop.state != "open")
+    | select((($current // "") == "" and .status == "stalled"
+               and .stall_marker == "dispatch_configuration_fault:verifier")
+          or ($current == $id and .status == "in_progress" and .verifier_route_fault.resume_armed == true))' <<<"$snapshot")" || {
+    log "resume-to-verifier: stage is no longer at that verifier refusal or another stage is active"
+    return 3
+  }
+  fault="$(jq -ec --arg at "$halted_at" '
+    . as $row | .verifier_route_fault
+    | select(.role == "verifier" and .halted_at == $at and .candidate != null
+       and (.run_id | type == "string" and length > 0) and .run_id == $row.run_id
+       and .started_at == $row.started_at and .verifier_attempts == $row.verifier_attempts
+       and .candidate.verifier == $row.verifier)' <<<"$row")" || {
+    log "resume-to-verifier: stage has no preserved worker for that fault episode"
+    return 3
+  }
+  stacked_refuse_snapshot "$yaml" "$stage" resume-to-verifier || return 3
+  if [[ -e "$repo/state/verifiers/$stage.json" || -L "$repo/state/verifiers/$stage.json" ]]; then
+    log "resume-to-verifier: verifier artefact already exists"
+    return 3
+  fi
+  while IFS= read -r pid; do
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+      log "resume-to-verifier: stage still has a live role"
+      return 3
+    fi
+  done < <(jq -r '.worker_pid, .verifier_pid' <<<"$row")
+
+  while IFS= read -r subscriber; do
+    registered_repo="$(read_subscriber_field "$subscriber" repo_path)"
+    [[ -n "$registered_repo" && "$registered_repo" -ef "$repo" ]] || continue
+    [[ "$(read_subscriber_field "$subscriber" enabled)" == true ]] || continue
+    manifest="$(read_subscriber_field "$subscriber" manifest_path)"
+    break
+  done < <(sort_subscribers)
+  card="$(stage_card_for_id "$repo" "$stage" "$manifest")" || return 3
+  if ! candidate="$(verifier_route_candidate "$repo" "$stage" "$card" 2>/dev/null)" ||
+     ! jq -e --argjson candidate "$candidate" '.candidate == $candidate' <<<"$fault" >/dev/null; then
+    log "resume-to-verifier: preserved envelope, candidate or verifier changed"
+    return 3
+  fi
+  if ! "$script_dir/spawn-verifier.sh" --check-route "$card" "$repo" >/dev/null 2>&1; then
+    log "resume-to-verifier: effective verifier route still fails local preflight"
+    return 3
+  fi
+
+  decision_id="$(pc_journal_decision "$repo" resume-to-verifier "$stage" \
+    "matching verifier configuration halt and preserved passing worker" \
+    "halted_at=$halted_at" "arm the original verifier and clear only the matching halt")" || return 1
+  # Arm while the latch still blocks the tick. If the clear fails, retrying
+  # this episode can finish it without returning an attempt or replaying work.
+  if ! jq -e '.resume_armed == true' <<<"$fault" >/dev/null &&
+     ! pc_arm_verifier "$yaml" "$stage" true; then
+    pc_journal_outcome "$repo" "$decision_id" failed "could not arm the verifier"
+    return 1
+  fi
+  if ! budget_clear_verifier_fault "$repo" "$halted_at"; then
+    pc_journal_outcome "$repo" "$decision_id" failed "verifier armed; matching halt could not be cleared"
+    log "resume-to-verifier: matching halt clear failed; retry the same episode"
+    return 1
+  fi
+  pc_journal_outcome "$repo" "$decision_id" acted "cleared matching halt and resumed to verifier dispatch" || true
+  log "resume-to-verifier: $stage resumed; the next tick checks the original verifier" || true
+}
+
+pc_resume_verifier_fault() (
+  local repo="$1" stage="$2" halted_at="$3"
+  validate_stage_id "$stage" || return 2
+  acquire_repo_lock "$repo" || { log "resume-to-verifier: repo locked"; return 3; }
+  trap 'release_repo_lock "$repo"' EXIT
+  pc_resume_verifier_fault_locked "$repo" "$stage" "$halted_at" || return "$?"
+  release_repo_lock "$repo" || return 1
+  trap - EXIT
+  request_fleet_tick "$repo" || true
+)
 
 pc_resume_to_verifier() {
   local repo_root="$1" stage_id="$2" accept_partial="${3:-false}"
@@ -1428,17 +1566,7 @@ pc_resume_to_verifier() {
     "envelope=${envelope_path} status=${env_status} worktree=${work_dir}" \
     "status=in_progress current_stage=${stage_id} stall_marker=null worker_pid=null verifier fields cleared")"
 
-  if ! state_apply_json "$state_yaml" \
-      '(.stages[] | select(.id == $id)).status = "in_progress"
-       | (.stages[] | select(.id == $id)).stall_marker = null
-       | (.stages[] | select(.id == $id)).worker_pid = null
-       | (.stages[] | select(.id == $id)).verifier_pid = null
-       | (.stages[] | select(.id == $id)).verifier_started_at = null
-       | (.stages[] | select(.id == $id)).verifier_completed_at = null
-       | (.stages[] | select(.id == $id)).verifier_completed_receipt = null
-       | (.stages[] | select(.id == $id)).verifier_artefact = null
-       | .current_stage = $id' \
-      --arg id "$stage_id"; then
+  if ! pc_arm_verifier "$state_yaml" "$stage_id"; then
     pc_journal_outcome "$repo_root" "$decision_id" failed "state_apply_json refused the write"
     log "resume-to-verifier: ${repo_root} ${stage_id} state write failed"
     release_repo_lock "$repo_root"
@@ -1454,11 +1582,8 @@ pc_resume_to_verifier() {
 
 # --- Verb: stale-halt --------------------------------------------------------
 #
-# Reuses budget_pause_active (self-clears an elapsed pause) and
-# budget_ensure_window (self-clears a halt from a previous UTC window) rather
-# than re-deriving staleness. Those are the audited functions every regular
-# tick already calls, and a second implementation of "is this stale" could
-# only drift from the first. Anything it cannot prove stale stands.
+# Uses the tick's own checks for reserve pauses, elapsed pauses and halts
+# from a previous UTC window. Anything it cannot prove stale stands.
 
 pc_stale_halt() {
   local repo_root="$1"
@@ -1484,10 +1609,13 @@ pc_stale_halt() {
   decision_id="$(pc_journal_decision "$repo_root" stale-halt "" \
     "a pause or halt is standing; only a provably stale one may be cleared" \
     "paused_until=${before_paused:-none} halted=${before_halted} window_started_at=${before_window:-none}" \
-    "clear only what budget_pause_active or budget_ensure_window prove stale, leave anything else standing")"
+    "clear only a pause or halt the tick's checks prove stale")"
 
   if [[ -n "$before_paused" ]]; then
-    if ! budget_pause_active "$repo_root" >/dev/null 2>&1; then
+    if quota_pause_clear_if_reset "$repo_root"; then
+      pc_journal_outcome "$repo_root" "$decision_id" acted "named quota window outside reserve before epoch ${before_paused}"
+      acted=0
+    elif ! budget_pause_active "$repo_root" >/dev/null 2>&1; then
       if [[ -z "$(jq -r '.paused_until // empty' "$budget_path" 2>/dev/null || true)" ]]; then
         log "stale-halt: ${repo_root} stale pause cleared (was until epoch ${before_paused})"
         pc_journal_outcome "$repo_root" "$decision_id" acted "paused_until ${before_paused} had elapsed"
@@ -1515,22 +1643,41 @@ pc_stale_halt() {
 
 # --- Verb: smokes ------------------------------------------------------------
 
-pc_run_offline_smokes() {
+pc_run_offline_smokes() (
   local repo_root="$1" log_path="$2"
-  local smoke rc=0
+  unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+  local smoke scratch common config controller rc=0
+  common="$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)" || return 1
+  config="$common/config"
+  scratch="$(mktemp -d)" || return 1
+  trap 'rm -rf "$scratch"' EXIT
   for smoke in "$repo_root"/scripts/*-smoke.sh; do
-    [[ -x "$smoke" ]] || continue
+    [[ -f "$smoke" ]] || continue
     # sdk-cache-smoke.sh makes a live Anthropic API call. It is a useful
     # release check, but it is explicitly not an offline smoke and must not
     # turn a deterministic verb into metered spend.
     [[ "$(basename "$smoke")" == "sdk-cache-smoke.sh" ]] && continue
     printf '\n-- %s --\n' "$smoke" >> "$log_path"
-    if ! ( cd "$repo_root" && "$smoke" ) >> "$log_path" 2>&1; then
+    cp "$config" "$scratch/config.before" || return 1
+    controller="$(mktemp -d "$scratch/controller.XXXXXXXX")" || return 1
+    if ! (
+      cd "$repo_root" || exit 1
+      export AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller"
+      if [[ -x "./scripts/${smoke##*/}" ]]; then
+        "./scripts/${smoke##*/}"
+      else
+        bash "./scripts/${smoke##*/}"
+      fi
+    ) >> "$log_path" 2>&1; then
       rc=1
+    fi
+    if ! cmp -s "$scratch/config.before" "$config"; then
+      printf '%s changed caller Git config %s\n' "$smoke" "$config" >> "$log_path"
+      return 1
     fi
   done
   return "$rc"
-}
+)
 
 pc_smokes() {
   local repo_root="$1"
@@ -1631,16 +1778,17 @@ pc_push() {
 
 pc_merge_clean() {
   local repo_root="$1" stage_id="$2" base_branch="$3" run_branch="$4" merge_tree="$5"
-  local base_tip run_tip base_dir author_name author_email
+  local base_tip="$6" run_tip="$7" base_dir author_name author_email
   author_name="${PC_AGENT_IDENTITY% <*}"
   author_email="${PC_AGENT_IDENTITY##*<}"
   author_email="${author_email%>}"
-  base_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${base_branch}" 2>/dev/null || true)"
-  run_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
   [[ -n "$base_tip" && -n "$run_tip" && -n "$merge_tree" ]] || return 1
 
+  if git -C "$repo_root" merge-base --is-ancestor "$run_tip" "$base_tip"; then
+    return 0
+  fi
   if git -C "$repo_root" merge-base --is-ancestor "$base_tip" "$run_tip" 2>/dev/null; then
-    [[ "$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")" == "merged" ]]
+    [[ "$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch" "$run_tip")" == "merged" ]]
     return
   fi
 
@@ -1655,7 +1803,7 @@ pc_merge_clean() {
       GIT_AUTHOR_NAME="$author_name" GIT_AUTHOR_EMAIL="$author_email" \
         git merge --no-ff -m "Merge branch '${run_branch}' into ${base_branch}
 
-$(pc_controller_trailers)" "$run_branch" >/dev/null 2>&1
+$(pc_controller_trailers)" "$run_tip" >/dev/null 2>&1
     )
     return
   fi
@@ -1671,6 +1819,57 @@ $(pc_controller_trailers)" "$run_branch" >/dev/null 2>&1
   )" || return 1
   [[ -n "$merge_commit" ]] || return 1
   git -C "$repo_root" update-ref "refs/heads/${base_branch}" "$merge_commit" "$base_tip"
+}
+
+# Read the stored bytes so mailmaps, message recoding and trailing newlines
+# cannot hide a change to the author's identity, date, or role trailers.
+pc_rebase_metadata_matches() {
+  python3 - "$1" "$2" <<'PYTHON'
+import subprocess
+import sys
+
+def metadata(commit):
+    raw = subprocess.check_output(["git", "cat-file", "commit", commit])
+    headers, message = raw.split(b"\n\n", 1)
+    author, = (line for line in headers.split(b"\n") if line.startswith(b"author "))
+    return author, message
+
+sys.exit(metadata(sys.argv[1]) != metadata(sys.argv[2]))
+PYTHON
+}
+
+# Legacy awaiting records kept only the verified pre-rebase head. Prove each
+# replayed commit changed the same paths, modes and exact blob IDs, and that
+# the replay started on the recorded base's history.
+pc_legacy_rebase_matches() (
+  cd "$1" || return 1
+  local original="$2" replay="$3" dispatch="$4" base="$5" old_diff new_diff
+  [[ "$dispatch" =~ ^[0-9a-f]{40}$ && "$original" != "$dispatch" ]] || return 1
+  git merge-base --is-ancestor "$dispatch" "$original" || return 1
+  while [[ "$original" != "$dispatch" ]]; do
+    if git rev-parse --verify -q "$original^2" >/dev/null ||
+       git rev-parse --verify -q "$replay^2" >/dev/null; then
+      return 1
+    fi
+    old_diff="$(git diff-tree --no-ext-diff --no-renames --no-abbrev --ignore-submodules=none -r -z "$original^" "$original" | git hash-object --stdin)" || return 1
+    new_diff="$(git diff-tree --no-ext-diff --no-renames --no-abbrev --ignore-submodules=none -r -z "$replay^" "$replay" | git hash-object --stdin)" || return 1
+    [[ "$old_diff" == "$new_diff" ]] || return 1
+    pc_rebase_metadata_matches "$original" "$replay" || return 1
+    original="$(git rev-parse --verify "$original^")" || return 1
+    replay="$(git rev-parse --verify "$replay^")" || return 1
+  done
+  [[ "$replay" != "$dispatch" ]] &&
+    git merge-base --is-ancestor "$dispatch" "$replay" &&
+    git merge-base --is-ancestor "$replay" "$base"
+)
+
+# The shared writer is best-effort. Landing requires the exact record to be
+# readable from disk before advancing the base or reporting success.
+pc_persist_integration() {
+  local state_yaml="$1" stage_id="$2" record="$3"
+  record_stage_integration "$state_yaml" "$stage_id" "$record" &&
+    state_json "$state_yaml" | jq -e --arg id "$stage_id" --argjson record "$record" \
+      'any(.stages[]; .id == $id and .integration == $record)' >/dev/null
 }
 
 pc_merge_awaiting_candidate() {
@@ -1731,24 +1930,34 @@ pc_merge_awaiting_candidate() {
     "integration.state=awaiting ${run_branch} -> ${base_branch}" \
     "a conflict-free merge into ${base_branch}, worktree torn down, record closed to merged")"
 
-  if ! git -C "$repo_root" rev-parse -q --verify "refs/heads/${base_branch}" >/dev/null 2>&1; then
+  local base_tip run_tip recorded_head vouched_tip
+  if ! base_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${base_branch}" 2>/dev/null)"; then
     log "merge-awaiting: ${repo_root} ${stage_id} ${base_branch} or ${run_branch} no longer resolves; surfaced, not touched"
     pc_journal_outcome "$repo_root" "$decision_id" refused "a branch named by the integration record no longer resolves"
     release_repo_lock "$repo_root"
     return 3
   fi
 
-  if ! git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" >/dev/null 2>&1; then
-    local recorded_head
-    recorded_head="$(printf '%s' "$candidate" | jq -r '.integration.head // ""')"
-    if [[ -n "$recorded_head" ]] \
-       && git -C "$repo_root" merge-base --is-ancestor "$recorded_head" "refs/heads/${base_branch}" 2>/dev/null; then
-      record_stage_integration "$state_yaml" "$stage_id" \
-        "$(integration_record merged "$base_branch" "$run_branch" "$recorded_head" "")"
+  recorded_head="$(jq -r '.integration.head // empty' <<<"$candidate")"
+  local recorded_rebase resolved_tip="" merged_record
+  recorded_rebase="$(jq -r '.integration.rebased_tip // empty' <<<"$candidate")"
+  vouched_tip="${recorded_rebase:-$recorded_head}"
+  if [[ -n "$recorded_head" && "$vouched_tip" =~ ^[0-9a-f]{7,40}$ ]]; then
+    resolved_tip="$(git -C "$repo_root" rev-parse "--disambiguate=${vouched_tip}")"
+  fi
+  merged_record="$(integration_record merged "$base_branch" "$run_branch" "$recorded_head" "" "${recorded_rebase:+true}" "$recorded_rebase")"
+  if ! run_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null)"; then
+    if [[ "$resolved_tip" =~ ^[0-9a-f]{40}$ ]] \
+       && git -C "$repo_root" merge-base --is-ancestor "$resolved_tip" "$base_tip" 2>/dev/null; then
+      if ! pc_persist_integration "$state_yaml" "$stage_id" "$merged_record"; then
+        pc_journal_outcome "$repo_root" "$decision_id" failed "could not persist merged integration record"
+        release_repo_lock "$repo_root"
+        return 1
+      fi
       pc_progress_clear "$repo_root" "$stage_id" merge-awaiting
       pc_journal_outcome "$repo_root" "$decision_id" acted \
-        "${run_branch} no longer resolves, but ${recorded_head} is already contained in ${base_branch}; record closed"
-      log "merge-awaiting: ${repo_root} ${stage_id} closed stale ${run_branch}; ${recorded_head} is already in ${base_branch}"
+        "${run_branch} no longer resolves, but ${resolved_tip} is already contained in ${base_branch}; record closed"
+      log "merge-awaiting: ${repo_root} ${stage_id} closed stale ${run_branch}; ${resolved_tip} is already in ${base_branch}"
       release_repo_lock "$repo_root"
       return 0
     fi
@@ -1758,8 +1967,29 @@ pc_merge_awaiting_candidate() {
     return 3
   fi
 
+  if [[ "$resolved_tip" != "$run_tip" ]]; then
+    if [[ -z "$recorded_rebase" && "$resolved_tip" =~ ^[0-9a-f]{40}$ ]] &&
+       pc_legacy_rebase_matches "$repo_root" "$resolved_tip" "$run_tip" \
+         "$(jq -r '.dispatch_base_tip // empty' <<<"$candidate")" "$base_tip"; then
+      local awaiting_record
+      awaiting_record="$(jq -c --arg tip "$run_tip" '.integration + {rebased:true, rebased_tip:$tip}' <<<"$candidate")"
+      if ! pc_persist_integration "$state_yaml" "$stage_id" "$awaiting_record"; then
+        pc_journal_outcome "$repo_root" "$decision_id" failed "could not persist proven rebased tip before landing"
+        release_repo_lock "$repo_root"
+        return 1
+      fi
+      merged_record="$(integration_record merged "$base_branch" "$run_branch" "$recorded_head" "" true "$run_tip")"
+    else
+      local reason="recorded head ${recorded_head:-missing}, vouched tip ${vouched_tip:-missing}, run tip ${run_tip}"
+      log "merge-awaiting: ${repo_root} ${stage_id} refused: ${reason}"
+      pc_journal_outcome "$repo_root" "$decision_id" refused "$reason"
+      release_repo_lock "$repo_root"
+      return 3
+    fi
+  fi
+
   local merge_rc=0 merge_tree=""
-  merge_tree="$(git -C "$repo_root" merge-tree --write-tree "$base_branch" "$run_branch" 2>/dev/null)" || merge_rc=$?
+  merge_tree="$(git -C "$repo_root" merge-tree --write-tree "$base_tip" "$run_tip" 2>/dev/null)" || merge_rc=$?
   if (( merge_rc != 0 )); then
     log "merge-awaiting: ${repo_root} ${stage_id} ${run_branch} conflicts with ${base_branch}; surfaced, never resolved by the controller"
     pc_journal_outcome "$repo_root" "$decision_id" refused "conflict; prohibition 5 forbids resolving it"
@@ -1767,9 +1997,7 @@ pc_merge_awaiting_candidate() {
     return 3
   fi
 
-  local run_tip
-  run_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
-  if ! pc_merge_clean "$repo_root" "$stage_id" "$base_branch" "$run_branch" "$merge_tree"; then
+  if ! pc_merge_clean "$repo_root" "$stage_id" "$base_branch" "$run_branch" "$merge_tree" "$base_tip" "$run_tip"; then
     log "merge-awaiting: ${repo_root} ${stage_id} had a clean merge tree but base could not be advanced safely; surfaced"
     pc_journal_outcome "$repo_root" "$decision_id" failed "clean merge tree but base could not be advanced"
     release_repo_lock "$repo_root"
@@ -1777,8 +2005,11 @@ pc_merge_awaiting_candidate() {
   fi
 
   teardown_run_worktree "$repo_root" "$stage_id"
-  record_stage_integration "$state_yaml" "$stage_id" \
-    "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "")"
+  if ! pc_persist_integration "$state_yaml" "$stage_id" "$merged_record"; then
+    pc_journal_outcome "$repo_root" "$decision_id" failed "could not persist merged integration record"
+    release_repo_lock "$repo_root"
+    return 1
+  fi
   pc_progress_clear "$repo_root" "$stage_id" merge-awaiting
   pc_journal_outcome "$repo_root" "$decision_id" acted "${run_branch} integrated into ${base_branch}"
   log "merge-awaiting: ${repo_root} ${stage_id} merged ${run_branch} into ${base_branch}"
@@ -1889,7 +2120,7 @@ exactly what it is asked for.
   referee-flags <repo> [--since TIME]   list flagged rulings as JSON lines
   fix-collect <repo> <stage-id>         collect the finished fixer round
   reassess <repo> <stage-id> <json>     verify a preserved or repaired candidate
-  resume-to-verifier <repo> <stage-id> [--accept-partial]
+  resume-to-verifier <repo> <stage-id> [--accept-partial | --dispatch-fault HALTED_AT]
                                         resume a passing (or, with the flag,
                                         partial) envelope to its verifier
   stale-halt <repo>                     clear a provably stale pause or halt
@@ -1955,6 +2186,11 @@ pc_main() {
       [[ $# -ge 2 ]] || { usage >&2; exit 2; }
       local rtv_repo="$1" rtv_stage="$2" rtv_accept_partial=false
       shift 2
+      if [[ "${1:-}" == --dispatch-fault ]]; then
+        [[ $# -eq 2 && -n "$2" ]] || { usage >&2; return 2; }
+        pc_resume_verifier_fault "$(cd "$rtv_repo" && pwd -P)" "$rtv_stage" "$2"
+        return "$?"
+      fi
       while [[ $# -gt 0 ]]; do
         case "$1" in
           --accept-partial) rtv_accept_partial=true; shift ;;

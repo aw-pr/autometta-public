@@ -39,7 +39,7 @@ eq() { [[ "$1" == "$2" ]] && printf 'ok\n' || printf 'expected %q, got %q\n' "$1
 
 # The aggregator reads registered subscribers, so the fixture is registered in
 # a throwaway controller home rather than the operator's.
-export PHAT_CONTROLLER_HOME="$tmp_root/controller"
+export AUTOMETTA_HOME="$tmp_root/controller" PHAT_CONTROLLER_HOME="$tmp_root/controller"
 mkdir -p "$PHAT_CONTROLLER_HOME/subscribers" "$PHAT_CONTROLLER_HOME/log"
 
 repo="$tmp_root/repo"

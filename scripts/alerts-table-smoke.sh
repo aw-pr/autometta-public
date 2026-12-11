@@ -70,10 +70,10 @@ assert_not_contains "$scan_output" '# Provider limit alerts' 'scanner implementa
 assert_not_contains "$scan_output" '996d42eab40d765bc5ea681511ecfe7234cb823c' 'completed verifier raised an alert'
 assert_not_contains "$scan_output" '71f99a7 fix(budget): rate-limit' 'commit prose raised an alert'
 
-PHAT_CONTROLLER_HOME="$controller_home" "$script_dir/aggregate-dashboard.sh" >/dev/null
+AUTOMETTA_HOME="$controller_home" PHAT_CONTROLLER_HOME="$controller_home" "$script_dir/aggregate-dashboard.sh" >/dev/null
 # Wide enough that ESCALATIONS' detail column (the provider-limit message)
 # is not squeezed out by the mandatory repo/result/stage columns ahead of it.
-render_one="$(PHAT_CONTROLLER_HOME="$controller_home" PHAT_CONTROLLER_FLEET_ONCE=true \
+render_one="$(AUTOMETTA_HOME="$controller_home" PHAT_CONTROLLER_HOME="$controller_home" PHAT_CONTROLLER_FLEET_ONCE=true \
   PHAT_CONTROLLER_FLEET_COLUMNS=160 "$script_dir/attach.sh" --fleet-ticker)"
 
 assert_contains "$render_one" 'ESCALATIONS' 'ESCALATIONS section missing'
@@ -94,12 +94,12 @@ assert_contains "$render_one" '16.1M/150.0M' 'window token formatting changed'
 jq '.generated_at = "2000-01-01T00:00:00Z"' "$controller_home/dashboard/data.json" \
   > "$controller_home/dashboard/data.json.tmp"
 mv "$controller_home/dashboard/data.json.tmp" "$controller_home/dashboard/data.json"
-stale_render="$(PHAT_CONTROLLER_HOME="$controller_home" PHAT_CONTROLLER_FLEET_ONCE=true \
+stale_render="$(AUTOMETTA_HOME="$controller_home" PHAT_CONTROLLER_HOME="$controller_home" PHAT_CONTROLLER_FLEET_ONCE=true \
   "$script_dir/attach.sh" --fleet-ticker)"
 assert_contains "$stale_render" 'Data generated:' 'generated age missing'
 assert_contains "$stale_render" 'FLEET DATA STALE' 'stale warning missing'
 
-PHAT_CONTROLLER_HOME="$controller_home" PHAT_CONTROLLER_FLEET_REFRESH_INTERVAL=1 \
+AUTOMETTA_HOME="$controller_home" PHAT_CONTROLLER_HOME="$controller_home" PHAT_CONTROLLER_FLEET_REFRESH_INTERVAL=1 \
   "$script_dir/attach.sh" --fleet-refresh >/dev/null 2>&1 &
 refresh_pid=$!
 for _ in 1 2 3 4 5; do

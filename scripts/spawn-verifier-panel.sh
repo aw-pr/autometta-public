@@ -2,7 +2,7 @@
 # spawn-verifier-panel.sh: dispatch N=3 verifiers in parallel and synthesise
 # a majority-vote result.
 #
-# Args: <stage-card-path> <repo-root> [--work-dir <dir>] [--read-only] [--base-tip <sha>]
+# Args: <stage-card-path> <repo-root> [--work-dir <dir>] [--read-only] [(--base-tip | --reassessment-base-tip) <sha>]
 #
 # --work-dir:  the tree the panellists verify, normally the stage's run
 #              worktree (spawn-verifier.sh passes it). Defaults to repo-root.
@@ -15,6 +15,7 @@
 # --base-tip:  the stage's recorded dispatch_base_tip (spawn-verifier.sh
 #              passes it). A contract check that refuses the work tree but
 #              passes a detached copy of this commit exits 65, not 1.
+# --reassessment-base-tip checks the same changes and skips classification.
 #
 # Without --read-only (the tick): every preflight runs in the foreground, then
 # the panel starts as a disowned background process in its own process group,
@@ -405,16 +406,17 @@ reserve_refusal_status() {
 
 main() {
   local read_only=0
-  local card_path="" repo_root="" work_dir="" base_tip=""
+  local card_path="" repo_root="" work_dir="" base_tip="" base_option=""
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --read-only) read_only=1 ;;
-      --base-tip)
+      --base-tip|--reassessment-base-tip)
         if [[ $# -lt 2 || ! "$2" =~ ^[0-9a-f]{40}$ ]]; then
-          log_msg "--base-tip needs a full commit id"
+          log_msg "$1 needs a full commit id"
           exit 1
         fi
+        base_option="$1"
         base_tip="$2"
         shift
         ;;
@@ -441,7 +443,7 @@ main() {
   done
 
   if [[ -z "$card_path" || -z "$repo_root" ]]; then
-    log_msg "usage: $0 <stage-card-path> <repo-root> [--work-dir <dir>] [--read-only] [--base-tip <sha>]"
+    log_msg "usage: $0 <stage-card-path> <repo-root> [--work-dir <dir>] [--read-only] [(--base-tip | --reassessment-base-tip) <sha>]"
     exit 1
   fi
   [[ -n "$work_dir" ]] || work_dir="$repo_root"
@@ -453,12 +455,12 @@ main() {
   local stage_id
   stage_id="$(extract_stage_id "$card_path")"
   local -a base_tip_argv=()
-  [[ -z "$base_tip" ]] || base_tip_argv=(--base-tip "$base_tip")
+  [[ -z "$base_tip" ]] || base_tip_argv=("$base_option" "$base_tip")
   PANEL_CONTRACT_CONTEXT="$(cd "$work_dir" && python3 "$script_dir/verify-sdk.py" --contract-context "$card_path" ${base_tip_argv[@]+"${base_tip_argv[@]}"})" || {
     local context_rc=$?
     render_panel_prompt "$card_path" "$work_dir" "$stage_id" "state/verifiers/${stage_id}.panel/codex.json"
     log_msg "required contract check failed; panel dispatch stopped before acceptance"
-    if (( context_rc == CONTRACT_CHECK_REFUSED_STATUS )) && [[ -n "$base_tip" ]] && classified_refusal "$PANEL_CONTRACT_CONTEXT"; then
+    if (( context_rc == CONTRACT_CHECK_REFUSED_STATUS )) && [[ "$base_option" == --base-tip ]] && classified_refusal "$PANEL_CONTRACT_CONTEXT"; then
       contract_refusal_reported=1
       exit "$CONTRACT_CHECK_REFUSED_STATUS"
     fi

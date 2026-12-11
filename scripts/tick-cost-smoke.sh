@@ -98,7 +98,7 @@ JSON
 timed_tick() {
   local harness="$1" controller="$2" label="$3"
   local timing="$fixture_root/$label.time"
-  AUTOMETTA_ROOT="$harness" PHAT_CONTROLLER_HOME="$controller" \
+  AUTOMETTA_ROOT="$harness" AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" \
     AUTOMETTA_TICK_COST_BUILD_CHECK_COUNT="$fixture_root/$label.count" \
     AUTOMETTA_TICK_COST_BUILD_CHECK_SLEEP=1 \
     /usr/bin/time -lp "$harness/scripts/tick.sh" \

@@ -4,10 +4,10 @@ IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 real_scripts="$script_dir"
-fixture_root="$(mktemp -d)"
+fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/autometta-smoke.XXXXXX")"
 fixture_log="$fixture_root/tick.log"
 trap 'rm -rf "$fixture_root"' EXIT
-export HOME="$fixture_root/home" AUTOMETTA_HOME="$fixture_root/controller"
+export HOME="$fixture_root/home" AUTOMETTA_HOME="$fixture_root/controller" PHAT_CONTROLLER_HOME="$fixture_root/controller"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$HOME" "$AUTOMETTA_HOME"
 # shellcheck source=./tick.sh

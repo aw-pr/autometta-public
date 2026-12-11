@@ -3,29 +3,33 @@ Read the stage card at <<stage-card-path>>, the FAIL at <<verdict>>, earlier ver
 `state/uat/<<stage-id>>/attempts.jsonl`. For a dispute also read `state/fixers/<<stage-id>>.json`.
 Inspect `git diff <<base>> <<candidate>>`. Read further files only as needed.
 
-Write a ruling with stage_id `<<stage-id>>`, round <<round>>, referee_identity `<<worker-tier>>`,
-candidate `<<candidate>>`, verdict_sha256 `<<digest>>`, a list of criterion IDs as strings,
-a reason and one kind below. The trigger is `<<trigger>>`. Use exactly the fields of
-`schemas/referee-ruling.json` for that kind.
+Every ruling includes `stage_id` (`<<stage-id>>`), integer `round` (<<round>>),
+`referee_identity` (`<<worker-tier>>`), `candidate` (`<<candidate>>`),
+`verdict_sha256` (`<<digest>>`), `criteria` (a non-empty list of criterion IDs
+as strings), `reason` and `kind`. The trigger is `<<trigger>>`. Include only
+the additional fields for the chosen `kind`.
 
-- `reverify` gives evidence for independently verifying the preserved candidate again.
-- `correct` gives evidence, a replacement test filename and four proofs. Preserve the approved
+- `reverify` gives `evidence` for independently verifying the candidate again.
+- `correct` gives `evidence`, `test_file` and `proofs`. Preserve the approved
   meaning, thresholds, coverage and evidence independence.
-- `tighten` gives evidence, a replacement test filename and four proofs. Retain all earlier frozen
-  lines in order and add the missing assertion.
-- `rebrief` gives the next fixer a specific brief. Request `step_up: true` only for one rung
-  within the same family, once per stage.
-- `amend` gives evidence and an amendment naming the criterion, its reading now and its reading
-  after. Every change of meaning belongs here. Effective authority is `<<authority>>`. With
-  `park` the controller can only propose the amendment. With `decide-and-flag` it applies the
-  reading and flags it for the operator. Include the replacement filename and proofs for a test change.
-- `park` names the smallest decision the operator must make and gives a recommended answer.
+- `tighten` gives `evidence`, `test_file` and `proofs`. Retain the lines outside
+  the frozen block and all earlier frozen lines in order. Add the missing assertion.
+- `rebrief` gives the next fixer a specific `brief`. Request `step_up: true` only
+  for one rung within the same family, once per stage.
+- `amend` gives `evidence` and an `amendment` object with `criterion`, `reads_now`
+  and `reads_after`. Every change of meaning belongs here. Effective authority is
+  `<<authority>>`. With `park` the controller can only propose the amendment.
+  With `decide-and-flag` it applies the reading and flags it for the operator.
+  Include `test_file` and `proofs` together for a test change.
+- `park` gives a `park` object with the smallest `decision` the operator must
+  make and the `recommended` answer.
 
-For every test change, run the proofs on the candidate using copies under the round directory.
-Name the approved requirement. For correction or amendment show a valid case rejected before,
-accepted after, and an invalid case still rejected after. For tightening show an invalid case
-accepted before and rejected after, and a valid case still accepted after. Give commands and
-observations for each proof. Use repo-relative paths in material destined for the card.
+For every test change, run the proofs on the candidate using copies under the
+round directory. In `proofs`, name the approved `requirement`. For correction
+or amendment give `valid_rejected_before`, `valid_accepted_after` and
+`invalid_rejected_after`. For tightening give `invalid_accepted_before`,
+`invalid_rejected_after` and `valid_accepted_after`. Give commands and observations
+for each proof. Use repo-relative paths in material destined for the card.
 
 Write only under `state/uat/<<stage-id>>/referee/<<round>>/`. Write the replacement to the
 filename in `test_file`. Keep `evidence.md`, `brief.md` and `decision.json` free for the controller. Write `state/uat/<<stage-id>>/referee/<<round>>/ruling.json` last.

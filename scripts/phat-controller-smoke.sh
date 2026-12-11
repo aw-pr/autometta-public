@@ -9,13 +9,14 @@
 # preserve-failed-work-smoke.sh exercises tick.sh's _process_verifier_artefact
 # without a live verifier.
 set -euo pipefail
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 autometta_root="$(cd "$script_dir/.." && pwd)"
 fixture="$(mktemp -d)"
 trap 'chmod -R u+w "$fixture" 2>/dev/null || true; rm -rf "$fixture"' EXIT
-export AUTOMETTA_HOME="$fixture/controller"
+export AUTOMETTA_HOME="$fixture/controller" PHAT_CONTROLLER_HOME="$fixture/controller"
 mkdir -p "$AUTOMETTA_HOME/log" "$AUTOMETTA_HOME/subscribers"
 # phat-controller.sh resolves its controller paths while it is sourced (same
 # as tick.sh), so the fixture home must be exported first.

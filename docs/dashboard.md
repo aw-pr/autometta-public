@@ -13,6 +13,11 @@ path. The repo and fleet tickers, and the full-screen `autometta tui`, read the
 same payload from `scripts/aggregate-dashboard.sh`; `--repo <path>` narrows it
 to the subscriber those terminal surfaces display.
 
+[Cat Herdr](https://github.com/aw-pr/cat-herdr), the recommended day-to-day
+view of chats and runs, does not read this aggregate and is not a substitute
+for the cost, trend and live-token views here
+([comparison](observability.md#what-an-operator-now-has)).
+
 A reporting surface says when it cannot answer: an unavailable query is shown
 as unavailable, never as a confident zero. A repo with no cost log is different
 and correctly reports zero spend.
@@ -49,7 +54,8 @@ persist between sessions at the same dashboard address (including its port).
 
 Per stage, Failures and Provider windows page at ten rows, with a per-table size
 control; the default comes from `AUTOMETTA_DASHBOARD_PAGE_SIZE` at generation
-time. Each of those tables has a filter box under every column header: a row
+time. Each of those tables has a filter box under every column header, except
+the Fix loops column of Per stage, which has none: a row
 shows when each filled column contains its text, ignoring case. Filters apply
 before paging, survive a poll, and never hide a pinned totals row. Opening a
 card from the chart clears the Per stage filters if they hide it.
@@ -76,6 +82,13 @@ never ran. By repo groups each set by repo, with dated stages newest first
 within each repo. The Started column reports dispatch start time; it remains
 blank until a queued card runs.
 
+The **Active queue** checkbox beside the Per stage heading, remembered per
+viewer, cuts the table down to the work in hand. It lists running stages
+first, then the current run's stalled, failed and verifier-failed stages, then
+pending ones. A finished run's failures stay history and are left out. While
+it is on, the per-stage chart and the runs filter cover only the runs the
+table lists.
+
 ### Unqueued cards
 
 A card on disk that the queue has never been given appears in Per stage as a
@@ -96,6 +109,10 @@ The `unqueued cards` switch beside the order buttons shows or hides the rows,
 remembered per viewer, and carries the count across the visible repos. Typing
 `unqueued` in the Status filter shows them alone. Each repo tile carries its
 own count.
+
+A repo tile also shows an `operator hold` row while `autometta hold` has that
+repo held, scheduled or armed: `held since ...`, `cutoff at ...` or `armed
+for the next pause`. `data.json` carries it as the repo's `operator_hold`.
 
 The rule is the one `scripts/list-cards.sh` uses: the file name is a stage id,
 `state.yaml` has no stage for it, no registered agent names it, and neither a
@@ -151,6 +168,9 @@ SHA256 hash; a mismatch fails the install loudly.
    reads each repo's state, agent registry, heartbeat and cost log, and emits
    fresh `data.json` and `data.js` siblings. A broken `state.yaml` produces a
    red `state_error` row without stopping other subscribers from rendering.
+   A heartbeat older than `AUTOMETTA_HEARTBEAT_ALIVE_MAX_AGE` seconds (default
+   600) is not trusted for liveness, so a watchdog that has stopped cannot
+   keep a dead agent showing as live.
 2. Copies the static assets (`index.html`, `dashboard.js`,
    `dashboard.css`, `vendor/chart.min.js`) from the autometta install
    into `~/.autometta/dashboard/`.
@@ -159,9 +179,11 @@ SHA256 hash; a mismatch fails the install loudly.
 4. With `--watch`, repeats step 1 every `--interval` seconds (default 5) until
    interrupted. Step 2 is not repeated: the assets are already in place, and
    recopying them under a reading browser buys nothing.
+   `AUTOMETTA_DASHBOARD_INTERVAL` sets the default interval.
 5. With `--serve` (which implies `--watch`), binds a `python3 -m http.server`
    to `127.0.0.1:<port>` over the dashboard directory first, and reports that
-   URL instead of the `file://` one.
+   URL instead of the `file://` one. `AUTOMETTA_DASHBOARD_PORT` sets the
+   default port (8787).
 
 Both are foreground processes that end with the terminal, in the same shape as
 `autometta tui`. Nothing supervises them and nothing restarts them, so this is
@@ -527,27 +549,40 @@ The per-stage `tokens` / `worker_tokens` / `verifier_tokens` fields are
 Each stage also carries two fields derived from its runtime records.
 
 - `attempts_ledger` is null without a stage ledger. It reports the
-  `source` (live or backfill), worker starts as `attempts`, the card's
-  `ceiling` or null, `fixer_rounds`, the ordered verdict `sequence` as
-  `P` and `F`, and the latest `landed` commit and spend figures or null.
+  `source` (live or backfill), worker starts as `attempts`, the recovery
+  `ceiling` or null, and fix rounds used as `fixer_rounds`. Its
+  `fixer_ceiling` is the effective `Fix rounds` limit from card 228, bounded
+  by the recovery attempts left after counting the current attempt. The
+  ceiling is null if the card is unreadable or the limit is invalid. The
+  ledger also reports the ordered verdict `sequence` as `P` and `F`, and
+  the latest `landed` commit and spend figures or null.
 - `stage_totals` is null without stage cost rows. It reports `tokens`
   including cached input, `cost_usd_est`, `attempts` counted from worker
   cost rows, `fixer_rounds`, tokens `by_role`, `unread_rows` and
-  `unpriced_rows`.
+  `unpriced_rows`. The attempts summary skips malformed cost rows and rows
+  written before the tick kept the cost log (keyed `stage` and
+  `tokens_total`). Each kind is reported once on stderr under the repo's name,
+  malformed rows with their count and first line number.
 
 `current_run.run_totals` aggregates dispatch spend over the run's stages
 with `stage_totals`. It reports the number of those `stages` and the sums of
 `attempts`, `fixer_rounds`, `tokens`, `cost_usd_est`, `unread_rows` and
 `unpriced_rows`. A stage or run with no priced dispatches has null cost.
 
-The stages table's **Attempts** column reads `attempts_ledger`. It shows
-worker attempts used against the recovery ceiling (`?` if the ceiling is
-unknown), up to the last twelve verdicts, and any fixer rounds. An ellipsis
-marks an earlier part of the verdict sequence. The column sorts numerically
+The stages table's **Attempts** column shows `attempts_ledger.attempts`
+against `attempts_ledger.ceiling` (`?` if unknown), and up to the last
+twelve verdicts. An ellipsis marks an earlier part of the verdict sequence.
+The column sorts numerically
 by `attempts_ledger.attempts`, using zero for a stage without a ledger. As
 the primary sort it orders all matching stages together, including queued
 stages. The `backfill` marker appears when `attempts_ledger.source` is
 `backfill` and its tooltip says the ledger was rebuilt from the cost log.
+
+The adjacent **Fix loops** column shows `attempts_ledger.fixer_rounds`
+against `attempts_ledger.fixer_ceiling` (`?` if unknown). A dash (`-`)
+means no fix loop has opened. A stage without a ledger has an empty cell
+and sorts as zero. The column sorts numerically by `fixer_rounds` and keeps
+queued stages on their side of the queue boundary.
 
 Below the existing **Total tokens** figure, `stage_totals` supplies the
 cache-inclusive tokens, estimated cost in USD and worker attempts covered.

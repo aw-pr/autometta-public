@@ -221,41 +221,51 @@ def render_now(payload, width):
         # aggregator. "of typical" keeps it apart from the budget percentage
         # beside it, and says it is spend rather than completion.
         share_plain = share_display = None
-        share = (stages.get(stage_id) or {}).get("live_share") or {}
+        stage = stages.get(stage_id) or {}
+        share = stage.get("live_share") or {}
         if share.get("role") == role and share.get("percent") is not None:
             share_plain = "%d%% of typical" % share["percent"]
             level = share.get("level")
             share_display = (RED(share_plain) if level == "outlier"
                              else YELLOW(share_plain) if level == "high" else share_plain)
 
-        attempt_text = None
+        attempt_text = fix_loops_text = verifier_runs_text = None
+        ledger = stage.get("attempts_ledger")
+        if ledger is not None:
+            ceiling = ledger.get("ceiling")
+            attempt_text = "attempt %s/%s" % (ledger["attempts"], "?" if ceiling is None else ceiling)
+            rounds = ledger["fixer_rounds"]
+            fix_ceiling = ledger.get("fixer_ceiling")
+            fix_loops = "%s/%s" % (rounds, "?" if fix_ceiling is None else fix_ceiling)
+            fix_loops_text = "fix loops " + (fix_loops if rounds > 0 else "-")
         if role == "verifier":
-            stage = stages.get(stage_id) or {}
             attempts = stage.get("verifier_attempts")
             cap = payload.get("verifier_attempt_cap")
             if attempts is not None and cap:
-                attempt_text = "attempt %s/%s" % (attempts, cap)
+                if ledger is None:
+                    attempt_text = "attempt %s/%s" % (attempts, cap)
+                else:
+                    verifier_runs_text = "verifier runs %s/%s" % (attempts, cap)
 
-        # Fixed display order (phase, agent, elapsed/budget never drop --
-        # criteria 3/4 require them present); tokens is the first thing
-        # dropped when space runs out, then the live share beside the
-        # phase, and attempt (only present while verifying, and the
-        # clearest sign a stage is near its retry cap) is dropped only if
-        # there is still not enough room after that.
+        # Keep phase, identity and budget visible. Drop spend before retry
+        # figures, starting with the token count.
         columns = [{"name": "phase", "min": len(phase), "weight": 0, "text": phase}]
         if share_plain:
             columns.append({"name": "share", "min": len(share_plain), "weight": 0,
-                             "droppable": True, "drop_rank": 2, "text": share_display})
+                            "droppable": True, "drop_rank": 4, "text": share_display})
         columns += [
             {"name": "identity", "min": len(identity), "weight": 0, "text": identity},
             {"name": "budget", "min": len(budget_plain), "weight": 0, "text": budget_display},
         ]
-        if tokens_text:
-            columns.append({"name": "tokens", "min": len(tokens_text), "weight": 0,
-                             "droppable": True, "drop_rank": 3, "text": tokens_text})
-        if attempt_text:
-            columns.append({"name": "attempt", "min": len(attempt_text), "weight": 0,
-                             "droppable": True, "drop_rank": 1, "text": attempt_text})
+        for name, text, rank in (
+            ("tokens", tokens_text, 5),
+            ("attempt", attempt_text, 1),
+            ("fix_loops", fix_loops_text, 2),
+            ("verifier_runs", verifier_runs_text, 3),
+        ):
+            if text:
+                columns.append({"name": name, "min": len(text), "weight": 0,
+                                "droppable": True, "drop_rank": rank, "text": text})
 
         widths, _dropped = allocate_columns(max(1, width - 2), columns)
         detail = [c["text"] for c in columns if c["name"] in widths]
@@ -320,6 +330,17 @@ def render_escalations(payload, width, now):
     rows = []
     if payload.get("halted"):
         rows.append(("HALTED", payload.get("halt_reason") or "unknown", None))
+    hold = payload.get("operator_hold") or {}
+    if hold.get("state") == "held":
+        rows.append(("HELD", "held since " + hold["held_at"], None))
+    elif hold.get("state") == "scheduled":
+        cutoff = parse_iso(hold["at"])
+        if cutoff is not None and cutoff <= now:
+            rows.append(("HELD", "held since " + hold["at"], None))
+        else:
+            rows.append(("HOLD", "cutoff at " + hold["at"], None))
+    elif hold.get("state") == "armed":
+        rows.append(("HOLD", "armed for the next pause", None))
     paused_until = payload.get("paused_until")
     if isinstance(paused_until, (int, float)) and paused_until > now:
         rows.append(("PAUSED", payload.get("paused_reason") or "provider limit",

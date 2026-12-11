@@ -2,15 +2,13 @@
 name: autometta-card-review
 description: >-
   Interview the operator and review one Autometta stage card before it is
-  queued, with proportionate preparation: a short frontier interview
-  with a recommended answer per question, a seat check and a baseline run
-  for every acceptance command, a claims-closure grep, a cold read by the
-  other model family, and card-lint under --strict. Use when the operator
+  queued. Check the judging seat, review the frozen cases, run strict lint
+  and card-test, and obtain one independent cold read. Use when the operator
   says "write a card for X", "card it up", "card up", "is this card ready",
   "review the card", "grill the card", "check the queued cards", or when
   autometta-run-design hands over one card from a batch. Not for planning
   or sizing a batch (autometta-run-design), writing the frozen test
-  (autometta-oracle) or minding a live queue (phat-controller).
+  (autometta-oracle) or minding a live queue (autometta-escalations).
 ---
 
 # Card interview and readiness review
@@ -29,21 +27,21 @@ choice; record it as a risk or deliverable, not as an endless readiness blocker.
 
 ## Preparation must earn its cost
 
+The default is strict lint, one frozen case per criterion and testable
+constraint, a recorded base red and digest, and one independent cross-family
+cold read. Honour an authorised pairing exception and record it on the card.
+A larger test, reference implementation, code map or conventions survey
+needs a named risk on the card first.
+
 Optimise total cost to a verified result, not a perfect first-attempt rate.
 Preparation is useful when it prevents an ambiguous, impossible or unsafe
 attempt; it must not become a second implementation before the worker starts.
 
-- Record a preparation allowance alongside the worker/verifier estimate.
+- Record preparation usage separately from the worker/verifier estimate.
   Include authoring, test harness work, reference experiments, cold reads and
-  controller sessions. Compare like units: cached-inclusive tokens with the
+  orchestration chat sessions. Compare like units: cached-inclusive tokens with the
   same token measure, or provider cost with cost. Report cached input separately;
   a dashboard prediction and a historical token estimate are not interchangeable.
-- Default checkpoint: 10% of the expected cost of one worker/verifier attempt.
-  If no credible comparable estimate exists, use a 15-minute initial checkpoint.
-  These are planning defaults, not permission to change runtime caps. At the
-  checkpoint stop adding preparation and choose a smaller card, a bounded
-  implementation attempt, or a specifically justified extension within existing
-  authority. Never renew the allowance by changing model or restarting context.
 - Use a coding-tier model for routine readiness work. Reuse exact-head evidence
   and cold-read findings; rerun only checks invalidated by code, environment or
   acceptance changes. Read narrow files and excerpts instead of full histories.
@@ -65,13 +63,38 @@ attempt; it must not become a second implementation before the worker starts.
 
 ### Snapshot preparation usage
 
-Record the UTC start and explicit transcript paths against the card or run
-when authoring starts. At the preparation checkpoint and again at admission,
-use the same start and include all authoring and cold-read sessions for that
-scope. Add one `--source` per transcript in attribution order.
+Run `prep-start` in the target repo before the chat's first authoring turn.
+The meter is passive measurement that records the interval and never stops
+or interrupts authoring.
+
+Use the configured scripts root reported by `autometta --version` to find
+the checkout launcher. The command on `PATH` can report the root even when
+it predates `prep-start`. Run this from the target repo with `card` set.
 
 ```sh
-autometta prep-usage --since "$authoring_started_utc" --until "$checkpoint_utc" \
+prep_autometta() (
+  prep_version=$(autometta --version) || exit 1
+  prep_root=$(printf '%s\n' "$prep_version" | sed -n 's/^  root:   //p')
+  if [ -z "$prep_root" ] || [ ! -x "$prep_root/bin/autometta" ]; then
+    printf '%s\n' 'Configure the Autometta scripts root to a checkout with bin/autometta.' >&2
+    exit 1
+  fi
+  AUTOMETTA_ROOT="$prep_root" "$prep_root/bin/autometta" "$@"
+)
+prep_autometta prep-start "$card"
+```
+
+Successful insertion of this card ends the meter. To end it explicitly, run
+`prep_autometta prep-stop` from the same target repo using the function above.
+
+Record the UTC start and explicit transcript paths against the card or run
+when authoring starts. Take an `autometta prep-usage` receipt for the full
+scope at admission. Use the recorded start and include all authoring and
+cold-read sessions for that scope. Add one `--source` per transcript in
+attribution order.
+
+```sh
+autometta prep-usage --since "$authoring_started_utc" --until "$admission_utc" \
   --source preparation codex "$author_transcript" \
   --source cold-read claude "$review_transcript"
 ```
@@ -82,6 +105,48 @@ run evidence so landing and hand-back can compare against it. Compare
 or run and compare `cost_usd_est` in USD where prices are available. Record
 incomplete usage or missing prices alongside the known subtotal. See
 [Session receipts](../../docs/cost-log.md#session-receipts).
+
+When preparing several cards, stagger the drafting sessions and read the
+shared `autometta prep-usage` receipt early enough to narrow the remaining
+work.
+
+## Preparation trial
+
+The trial runs for two weeks from the cutover that lands this card on
+canonical `dev`. At cutover, set the trial start below to the ISO date
+(`YYYY-MM-DD`). The trial ends 14 days after that date.
+
+- **Trial start:** 2026-12-08
+
+- **Harness card.** Any card in the Autometta repo, or any card whose
+  deliverables include `scripts/`, `skills/`, `schemas/` or `templates/` of
+  an Autometta install.
+- **UI card.** A card with a criterion judged from rendered pixels, a browser
+  or a native window (screenshots, Playwright, AppKit). A terminal UI is a UI
+  card only when a criterion is judged from a live terminal render.
+- **Ordinary card.** Everything else, including cards for terminal text output
+  or unit-tested terminal UI logic.
+
+During the trial, the cold read is optional on ordinary cards. The regression
+rehearsal is optional on ordinary cards. Claims closure is optional on ordinary
+cards. All three steps remain required on harness and UI cards.
+
+For ordinary cards during the trial, these exceptions take precedence over
+claims closure in [1. Interview, briefly](#1-interview-briefly), regression
+rehearsal in [2. The oracle](#2-the-oracle) and the default cold read in
+[3. Cold read by the other family](#3-cold-read-by-the-other-family).
+Apply the corresponding completion checks when those steps run.
+
+Every card still requires strict lint (`card-lint.sh --strict`), `card-test`,
+base-red proof and the oracle's negative-case cross-check.
+
+Prepare each batch in a fresh chat. Every card carries a preparation receipt
+naming the steps that ran. Add no new card-time checks during the trial.
+
+Measure first-attempt pass, card or oracle defect rate, and preparation tokens
+per card over the trial. Roll back and require all three optional steps again
+if card or oracle defects exceed 20 per cent of stages or first-attempt pass
+falls below 65 per cent.
 
 ## Recovery limit
 
@@ -117,10 +182,24 @@ enough that its diff fits one sentence:
    worktree, command, exit status and observed result with the card evidence.
    Record an unavailable capability as an environment gap and preserve the
    cause separately from the result of any product assertion that ran.
-   For a Codex verifier seat choose GPT-6.1 Sol, not GPT-6.2 Sol
-   (autometta-run-design section 2; P-20261130-4abc).
-3. **Baseline.** Record red or green for each acceptance command, reusing
-   evidence on unchanged source/environment. Run missing or invalidated checks.
+
+   A criterion judged by observing a live terminal such as tmux with
+   populated rows must name how the verifier seeds those rows. Specify a
+   fixture collector, a harness path or a seeded replay script shipped with
+   the card. Cat-herdr card 38 required populated tmux rows without saying
+   how to seed them.
+
+3. **Baseline.** Fill in `## Checks` with each literal command and the red
+   or green result expected on the base. Use the card-test replay below for
+   host and Codex evidence. Pin the planning revision by commit SHA and run
+   every literal acceptance command as written on that revision. Record the
+   command, SHA, seat, environment, exit status and observed passed, failed
+   and skipped counts where the command reports them. Include any explicit
+   environment settings needed to reproduce a stated count. For a
+   seat-specific requirement, probe
+   required socket operations, including localhost bind. Specify a bind-capable
+   seat when transport itself is under test, or name the offline fixture that
+   exercises the assertion. Record a denied bind as a capability gap.
    An unintended baseline failure (card 116), or
    one that forbids what a tool does by design (card 122), is a card
    defect. An environment gap (a missing Python module) is recorded on the
@@ -131,6 +210,11 @@ enough that its diff fits one sentence:
    grep its consumers and read them. Each file the worker must touch is a
    numbered Deliverable inside Path claims. Card 113's first attempt spent
    822k tokens finding one unclaimed schema.
+   For the candidate scope check, prefer the recorded dispatch SHA
+   (`git diff --name-only "$dispatch_base" HEAD`). Use the merge base of
+   `dev` and `HEAD` only as a fallback and only while it still identifies
+   the original fork point. Strict lint flags a direct scope diff against
+   the moving `dev` tip in Checks.
 6. **Out of scope.** Name what the worker will plausibly touch and must not.
 7. **Size.** The work fits one fresh context window and the card's
    wall-clock band; otherwise split it along a vertical slice.
@@ -166,8 +250,21 @@ card explicitly exercises. Workers and verifiers get fresh advice at dispatch.
 
 ## 2. The oracle
 
+For a card that changes a card-text parser or governs work admission,
+state the grammar in a table on the card before queueing. Specify the
+section in scope, accepted fence forms and how to handle duplicate fields,
+whitespace and missing fields so the verifier has a rule for each case.
+
 If the card earns a contract test, run `autometta-oracle` now; the answers
 above are its input.
+
+Run every frozen contract in the repo on the baseline and record the
+full-suite result on the card at authoring time. Include every frozen
+contract in the green regression gate or name each excluded contract on
+the card and explain why it is red or irrelevant on the base.
+
+Before recording any claimed exit code for a checker or gate, verify it
+by running the installed checker or gate on the base.
 
 ## 3. Cold read by the other family
 
@@ -181,6 +278,7 @@ read-only sandbox:
     source op-refs.sh
     auth_pairs="$(REPO_ROOT="$PWD" scripts/auth-route.sh codex)"
     op-fetch $auth_pairs -- codex exec -C "$PWD" --sandbox read-only \
+      -m gpt-6.1-sol -c model_reasoning_effort=medium \
       "$(cat cold-read-prompt.txt)" </dev/null
 
 (add `--pass CODEX_HOME` when codex is in api mode). From a Codex seat,
@@ -224,8 +322,12 @@ digest, and xhigh or max effort with no `Effort approved` line (lower it
 per autometta-run-design section 2 unless the operator asked). A `frontier-tier` NOTE does not block: confirm the
 pairing rationale says why the role needs Fable or Astra (high complexity
 or UI work as worker; a judgement-heavy verification as verifier). Keep the
-pin when it does; do not trade it down by default. Then
-`scripts/add-stage.sh <<repo>> <<card>>`.
+pin when it does; do not trade it down by default. Commit the card and oracle
+on the base and run `autometta card-test REPO CARD`. Review mismatches and
+any WARN about unavailable sandbox evidence. Queue insertion reads the
+receipt and warns if it is absent, unreadable, stale or contains a FAIL.
+Declare each known worker-seat gap with its cause using `- **Seat gap:** check N: CAUSE`,
+and treat the resulting GAP as a replay mismatch.
 
 A check this review needed that lint does not make, a lint pass that
 `add-stage.sh` then refused, or a template heading that misled the author
@@ -239,4 +341,4 @@ is a harness lesson: record it with `autometta-learning-log`.
 - Claims closure done; its findings are in Deliverables and Path claims.
 - The cold read has no unassigned material findings, and the card says which
   family read it. Known evidence tasks have a judging seat and a fail-closed verdict.
-- `card-lint.sh --strict` exits 0.
+- Strict lint passes and the preparer has reviewed the card-test results.

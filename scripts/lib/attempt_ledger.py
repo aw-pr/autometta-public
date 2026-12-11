@@ -8,11 +8,14 @@ from decimal import Decimal
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
 import sys
 import time
+
+from reassessment import failure_details, field, fixer_round_limit, split_verifier_criteria
 
 
 LEDGER_NAME = "attempts.jsonl"
@@ -30,20 +33,25 @@ def ledger_path(repo, stage):
     return Path(repo) / "state" / "uat" / stage / LEDGER_NAME
 
 
-def json_objects(lines):
-    for line in lines:
+def numbered_objects(lines):
+    for number, line in enumerate(lines, 1):
         try:
             row = json.loads(line)
         except (ValueError, UnicodeError):
             continue
         if isinstance(row, dict):
-            yield row
+            yield number, row
 
 
-def file_objects(path):
+def json_objects(lines):
+    for _, row in numbered_objects(lines):
+        yield row
+
+
+def file_objects(path, reader=json_objects):
     try:
         with path.open("rb") as stream:
-            yield from json_objects(stream)
+            yield from reader(stream)
     except FileNotFoundError:
         return
 
@@ -220,17 +228,20 @@ def state_rows(repo):
     return (json.loads(result.stdout) or {}).get("stages") or []
 
 
-def recovery_ceiling(repo, stage, card):
-    from reassessment import field
-
+def read_card(repo, stage, card):
     fallback = Path(repo) / "stage-cards" / f"{stage}.md"
     path = Path(repo) / card if card else fallback
     try:
-        card_text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except FileNotFoundError:
         if path == fallback:
             return None
-        return recovery_ceiling(repo, stage, None)
+        return read_card(repo, stage, None)
+    except (OSError, ValueError):
+        return None
+
+
+def recovery_ceiling(card_text):
     try:
         value = field(card_text, "Recovery attempts")
         return int(value) if value.isascii() and value.isdecimal() else None
@@ -238,15 +249,49 @@ def recovery_ceiling(repo, stage, card):
         return None
 
 
+def fixer_ceiling(card_text):
+    try:
+        return fixer_round_limit(card_text)
+    except ValueError:
+        return None
+
+
+def valid_cost_row(row):
+    if not isinstance(row.get("stage_id"), str) or not isinstance(row.get("role"), (str, type(None))):
+        return False
+    for field in ("total_tokens", "cost_usd_est"):
+        value = row.get(field)
+        if value is None:
+            continue
+        if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
+            return False
+    return True
+
+
 def summarise(repo, stages, rows=None):
     if rows is None:
         rows = state_rows(repo)
     cards = {row["id"]: row.get("card") for row in rows}
     grouped = {stage: [] for stage in stages}
-    for row in cost_rows(repo):
+    malformed = legacy = 0
+    for number, row in file_objects(Path(repo) / "state" / "cost-log.jsonl", numbered_objects):
+        # Hand-written rows from before the tick logged spend use stage and
+        # tokens_total; they were never part of any stage's attempt cost.
+        if "stage_id" not in row and "stage" in row:
+            legacy += 1
+            continue
+        if not valid_cost_row(row):
+            if not malformed:
+                first = number
+            malformed += 1
+            continue
         stage = row.get("stage_id")
         if stage in grouped:
             grouped[stage].append(row)
+    if malformed:
+        print(f"{Path(repo).name}: skipped {malformed} malformed cost rows, first on line {first}", file=sys.stderr)
+    if legacy:
+        print(f"{Path(repo).name}: ignored {legacy} pre-tick cost rows (stage, tokens_total)", file=sys.stderr)
     summary = {}
     for stage, costs in grouped.items():
         ledger = None
@@ -254,11 +299,13 @@ def summarise(repo, stages, rows=None):
             lines = list(read(repo, stage))
             verdicts = (row.get("verdict") for row in lines if row.get("event") == "verdict")
             landed = next((row for row in reversed(lines) if row.get("event") == "landed"), None)
+            card_text = read_card(repo, stage, cards.get(stage))
             ledger = {
                 "source": "backfill" if any(row.get("source") == "backfill" for row in lines) else "live",
                 "attempts": sum(row.get("event") == "worker_started" for row in lines),
-                "ceiling": recovery_ceiling(repo, stage, cards.get(stage)),
+                "ceiling": recovery_ceiling(card_text) if card_text is not None else None,
                 "fixer_rounds": sum(row.get("event") == "fixer_round" for row in lines),
+                "fixer_ceiling": fixer_ceiling(card_text) if card_text is not None else None,
                 "sequence": [VERDICTS[verdict] for verdict in verdicts if verdict in VERDICTS],
                 "landed": {field: landed.get(field) for field in LANDING_SUMMARY} if landed else None,
             }
@@ -346,17 +393,17 @@ def backfill(repo, stage=None, write=False):
     return ordered
 
 
-def record_verdict(repo, stage, report, verifier):
-    from reassessment import failure_details
-
+def record_verdict(repo, stage, report, verifier, card=None):
     data = report.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     artefact = json.loads(data)
     verdict = "PASS" if artefact.get("overall") == "PASS" else "FAIL"
-    failed = [{"id": criterion.get("id"), **failure_details(criterion)}
-              for criterion in (artefact.get("criteria") or []) if criterion.get("verdict") != "PASS"]
+    failures, not_judged, _ = split_verifier_criteria(
+        artefact.get("criteria") or [], card or repo / "stage-cards" / f"{stage}.md")
+    failed = [{"id": criterion.get("id"), **failure_details(criterion)} for criterion in failures]
     append(repo, stage, dict(event="verdict", key=f"verdict:{digest}", verdict=verdict,
-                             verifier=verifier or None, failed=failed, report_sha256=digest))
+                             verifier=verifier or None, failed=failed, report_sha256=digest,
+                             **({"not_judged_criteria": not_judged} if not_judged else {})))
 
 
 def record_reassessment(repo, stage, decision, by):
@@ -393,6 +440,7 @@ def main():
         if name == "verdict":
             command.add_argument("report", type=Path)
             command.add_argument("verifier")
+            command.add_argument("--card", type=Path)
         if name == "requeued":
             command.add_argument("pid", type=int)
         if name == "reassessed":
@@ -430,7 +478,7 @@ def main():
         for line in backfill(repo, stage, args.write):
             print(json.dumps(line))
     elif args.command == "verdict":
-        record_verdict(repo, stage, args.report, args.verifier)
+        record_verdict(repo, stage, args.report, args.verifier, args.card)
     elif args.command == "requeued":
         record_requeue(repo, stage, args.pid, args.by)
     elif args.command == "reassessed":

@@ -73,7 +73,9 @@ This is the only time you may ask anything. Do all of it in one go.
    families installed.
 5. **Arm one backstop.** With a native timer (Claude Code: a session cron or
    a scheduled wake-up; Codex has none today), one check-in every 30 minutes,
-   no faster: `scripts/fleet-watch.sh --since-digest <last digest>`. An
+   no faster. Use the prompt
+   `[AUTOMETTA_CHECKIN] Run scripts/fleet-watch.sh --since-digest <last digest>.`
+   Start one-shot check-in prompts with the same prefix to preserve the lease. An
    unchanged digest prints one line. Say that line and go idle: no log entry,
    no second look. The digest leaves out what resolves itself (a pause, a
    session window at its line, a dispatch between two ticks), so it moves
@@ -95,9 +97,13 @@ episode since the picture was taken.
 | --- | --- | --- |
 | `escalation-waiting` on a repo with a live chat | that chat | Nudge it once (see Talking to the repo chats). Still pending at the next check-in: treat the chat as deaf, work the escalation yourself and tell the operator. |
 | `no-live-owner` | nobody | The repo is yours until its chat returns; its events now route to you. Tell the operator once which chat needs a prompt. |
-| `lease-ending`, `fleet-lease-ending` | the operator | Say which chats need a human prompt and by when. Never renew a lease. |
+| `lease-ending`, `fleet-lease-ending` | the operator | Give the scopes and expiry times. Tell the operator to run `scripts/wakeups.sh renew` from a terminal or prompt the affected chat before expiry. Never renew a lease yourself. |
 | `delivery-latched` | the operator | Clearing it is `scripts/wakeups.sh acknowledge` after inspecting the native queue, which is theirs. Until then that chat is deaf: watch its repo. |
 | `wake-unclaimed` | that chat | It has held one wake for 15 minutes: a long turn, or a session that died without closing. Read its repo's row now. A second sighting is a deaf chat. |
+| `routine-wake-held` | that chat | An action is waiting. The `held routine wake:` line gives the reason for the routine hold, the event count and the age of the oldest event. |
+| `repair-unattended` | the repo chat | Its 30-minute repair claim on a failed stage has lapsed with the stage still unresolved. Nudge it once. Still unattended at the next check-in: treat the chat as deaf and take the episode over with `autometta phat-controller repair-activity REPO STAGE takeover PLAN.json <name>` before working it. |
+| `repair-ownership-unreadable` | the operator | The claim file for that stage cannot be read, so nobody can tell who holds the repair. Report the stage. Do not rewrite the claim by hand. |
+| `state-unreadable` | the tick | The repo's `state.yaml` could not be read, so its row is empty, not idle. The tick's integrity guard restores the backup or halts `state-corrupt` at its next fire. A second sighting with no halt: tell the operator. Never hand-edit state. |
 | `halted` | the repo chat | See Halts. Yours when the chat is deaf or gone, or the cause spans repos. |
 | `paused` | nobody | Waiting is free. Note the time once. |
 | `one-failure-from-halt` | the repo chat | Read the recent failures now, before the next one stops the repo. |
@@ -110,6 +116,8 @@ episode since the picture was taken.
 | `tick-stale` | the operator | The loop has stopped. `autometta status`, then tell them at once. Never run the tick or dispatch yourself. |
 | `wake-allowance-low` | the operator | Wake-ups will start to drop. The backstop still covers you. `scripts/wakeups.sh limits` prints the bounds in force; raising one is the operator's, unless they gave you a ceiling (see Standing authority). |
 | `escalation-on-disabled-repo` | the operator | Report it. Nothing dispatches there. |
+| `escalation-outside-enabled-repos` | the operator | A pending escalation names a repo that is neither an enabled nor a disabled subscriber. Report the escalation id. Nothing in the fleet owns it. |
+| `wakeups-disabled` | the operator | Wake-ups are switched off on this host, so no idle chat will be woken, you included. Hooks still deliver in active chats and the backstop still covers you. Turning them on is the operator's. |
 | `fleet-owner-missing` | you | Your own registration has lapsed. Say so at your next turn with the operator. |
 
 ## The session reserve
@@ -166,7 +174,7 @@ Find the reason in `state/budget.json` and the tick log first.
 | --- | --- |
 | A stale halt or an elapsed pause | `scripts/phat-controller.sh stale-halt <repo>`. It clears only what it can prove stale. |
 | `failure-cap` | Read the consecutive failures together. Unrelated, already-diagnosed repairs or one cause since removed: requeue the first failed stage plainly so the halt clears, the rest with `--keep-budget`, within the agreed clears. No diagnosis: park the repo. |
-| `token-cap`, `tick-cap`, `wall-clock-cap`, `idle-tick-cap` | Never clear, never drain. Report the figure. The counters reset at the next UTC day once halted. |
+| `token-cap`, `tick-cap`, `idle-tick-cap` | Never clear, never drain. Report the figure. Token and tick counters reset every UTC day. |
 | `dispatch-configuration-fault` | A credential or network fault that has passed: requeue the stage plainly, once. A standing fault: park the repo. |
 | `state-corrupt`, `yq-missing`, `invalid-stage-id`, `controller-escalation`, `operator` | Park the repo and tell the operator. Never hand-edit state. |
 

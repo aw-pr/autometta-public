@@ -326,19 +326,19 @@ cat > "$fixture/fractals-from-the-90s/state/heartbeat.json" <<EOF
 {"checked_at":"$now_iso","entries":[{"pid":$$,"elapsed_seconds":9999,"flags":["over-budget"]}]}
 EOF
 
-export PHAT_CONTROLLER_HOME="$controller"
+export AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller"
 "$script_dir/aggregate-dashboard.sh" >/dev/null
 
 # Locale and TERM pinned, as card 49 established and card 63's smoke pins
 # them for scripts/repo-ticker.sh.
 capture_fleet() {
   local width="$1"
-  LC_ALL=en_GB.UTF-8 TERM=xterm-256color PHAT_CONTROLLER_HOME="$controller" AUTOMETTA_FLEET_ONCE=true \
+  LC_ALL=en_GB.UTF-8 TERM=xterm-256color AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" AUTOMETTA_FLEET_ONCE=true \
     AUTOMETTA_FLEET_COLUMNS="$width" AUTOMETTA_FLEET_ROWS=200 "$script_dir/attach.sh" --fleet-ticker
 }
 capture_scoped() {
   local width="$1" repo="$2"
-  LC_ALL=en_GB.UTF-8 TERM=xterm-256color PHAT_CONTROLLER_HOME="$controller" AUTOMETTA_FLEET_ONCE=true \
+  LC_ALL=en_GB.UTF-8 TERM=xterm-256color AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" AUTOMETTA_FLEET_ONCE=true \
     AUTOMETTA_FLEET_COLUMNS="$width" AUTOMETTA_FLEET_ROWS=200 "$script_dir/attach.sh" --fleet-ticker "$repo"
 }
 
@@ -450,7 +450,7 @@ lines = os.environ["AUTOMETTA_TEST_FRAME"].splitlines()
 print("ok" if all(len(l) <= 119 for l in lines) else "overflow")')"
 selfhost_dir="$fixture/autometta"
 mkdir -p "$selfhost_dir"
-dry_run_plan="$(PHAT_CONTROLLER_HOME="$controller" "$script_dir/attach.sh" --dry-run "$selfhost_dir")"
+dry_run_plan="$(AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" "$script_dir/attach.sh" --dry-run "$selfhost_dir")"
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/119-the-fleet-ticker-smoke-asks-for-the-plan-attach-prints.md
 check "the fleet-wide page is still reachable (a distinct tmux window in the dry-run plan)" \
   "$(printf '%s\n' "$dry_run_plan" | awk '/window: fleet/ && !/^default window:/ { found=1 } END { print found ? "ok" : "not reachable" }')"

@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from reassessment import failure_details, stage_state
+from reassessment import failure_details, split_verifier_criteria, stage_state
 from lifecycle_events import home, RETENTION_SECONDS
 
 
@@ -18,8 +18,9 @@ def time_of(value):
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
-def observe(repo, stage, report):
-    verdict = json.loads(report.read_bytes())
+def observe(repo, stage, report, card=None):
+    data = report.read_bytes()
+    verdict = json.loads(data)
     directory = repo / "state/uat" / stage / "verification-history"
     if verdict.get("overall") == "PASS" and not directory.is_dir():
         return
@@ -27,7 +28,7 @@ def observe(repo, stage, report):
     receipt = row.get("verifier_completed_receipt")
     if not receipt or not row.get("verifier_completed_at"):
         return
-    if hashlib.sha256(report.read_bytes()).hexdigest() != receipt["sha256"]:
+    if hashlib.sha256(data).hexdigest() != receipt["sha256"]:
         raise ValueError("verdict differs from completion receipt")
     dispatch = [row.get("run_id"), row.get("started_at"), receipt["dispatch"]]
     name = hashlib.sha256(json.dumps(dispatch).encode()).hexdigest()
@@ -37,12 +38,15 @@ def observe(repo, stage, report):
     if recovery:
         decision = json.loads((repo / recovery["archive"] / "decision.json").read_bytes())
         route = decision["route"]
-    failures = [c for c in verdict.get("criteria", []) if c.get("verdict") != "PASS"]
+    failures, not_judged, _ = split_verifier_criteria(
+        verdict.get("criteria") or [], card or repo / "stage-cards" / f"{stage}.md")
     item = dict(stage=stage, run=row.get("run_id"), worker_started=row.get("started_at"),
                 checked=row["verifier_completed_at"], dispatch=receipt["dispatch"], report_sha256=receipt["sha256"],
                 verdict=verdict["overall"], route=route, integrated=(row.get("integration") or {}).get("state"),
                 failed_criteria=[c["id"] for c in failures],
                 failed_classes=[dict(id=c["id"], **failure_details(c)) for c in failures])
+    if not_judged:
+        item["not_judged_criteria"] = not_judged
     cost_path = repo / "state/cost-log.jsonl"
     item["cost_rows"] = 0
     if cost_path.exists():
@@ -92,6 +96,8 @@ def report(repo, since, limit):
                          failed_classes=failed_classes,
                          next_verdict=None, route=None, worker_dispatches=None, role_receipts=None, recorded_tokens=None,
                          unknown_usage=None, seconds_to_pass=None, acceptance_integration=None, newly_failing_criteria=None)
+            if failed.get("not_judged_criteria"):
+                entry["not_judged_criteria"] = failed["not_judged_criteria"]
             if next_event:
                 end = time_of(next_event["checked"])
                 # Reap writes can cross a second after the completion clock. Use
@@ -120,7 +126,7 @@ def report(repo, since, limit):
 
 if __name__ == "__main__":
     if sys.argv[1] == "observe":
-        observe(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]))
+        observe(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]), Path(sys.argv[5]) if len(sys.argv) > 5 else None)
     else:
         parser = argparse.ArgumentParser()
         parser.add_argument("repo", type=Path)
