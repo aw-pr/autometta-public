@@ -97,7 +97,7 @@ if log_streams == "1":
     doc["log_streams"] = True
 if quota_start:
     doc["quota_start"] = json.loads(quota_start)
-if role in ("verifier", "fixer", "referee"):
+if role in ("worker", "verifier", "fixer", "referee"):
     # Registry writers replace the file when adding usage or transcript data.
     doc["registration_id"] = uuid4().hex
 try:
@@ -123,7 +123,8 @@ if role in ("worker", "verifier"):
     except Exception as exc:
         print(f"attempt ledger: could not record {role} start for {stage}: {exc}", file=sys.stderr)
 observe_exit = (
-    role == "verifier" and os.environ.get("AUTOMETTA_PANEL_MEMBER") != "1"
+    role == "worker"
+    or role == "verifier" and os.environ.get("AUTOMETTA_PANEL_MEMBER") != "1"
     or role in ("fixer", "referee") and os.environ.get("AUTOMETTA_DEFER_REPAIR_EXIT_WAKE") != "1"
 )
 if observe_exit and sys.platform == "darwin":

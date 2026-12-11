@@ -317,11 +317,12 @@ autometta install-launchagent [<path-to-repo>] [--interval N]
 New cards and successful verifier resumes or reassessments for enabled
 subscribers request a scan via `$AUTOMETTA_HOME/tick-requests` after saving
 state and releasing the repo lock. On macOS, a detached observer also
-requests a scan when the recorded verifier process exits, including the
-aggregate process for a panel. A report written while the verifier is
-still running waits for its exit. The observer stops at the verifier's
-wall-clock allowance plus 50% grace, using a ten-minute allowance when
-the registration has none.
+requests a scan when the recorded worker or verifier process exits, including
+the aggregate verifier process for a panel. The timer handles a worker exit
+observed within 60 seconds of its stage start if no dispatch envelope exists.
+A report written while the verifier is still running waits for its exit.
+The observer stops at the registered wall-clock allowance plus 50% grace,
+using a ten-minute allowance when the registration has none.
 
 The fleet job clears coalesced requests at the start of a scan. Arrivals
 during a scan can request another pass. Each scan applies the usual
