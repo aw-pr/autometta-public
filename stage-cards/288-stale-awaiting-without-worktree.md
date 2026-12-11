@@ -18,8 +18,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol worker at medium effort for the scoped change and Opus CLI verifier for independent contract and evidence review. The serial subscription run keeps the pairing used for stages 262 to 279.
-- **Open decisions:** Wave 2 start decisions pending.
-- **Cold read:** Independent review pending.
+- **Open decisions:** none
+- **Cold read:** Claude Opus 5.5, read-only, 11 December. Added a count for each report and active and pending controls. Kept stale and merged reassessment cases.
 - **Path claims:** scripts/reap-worktrees.sh
 
 ## Surfacing concern
@@ -44,10 +44,13 @@ Remove stale awaiting integration from failed, verifier_failed and stalled stage
 
 Retain legitimate integrations, dirty evidence, refs and all other stage fields. Report each removal once and keep replay idempotent. Recheck the status and integration state at write time. Keep the existing eligibility for actual worktree removal.
 
+Limit new cleanup to failed, verifier_failed and stalled stages. Respect current-stage and active repair holds even with no worktree. Keep pending and active integrations unchanged. Verify held, superseded and current rows using temporary copies of the fixture and compare the before and after state.
+
 ## Checks
 
 - red: bash scripts/stale-awaiting-without-worktree-contract-smoke.sh
 - green: bash scripts/failed-stage-not-awaiting-contract-smoke.sh c
+- green: bash scripts/failed-stage-not-awaiting-contract-smoke.sh d
 - green: bash scripts/reap-fix-loop-contract-smoke.sh
 - green: bash scripts/merge-awaiting-recovery-smoke.sh
 
@@ -59,10 +62,10 @@ Retain legitimate integrations, dirty evidence, refs and all other stage fields.
 ## Contract test
 
 - **Test file:** `scripts/stale-awaiting-without-worktree-contract-smoke.sh`
-- **Assertions digest:** `sha256:6b18b2de485e51f48e75de65862aa0d2d190d4afd107f560b6000995d5f181f2`
+- **Assertions digest:** `sha256:d4a2e3c2967575d6ba3cdae2584cea4f491403a86d711fe1dbda152053d346a9`
 - **Oracle proof:** On `5f6e226`, the red Check exited 1. The real dry run skipped the missing-worktree verifier_failed row. A disposable pre-scan stand-in found all four stale records, exercised the guarded writer, retained the completed controls and dirty evidence and passed replay.
 - **Residual risk:** The independent verifier must confirm the status predicate is evaluated at write time and the main worktree-removal guards still apply.
-- **Preparation receipt:** All 3 labelled green Checks passed on `5f6e226` with isolated fixtures. See `docs/reviews/2026-12-11-wave-2-baseline.md` for the shared exclusions. Record the final replay against the committed admission revision in the preparation receipt.
+- **Preparation receipt:** All 4 labelled green Checks passed on `5f6e226` with isolated fixtures. See `docs/reviews/2026-12-11-wave-2-baseline.md` for the shared exclusions. Record the final replay against the committed admission revision in the preparation receipt.
 
 ## Budget
 

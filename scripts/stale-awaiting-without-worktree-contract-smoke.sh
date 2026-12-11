@@ -27,7 +27,8 @@ cat >"$path" <<'JSON'
  {"id":"05-merged","status":"completed","integration":{"state":"merged","head":"e"}},
  {"id":"06-dirty","status":"verifier_failed","integration":{"state":"awaiting","head":"f"}},
  {"id":"07-clean-stalled","status":"stalled"},
- {"id":"08-active","status":"in_progress"}
+ {"id":"08-active","status":"in_progress","integration":{"state":"awaiting","head":"g"}},
+ {"id":"09-pending","status":"pending","integration":{"state":"awaiting","head":"h"}}
 ]}
 JSON
 cp "$path" "$scratch/before"
@@ -36,9 +37,9 @@ bash "$root/scripts/reap-worktrees.sh" "$repo" --dry-run >"$scratch/dry"
 cmp -s "$scratch/before" "$path" || fail "dry run changed state"
 bash "$root/scripts/reap-worktrees.sh" "$repo" >"$scratch/sweep"
 for id in 01-verifier-fail 02-stalled 03-failed 06-dirty; do
-  grep -Fq "$id: would remove stale awaiting integration record" "$scratch/dry" ||
+  [[ "$(grep -Fc "$id: would remove stale awaiting integration record" "$scratch/dry")" == 1 ]] ||
     fail "dry run did not find $id without requiring a registered worktree"
-  grep -Fq "$id: removed stale awaiting integration record" "$scratch/sweep" ||
+  [[ "$(grep -Fc "$id: removed stale awaiting integration record" "$scratch/sweep")" == 1 ]] ||
     fail "sweep did not report removal for $id"
 done
 yq -o=json '.' "$path" | jq -e --slurpfile before "$scratch/before" '
