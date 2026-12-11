@@ -63,6 +63,7 @@ record_row() {
   jq -n --arg stage "$stage" --arg field "${role}_pid" --argjson pid "$pid" \
     --arg started "$(stamp "$started")" '
     {current_stage:$stage, stages:[{id:$stage, status:"in_progress", started_at:$started, ($field):$pid}]}' >"$yaml"
+  if [[ "$started" == none ]]; then yq -i 'del(.stages[0].started_at)' "$yaml"; fi
 }
 
 # Registration exactly as spawn-worker.sh makes it after recording the PID.
@@ -167,6 +168,26 @@ case_instant_exit_silent() {
   role_exits worker silent "a worker exiting within 60 seconds of its start" now
 }
 
+# A fast worker that finished its stage is not a refusal: it still kicks.
+case_instant_exit_with_envelope_requests() {
+  fixture
+  start_inert
+  record_row worker "$inert_pid" now
+  register worker "$inert_pid"
+  mkdir -p "$repo/state/envelopes"
+  printf '{"stage_id":"%s","status":"pass","deliverables":[],"notes":"fixture"}\n' "$stage" \
+    >"$repo/state/envelopes/$stage.json"
+  sleep 0.5
+  stop_inert
+  requested_within 100 || die "$case_name: a worker that wrote its envelope within 60 seconds of its start did not request a scan"
+}
+
+# Without a readable start time the exit is not known to be instant: it kicks.
+case_no_started_at_requests() {
+  fixture
+  role_exits worker request "a worker whose stage row has no started_at" none
+}
+
 case_duplicate_coalesces() {
   fixture
   mkdir -m 0700 "$queue/pending"
@@ -262,7 +283,8 @@ sys.exit(0 if any("observer" in p and re.search(r"\bworker\b", p) for p in parag
 PY
 }
 
-all_cases=(worker_exit_requests already_exited rewrite_survives instant_exit_silent duplicate_coalesces stale_silent
+all_cases=(worker_exit_requests already_exited rewrite_survives instant_exit_silent
+  instant_exit_with_envelope_requests no_started_at_requests duplicate_coalesces stale_silent
   disabled_silent no_request_dir spawn_path other_roles docs)
 [[ "$(uname -s)" == Darwin ]] || fail 'setup: the macOS process-exit observer is required'
 reasons=()
