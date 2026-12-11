@@ -82,7 +82,8 @@ check_heading='## Step 5: Check your own output'
 rules_heading='## Hard rules for every dispatch'
 
 check_envelope() { rule_line "$1" "$envelope_heading" 'of its own' 'chain' 'refused' 'alone' 'approval'; }
-check_markers()  { rule_line "$1" "$deliverables_heading" 'smoke' 'assemble' "$gate_none"; }
+# The gate accepts only a shell comment: `# <NONE marker> reason=<text>`.
+check_markers()  { rule_line "$1" "$deliverables_heading" 'smoke' 'assemble' "# $gate_none reason="; }
 check_verify()   { rule_line "$1" "$check_heading" 'scripts/check-contract-test-gate.sh --verify-card' 'contract-gate: combined card and worktree check PASS' 'worktree'; }
 check_fixtures() { rule_line "$1" "$rules_heading" 'fixture' 'abort' 'resolved' 'symlink' 'live'; }
 check_guard()    { rule_line "$1" "$rules_heading" 'fixture' 'guard' 'from parts' '--no-verify'; }
@@ -90,7 +91,7 @@ promises_hook_run() { grep -Eq 'git hook run|\.git/hooks|core\.hooksPath' "$1"; 
 
 # Canonical one-line forms, used only by the placement controls below.
 sample_envelope='Write the envelope with a command of its own; never chain it after another command, and if it is refused, retry the write alone and do not stop to ask for approval.'
-sample_markers="A smoke you write must assemble any marker text it writes, and a new smoke that is not the card's oracle carries a $gate_none reason= line."
+sample_markers="A smoke you write must assemble any marker text it writes, and a new smoke that is not the card's oracle carries a \`# $gate_none reason=<why>\` line."
 sample_verify='From the repository worktree run `bash scripts/check-contract-test-gate.sh --verify-card <card>` and expect `contract-gate: combined card and worktree check PASS`.'
 sample_fixtures='- A scratch fixture must abort on a failed directory change and check the resolved path before any state write, because state is a symlink to the live subscriber state.'
 sample_guard='- A test fixture builds a guard-blocked literal from parts and never uses --no-verify.'
@@ -163,7 +164,7 @@ fi
 
 if run_case smoke-markers; then
   check_markers "$worker_prompt" \
-    || fail "smoke-markers: no line under '$deliverables_heading' tells a worker to assemble marker text in a smoke it writes and to declare $gate_none on a new smoke"
+    || fail "smoke-markers: no line under '$deliverables_heading' tells a worker to assemble marker text in a smoke it writes and to declare '# $gate_none reason=' on a new smoke"
   printf 'PASS smoke-markers\n'
 fi
 
@@ -216,6 +217,12 @@ if run_case placement-controls; then
       ! "$check" "$ctl_prompt" || fail "placement-controls: $check accepts its sample placed at $place"
     done
   done
+  # A NONE line the gate would refuse (no leading #) does not count.
+  bare_markers="A smoke you write must assemble any marker text it writes, and a new smoke that is not the card's oracle carries a line reading $gate_none reason=<why>."
+  inject "$control_template" "$deliverables_heading" "$bare_markers" "$ctl/templates/worker-prompt.md"
+  render_worker "$ctl" "$ctl_card" 'GPT-6.2 Sol <gpt-6-2-sol@local>' 91-control "$ctl_prompt"
+  grep -qF "reading $gate_none reason=" "$ctl_prompt" || fail "placement-controls: the bare NONE control did not reach the render"
+  ! check_markers "$ctl_prompt" || fail "placement-controls: check_markers accepts a NONE line without the leading #"
   # A rule split over two lines does not count.
   split_envelope="${sample_envelope/ and if it is refused,/\\nand if it is refused,}"
   inject "$control_template" "$envelope_heading" "$split_envelope" "$ctl/templates/worker-prompt.md"
