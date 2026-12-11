@@ -56,7 +56,7 @@ def need(condition, detail):
 need(prefixes[0] == prefixes[1] == prefixes[2], "rubric varies before the dispatch breakpoint")
 rubric = " ".join(prefixes[0].lower().replace("**", "").split())
 need("requires gui" in rubric and re.search(r"visual (criterion|criteria|requirement)", rubric)
-     and re.search(r"(irrelevant|no (browser|gui|visual)|neither).{0,220}(fail|verdict)", rubric),
+     and re.search(r"(irrelevant|no (browser|gui|visual)|neither).{0,160}(cannot|must not|does not|never|do not).{0,60}(fail|affect|verdict)", rubric),
      "no applicable-only browser rule")
 need(re.search(r"headless.{0,60}default|default.{0,60}headless", rubric)
      and re.search(r"frozen.{0,120}headed|headed.{0,120}frozen", rubric)
@@ -69,7 +69,7 @@ need(re.search(r"video playback.{0,200}(fail|missing evidence)", rubric),
      "missing fail-closed rule for required video playback")
 need(re.search(r"malformed.{0,130}(stop|fail|do not retry)", rubric)
      and re.search(r"retry.{0,180}(transient|lock)", rubric)
-     and re.search(r"(cap|bound|deadline).{0,80}(wait|retry|retries|seconds)", rubric),
+     and re.search(r"\b(cap|bound|deadline|limit|at most)\b.{0,80}\b[1-9][0-9]* seconds?\b", rubric),
      "missing bounded transient-lock-only retry policy")
 PY
 # AUTOMETTA-CONTRACT-END
