@@ -242,6 +242,22 @@ that a harmless child process writes evidence after its parent exits. The
 fleet LaunchAgent template uses `AbandonProcessGroup` to let a child outlive
 its parent. The operator owns runner setup and dispatch stays with the tick.
 
+## Parking an open fix loop
+
+After rechecking the current episode, an unattended chat may use
+`autometta hold <repo>` to park a stage with an open fix loop it has
+classified as a card defect, only when it can establish that no other queued
+stage can move.
+
+If the classification, loop status or queue eligibility is uncertain, do not
+place a hold and record the decision needed from the operator.
+
+Confirm the repo-wide hold is in force. It blocks new fixer dispatches.
+Work already in flight can continue.
+
+Log the stage, diagnosis, queue evidence and confirmed hold. Leave the hold
+for the operator and give `autometta release <repo>` at hand-back.
+
 ## Session holds
 
 Under a hold reserve the tick refuses new work that names
