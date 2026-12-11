@@ -280,6 +280,15 @@ future reset of an exhausted window in that provider's fresh quota reading.
 Either deadline is capped at six hours. When the line has no usable time
 and there is no usable reading, the tick pauses for one hour before retrying.
 
+For either carry-over choice, record a stale or unknown quota reading. If
+it still prevents dispatch after 30 minutes without a start, end the run.
+A tick-by-tick refusal can leave the operator hold armed.
+
+If carry-over was declined, before signing off for that refusal, run
+`autometta hold <repo>` and confirm `operator_hold.state` is `held`. If
+confirmation fails, alert the operator that dispatch may resume. Log the
+result and leave release to the operator with `autometta release <repo>`.
+
 With carry-over agreed:
 
 - **Take the restart time from the record.** Read the pause deadline in epoch
@@ -314,9 +323,7 @@ With carry-over agreed:
   started, then arm the backstop again. If the tick has paused again (a
   second blind hour, or a fresh reading still inside the reserve), take the
   new time the same way and schedule once more; a third pause in a row ends
-  the run. A stale or unknown reading makes the tick hold tick by tick until
-  a fresh one arrives; the exporter is not yours to repair. Record it, and
-  after 30 minutes with no dispatch end the run.
+  the run. The exporter is not yours to repair.
 - If the window at its limit is not the session (a weekly window, a
   model-scoped one, or a provider refusal that names either), the reset is
   days away: end the run.
