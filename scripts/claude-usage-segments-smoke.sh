@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# AUTOMETTA-CONTRACT-NONE reason=standalone quota parser regression, no stage card freezes this file
 # Regression smoke: Claude Code's /usage may print extra ` · ` segments
 # between "% used" and "· resets" (elapsed time in the session, day of the
 # week). quota-window.py must still read the session and weekly windows with
