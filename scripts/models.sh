@@ -19,6 +19,7 @@ AUTOMETTA_MODEL_FABLE="claude-fable-5-1"
 #
 # Astra is an opt-in frontier model. Unnamed Codex roles stay on Sol.
 AUTOMETTA_MODEL_CODEX="gpt-6.1-sol"
+AUTOMETTA_ASTRA_IDENTITY="GPT-6.3 Astra <gpt-6-3-astra@local>"
 # The codex `local` auth route (auth.codex.mode: local) runs this Ollama model
 # id via `codex exec --oss --local-provider=ollama -m <id>` instead of the API
 # model above. One place to bump when a faster or better-pulled local model
@@ -64,7 +65,7 @@ fixer_step_up_identity() {
     Claude*Sonnet*) printf '%s\n' 'Claude Opus 5.5 <claude-opus-5-5@local>' ;;
     Claude*Opus*) printf '%s\n' 'Claude Fable 5.2 <claude-fable-5-2@local>' ;;
     GPT*Luna*|GPT*Terra*) printf '%s\n' 'GPT-6.2 Sol <gpt-6-2-sol@local>' ;;
-    GPT*Sol*) printf '%s\n' 'GPT-6.2 Astra <gpt-6-2-astra@local>' ;;
+    GPT*Sol*) printf '%s\n' "$AUTOMETTA_ASTRA_IDENTITY" ;;
   esac
 }
 

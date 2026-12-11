@@ -830,7 +830,7 @@ pc_referee_dispatch() (
   identity="$(sed -n 's/^- \*\*Referee:\*\* //p' "$card" | head -1)"
   case "$(agent_family_for_identity "$fixer")" in
     codex) identity="${identity:-Claude Fable 5.2 <claude-fable-5-2@local>}"; family=claude ;;
-    claude) identity="${identity:-GPT-6.2 Astra <gpt-6-2-astra@local>}"; family=codex ;;
+    claude) identity="${identity:-$AUTOMETTA_ASTRA_IDENTITY}"; family=codex ;;
     *) echo "unknown fixer family" >&2; return 3 ;;
   esac
   [[ "$(agent_family_for_identity "$identity")" == "$family" ]] || { echo "referee must be in the other family" >&2; return 3; }
