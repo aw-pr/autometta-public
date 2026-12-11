@@ -77,6 +77,7 @@ Replay fixture checks.
 
 ## Budget
 
+- **Spend basis:** 10000 tokens for an offline fixture.
 - **Worker wall-clock:** 5 minutes
 - **Verifier wall-clock:** 5 minutes
 """)
@@ -88,6 +89,7 @@ Replay fixture checks.
                              env=env, text=True, capture_output=True)
         receipt = json.loads((repo/"state/card-tests/90-replay.json").read_text())
         expect("receipt HEAD", receipt.get("base_commit") == git("rev-parse","HEAD"), receipt)
+        expect("fixture lint", any(row["check"]=="lint" and row["status"]=="PASS" for row in receipt["results"]), receipt)
         return run.returncode, {row["check"]:row for row in receipt["results"]}
 
     def rows(result, number, status, evidence):

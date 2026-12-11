@@ -18,8 +18,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol worker at high effort for the scoped change and Opus CLI verifier for independent contract and evidence review. The serial subscription run keeps the pairing used for stages 262 to 279.
-- **Open decisions:** Wave 2 start decisions pending.
-- **Cold read:** Independent review pending.
+- **Open decisions:** none
+- **Cold read:** Claude Opus 5.5, read-only, 11 December. Checked that the fixture itself passes lint. Defined absence and evidence requirements for both seats.
 - **Path claims:** scripts/card-test.sh, skills/autometta-card-review/SKILL.md
 
 ## Surfacing concern
@@ -46,6 +46,8 @@ Report declared missing executables as replay gaps and have the preparation guid
 
 No copying .venv, environment bypass or receipt consumer change. Keep exact base-commit, card and oracle freshness checks, including changed prerequisites. GAP is a preparation mismatch requiring disposition. Preserve the existing advisory receipt treatment of declared gaps. A shell expression or existing executable returning 126/127 alone is insufficient evidence of an absent top-level command. Preserve existing dependency-aware red/green labels and receipt provenance.
 
+Classify a missing direct executable path such as .venv/bin/python in both host and sandbox replays only with the corresponding declaration and demonstrated absence. Exclude shell wrappers and commands merely returning 126 or 127. Review of a GAP is an author responsibility in the skill. Keep exact HEAD freshness. The dependency commit changes a file that a declared Check uses. Verify the updated skill in the diff.
+
 ## Checks
 
 - red: bash scripts/card-test-unavailable-contract-smoke.sh
@@ -58,14 +60,10 @@ No copying .venv, environment bypass or receipt consumer change. Keep exact base
 1. Both seats run the Checks. The real replay receipt distinguishes the declared absent interpreter (GAP) from undeclared absence, numeric exit 127 from an available command, and an actual failed assertion (FAIL). Real green and red controls pass and the receipt identifies the replay base.
 2. Independently prove the receipt consumer still warns after a dependency commit using a temporary subscriber, then obtains a fresh receipt after a successful replay. Check that a declared GAP remains explicit in the receipt and requires preparation review even where the advisory consumer accepts it. Record the card-test and add-stage commands, receipts, revision and warnings. Check the skill points authors to the actual replay environment before cold read. Missing evidence fails.
 
-## Outstanding decision
-
-Confirm that only proven missing entry points qualify and all receipts retain exact revision checks.
-
 ## Contract test
 
 - **Test file:** `scripts/card-test-unavailable-contract-smoke.sh`
-- **Assertions digest:** `sha256:59fc324268b6a74cd438f9afd6598bd52e3311fb48e93f0688168c5775cb7ca0`
+- **Assertions digest:** `sha256:9ff75c56fb175585bbc0b2bc4764cd8208cbb8a0a7a97d18fa965451a27e6da0`
 - **Oracle proof:** On `5f6e226`, the red Check exited 1. Replay reached the missing interpreter and recorded FAIL with exit 127 instead of GAP for check 1. A disposable classification stand-in passed the full matrix on retry using a fixture launcher. One earlier control and two selected regression smokes hit intermittent process-group cleanup EPERM separately from the intended red.
 - **Residual risk:** The fixture launcher marks process entry but does not prove a real Codex sandbox seat. Sandbox replay and independent receipt checks remain required.
 - **Preparation receipt:** All 3 labelled green Checks passed on `5f6e226` with isolated fixtures. The two replay regressions passed on retry after intermittent cleanup errors. See `docs/reviews/2026-12-11-wave-2-baseline.md` for the shared exclusions. Record the final replay against the committed admission revision in the preparation receipt.
