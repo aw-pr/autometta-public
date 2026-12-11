@@ -101,6 +101,9 @@ episode since the picture was taken.
 | `delivery-latched` | the operator | Clearing it is `scripts/wakeups.sh acknowledge` after inspecting the native queue, which is theirs. Until then that chat is deaf: watch its repo. |
 | `wake-unclaimed` | that chat | It has held one wake for 15 minutes: a long turn, or a session that died without closing. Read its repo's row now. A second sighting is a deaf chat. |
 | `routine-wake-held` | that chat | An action is waiting. The `held routine wake:` line gives the reason for the routine hold, the event count and the age of the oldest event. |
+| `repair-unattended` | the repo chat | Its 30-minute repair claim on a failed stage has lapsed with the stage still unresolved. Nudge it once. Still unattended at the next check-in: treat the chat as deaf and take the episode over with `autometta phat-controller repair-activity REPO STAGE takeover PLAN.json <name>` before working it. |
+| `repair-ownership-unreadable` | the operator | The claim file for that stage cannot be read, so nobody can tell who holds the repair. Report the stage. Do not rewrite the claim by hand. |
+| `state-unreadable` | the tick | The repo's `state.yaml` could not be read, so its row is empty, not idle. The tick's integrity guard restores the backup or halts `state-corrupt` at its next fire. A second sighting with no halt: tell the operator. Never hand-edit state. |
 | `halted` | the repo chat | See Halts. Yours when the chat is deaf or gone, or the cause spans repos. |
 | `paused` | nobody | Waiting is free. Note the time once. |
 | `one-failure-from-halt` | the repo chat | Read the recent failures now, before the next one stops the repo. |
@@ -113,6 +116,8 @@ episode since the picture was taken.
 | `tick-stale` | the operator | The loop has stopped. `autometta status`, then tell them at once. Never run the tick or dispatch yourself. |
 | `wake-allowance-low` | the operator | Wake-ups will start to drop. The backstop still covers you. `scripts/wakeups.sh limits` prints the bounds in force; raising one is the operator's, unless they gave you a ceiling (see Standing authority). |
 | `escalation-on-disabled-repo` | the operator | Report it. Nothing dispatches there. |
+| `escalation-outside-enabled-repos` | the operator | A pending escalation names a repo that is neither an enabled nor a disabled subscriber. Report the escalation id. Nothing in the fleet owns it. |
+| `wakeups-disabled` | the operator | Wake-ups are switched off on this host, so no idle chat will be woken, you included. Hooks still deliver in active chats and the backstop still covers you. Turning them on is the operator's. |
 | `fleet-owner-missing` | you | Your own registration has lapsed. Say so at your next turn with the operator. |
 
 ## The session reserve

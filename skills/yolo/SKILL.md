@@ -58,6 +58,8 @@ This is the only time you may ask anything. Do all of it in one go.
      if it is on. YOLO sets no figure of its own.
    - **Repo token cap:** the resting cap and the headroom left in this UTC
      day. Offer a drain only if the queued cards' spend basis exceeds it.
+     `autometta cost-tolerance show <repo>` prints the caps in force and
+     their sources; its profile is read-only and not yet enforced.
    - **Attempts per stage:** default ten. In force: each card's `Recovery
      attempts`. A higher figure applies only to the cards that carry it, and
      only for this run.

@@ -173,7 +173,9 @@ Size preparation by tier during the
 An ordinary card need only allow for the preparation steps it will run.
 
 Estimate the batch from `state/cost-log.jsonl` (median per role, and the
-p95 for the headroom rule). If the operator authorises a drain, size its
+p95 for the headroom rule). `autometta cost-tolerance show <repo>` prints the
+caps in force and their sources beside the selected profile; it is read-only
+and no gate enforces the profile yet, so plan against the caps. If the operator authorises a drain, size its
 total cap to cover recorded window spend plus the estimate and one outlier,
 and set its expiry **inside** the current UTC window: a drain that
 spans the boundary converts the self-healing daily reset into a 24-hour
@@ -233,7 +235,8 @@ needs a tighter bound sets the lines explicitly.
 ## 6. Hand over
 
 Queue the cards with `add-stage.sh` in gate order, confirm the ticker's
-NEXT section shows the intended order, and hand the queue to the tick and
+NEXT section (or the run's card list in Cat Herdr's Runs view, where it is
+installed) shows the intended order, and hand the queue to the tick and
 the operator's escalation chat. The design session's remaining job is feedback, re-briefs
 and landing-boundary commits, not driving dispatches by hand.
 
