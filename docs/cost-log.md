@@ -58,19 +58,25 @@ below. Historical rows are retained without backfilling.
 | `ts` | string | UTC ISO8601 timestamp when the line was written (role reap time, not dispatch time). |
 | `repo` | string | Subscriber repo basename. |
 | `stage_id` | string | The stage this role served. |
-| `role` | string | `worker`, `fixer` or `verifier`. Historical rows may contain `phat-controller`, the retired scheduled role. |
+| `role` | string | `worker`, `fixer`, `verifier` or `referee`. Historical rows may contain `phat-controller`, the retired scheduled role. |
 | `identity` | string | The full agent identity string from the stage card / state. |
 | `tier` | string | Capability tier derived from the identity (`T0`, `T1`, `T2`, `T4`, `T5`), matching the agent-orchestrator tier table. Supplies the fallback rate when the model has no explicit rate. |
-| `auth_route` | string | `subscription`, `api`, or `local` (codex only), resolved per role, the same way the dispatch resolves it (`scripts/auth-route.sh --print-mode --role`): per-role env override `AUTOMETTA_<FAMILY>_MODE_<ROLE>`, family env override `AUTOMETTA_<FAMILY>_MODE`, per-role manifest key `auth.<family>.<role>.mode`, family manifest key `auth.<family>.mode`, then subscription. A resolution failure records `subscription`. |
+| `auth_route` | string | `subscription`, `api`, or `local` (codex only), resolved per role, the same way the dispatch resolves it (`scripts/auth-route.sh --print-mode --role`): per-role env override `AUTOMETTA_<FAMILY>_MODE_<ROLE>`, family env override `AUTOMETTA_<FAMILY>_MODE`, per-role manifest key `auth.<family>.<role>.mode`, family manifest key `auth.<family>.mode`, then subscription. A fixer resolves on the worker route and a referee on the verifier route. A resolution failure records `subscription`. |
 | `input_tokens` | int or null | Fresh (non-cached) input tokens. Cache-creation (write) tokens are folded in here, see below. Null when no full breakdown was recovered. |
 | `cached_input_tokens` | int or null | Input tokens served from the prompt cache (the cache-read count). Null when no full breakdown was recovered. |
 | `output_tokens` | int or null | Generated output tokens. Null when no full breakdown was recovered. |
 | `total_tokens` | int or null | Input including cached input, plus output. This remains populated for a `total_only` row. Null means usage could not be read. |
 | `usage_status` | string | `recorded` for a full breakdown, `total_only` when only a real aggregate was recovered, or `unknown` when no usage signal was readable. |
 | `wall_clock_s` | int | Estimated wall-clock seconds for the role. |
-| `cost_usd_est` | float or null | Estimated USD equivalent from model rates, falling back to tier rates. Null when the breakdown is unavailable, because assigning a total to one rate would fabricate a cost. |
+| `cost_usd_est` | float or null | Estimated USD equivalent from model rates, falling back to tier rates. Null when the breakdown is unavailable, because assigning a total to one rate would fabricate a cost. Excludes any advisor spend. |
+| `advisor_model` | string or null | Model named on the `advisor:` line an SDK verifier logs when it ran with `--advisor` ([sdk-verifier.md](sdk-verifier.md)). Null when the role used no advisor. |
+| `advisor_tier` | string or null | Tier derived from `advisor_model`. Null when there was no advisor. |
+| `advisor_input_tokens` | int | Advisor input tokens from that log line; 0 without an advisor. No cache breakdown is recorded for the advisor. |
+| `advisor_output_tokens` | int | Advisor output tokens; 0 without an advisor. |
+| `advisor_cost_usd_est` | float | Advisor tokens priced at the advisor model's own rate, falling back to its tier rate; 0 without an advisor. |
+| `total_cost_usd_est` | float or null | `cost_usd_est` plus `advisor_cost_usd_est`. Null whenever `cost_usd_est` is null. |
 | `cache_hit_rate` | float or null | `cached_input_tokens / (input_tokens + cached_input_tokens)`, 0 when recorded input was genuinely zero, null when the breakdown is unavailable. |
-| `result` | string | For a fixer, `fixed` records `pass`, `dispute` records `partial`, `blocked` records `fail`, and an absent or invalid envelope records `stalled`. The loop's terminal verdict for this role: `pass`, `fail`, `partial`, `stalled`, `aborted`, or `refused` for a provider limit rewind. |
+| `result` | string | For a fixer, `fixed` records `pass`, `dispute` records `partial`, `blocked` records `fail`, and an absent or invalid envelope records `stalled`. For a referee, a collected ruling records `pass` and anything else, including a missing or refused ruling, records `fail`. The loop's terminal verdict for this role: `pass`, `fail`, `partial`, `stalled`, `aborted`, or `refused` for a provider limit rewind. |
 | `dispatch_id` | string, optional | Durable interrupted-role identity: stage, role, PID and original role start time. Historical and ordinary completion rows may omit it. |
 
 ### Worker vs verifier
@@ -82,7 +88,12 @@ worker then a verifier produces two lines. A verifier that is re-dispatched
 `result: "aborted"` for the failed attempt, then a further line for the
 attempt that succeeds.
 
-The retired scheduled controller wrote a third role, `phat-controller`, once
+A fixer round and a referee dispatch each add one line of their own, written
+when `phat-controller.sh` collects the role (`fix-collect`, `referee`),
+whether a chat or the tick's fix loop called the verb. Their tokens are
+charged to `tokens_spent` in the same step.
+
+The retired scheduled controller wrote a further role, `phat-controller`, once
 per dispatched pass. Those historical rows remain part of the ledger. The
 current deterministic verbs dispatch no controller model and produce no
 controller-role cost line. The itemised cost log never replaces the budget

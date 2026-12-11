@@ -29,7 +29,7 @@ The tick dispatches a panel like any verifier, and the panel runs in the backgro
 1. In the foreground, inside the tick's call and under its repo lock, `spawn-verifier-panel.sh` runs every preflight: both auth routes, the API key the Claude panellists need, `op-fetch`, `verify-sdk.py` and, on a Codex API route, the sibling `CODEX_HOME`. A genuine configuration fault exits non-zero here, before anything starts, and the tick treats it as a dispatch-configuration fault. The required contract check is not one when the candidate caused it: a check that refuses the run worktree but passes a detached copy of the stage's `dispatch_base_tip` (passed as `--base-tip`) exits 65, and the tick fails the attempt with its own FAIL verdict instead of halting the repo.
 2. It then starts the panel as a background process in its own process group, disowned, records that process as the stage's `verifier_pid` with `verifier_artefact: state/verifiers/<stage-id>.json`, registers it in `state/active-agents/` with the run worktree as its working directory, and exits 0. The tick fire returns within seconds rather than waiting out the panellists.
 3. The background panel dispatches the three panellists, waits for them up to the deadline, and writes the synthesis to `state/verifiers/<stage-id>.json`. It writes only its own files: the panellist artefacts and logs, the synthesis artefact and the synthesis log. It never writes `state.yaml` or `budget.json`; both belong to the tick.
-4. A later tick fire finds the synthesis with the panel process gone and consumes it exactly as it consumes a single verifier's artefact. A PASS lands the run worktree; a FAIL leaves the stage at `verifier_failed` for the operator. A panel verdict never halts the repo as a dispatch-configuration fault, though a FAIL still counts towards the repo's consecutive-failure cap, as a single verifier's FAIL does.
+4. A later tick fire finds the synthesis with the panel process gone and consumes it exactly as it consumes a single verifier's artefact. A PASS lands the run worktree. A FAIL takes the same path as a single verifier's FAIL: the work is pinned on its `wip/` ref and the synthesis is offered to the bounded [fix loop](tick-loop.md#fix-loop) (see [After a panel FAIL](#after-a-panel-fail)); where no loop opens, the stage is left at `verifier_failed` for the orchestration chat. A panel verdict never halts the repo as a dispatch-configuration fault, though a FAIL still counts towards the repo's consecutive-failure cap, as a single verifier's FAIL does.
 
 The background panel polls for its panellists every `AUTOMETTA_PANEL_POLL_INTERVAL` seconds (whole seconds, default 10; any other value falls back to 10).
 
@@ -49,7 +49,7 @@ Both families resolve on their per-role verifier routes (`auth-route.sh <family>
 
 ## Quorum rule
 
-Quorum is 2 of 3. A panellist that crashes, misses the deadline or writes an unreadable artefact counts as no-vote (not a FAIL vote). PASS needs quorum and a strict PASS majority. Anything else is written as a FAIL synthesis with the real `quorum` counts, and its `additional_findings` opens with the reason: `[Panel synthesis — majority PASS]`, `[Panel synthesis — majority FAIL]`, `[Panel synthesis — no quorum]` or `[Panel synthesis — tie]`. The panel always writes a synthesis, so under the tick no quorum and a tie stop the stage at `verifier_failed` for the operator, like any FAIL.
+Quorum is 2 of 3. A panellist that crashes, misses the deadline or writes an unreadable artefact counts as no-vote (not a FAIL vote). PASS needs quorum and a strict PASS majority. Anything else is written as a FAIL synthesis with the real `quorum` counts, and its `additional_findings` opens with the reason: `[Panel synthesis — majority PASS]`, `[Panel synthesis — majority FAIL]`, `[Panel synthesis — no quorum]` or `[Panel synthesis — tie]`. The panel always writes a synthesis, so under the tick no quorum and a tie are handled like any other panel FAIL.
 
 | Votes | Result |
 |---|---|
@@ -69,6 +69,23 @@ The canonical artefact at `state/verifiers/<stage-id>.json` is the synthesised r
 - `quorum`: `{required, achieved}` counts.
 
 Individual panellist artefacts are preserved at `state/verifiers/<stage-id>.panel/{opus,sonnet,codex}.json` for audit.
+
+## After a panel FAIL
+
+The fix loop reads the synthesis exactly as it reads a single report, and the synthesis copies its `criteria` from the first panellist that voted, in the order Opus, Sonnet, Codex. That decides what happens next:
+
+| Synthesis criteria | What the tick does |
+|---|---|
+| Every non-PASS entry is a FAIL classed `implementation` | Opens the fix loop: fixer, then a fresh verification. |
+| Every FAIL is classified and at least one is `oracle`, `card` or `environment`, or an entry is `NOT JUDGED` or an undeclared `OPERATOR` | Hands the stage to the referee with trigger `class`. |
+| A FAIL entry has no valid `failure_class`, and nothing in the row above applies | Declines with `unclassified`; the stage stays `verifier_failed`. |
+| No FAIL, `NOT JUDGED` or undeclared `OPERATOR` entry | Declines with `malformed-verdict`; the stage stays `verifier_failed`. |
+
+The first two rows also need the card: a missing card (`card-missing`), fix loop settings that do not parse (`settings-invalid`) or a round ceiling of zero (`ceiling-zero`) decline the loop, as they do for a single verifier.
+
+The last row is the one to know about. When the first voting panellist voted PASS and the other two voted FAIL, or the verdict is a tie or no quorum reached through a PASS voter, the synthesis is a FAIL whose copied criteria are all PASS. The failing findings are then only in the minority or majority panellists' own artefacts under `state/verifiers/<stage-id>.panel/`, the loop cannot open, and the chat has to read those artefacts to diagnose. Any decline is recorded in the stage's `fix_loop_admission` and named in the escalation.
+
+Two verdict rules differ from a single verifier's. A panellist's own `overall` is FAIL only when one of its entries is FAIL; a `NOT JUDGED` entry does not fail a panellist. And the tick's intake correction, which turns a single report's PASS into a FAIL when it holds a `NOT JUDGED` or undeclared `OPERATOR` entry, is not applied to a synthesis. See [verification.md](verification.md#verdict-values).
 
 ## Reading a split vote
 

@@ -16,14 +16,44 @@ A stage card should define criteria so each one can map to one check and one evi
 
 Verifier output should be criterion-by-criterion, with explicit evidence.
 
-- `Criterion N: PASS|FAIL`
+- `Criterion N: PASS|FAIL|NOT JUDGED|OPERATOR` (see [Verdict values](#verdict-values))
 - Evidence with file and line references for each judgement.
 - Each FAIL entry names its `failure_class` (`environment`, `card`, `oracle` or `implementation`, in repair order), describes the wider set of cases in `defect_class`, and cites the criterion, rule or constraint in `breaks`.
 - Each breached constraint and each failed required check gets a separate FAIL entry, numbered from the end of the card's criteria. Quote the constraint or name the check in `breaks`.
 - Findings outside the card's criteria, rules and constraints belong in `additional_findings` and change no verdict.
-- In a single verifier report or an individual panellist artefact, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel vote.
+- In a single verifier report, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED. In an individual panellist artefact, `overall` is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel vote.
 
 The schemas keep the classification fields optional for compatibility. Recovery plans and reports show `unclassified` for each absent field.
+
+### Verdict values
+
+`schemas/verifier.json` admits four values for a criterion's `verdict`. `overall` is still only `PASS` or `FAIL`.
+
+| Verdict | Meaning | Effect on `overall` in a single report |
+|---|---|---|
+| `PASS` | The criterion is met. | None. |
+| `FAIL` | The criterion is unmet. Carries `failure_class`, `defect_class` and `breaks`. | FAIL. |
+| `NOT JUDGED` | The verifier could not judge the criterion. The evidence says why, and what would let it judge. No `failure_class`. | FAIL. |
+| `OPERATOR` | The card assigns the criterion to the operator. The evidence says what the operator should check. No `failure_class`. | None, when the card declares it. |
+
+A card hands criteria to the operator with one metadata line listing their numbers, for example `- **Operator criteria:** 2, 9`. The verifier records `OPERATOR` for exactly those and judges every other criterion. An `OPERATOR` entry for a criterion the card does not declare is treated as `NOT JUDGED`.
+
+### Intake by the tick
+
+The tick does not trust the report's own arithmetic. When it consumes a verifier artefact (`consume_verifier_artefact` in `scripts/tick.sh`), two checks run before the verdict is settled. The verdict correction applies to a single verifier's report only; a panel synthesis keeps its vote.
+
+| Step | When | What the tick does |
+|---|---|---|
+| Failure-class request | `overall` is FAIL and a FAIL entry has no valid `failure_class` | Asks once per verifier dispatch, through `spawn-verifier.sh --classify`, for the missing `failure_class`, `defect_class` and `breaks`, and merges the answer into those entries only. The request cannot change a verdict: if the artefact changes during the call, the original is restored. The stage attempt ledger records `failure_class_ask_started`, then `failure_class_asked` with its outcome, and `failure_class_collected` when the merge lands. |
+| Verdict correction | A report says `overall: PASS` while holding a `NOT JUDGED` entry or an undeclared `OPERATOR` entry | Rewrites `overall` to FAIL (`verifier-intake` in `scripts/lib/reassessment.py`). The stage then takes the ordinary FAIL path. |
+
+Whenever either step rewrites the artefact, the verifier's own bytes are kept beside it as `state/verifiers/<stage-id>.as-written.json`.
+
+What follows a corrected or `NOT JUDGED` verdict:
+
+- A FAIL that contains a `NOT JUDGED` entry is not an implementation defect, so no fixer is sent. Where the card's fix loop settings allow a loop, the tick hands the stage to the referee with trigger `class`; otherwise it stays `verifier_failed` for the chat.
+- A FAIL that holds a `NOT JUDGED` or `OPERATOR` entry and no `FAIL` entry queues no `failed-criterion` fact. Its other entries may be PASS.
+- On a PASS, the declared operator criteria are recorded on the stage as `operator_criteria`, and the landing or awaiting-integration notice names them for the operator to check. The stage lands without waiting for that check.
 
 This report is an input to the orchestrator, it is not an autonomous decision artefact.
 

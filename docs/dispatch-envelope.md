@@ -39,7 +39,16 @@ A file on disk is the only completion signal that works identically for both wor
 
 ## tick.sh outcomes
 
-The five outcomes tick.sh implements once a worker process exits:
+Once a worker process exits, tick.sh takes one of the outcomes below. An envelope on disk always decides the outcome by itself. The worker log is read for the completion decision only when no envelope exists, in the two checks that come first.
+
+### Before the envelope is read: an exit with no envelope
+
+Two checks run ahead of the numbered outcomes, and both apply only when the worker wrote no envelope.
+
+| Check | Condition | What tick.sh does |
+|---|---|---|
+| Provider limit | The worker log matches a provider limit pattern | If the log was last written within `USAGE_LIMIT_INSTANT_SECONDS` (60) of the stage's `started_at`, the stage is rewound to `pending` untouched. A later match has its work pinned on `wip/<stage>-attempt-N` first, then the stage is rewound and `limit_rewinds` is incremented. After `USAGE_LIMIT_MAX_REWINDS` (2) such rewinds, or when the work cannot be pinned, the exit falls through to outcome 3. See [lessons.md](lessons.md), gotcha 23. |
+| Dispatch configuration fault | The worker exited at once with a recognised CLI, executable or auth-route error | The stage is marked `stalled` and the repo halts on `dispatch-configuration-fault`. See [tick-loop.md](tick-loop.md), section (g). |
 
 ### 1. status=pass, valid envelope
 
@@ -59,11 +68,40 @@ tick.sh takes the same path as `pass`: it dispatches the verifier, and additiona
 
 ### 3. Worker exits cleanly, no envelope written
 
-tick.sh marks the stage `stalled` with `stall_marker = "worker_envelope_missing_after_exit"`. The working tree is left intact for operator review. This is the most likely failure mode for workers running on a prompt template that predates stage 17.
+tick.sh marks the stage `stalled` with `stall_marker = "worker_envelope_missing_after_exit"` and counts one failure. It pins whatever the worker left on a `wip/<stage>-attempt-N` branch when it can (the commit reads `stalled: worker_envelope_missing_after_exit`), and the run worktree stays for review. The tick may then retry the stage once on its own; see Automatic retry in [tick-loop.md](tick-loop.md), section (g). This is the most likely failure mode for workers running on a prompt template that predates stage 17.
 
 ### 4. Envelope present but schema-invalid
 
-tick.sh moves the bad file to `<envelope-path>.invalid.json` (alongside whichever of the two paths held it), marks the stage `stalled` with `stall_marker = "worker_envelope_invalid"`, and logs the validation failure. The operator can inspect the invalid file without it being overwritten on the next tick.
+tick.sh moves the bad file to `<envelope-path>.invalid.json` (alongside whichever of the two paths held it), marks the stage `stalled` with `stall_marker = "worker_envelope_invalid"`, counts one failure, pins the work on a `wip/<stage>-attempt-N` branch when it can, and logs the validation failure. The operator can inspect the invalid file without it being overwritten on the next tick.
+
+### A stacked dependant still on its snapshot
+
+A card dispatched with `Dispatch: stacked` starts from its head's unverified snapshot ([tick-loop.md](tick-loop.md#stacked-start)). Its envelope is read by the same rules, with one difference: while the stage is still on that snapshot, a `pass` or `partial` envelope does not dispatch a verifier, and a verifier artefact that appears early is refused. The returned worker waits until the head lands and the dependant is replayed onto the landed base (rule S3); only then does it get its first verifier. If the head leaves verification without a PASS, the returned work is pinned and the dependant goes back to `pending` (rule S6). A `fail` envelope marks the stage `failed` as in outcome 2.
+
+## Fixer and referee envelopes
+
+The worker's envelope is one of three completion files. The fixer and the referee each write their own, collected by `phat-controller.sh` (`fix-collect`, `referee`) whether a chat or the tick's fix loop made the call. As with the worker, the file is the completion signal and a role that exits without a valid one is reported as failed.
+
+| | Worker | Fixer | Referee |
+|---|---|---|---|
+| File | `state/envelopes/<stage-id>.json` | `state/fixers/<stage-id>.json` | `state/uat/<stage-id>/referee/<round>/ruling.json` |
+| Schema | `schemas/envelope.json` | `schemas/fix-envelope.json` | `schemas/referee-ruling.json` |
+| Required fields | `stage_id`, `status`, `deliverables`, `notes` | `stage_id`, `round`, `fixer_identity`, `started_from`, `status` | `stage_id`, `round`, `referee_identity`, `candidate`, `verdict_sha256`, `kind`, `criteria`, `reason` |
+| Decides by | `status`: `pass`, `partial`, `fail` | `status`: `fixed`, `dispute`, `blocked` | `kind`: `reverify`, `correct`, `tighten`, `rebrief`, `amend`, `park` |
+| Optional fields | `failed_acceptance`, `worker_identity` | `criteria`, `disputes`, `blocked_reason`, and on a dispute `notes` and `validation` | `evidence`, `test_file`, `proofs`, `brief`, `step_up`, `amendment`, `park`, by kind |
+
+The six ruling kinds:
+
+| Kind | Meaning | Next step |
+|---|---|---|
+| `reverify` | The candidate should be verified again independently. | Reassessment. |
+| `correct` | The frozen test rejects a valid case. The replacement keeps the approved meaning. Needs proofs. | Reassessment. |
+| `tighten` | The frozen test accepts an invalid case. The replacement adds the missing assertion and keeps the earlier frozen lines in order. Needs proofs. | Reassessment. |
+| `rebrief` | The next fixer gets a specific brief. | A further fixer round. |
+| `amend` | A criterion's meaning changes. Applied and flagged under `decide-and-flag`; recorded as a proposal for the operator under `park`. | Reassessment, or the operator. |
+| `park` | The referee names the smallest decision the operator must make, with a recommended answer. | The operator. |
+
+A referee is called with a trigger that says why: `class` (a failed criterion is classed oracle, card or environment, or could not be judged), `dispute` (the fixer disputed a criterion), `no-progress` (the same criterion failed in three consecutive verdicts), `rounds-spent` (the round ceiling bars another fixer) or `chat` (an orchestration chat asked, which an open fix loop refuses). The trigger is passed on the command line and recorded with the ruling event; it is not a field of the ruling. The referee writes only inside its round directory, and `ruling.json` last. See [Referee rulings](dispatch-contract.md#referee-rulings) for authority and proofs, [Fixer after a verifier FAIL](dispatch-contract.md#fixer-after-a-verifier-fail) for the fixer's receipt, and the [fix loop](tick-loop.md#fix-loop) for when the tick calls each.
 
 ## Legacy stages
 
