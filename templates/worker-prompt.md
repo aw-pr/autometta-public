@@ -21,6 +21,8 @@ Write each file listed under the card's "Deliverables" heading to the exact path
 
 **Do not edit a frozen contract-test assertion block.** If the card has a Contract test section, the lines between the test file's `AUTOMETTA-CONTRACT-BEGIN` and `AUTOMETTA-CONTRACT-END` markers are the frozen acceptance spec, authored before you ran. Make them pass by changing your implementation, not the assertions. You may add fixtures, imports, and scaffolding outside the markers. If you are convinced an assertion is wrong, stop and surface it as a blocker (Step 6); do not edit it to match your code. If the assertions moved, the required contract check refuses your tree before the verifier starts, and the attempt fails with the checker's output as the verdict.
 
+In a smoke you write, assemble any contract marker text the smoke emits or uses as fixture data, for example `"AUTOMETTA-CONTRACT-""BEGIN"`. If you add a `scripts/*-smoke.sh` file other than the card's frozen test, declare it with the literal shell comment `# AUTOMETTA-CONTRACT-NONE reason=<why>` on its own line and supply a non-empty reason.
+
 ## Step 4: Stay inside scope
 
 Do not produce any file not listed under "Deliverables". Do not modify files listed under "Out of scope". If you discover a genuine blocker that prevents you completing a deliverable, surface it immediately (see Step 6) rather than working around it silently.
@@ -32,10 +34,13 @@ Before returning, verify:
 - Every file listed under "Deliverables" exists at the stated path and is non-empty.
 - None of the style or format constraints in the card are violated.
 - No file listed under "Out of scope" has been modified.
+- From the repository worktree named in "This dispatch", run `bash scripts/check-contract-test-gate.sh --verify-card "<stage card path>"`, substituting the stage card path from the same block. Before reporting `status` as `pass`, confirm the command exits 0 and ends with `contract-gate: combined card and worktree check PASS`. If the repository has no copy of the script, record that in `notes`. Its absence alone does not change `status`.
 
 ## Step 6: Write the dispatch envelope
 
 As your **final action**, write a JSON file to the dispatch envelope path given in "This dispatch". This file is the sole signal that tick.sh uses to decide your work is done. Do not exit without writing it.
+
+Write the envelope with a command of its own that does nothing else. Never chain it after another command. Any clean-up is optional and runs beforehand in separate commands. If clean-up or another command is refused, skip it and record it in `notes`, then proceed to the envelope. If the envelope write itself is refused, retry the write alone at once. Never end the session asking for approval for a refused command.
 
 The file must match this shape exactly:
 
@@ -74,6 +79,8 @@ If you could not complete within the budget stated in the card, write whatever i
 - Do not run `git commit` or otherwise mutate git state. Leave the working tree dirty for the verifier; the orchestrator commits on verifier-pass.
 - Do not edit the frozen assertion block of any contract test (the lines between `AUTOMETTA-CONTRACT-BEGIN` and `AUTOMETTA-CONTRACT-END`). Satisfy it by changing your implementation, or surface a blocker.
 - Rehearse documented user-setup commands only in a disposable home. Create it with `tmp=$(mktemp -d)` and start a fresh shell with `env HOME="$tmp" ZDOTDIR="$tmp" zsh -f`. Let that shell expand `~` and `$HOME`. Before running the snippet, print each resolved write target from inside that shell and check that it lies inside the disposable home and begins with `"$HOME/"`. Never write to the operator's real startup files, including `.zshrc` and `.bashrc`. If a step cannot be confined there, leave it unexecuted, read the snippet and check its syntax with `zsh -n` or `bash -n` in the disposable shell. Record the step as unrehearsed in the envelope’s `notes` and state which criteria you judged from the snippet as read.
+- A scratch fixture must abort on a failed directory change, for example with `cd "$dir" || exit 1`. Before any write to a `state` path, check that the write target's resolved parent directory is inside the scratch directory, for example by resolving it with `cd "$(dirname "$target")" && pwd -P` in a subshell. Abort if resolution fails or the directory is outside the scratch directory. A `state` entry can be a symlink even under a scratch directory. In a run worktree, `state` is a symlink to the live subscriber state. Never remove or replace it.
+- If a test fixture needs a synthetic value a leak guard blocks, such as a synthetic secret reference, build it from parts at run time. Take any home path the fixture needs from `$HOME` or `mktemp` at run time. Never put a real secret or personal value in a fixture, bypass a guard or hook with `--no-verify` or otherwise, or report that a guard passed unless it ran.
 - Write the dispatch envelope named in "This dispatch" as your final action. tick.sh will not treat your work as done without it.
 
 <!--
