@@ -270,6 +270,15 @@ if run_case none_marker_reads_metadata; then
   git -C "$repo" add -A
   gate --staged
   expect_refused "--staged on an opt-out smoke whose card declares a digest" "$none_rel"
+  write_card "$card_rel" "$none_rel" "- **Assertions digest:** \`sha256:deadbeef\`" "Fixture."
+  git -C "$repo" add -A
+  gate --staged
+  expect_refused "--staged on an opt-out smoke whose card declares a malformed digest" "$none_rel"
+  write_card "$card_rel" "$none_rel" "- **Assertions digest:** None
+- **Assertions digest:** \`$zero_digest\`" "Fixture."
+  git -C "$repo" add -A
+  gate --staged
+  expect_refused "--staged on an opt-out smoke whose card declares None and then a digest" "$none_rel"
   printf 'PASS none_marker_reads_metadata\n'
 fi
 
