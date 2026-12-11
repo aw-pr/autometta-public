@@ -45,8 +45,25 @@ reviewable PR; it does not replace the human merge decision with a sentinel or
 attestation flag. Keep the public default branch protected on the forge as
 well as locally. No force-push or guard bypass belongs in this workflow.
 
-After the public PR merges, close out the publish checklist according to what
-the PR ships.
+After the public PR merges, fast-forward `publish` to the merge so the next
+PR starts from what the public branch holds. The forge's merge commit has
+`publish` as its second parent and the same tree, so this is a fast-forward
+with no new commit; `publish-sync.sh` keeps its watermark and the next PR
+shows only new work:
+
+```sh
+git fetch public main
+git push . public/main:publish     # refuses anything but a fast-forward
+git push origin publish            # private backup
+```
+
+Do it before the next `publish-sync.sh --apply`. If `publish` has already
+moved on, skip it: that PR's merge commit stays outside `publish` until the
+next merge, which descends from `publish` and is absorbed then.
+`scripts/monitoring/check-public-mirror.sh` accepts unabsorbed PR merges and
+prints this command when it applies.
+
+Then close out the publish checklist according to what the PR ships.
 
 - **Versioned PR.** Use [Tagging a release](#tagging-a-release) for the
   announced version and the published commit that contains it. Before marking

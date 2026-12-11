@@ -31,19 +31,7 @@ These four constraints are not advisory. They apply to every monitoring routine 
 
 ### Public mirror health
 
-Compares `origin/publish` HEAD to `public/main` HEAD. A clean lag (public/main is an ancestor of origin/publish) is normal and exits 0. A divergence (public/main has commits not reachable from origin/publish) exits 1 and triggers a PR. The script fetches both remotes before comparing; a stale local ref is not evidence of divergence.
-
-**Known limitation: PR merge commits read as divergence.** The check was written when `public/main` was pushed directly from `publish`. Under the current publish model (`docs/PUBLISH-WORKFLOW.md`) the public default branch advances through a PR from `publish`, merged on the forge. Each merge leaves a `Merge pull request #N` commit on `public/main` that is never on `origin/publish`, so `public/main` stops being an ancestor of `origin/publish` after the first merged PR. From then on the script prints `ERROR: divergence detected` and exits 1 on every run, in sync or not, and the routine files or updates its PR each time. On 2026-12-11 the local copy of `public/main`, as last fetched, carried two such merge commits (PRs 10 and 11).
-
-The script has not been changed, so the operator tells the two cases apart by hand:
-
-```sh
-git fetch origin publish && git fetch public main
-git log --oneline --no-merges origin/publish..public/main   # empty when only PR merges differ
-git log --oneline --merges origin/publish..public/main      # the PR merge commits
-```
-
-An empty first listing means the only commits on `public/main` outside `origin/publish` are the PR merges, which is expected: close the monitoring PR as expected behaviour. Any commit in the first listing is content on the public mirror that private history does not have, which is the divergence the check exists to catch. Until the script learns the PR model, its exit 0 results (`mirror in sync`, `N commits behind`) do not occur once a PR has merged, unless `publish` later takes those merge commits in, and its exit 1 is not by itself evidence of a problem.
+Compares `origin/publish` HEAD to `public/main` HEAD. The script fetches both remotes before comparing; a stale local ref is not evidence of divergence. It exits 0 when the two are in sync, when `public/main` is an ancestor of `origin/publish` (normal lag), or when the only commits on `public/main` outside `origin/publish` are clean forge PR merges. A clean PR merge has two parents, the same tree as its second parent, and that second parent on `origin/publish`, so it adds no content. The output then counts the merges and, when `publish` has not moved past them, prints the fast-forward that absorbs them (`docs/PUBLISH-WORKFLOW.md`, Normal publish). Anything else on `public/main` (a direct commit, a merge that changes content, a merge of a head that is not on `publish`) exits 1, names the commit and triggers a PR. `scripts/check-public-mirror-smoke.sh` covers each case on a throwaway repo.
 
 ### Brew install pipeline
 
