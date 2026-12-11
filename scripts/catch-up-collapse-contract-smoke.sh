@@ -166,7 +166,7 @@ class Collapse(unittest.TestCase):
         self.assertEqual(leaked, [], f"{CARD}: {why}: delivered in full {leaked}")
 
     def present(self, text, markers, why):
-        missing = [m for m in markers if f'"summary": "{m}"' not in text and m not in text]
+        missing = [m for m in markers if f'"summary": "{m}"' not in text]
         self.assertEqual(missing, [], f"{CARD}: {why}: missing {missing}")
 
     def test_replaced_attempts(self):
@@ -226,13 +226,34 @@ class Collapse(unittest.TestCase):
         cache = self.home / "hook-delivery"
         cache.mkdir()
         key = hashlib.sha256(json.dumps(["claude", "open", str(self.root)]).encode()).hexdigest()
-        (cache / (key + ".json")).write_text(json.dumps(dict(checked_at=0, seen={}, history_version=1)))
+        seen = {}
+        for path in self.events.iterdir():
+            if json.loads(path.read_text())["summary"] in ("P1-WS", "P2-WS"):
+                seen[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(len(seen), 2, f"{CARD}: upgrade fixture")
+        (cache / (key + ".json")).write_text(json.dumps(dict(checked_at=0, seen=seen, history_version=1)))
         pages = [self.invoke("UserPromptSubmit", session="open")]
         while pages[-1] and len(pages) < 12:
             pages.append(self.invoke("UserPromptSubmit", session="open"))
         text = "\n".join(pages)
         self.absent(text, ROUTINE_REPLACED, "an already-open chat at its first prompt after the upgrade")
         self.present(text, ["R3-LIVE", "P-BLOCKED-LATEST"], "an already-open chat after the upgrade")
+        lines = self.stage_lines(text, "06-parked")
+        self.assertEqual(len(lines), 1, f"{CARD}: parked summary after the upgrade: got {lines}")
+        self.assertIn("3 attempt", lines[0], f"{CARD}: attempts count every retained start, seen or not: {lines[0]}")
+
+    def test_replacement_beats_parked_exception(self):
+        (self.repo / "state/state.yaml").write_text(STATE + "  - id: 12-stalled\n    status: stalled\n    run_id: r1\n")
+        self.attempt("12-stalled", "T1", "FAIL", blocked=True)
+        self.notice("12-stalled", "worker_started", "T2-WS", "started", agent="T2-w")
+        self.notice("12-stalled", "worker_finished", "T2-WF", "pass", agent="T2-w")
+        text = "\n".join(self.drain())
+        self.absent(text, ["T1-WS", "T1-WF", "T1-VS", "T1-VF", "T1-BL", "T2-WS", "T2-WF"],
+                    "a parked stage whose newest actionable notice a later dispatch replaced")
+        lines = self.stage_lines(text, "12-stalled")
+        self.assertEqual(len(lines), 1, f"{CARD}: stalled stage summary lines: got {lines}")
+        for token in ("stalled", "2 attempt", "last verdict FAIL"):
+            self.assertIn(token, lines[0], f"{CARD}: stalled summary line lacks [{token}]: {lines[0]}")
 
     def test_state_unreadable(self):
         for content in (None, "stages: [unclosed\n"):
