@@ -75,6 +75,11 @@ Decisions, not preferences. Diverging needs an explicit conversation, not a quie
 - **Budget file, not retries.** Hard stop on bounded total spend. No exponential backoff, no circuit breakers. The fix loop obeys the same rule: it is bounded by a spend allowance and a round ceiling recorded on the stage.
 - **MCP is the only tool integration boundary.** No bespoke RPC.
 
+For new cards, use Astra 6.3 when choosing an Astra role. Keep existing explicit
+model pins. When using Sol for verification, pin `gpt-6.1-sol` until the operator
+reviews Sol 6.3 and explicitly approves a change. Sol 6.2 remains available for
+workers.
+
 ## Headless gotchas to never re-learn
 
 Invariants when reviewing or writing scaffolding. This list is numbered on its own; `docs/lessons.md` has the full write-up of all twenty-three, and each item below names the lesson it comes from where the numbers differ:
