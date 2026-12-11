@@ -85,6 +85,7 @@ for arg in "\$@"; do
   [[ "\$previous" == --out ]] && out="\$arg"
   previous="\$arg"
 done
+if [[ "\${1:-}" == codex ]]; then printf '%s' "\${@: -1}" >"\$calls/\$\$.prompt"; fi
 printf '%s\n' "\$\$" >>"$tmp/started"
 if [[ "\${1:-}" == claude ]]; then
   printf '%s\n' '$INIT_LINE'
@@ -165,6 +166,7 @@ assert_returned_while_running() {
   recorded="$(yq -r ".stages[0].$field" "$repo/state/state.yaml")"
   [[ "$recorded" == "$printed" ]] || fail "printed PID $printed is not the recorded $field [$recorded]"
   kill -0 "$printed" 2>/dev/null || fail "printed PID $printed is not alive while the agent runs"
+  [[ -f "$repo/state/active-agents/$printed.json" ]] || fail "the printed PID $printed is not registered"
 }
 
 # release_and_wait <printed-pid>: let the agent finish; the printed PID
@@ -210,6 +212,17 @@ seed_panel_state() {
   for n in 0 1 2; do printf 'earlier member log %s\n' "$n" >"$repo/state/logs/$stage-panel-$n.log"; done
 }
 
+# add_lesson: one ledger lesson that matches the fixture card, so a panel
+# prompt carries a lessons block.
+LESSON_ADVICE='Read src/a.txt before judging the fixture.'
+add_lesson() {
+  printf 'repo_path: "%s"\nenabled: true\n' "$repo" >"$AUTOMETTA_HOME/subscribers/${repo##*/}.yaml"
+  AUTOMETTA_AGENT='Fixture <fixture@local>' "$root/scripts/proposals.sh" add --title 'Read the input first' --kind skill \
+    --target templates/verifier-prompt.md --applies-to src/a.txt --change 'Fixture lesson for the panel preview' \
+    --evidence 'fixture-note#1' --repo "${repo##*/}" --advice "$LESSON_ADVICE" >/dev/null \
+    || fail "fixture error: could not add the ledger lesson"
+}
+
 # assert_nothing_launched: no stub agent, no direct CLI call.
 assert_nothing_launched() {
   sleep 3
@@ -222,7 +235,7 @@ assert_panel_preview() {
   local out="$1" n
   [[ -n "$out" ]] || fail "the panel dry run printed nothing"
   for n in 0 1 2; do
-    grep -q "^panel-$n: " <<<"$out" || fail "the panel preview has no 'panel-$n: ' line"
+    grep -Eq "^panel-$n: [^[:space:]]" <<<"$out" || fail "the panel preview has no non-empty 'panel-$n: ' line"
   done
   grep -qF "$card" <<<"$out" || fail "the panel preview does not carry the rendered prompt (no card path)"
   grep -qF "state/verifiers/$stage.panel/codex.json" <<<"$out" \
@@ -234,7 +247,6 @@ if run_case verifier_cli; then
   AUTOMETTA_CLAUDE_MODE=subscription AUTOMETTA_CLAUDE_TRANSPORT=cli \
     launch printed "$root/scripts/spawn-verifier.sh" "$card" "$repo" "$repo"
   assert_returned_while_running "$printed" verifier_pid
-  [[ -f "$repo/state/active-agents/$printed.json" ]] || fail "the printed PID is not registered"
   release_and_wait "$printed"
   assert_agent_seat "$repo/state/logs/$stage-verifier.log"
   printf 'PASS %s\n' "$case_name"
@@ -304,6 +316,7 @@ fi
 if run_case panel_dry_run; then
   fixture "$case_name" "$CODEX_SEAT" "$CLAUDE_SEAT" true
   seed_panel_state
+  add_lesson
   before="$(state_snapshot)"
   touch "$tmp/release"
   out="$(AUTOMETTA_DRY_RUN=1 AUTOMETTA_CLAUDE_MODE=api AUTOMETTA_CODEX_MODE=subscription \
@@ -313,6 +326,35 @@ if run_case panel_dry_run; then
     || fail "the panel dry run changed state/: $(diff <(printf '%s\n' "$before") <(state_snapshot) | grep '^[<>]' | head -n 4 | tr '\n' ' ')"
   assert_nothing_launched "the panel dry run"
   assert_panel_preview "$out"
+  # The preview names what a real launch of the same card starts: each
+  # member's registered identity on its line, and the Codex member's prompt.
+  rm -f "$tmp/release"
+  AUTOMETTA_CLAUDE_MODE=api AUTOMETTA_CODEX_MODE=subscription \
+    "$root/scripts/spawn-verifier.sh" "$card" "$repo" "$repo" </dev/null >/dev/null 2>"$tmp/panel-launch.err" \
+    || fail "fixture error: the real panel launch failed: $(tail -n 3 "$tmp/panel-launch.err" | tr '\n' ' ')"
+  started_count() { if [[ -f "$tmp/started" ]]; then wc -l <"$tmp/started" | tr -d ' '; else printf '0'; fi; }
+  for ((waited = 0; waited < 600; waited++)); do [[ "$(started_count)" == 3 ]] && break; sleep 0.1; done
+  [[ "$(started_count)" == 3 ]] || fail "fixture error: the real panel launch did not start three members"
+  codex_prompt=""
+  for agent in $(cat "$tmp/started"); do
+    [[ -s "$tmp/calls/$agent.prompt" ]] && codex_prompt="$(cat "$tmp/calls/$agent.prompt")"
+  done
+  [[ "$codex_prompt" == *"$LESSON_ADVICE"* ]] || fail "fixture error: the real Codex member prompt carries no lesson"
+  [[ "$out" == *"$codex_prompt"* ]] || fail "the panel preview does not carry the Codex prompt a real launch hands that member"
+  for n in 0 1 2; do
+    registration=""
+    for ((waited = 0; waited < 300; waited++)); do
+      registration="$(grep -l -- "-panel-$n.log" "$repo"/state/active-agents/*.json 2>/dev/null | head -n 1 || true)"
+      [[ -n "$registration" ]] && break
+      sleep 0.1
+    done
+    [[ -n "$registration" ]] || fail "fixture error: member $n was never registered"
+    identity="$(jq -r '.identity' "$registration")"
+    [[ -n "$identity" ]] || fail "fixture error: member $n has no registered identity"
+    grep -E "^panel-$n: " <<<"$out" | grep -qF -- "$identity" \
+      || fail "the 'panel-$n: ' line does not name the launched member $identity"
+  done
+  touch "$tmp/release"
   printf 'PASS %s\n' "$case_name"
 fi
 
@@ -333,6 +375,18 @@ if run_case panel_dry_run_no_route; then
   done
   [[ "$(state_snapshot)" == "$before" ]] || fail "a panel dry run changed state/"
   assert_nothing_launched "a panel dry run"
+  # On a fresh tree the dry run creates nothing either, directories included.
+  fixture "$case_name-fresh" "$CODEX_SEAT" "$CLAUDE_SEAT" true
+  rmdir "$repo/state/logs" "$repo/state/verifiers"
+  before="$(state_snapshot)"
+  touch "$tmp/release"
+  out="$(AUTOMETTA_DRY_RUN=1 AUTOMETTA_CLAUDE_MODE=subscription AUTOMETTA_CODEX_MODE=subscription \
+    "$root/scripts/spawn-verifier.sh" "$card" "$repo" "$repo" </dev/null 2>"$tmp/panel.err")" \
+    || fail "a panel dry run on a fresh tree exited non-zero: $(tail -n 3 "$tmp/panel.err" | tr '\n' ' ')"
+  assert_panel_preview "$out"
+  [[ "$(state_snapshot)" == "$before" ]] \
+    || fail "a panel dry run on a fresh tree created: $(diff <(printf '%s\n' "$before") <(state_snapshot) | grep '^>' | tr '\n' ' ')"
+  assert_nothing_launched "a panel dry run on a fresh tree"
   printf 'PASS %s\n' "$case_name"
 fi
 # AUTOMETTA-CONTRACT-END
