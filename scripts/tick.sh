@@ -1279,8 +1279,8 @@ stage_snapshot_tokens() {
 # Emit one worker cost-log line (docs/cost-log.md). Reads the worker
 # identity and start time from state.yaml, derives the role's result from the
 # dispatch envelope (pass|fail|partial, else stalled), and estimates
-# wall-clock as now - started_at at reap time. Non-fatal; the cost-log is
-# observability, never a gate.
+# wall-clock as now - started_at at reap time. With a dispatch key, the
+# cost row also owns the replay-safe budget charge.
 costlog_emit_worker() {
   local repo_root="$1"
   local state_yaml="$2"
@@ -1307,7 +1307,129 @@ costlog_emit_worker() {
     start_epoch=0
   fi
   costlog_append "$repo_root" "$stage_id" worker "$worker_identity" "$worker_log" "$wall" "$result" \
-    "$(worktree_path_for_stage "$repo_root" "$stage_id")" "$start_epoch" || true
+    "$(worktree_path_for_stage "$repo_root" "$stage_id")" "$start_epoch" "${5:-}" || { [[ -z "${5:-}" ]] || return 1; }
+}
+
+# Account for a returned worker and retain its handoff for verifier admission.
+reap_worker_handoff() {
+  local repo_root="$1" state_yaml="$2" current_stage="$3" worker_pid="$4" started_at="$5"
+  local handoff="$6" on_snapshot="$7" paused="${8:-false}"
+  local worker_log_path="$repo_root/state/logs/${current_stage}-worker.log"
+  local worker_work_dir_acct worker_start_epoch worker_identity_acct worker_family_acct
+  worker_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$current_stage")"
+  worker_start_epoch="$(role_started_epoch "$state_yaml" "$current_stage" worker)"
+  worker_identity_acct="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" \
+    '.stages[] | select(.id == $id) | .worker // empty')"
+  worker_family_acct="$(costlog_family_for_identity "$worker_identity_acct")"
+  local dispatch_charge=""
+  if [[ -n "$worker_identity_acct" ]]; then
+    dispatch_charge="$current_stage:worker:$worker_pid:$started_at"
+  else
+    budget_account_tokens_from_dispatch "$repo_root" "$worker_log_path" "worker" \
+      "$worker_work_dir_acct" "$worker_start_epoch" "$worker_family_acct" || true
+  fi
+  # Per-stage snapshot (stage 11).
+  stage_snapshot_tokens "$repo_root" "$state_yaml" "$current_stage" "$worker_log_path" "worker" \
+    "$worker_work_dir_acct" "$worker_start_epoch" "$worker_family_acct"
+  # Cost-log: the worker has exited and its log is final. Result is
+  # read from the dispatch envelope inside the helper.
+  costlog_emit_worker "$repo_root" "$state_yaml" "$current_stage" "$started_at" "$dispatch_charge" || return 1
+  "$script_dir/lesson-receipts.sh" bind-worker "$repo_root" "$current_stage" "$worker_pid" >/dev/null 2>&1 || true
+
+  # Envelope check (stage 17): the worker has exited. The dispatch
+  # envelope, at state/envelopes/<stage-id>.json or the legacy
+  # state/handoffs/<stage-id>.json (card 104), is the sole completion
+  # signal. Process exit alone is no longer sufficient to advance.
+  local envelope_path="$handoff"
+  local invalid_path="${envelope_path%.json}.invalid.json"
+  if [[ ! -f "$envelope_path" ]]; then
+    # Worker exited but wrote no envelope. Mark stalled.
+    state_apply_json "$state_yaml" \
+      '(.stages[] | select(.id == $id)) |=
+        (.status = "stalled" | .worker_pid = null | .stall_marker = "worker_envelope_missing_after_exit")
+       | if .current_stage == $id then .current_stage = null else . end' \
+      --arg id "$current_stage"
+    preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
+      "worker_envelope_missing_after_exit" "stalled" || true
+    pipeline_after_member_failure "$state_yaml" "$current_stage"
+    budget_record_failure "$repo_root"
+    log "stage ${current_stage} stalled: worker exited but wrote no dispatch envelope (worker_envelope_missing_after_exit)"
+    return 0
+  fi
+
+  # Validate the envelope against the schema.
+  local envelope_valid=1
+  if ! jq empty "$envelope_path" 2>/dev/null; then
+    envelope_valid=0
+  else
+    local env_stage env_status env_deliverables env_notes
+    env_stage="$(jq -r '.stage_id // empty' "$envelope_path")"
+    env_status="$(jq -r '.status // empty' "$envelope_path")"
+    env_deliverables="$(jq -r 'if .deliverables | type == "array" then "ok" else "bad" end' "$envelope_path")"
+    env_notes="$(jq -r '.notes // empty' "$envelope_path")"
+    if [[ -z "$env_stage" || -z "$env_status" || "$env_deliverables" != "ok" || -z "$env_notes" ]]; then
+      envelope_valid=0
+    elif [[ "$env_status" != "pass" && "$env_status" != "fail" && "$env_status" != "partial" ]]; then
+      envelope_valid=0
+    fi
+  fi
+
+  if (( envelope_valid == 0 )); then
+    mv "$envelope_path" "$invalid_path" 2>/dev/null || true
+    state_apply_json "$state_yaml" \
+      '(.stages[] | select(.id == $id)) |=
+        (.status = "stalled" | .worker_pid = null | .stall_marker = "worker_envelope_invalid")
+       | if .current_stage == $id then .current_stage = null else . end' \
+      --arg id "$current_stage"
+    preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
+      "worker_envelope_invalid" "stalled" || true
+    pipeline_after_member_failure "$state_yaml" "$current_stage"
+    budget_record_failure "$repo_root"
+    log "stage ${current_stage} stalled: dispatch envelope failed schema validation (worker_envelope_invalid); moved to ${invalid_path}"
+    return 0
+  fi
+
+  local env_notes_val
+  env_notes_val="$(jq -r '.notes // ""' "$envelope_path")"
+  local env_status_val
+  env_status_val="$(jq -r '.status' "$envelope_path")"
+  "$script_dir/lesson-receipts.sh" worker-applied "$repo_root" "$current_stage" "$envelope_path" >/dev/null 2>&1 || true
+  if [[ "$on_snapshot" != true && "$env_status_val" == pass ]]; then
+    stacked_snapshot_worker "$repo_root" "$state_yaml" "$current_stage" pass || true
+  fi
+
+  # fail: the worker itself says the run did not succeed. Do not
+  # dispatch a verifier over a run its own author disowns.
+  if [[ "$env_status_val" == "fail" ]]; then
+    if [[ "$paused" == true ]]; then
+      preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" "$env_notes_val" "worker FAIL" || true
+    fi
+    state_apply_json "$state_yaml" \
+      '(.stages[] | select(.id == $id)) |=
+        (.status = "failed" | .worker_pid = null | .stall_marker = $notes)
+       | if .current_stage == $id then .current_stage = null else . end' \
+      --arg id "$current_stage" --arg notes "$env_notes_val"
+    pipeline_after_member_failure "$state_yaml" "$current_stage"
+    budget_record_failure "$repo_root"
+    log "stage ${current_stage} failed: worker envelope status=fail; notes: ${env_notes_val}"
+    return 0
+  fi
+
+  # partial: a worker-side annotation, not a verdict. The contract
+  # (docs/dispatch-envelope.md) says partial means "substantially done,
+  # some criteria deferred" and that acceptability is the verifier's
+  # call, not the worker's. Treating it as fail throws away a
+  # verify-green build because the worker was honest about what its
+  # sandbox stopped it checking -- which is precisely the case the
+  # sandbox boundary is designed to produce. Record it on the stanza so
+  # spawn-verifier.sh can hand the deferred criteria to the verifier as
+  # a checklist, then take the same path as pass.
+  state_apply_json "$state_yaml" \
+    '(.stages[] | select(.id == $id)) |=
+      (.worker_pid = null | if $status == "partial" then .worker_envelope = "partial" else . end)' \
+    --arg id "$current_stage" --arg status "$env_status_val"
+
+  log "stage ${current_stage} worker envelope status=${env_status_val}"
 }
 
 # Emit one verifier cost-log line. Reads the verifier identity and
@@ -4372,13 +4494,16 @@ fix_loop_record_decline() {
     --argjson ids "$unclassified" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
-# Returns 1 only when the ordinary FAIL path should count the verdict.
+# Returns 1 when the ordinary FAIL path should count the verdict, or 75
+# when recovery remains to be decided after a pause.
 fix_loop_on_fail() {
   local repo="$1" yaml="$2" stage="$3" artefact="$4" manifest="$5"
+  local paused="${6:-false}"
   local row phase findings implementation failures card declared='[]' settings spent reason fallback=""
   row="$(fix_loop_row "$yaml" "$stage")" || return 2
   phase="$(jq -r '.fix_loop.state // ""' <<<"$row")" || return 2
   [[ "$phase" != closed ]] || return 1
+  [[ "$phase" != open || "$paused" != true ]] || return 75
   card="$(stage_card_for_id "$repo" "$stage" "$manifest")"
   if jq -e 'any(.criteria[]?; .verdict == "OPERATOR")' "$artefact" >/dev/null 2>&1; then
     declared="$(python3 -B "$script_dir/lib/reassessment.py" operator-criteria "$card")" || return 2
@@ -4425,6 +4550,7 @@ fix_loop_on_fail() {
       fix_loop_record_decline "$repo" "$yaml" "$stage" ceiling-zero "The card allows zero fix rounds on this attempt." || return 2
       return 1
     fi
+    [[ "$paused" != true ]] || return 75
     if [[ "$implementation" != true ]]; then
       # Admission needs the preserved FAIL. Publish the loop and raise the
       # cap only once the referee starts, before a later fire can collect it.
@@ -4639,6 +4765,7 @@ _process_verifier_artefact() {
   local artefact_rel="$4"
   local manifest_path="$5"
   local operator_criteria="${6:-[]}"
+  local paused="${7:-false}"
   local artefact_abs="$repo_root/$artefact_rel"
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier landing" || return 1
 
@@ -4652,17 +4779,19 @@ _process_verifier_artefact() {
   if [[ "$overall" == "FAIL" ]]; then
     local loop_rc=0
     preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" || true
+    fix_loop_on_fail "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" "$manifest_path" "$paused" || loop_rc=$?
+    (( loop_rc != 75 )) || return 75
     if ! jq -e 'any(.criteria[]?; .verdict | IN("NOT JUDGED","OPERATOR"))
         and all(.criteria[]?; .verdict != "FAIL")' "$artefact_abs" >/dev/null 2>&1; then
       facts_queue_failed_criterion "$repo_root" "$state_yaml" "$stage_id" "$artefact_rel" "$artefact_abs" || true
     fi
-    fix_loop_on_fail "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" "$manifest_path" || loop_rc=$?
     case "$loop_rc" in
       1)
         state_apply_json "$state_yaml" \
-          '(.stages[] | select(.id == $id)).status = "verifier_failed" | .current_stage = null' \
+          '(.stages[] | select(.id == $id)).status = "verifier_failed"
+           | if .current_stage == $id then .current_stage = null else . end' \
           --arg id "$stage_id" || return 1
-        budget_record_failure "$repo_root"
+        budget_record_failure "$repo_root" || return 1
         ;;
       0) ;;
       *) return 1 ;;
@@ -5046,6 +5175,15 @@ merge_failure_classes() {
       )' "$original"
 }
 
+classifiable_failure_criteria() {
+  jq -ce '
+    select(.overall == "FAIL" and (.criteria | type) == "array")
+    | [.criteria[] | select(.verdict == "FAIL" and
+        (.failure_class | IN("implementation","oracle","card","environment") | not)) | .id]
+    | select(length > 0 and all(.[]; type == "number" or (type == "string" and length > 0)))
+    | unique_by(tostring)' "$1" 2>/dev/null
+}
+
 collect_missing_failure_classes() (
   local repo="$1" yaml="$2" stage="$3" artefact="$4" card="$5" work_dir="$6"
   local verdict="$repo/$artefact" answer="$repo/state/verifiers/$stage-classify.json"
@@ -5070,12 +5208,7 @@ collect_missing_failure_classes() (
   if jq -e --arg dispatch "$dispatch" '.verifier_completed_receipt.dispatch == $dispatch' <<<"$row" >/dev/null; then
     return 0
   fi
-  criteria="$(jq -ce '
-    select(.overall == "FAIL" and (.criteria | type) == "array")
-    | [.criteria[] | select(.verdict == "FAIL" and
-        (.failure_class | IN("implementation","oracle","card","environment") | not)) | .id]
-    | select(length > 0 and all(.[]; type == "number" or (type == "string" and length > 0)))
-    | unique_by(tostring)' "$verdict" 2>/dev/null)" || return 0
+  criteria="$(classifiable_failure_criteria "$verdict")" || return 0
 
   local scratch digest fields rc=0 outcome
   scratch="$(mktemp -d "${verdict%/*}/.classify.XXXXXX")" || return 1
@@ -5117,34 +5250,45 @@ collect_missing_failure_classes() (
 # an in-progress stage found by the verdict backstop.
 consume_verifier_artefact() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4" manifest_path="$5"
+  local paused="${6:-false}"
   local verifier_log_path verifier_work_dir_acct verifier_start_epoch
   local verifier_identity_acct verifier_family_acct verifier_overall verifier_result
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier artefact" || return 1
 
-  local landing_receipt dispatch_charge="" card operator_criteria
+  local landing_receipt dispatch_charge card operator_criteria row defer_classification=false
+  row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
   landing_receipt="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || return 1
   if [[ -n "$landing_receipt" ]]; then
     dispatch_charge="$stage_id:verifier:${landing_receipt##*/}"
+  else
+    dispatch_charge="$(jq -r --arg id "$stage_id" '
+      if .verifier_pid != null and .verifier_started_at != null
+      then [$id, "verifier", .verifier_pid, .verifier_started_at]
+      else [$id, "verifier", "completion", .run_id, .started_at, .verifier_attempts, .verifier_started_at]
+      end | join(":")' <<<"$row")" || return 1
   fi
   card="$(stage_card_for_id "$repo_root" "$stage_id" "$manifest_path")"
   verifier_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$stage_id")"
-  collect_missing_failure_classes "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$card" "$verifier_work_dir_acct" ||
-    log "stage $stage_id: failed to collect missing verifier failure classes"
-  operator_criteria="$(python3 -B "$script_dir/lib/reassessment.py" verifier-intake "$repo_root/$artefact" \
-    "$repo_root/state/verifiers/$stage_id.as-written.json" "$card")" || return 1
-  stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
+  if [[ "$paused" != true ]]; then
+    collect_missing_failure_classes "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$card" "$verifier_work_dir_acct" ||
+      log "stage $stage_id: failed to collect missing verifier failure classes"
+  elif [[ -f "$repo_root/state/logs/$stage_id-verifier.log" && -d "$verifier_work_dir_acct" && -f "$card" ]] &&
+       classifiable_failure_criteria "$repo_root/$artefact" >/dev/null; then
+    # A completion stamp also closes classification for this dispatch.
+    defer_classification=true
+  fi
 
   verifier_log_path="$repo_root/state/logs/${stage_id}-verifier.log"
   verifier_start_epoch="$(role_started_epoch "$state_yaml" "$stage_id" verifier)"
-  verifier_identity_acct="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
-    '.stages[] | select(.id == $id) | .verifier // empty')"
+  verifier_identity_acct="$(jq -r '.verifier // empty' <<<"$row")"
   verifier_family_acct="$(costlog_family_for_identity "$verifier_identity_acct")"
   # A panel's synthesis log carries the sum of its three panellists. Any one
   # panellist's transcript in the run worktree would be charged alone.
   if jq -e 'has("panellists")' "$repo_root/$artefact" >/dev/null 2>&1; then
     verifier_work_dir_acct=""
   fi
-  if [[ -z "$dispatch_charge" ]]; then
+  # Older stage rows can lack the verifier identity required by cost-log.
+  if [[ -z "$verifier_identity_acct" && "$paused" != true && -z "$landing_receipt" ]]; then
     budget_account_tokens_from_dispatch "$repo_root" "$verifier_log_path" "verifier" \
       "$verifier_work_dir_acct" "$verifier_start_epoch" "$verifier_family_acct" || true
   fi
@@ -5155,13 +5299,33 @@ consume_verifier_artefact() {
     PASS) verifier_result="pass" ;;
     *)    verifier_result="fail" ;;
   esac
+  if [[ "$paused" == true ]]; then
+    costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
+    # Reassessment guards can close a fix loop, so run them after release.
+    if [[ "$defer_classification" == true ]]; then
+      if ! jq -e '(.reassessment // {}) != {}' <<<"$row" >/dev/null; then
+        preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$repo_root/$artefact" || true
+      fi
+      return 0
+    fi
+    if [[ "$verifier_result" == pass ]] || jq -e '(.reassessment // {}) != {}' <<<"$row" >/dev/null; then
+      stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
+      return 0
+    fi
+  fi
+
+  operator_criteria="$(python3 -B "$script_dir/lib/reassessment.py" verifier-intake "$repo_root/$artefact" \
+    "$repo_root/state/verifiers/$stage_id.as-written.json" "$card")" || return 1
+  stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
   if ! guard_reassessment "$repo_root" "$state_yaml" "$stage_id" "" consume; then
     costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" fail "$verifier_work_dir_acct" "$dispatch_charge" || return 1
     fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$stage_id" fix-refused
     return 0
   fi
-  costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
-  settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result" "$operator_criteria"
+  if [[ "$paused" != true ]]; then
+    costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
+  fi
+  settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result" "$operator_criteria" "$paused"
 }
 
 # settle_verifier_verdict <repo> <state-yaml> <stage> <artefact-rel> <manifest> <pass|fail>
@@ -5171,15 +5335,20 @@ consume_verifier_artefact() {
 # writes when the candidate fails the required contract check.
 settle_verifier_verdict() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4" manifest_path="$5" verifier_result="$6"
-  local operator_criteria="${7:-[]}" card
+  local operator_criteria="${7:-[]}" paused="${8:-false}" card landing_rc=0
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier verdict" || return 1
   "$script_dir/lesson-receipts.sh" consume "$repo_root" "$stage_id" "$artefact" >/dev/null 2>&1 || true
   card="$(stage_card_for_id "$repo_root" "$stage_id" "$manifest_path")"
   python3 -B "$script_dir/lib/attempt_ledger.py" verdict "$repo_root" "$stage_id" "$repo_root/$artefact" \
     "$(facts_stage_field "$state_yaml" "$stage_id" verifier)" --card "$card" ||
     log "attempt ledger: could not record verdict for $stage_id" || true
-  _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$operator_criteria"
-  local landing_rc=$?
+  if [[ "$paused" == true ]]; then
+    _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$operator_criteria" "$paused" || landing_rc=$?
+    (( landing_rc != 75 )) || return 0
+  else
+    _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$operator_criteria"
+    landing_rc=$?
+  fi
   (( landing_rc == 0 )) || return "$landing_rc"
   if [[ "$verifier_result" != pass || -d "$repo_root/state/uat/$stage_id/verification-history" ]]; then
     python3 -B "$script_dir/lib/recovery_report.py" observe "$repo_root" "$stage_id" "$repo_root/$artefact" "$card" ||
@@ -5303,6 +5472,48 @@ consume_orphaned_verifier_artefacts() {
   done < <(state_json "$state_yaml" | jq -r '
     .stages[] | select(.status == "in_progress")
     | [.id, (.verifier_artefact // ""), (.verifier_pid // "")] | @tsv')
+}
+
+# A pause holds admission and landing. Only collect roles with final output;
+# exits without output still go through the ordinary refusal and retry paths.
+reap_paused_roles() {
+  local repo_root="$1" state_yaml="$2" manifest_path="$3"
+  local stage_id row artefact verifier_pid worker_pid envelope started_at on_snapshot
+  local reaped=false
+  while IFS= read -r stage_id; do
+    validate_stage_id "$stage_id" || continue
+    row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
+    jq -e '.status == "in_progress" and .verifier_route_fault.resume_armed != true' <<<"$row" >/dev/null || continue
+    worker_pid="$(jq -r '.worker_pid // empty' <<<"$row")"
+    if [[ -n "$worker_pid" ]] && kill -0 "$worker_pid" 2>/dev/null; then
+      continue
+    fi
+    artefact="$(jq -r '.verifier_artefact // empty' <<<"$row")"
+    verifier_pid="$(jq -r '.verifier_pid // empty' <<<"$row")"
+    if [[ -n "$artefact" || -n "$verifier_pid" ]]; then
+      [[ -n "$artefact" ]] || continue
+      verifier_completion_ready "$repo_root/$artefact" "$verifier_pid" || continue
+      jq -e '.verifier | strings | length > 0' <<<"$row" >/dev/null || continue
+      stacked_refuse_snapshot "$state_yaml" "$stage_id" "paused verifier artefact" || continue
+      consume_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" true
+      reaped=true
+      continue
+    fi
+    [[ -n "$worker_pid" ]] || continue
+    # Rows without an identity use legacy accounting on the ordinary path.
+    jq -e '.worker | strings | length > 0' <<<"$row" >/dev/null || continue
+    envelope="$(worker_envelope_path "$repo_root" "$stage_id")"
+    [[ -f "$envelope" ]] || continue
+    started_at="$(jq -r '.started_at // empty' <<<"$row")"
+    on_snapshot=false
+    if stacked_on_snapshot "$state_yaml" "$stage_id"; then on_snapshot=true; fi
+    stacked_snapshot_worker "$repo_root" "$state_yaml" "$stage_id" reap || true
+    reap_worker_handoff "$repo_root" "$state_yaml" "$stage_id" "$worker_pid" "$started_at" "$envelope" "$on_snapshot" true
+    reaped=true
+  done < <(state_json "$state_yaml" | jq -r '.stages[] | select(.status == "in_progress") | .id')
+  if [[ "$reaped" == true ]]; then
+    commit_state_branch "$repo_root"
+  fi
 }
 
 operator_hold_dispatch_gate() {
@@ -5828,19 +6039,8 @@ _process_repo_locked() {
     log "budget overrun: ${repo_root}: ${overrun}. The repo halts at its next budget check and counters reset at the next UTC day."
   fi
 
-  # Provider limit pause: the window was exhausted, not a cap. Dispatching
-  # into it costs a stage and a failure for work that was never attempted, so
-  # sit the tick out. It clears at the deadline, or earlier for a reserve
-  # pause when the current reading shows room in the named window.
+  # A reserve pause may clear early when the current reading shows room.
   quota_pause_clear_if_reset "$repo_root" || true
-  if budget_pause_active "$repo_root"; then
-    local paused_until_epoch paused_reason_text budget_path_p
-    budget_path_p="$(budget_file "$repo_root")"
-    paused_until_epoch="$(jq -r '.paused_until // 0' "$budget_path_p")"
-    paused_reason_text="$(jq -r '.paused_reason // "provider limit"' "$budget_path_p")"
-    log "paused ${repo_root} until $(date -r "$paused_until_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$paused_until_epoch"): ${paused_reason_text}"
-    return 0
-  fi
 
   # A drain is a deliberate, time-boxed lift of the token cap, so it says so
   # in the log for every tick it is in force. A cap that moved silently is
@@ -5877,6 +6077,16 @@ _process_repo_locked() {
       return 1
       ;;
   esac
+
+  if budget_pause_active "$repo_root"; then
+    local paused_until_epoch paused_reason_text budget_path_p
+    budget_path_p="$(budget_file "$repo_root")"
+    paused_until_epoch="$(jq -r '.paused_until // 0' "$budget_path_p")"
+    paused_reason_text="$(jq -r '.paused_reason // "provider limit"' "$budget_path_p")"
+    log "paused ${repo_root} until $(date -r "$paused_until_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$paused_until_epoch"): ${paused_reason_text}"
+    reap_paused_roles "$repo_root" "$state_yaml" "$manifest_path"
+    return 0
+  fi
 
   local loop_stage loop_row start_tick_kind=work state_before_dispatch
   local collecting_reassessment=false current_stage
@@ -6244,124 +6454,14 @@ _process_repo_locked() {
           return 0
         fi
 
-        local worker_work_dir_acct worker_start_epoch worker_identity_acct worker_family_acct
-        worker_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$current_stage")"
-        worker_start_epoch="$(role_started_epoch "$state_yaml" "$current_stage" worker)"
-        worker_identity_acct="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" \
-          '.stages[] | select(.id == $id) | .worker // empty')"
-        worker_family_acct="$(costlog_family_for_identity "$worker_identity_acct")"
-        budget_account_tokens_from_dispatch "$repo_root" "$worker_log_path" "worker" \
-          "$worker_work_dir_acct" "$worker_start_epoch" "$worker_family_acct" || true
-        # Per-stage snapshot (stage 11).
-        stage_snapshot_tokens "$repo_root" "$state_yaml" "$current_stage" "$worker_log_path" "worker" \
-          "$worker_work_dir_acct" "$worker_start_epoch" "$worker_family_acct"
-        # Cost-log: the worker has exited and its log is final. Result is
-        # read from the dispatch envelope inside the helper.
-        costlog_emit_worker "$repo_root" "$state_yaml" "$current_stage" "$started_at"
-        "$script_dir/lesson-receipts.sh" bind-worker "$repo_root" "$current_stage" "$worker_pid" >/dev/null 2>&1 || true
-        state_apply_json "$state_yaml" \
-          '(.stages[] | select(.id == $id)).worker_pid = null' \
-          --arg id "$current_stage"
+        reap_worker_handoff "$repo_root" "$state_yaml" "$current_stage" "$worker_pid" \
+          "$started_at" "$expected_worker_envelope" "$on_snapshot"
         worker_pid=""
-
-        # Envelope check (stage 17): the worker has exited. The dispatch
-        # envelope, at state/envelopes/<stage-id>.json or the legacy
-        # state/handoffs/<stage-id>.json (card 104), is the sole completion
-        # signal. Process exit alone is no longer sufficient to advance.
-        local envelope_path="$expected_worker_envelope"
-        local invalid_path="${envelope_path%.json}.invalid.json"
-        if [[ ! -f "$envelope_path" ]]; then
-          # Worker exited but wrote no envelope. Mark stalled.
-          state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).status = "stalled"
-             | (.stages[] | select(.id == $id)).stall_marker = "worker_envelope_missing_after_exit"
-             | .current_stage = null' \
-            --arg id "$current_stage"
-          preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
-            "worker_envelope_missing_after_exit" "stalled" || true
-          pipeline_after_member_failure "$state_yaml" "$current_stage"
-          budget_record_failure "$repo_root"
-          log "stage ${current_stage} stalled: worker exited but wrote no dispatch envelope (worker_envelope_missing_after_exit)"
+        if [[ "$(facts_stage_field "$state_yaml" "$current_stage" status)" != in_progress ]]; then
           budget_increment_tick "$repo_root" work
           commit_state_branch "$repo_root"
           return 0
         fi
-
-        # Validate the envelope against the schema.
-        local envelope_valid=1
-        if ! jq empty "$envelope_path" 2>/dev/null; then
-          envelope_valid=0
-        else
-          local env_stage env_status env_deliverables env_notes
-          env_stage="$(jq -r '.stage_id // empty' "$envelope_path")"
-          env_status="$(jq -r '.status // empty' "$envelope_path")"
-          env_deliverables="$(jq -r 'if .deliverables | type == "array" then "ok" else "bad" end' "$envelope_path")"
-          env_notes="$(jq -r '.notes // empty' "$envelope_path")"
-          if [[ -z "$env_stage" || -z "$env_status" || "$env_deliverables" != "ok" || -z "$env_notes" ]]; then
-            envelope_valid=0
-          elif [[ "$env_status" != "pass" && "$env_status" != "fail" && "$env_status" != "partial" ]]; then
-            envelope_valid=0
-          fi
-        fi
-
-        if (( envelope_valid == 0 )); then
-          mv "$envelope_path" "$invalid_path" 2>/dev/null || true
-          state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).status = "stalled"
-             | (.stages[] | select(.id == $id)).stall_marker = "worker_envelope_invalid"
-             | .current_stage = null' \
-            --arg id "$current_stage"
-          preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
-            "worker_envelope_invalid" "stalled" || true
-          pipeline_after_member_failure "$state_yaml" "$current_stage"
-          budget_record_failure "$repo_root"
-          log "stage ${current_stage} stalled: dispatch envelope failed schema validation (worker_envelope_invalid); moved to ${invalid_path}"
-          budget_increment_tick "$repo_root" work
-          commit_state_branch "$repo_root"
-          return 0
-        fi
-
-        local env_notes_val
-        env_notes_val="$(jq -r '.notes // ""' "$envelope_path")"
-        local env_status_val
-        env_status_val="$(jq -r '.status' "$envelope_path")"
-        "$script_dir/lesson-receipts.sh" worker-applied "$repo_root" "$current_stage" "$envelope_path" >/dev/null 2>&1 || true
-        if [[ "$on_snapshot" != true && "$env_status_val" == pass ]]; then
-          stacked_snapshot_worker "$repo_root" "$state_yaml" "$current_stage" pass || true
-        fi
-
-        # fail: the worker itself says the run did not succeed. Do not
-        # dispatch a verifier over a run its own author disowns.
-        if [[ "$env_status_val" == "fail" ]]; then
-          state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).status = "failed"
-             | (.stages[] | select(.id == $id)).stall_marker = $notes
-             | .current_stage = null' \
-            --arg id "$current_stage" --arg notes "$env_notes_val"
-          pipeline_after_member_failure "$state_yaml" "$current_stage"
-          budget_record_failure "$repo_root"
-          log "stage ${current_stage} failed: worker envelope status=fail; notes: ${env_notes_val}"
-          budget_increment_tick "$repo_root" work
-          commit_state_branch "$repo_root"
-          return 0
-        fi
-
-        # partial: a worker-side annotation, not a verdict. The contract
-        # (docs/dispatch-envelope.md) says partial means "substantially done,
-        # some criteria deferred" and that acceptability is the verifier's
-        # call, not the worker's. Treating it as fail throws away a
-        # verify-green build because the worker was honest about what its
-        # sandbox stopped it checking -- which is precisely the case the
-        # sandbox boundary is designed to produce. Record it on the stanza so
-        # spawn-verifier.sh can hand the deferred criteria to the verifier as
-        # a checklist, then take the same path as pass.
-        if [[ "$env_status_val" == "partial" ]]; then
-          state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).worker_envelope = "partial"' \
-            --arg id "$current_stage"
-        fi
-
-        log "stage ${current_stage} worker envelope status=${env_status_val}, proceeding to verifier dispatch"
       fi
 
       if [[ "$on_snapshot" == true ]]; then
