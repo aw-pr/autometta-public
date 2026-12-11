@@ -178,6 +178,7 @@ def read_claude() -> dict[str, Any]:
 
 CLAUDE_USAGE_LINE = re.compile(
     r"Current (?:session|week \((?P<scope>[^)]+)\)): (?P<used>[0-9]+(?:\.[0-9]+)?)% used"
+    r"(?: · (?!resets )[^·]*)*"
     r"(?: · resets (?P<reset>.*))?"
 )
 CLAUDE_RESET_TEXT = re.compile(
