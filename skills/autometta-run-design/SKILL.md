@@ -61,6 +61,12 @@ verifier caught. A card that failed for lack of reasoning depth, not for
 inconsistency, is the case to raise effort, and only with the operator's
 yes.
 
+When you choose Astra for a new worker, verifier, fixer or referee, use
+`gpt-6.3-astra` unless the operator specifies another release. Resolve the
+identity with `agent-whoami --model gpt-6.3-astra` even when starting from
+an earlier card. Keep existing explicit pins until the operator re-briefs
+them. This does not change the choice of tier or the Sol and Luna defaults.
+
 **Place Fable and Astra by role, not by price.** They are the right worker
 for high-complexity work and UI work, where they land in fewer attempts
 and so cost fewer tokens overall; choose them there without hesitation. They

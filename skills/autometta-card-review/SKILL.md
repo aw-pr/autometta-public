@@ -313,6 +313,11 @@ Only the operator can authorise a cap change or a drain; this read-only
 comparison changes neither caps nor queue admission. Reduce the proposed
 scope or obtain that authority if the plan requires more headroom.
 
+For a new Astra role use `agent-whoami --model gpt-6.3-astra`. An
+`astra-version` note identifies an older release. Check for a copied pin
+before freezing a new card. Honour an explicit operator choice and leave
+previously frozen roles alone unless a re-brief is authorised.
+
 `scripts/card-lint.sh --strict <<card>>` must exit 0. It catches unfilled
 placeholders, an open decision, a same-family pairing with no rationale,
 missing budget lines or headings, Inputs that do not exist, deliverables

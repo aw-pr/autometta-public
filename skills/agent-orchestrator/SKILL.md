@@ -67,7 +67,8 @@ Concrete model names attached to the tiers above for paired or comparative work.
 When dispatching paired multi-family work (comparative reviews, A/B benchmarks, independence-checking lanes), the tier governs which row of the table you pull from on each side. Solo execution can pick a tier-appropriate model from any single family - only paired or comparative work has to lock the row.
 
 For new OpenAI roles use `gpt-6.1-sol` for Sol, `gpt-6-luna` for Luna,
-and opt in to `gpt-6.3-astra` for Astra. Resolve the author string through
+and `gpt-6.3-astra` whenever Astra is selected unless the operator specifies
+another release. Resolve the author string through
 `agent-whoami --model <id>` before writing a card. GPT-6.1 Sol supports
 `low`, `medium`, `high`, `xhigh` and `max` effort; use Luna for work needing
 `none`. Older cards keep their explicit model pins until the operator re-briefs

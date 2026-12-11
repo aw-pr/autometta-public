@@ -414,6 +414,20 @@ def lint_card(argument):
             findings.append(("effort", f"lower {role} effort to high, or add '- **Effort approved:** <the operator's request>'"))
             break
 
+    # Before the 6.3 rollout an older pin was the intended default.
+    authored = metadata_value(metadata, "Authored") or ""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", authored) or authored >= "2026-12-11":
+        for role in ("Worker", "Verifier", "Fixer", "Referee"):
+            identity = metadata_value(metadata, role) or ""
+            if role == "Fixer" and identity == worker_identity:
+                continue
+            if re.search(r"\bgpt-6(?:[.-][012])?[ -]astra\b", identity, re.IGNORECASE):
+                notes.setdefault(argument, []).append((
+                    "astra-version",
+                    f"{role} pins {identity}. Use gpt-6.3-astra for a new Astra role "
+                    "unless an older release was requested. This pin is still honoured.",
+                ))
+
     # Advisory only: the frontier tier lands high-complexity and UI work in
     # fewer attempts, and costs most when it is in a role that does not need it.
     for role in ("Worker", "Verifier", "Fixer"):
