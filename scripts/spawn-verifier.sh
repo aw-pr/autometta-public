@@ -915,7 +915,6 @@ main() {
   local logs_dir="$repo_root/state/logs"
   local verifiers_dir="$repo_root/state/verifiers"
 
-  mkdir -p "$logs_dir" "$verifiers_dir"
   local base_tip reassessed base_option=""
   local -a base_argv=()
   IFS=$'\t' read -r base_tip reassessed <<<"$(dispatch_base_tip_for_stage "$state_path" "$(extract_stage_id "$card_path")")"
@@ -937,6 +936,7 @@ main() {
     exec "$panel_script" "$card_path" "$repo_root" --work-dir "$work_dir" ${base_argv[@]+"${base_argv[@]}"}
   fi
 
+  mkdir -p "$logs_dir" "$verifiers_dir"
   local verifier_identity stage_id family log_path artefact_path pid prompt
   local claude_transport="cli"
   local codex_transport="cli"
@@ -1009,6 +1009,7 @@ main() {
   receipt_launch_dir="$(mktemp -d 2>/dev/null || true)"
   receipt_handover=("$script_dir/lesson-receipts.sh" handover "$repo_root" "$stage_id" verifier --)
   export AUTOMETTA_DISPATCH_LESSONS="$lessons" AUTOMETTA_RECEIPT_LAUNCH_DIR="$receipt_launch_dir"
+  # Redirect each background wrapper so it cannot hold open the caller's PID pipe.
   case "$family" in
     codex)
       if [[ "$codex_transport" == "sdk" ]]; then
@@ -1039,8 +1040,7 @@ main() {
               --out "$sdk_out" \
               --model "$cloud_model" \
               ${sdk_effort_arg[@]+"${sdk_effort_arg[@]}"} \
-              ${notes_arg[@]+"${notes_arg[@]}"} \
-            </dev/null >"$log_path" 2>&1 ) &
+              ${notes_arg[@]+"${notes_arg[@]}"} ) </dev/null >"$log_path" 2>&1 &
       elif [[ "$codex_mode" == "local" ]]; then
         # Fail closed before spawn: a dispatch that dies after model
         # negotiation with Ollama burns a verifier attempt on infrastructure.
@@ -1097,8 +1097,7 @@ main() {
               --model "$(claude_model_for_identity "$verifier_identity")" \
               ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} \
               ${advisor_arg[@]+"${advisor_arg[@]}"} \
-              ${notes_arg[@]+"${notes_arg[@]}"} \
-            </dev/null >"$log_path" 2>&1 ) &
+              ${notes_arg[@]+"${notes_arg[@]}"} ) </dev/null >"$log_path" 2>&1 &
       elif [[ "$claude_transport" == "agent-sdk" ]]; then
         local artefact_glob sdk_out notes_arg
         artefact_glob="$(derive_artefact_glob "$card_path")"
@@ -1124,13 +1123,12 @@ main() {
               --out "$sdk_out" \
               --model "$(claude_model_for_identity "$verifier_identity")" \
               ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} \
-              ${notes_arg[@]+"${notes_arg[@]}"} \
-            </dev/null >"$log_path" 2>&1 ) &
+              ${notes_arg[@]+"${notes_arg[@]}"} ) </dev/null >"$log_path" 2>&1 &
       else
         # Stream JSON + claude-token-log.sh forward progress and restore the
         # "Total tokens:" line; see spawn-worker.sh claude branch.
         # shellcheck disable=SC2086
-        ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" claude --model "$(claude_model_for_identity "$verifier_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
+        ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" claude --model "$(claude_model_for_identity "$verifier_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" | "$script_dir/claude-token-log.sh" ) </dev/null >"$log_path" 2>&1 &
       fi
       ;;
     *)

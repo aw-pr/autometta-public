@@ -474,6 +474,17 @@ main() {
     exit 1
   }
   PANEL_LESSONS="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role verifier 2>/dev/null)" || PANEL_LESSONS=""
+
+  if [[ "${AUTOMETTA_DRY_RUN:-}" == "1" ]]; then
+    local codex_prompt
+    codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$repo_root/state/verifiers/${stage_id}.panel/codex.json")"
+    codex_prompt+="$PANEL_LESSONS"
+    printf 'panel-0: %s (Claude SDK)\npanel-1: %s (Claude SDK)\npanel-2: %s (Codex CLI)\n' \
+      "$PANELLIST_OPUS" "$PANELLIST_SONNET" "$PANELLIST_CODEX"
+    printf '%s\n' "$codex_prompt"
+    exit 0
+  fi
+
   local effort
   effort="$(sed -n 's/^- \*\*Verifier effort:\*\* //p' "$card_path" | head -n1)"
 
