@@ -52,7 +52,9 @@ change state; verify the current episode before acting. Notices include role sta
 and exits, landing or awaiting integration, and run completion or halts. Optional
 `scripts/wakeups.sh enable` registration adds bounded idle wake-ups through native
 Claude `asyncRewake` or Codex queue controls. One outstanding batch per chat,
-120-second fleet cooldown and rolling fleet caps prevent event storms. A wake-up
+120-second fleet cooldown and rolling fleet caps prevent event storms. A
+registration lasts 48 hours; `enable --lease-until` sets another end and
+`autometta wake renew` renews live owners from an operator terminal. A wake-up
 never renews its own lease or authorises policy changes. mcp-hub distributes the
 hooks; `scripts/install-escalation-hook.sh
 --check --family all` checks their entries. See `docs/tick-loop.md`, Escalations.
@@ -60,7 +62,7 @@ The scheduled controller agent is retired
 (`docs/proposals/controller-retired.md`); `scripts/phat-controller.sh` remains
 as a set of verbs, not a role.
 
-Pass 2 also ships **agent observability**: a per-agent liveness registry at `state/active-agents/<pid>.json`, a heartbeat watchdog at `scripts/heartbeat.sh` that surfaces stalls / over-budget conditions to `state/heartbeat.json`, a full-window repo ticker (`scripts/repo-ticker.sh`), the `autometta tui` run/history/messages view, and a polling primitive (`scripts/watch-agent.sh`) that any orchestrator-led manual dispatch can block on to catch silent agent deaths. See `docs/observability.md`. Spend is instrumented separately: `tick.sh` appends one cost-log line per dispatched role to `state/cost-log.jsonl` (per-tier `cost_usd_est` from `scripts/rates.sh`, `cached_input_tokens` vs `input_tokens`, `cache_hit_rate`). Schema and the prompt-caching notes are in `docs/cost-log.md`.
+Pass 2 also ships **agent observability**: a per-agent liveness registry at `state/active-agents/<pid>.json`, a heartbeat watchdog at `scripts/heartbeat.sh` that surfaces stalls / over-budget conditions to `state/heartbeat.json` (it kills only a token outlier or a Codex run past its weekly run cap), a full-window repo ticker (`scripts/repo-ticker.sh`), the `autometta tui` run/history view, and a polling primitive (`scripts/watch-agent.sh`) that any orchestrator-led manual dispatch can block on to catch silent agent deaths. The docs recommend Cat Herdr (https://github.com/aw-pr/cat-herdr), a separate tool, as the day-to-day view of chats and runs; the built-ins are the detail views and the only surface without it. See `docs/observability.md`. Spend is instrumented separately: `tick.sh` appends one cost-log line per dispatched role to `state/cost-log.jsonl` (per-tier `cost_usd_est` from `scripts/rates.sh`, `cached_input_tokens` vs `input_tokens`, `cache_hit_rate`). Schema and the prompt-caching notes are in `docs/cost-log.md`.
 
 ## Load-bearing beliefs (read before proposing changes)
 
@@ -165,7 +167,8 @@ autometta check-build
 
 Re-run `scripts/install-homebrew-local.sh` after pulling changes to refresh
 the local tap and build. Use `autometta attach <repo>` to refresh the tmux
-viewer (see `docs/observability.md` for the window list).
+viewer (see `docs/observability.md` for the window list, and for Cat Herdr,
+the recommended day-to-day view where it is installed).
 
 ## Manual orchestrator dispatch pattern
 
@@ -212,6 +215,11 @@ Codex quota holds new cards. Claude keeps its configured reserve (20% by default
 or verifier uses the Claude subscription.
 `AUTOMETTA_CODEX_QUOTA_POLICY=reserve` explicitly selects the legacy Codex policy;
 `AUTOMETTA_IGNORE_RESERVE=1` bypasses only that reserve, not the default cutoff.
+A quota hold holds the card, not the repo: the tick starts a later admissible
+card and pauses the repo only when none qualifies. A reserve pause clears on
+the first fresh reading outside the reserve. A limit-refusal pause runs to the
+provider's stated reset, else the reset in a fresh quota reading (six hours at
+most), else one hour.
 See `docs/tick-loop.md` for completion, freshness and concurrent-use limits.
 
 `op-fetch` resolves any named refs via the 1Password service-account token at `$OP_SERVICE_ACCOUNT_ENV` (default `~/.config/op/service-account.env`) and exec's the child with a sanitised env. No biometric prompt, works under cron / LaunchAgent. See `docs/setup.md` section 7 and `docs/observability.md` for the full surface.
