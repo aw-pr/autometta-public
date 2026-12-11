@@ -13,6 +13,11 @@ path. The repo and fleet tickers, and the full-screen `autometta tui`, read the
 same payload from `scripts/aggregate-dashboard.sh`; `--repo <path>` narrows it
 to the subscriber those terminal surfaces display.
 
+[Cat Herdr](https://github.com/aw-pr/cat-herdr), the recommended day-to-day
+view of chats and runs, does not read this aggregate and is not a substitute
+for the cost, trend and live-token views here
+([comparison](observability.md#what-an-operator-now-has)).
+
 A reporting surface says when it cannot answer: an unavailable query is shown
 as unavailable, never as a confident zero. A repo with no cost log is different
 and correctly reports zero spend.
@@ -174,9 +179,11 @@ SHA256 hash; a mismatch fails the install loudly.
 4. With `--watch`, repeats step 1 every `--interval` seconds (default 5) until
    interrupted. Step 2 is not repeated: the assets are already in place, and
    recopying them under a reading browser buys nothing.
+   `AUTOMETTA_DASHBOARD_INTERVAL` sets the default interval.
 5. With `--serve` (which implies `--watch`), binds a `python3 -m http.server`
    to `127.0.0.1:<port>` over the dashboard directory first, and reports that
-   URL instead of the `file://` one.
+   URL instead of the `file://` one. `AUTOMETTA_DASHBOARD_PORT` sets the
+   default port (8787).
 
 Both are foreground processes that end with the terminal, in the same shape as
 `autometta tui`. Nothing supervises them and nothing restarts them, so this is

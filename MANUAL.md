@@ -67,12 +67,14 @@ Catches silent agent deaths in both manual and loop dispatches.
 - Per-agent liveness registry: `state/active-agents/<pid>.json`, written by
   `scripts/register-agent.sh`.
 - Heartbeat watchdog: `scripts/heartbeat.sh` surfaces stalls and over-budget
-  conditions to `state/heartbeat.json`. It never kills or retries; exit is
+  conditions to `state/heartbeat.json`. It never retries, and it kills only a
+  runaway token outlier or a Codex run past its weekly run cap; exit is
   always 0 so it cannot break a tick.
 - tmux viewer: `autometta attach <repo>` opens `tui`, `repo` (full-window
   repo ticker) and `log` windows; the control-plane session adds `status` and
   `fleet`. Window set and keys in section 6. `scripts/agent-ticker.sh` is a
-  standalone ticker that `attach` does not launch.
+  standalone ticker that `attach` does not launch. For watching chats and
+  runs day to day, section 6 recommends Cat Herdr, a separate tool.
 - Polling primitive: `scripts/watch-agent.sh` - a manual dispatch blocks on it
   until the agent exits cleanly (0), goes STUCK (2), or gets bad input (3).
 - Design: `docs/observability.md`.
@@ -116,7 +118,7 @@ to one backing script.
 | Command | What it does |
 |---|---|
 | `autometta --version` | Print the resolved build SHA, root, resolution origin and checkout/installed state. In a checkout it uses Git; an installed build uses its `VERSION` stamp. This is distinct from the latest release tag. |
-| `autometta init-host` | One-time host setup: create the Autometta home (`~/.autometta` by default) and its subdirectories. |
+| `autometta init-host` | One-time host setup: create the Autometta home (`~/.autometta` by default) and its subdirectories. It runs `check-deps` first, asks on a terminal for the daily token cap each repo inherits (`AUTOMETTA_HOST_TOKEN_CAP` answers it; default 100,000,000), writes it to `config.yaml` as `token_cap_total`, and installs the reserve mandate when none exists. See `docs/setup.md` section 2. |
 | `autometta init [repo-path]` | Run `init-host`, subscribe the repo and ensure a tmux viewer. Defaults to the current directory. On macOS subscription installs or refreshes the fleet LaunchAgent too. Review generated setup and commit files intended to be tracked; honour existing ignore rules and keep `.autometta.local.yaml` local. Check auth and budget before queueing. |
 | `autometta subscribe [repo-path]` | Subscribe a repo to the fleet tick without the full init flow. Defaults to the current directory. |
 | `autometta refresh-repo <repo-path> [--dry-run] [--adopt]` | Refresh one subscriber's vendored dispatch contract from the resolved Autometta root. It refuses dirty vendored paths and in-flight work; `--adopt` creates the vendor stamp for a first refresh. |
@@ -127,8 +129,8 @@ to one backing script.
 | `autometta attempts show <repo> <stage>`, `autometta attempts backfill <repo> [<stage>] [--write]` | Read a stage's attempt ledger: every attempt, fixer round and the dispatch total. `backfill` previews events derived from the cost log for stages that have no ledger, and `--write` saves them. See [observability](docs/observability.md). |
 | `autometta status` | Per-repo table: enabled flag, current stage, status, budget (ticks/failures), and the live process plus log path. A disabled repo with a live registered agent shows `in-flight` and lists each live agent on an `in flight:` line under its row. Any stage whose run branch is still waiting to be merged into its base branch gets an `awaiting integration` line under the repo's row, naming the branch to merge. Reads each subscriber's `state.yaml` and `budget.json`. An `operator hold:` line appears while a hold is held, scheduled or armed, and a `budget overrun:` line when recorded spend or work ticks have reached a binding cap. Requires `yq` and `jq`. `scripts/status.sh --repo <path>` narrows the table to one subscriber; the tmux status pane uses it so an attached dash shows the repo you attached to. |
 | `autometta graph [--repo <repo-path>] [--json]` | Read-only dependency readiness, blockers and landed-code evidence. See [the dependency guide](docs/dependency-graph.md). |
-| `autometta attach [repo-path] [--dry-run]` | Open or refresh the tmux viewer (`autometta-<repo>`). An ordinary subscriber gets `tui`, `repo` (full-window repo ticker) and `log` windows. The `autometta-autometta` control-plane session opens `tui`, `repo`, `status`, `fleet` and `log`, but still lands on the repo-scoped page. An interactive attach replaces an existing viewer so ticker changes take effect; `--dry-run` prints the commands and `--ensure` (used by `init`) creates only when absent. A separate job refreshes fleet `data.json` every 120 seconds. Orphaned viewers whose subscriber is disabled or gone are reported. |
-| `autometta tui [repo-path]` | Open the full-screen terminal UI for one repo, defaulting to the current directory. It polls the shared per-repo dashboard aggregate every five seconds. |
+| `autometta attach [repo-path] [--dry-run]` | Open or refresh the tmux viewer (`autometta-<repo>`). An ordinary subscriber gets `tui`, `repo` (full-window repo ticker) and `log` windows. The `autometta-autometta` control-plane session opens `tui`, `repo`, `status`, `fleet` and `log`, and lands on `tui` like any other session; its `repo` window is the fleet page scoped to the autometta repo. An interactive attach replaces an existing viewer so ticker changes take effect; `--dry-run` prints the commands and `--ensure` (used by `init`) creates only when absent. A separate job refreshes fleet `data.json` every 120 seconds. Orphaned viewers whose subscriber is disabled or gone are reported. |
+| `autometta tui [repo-path]` | Open the full-screen terminal UI for one repo, defaulting to the current directory. It polls the shared per-repo dashboard aggregate every five seconds (`AUTOMETTA_TUI_INTERVAL`). |
 | `autometta detach [repo-path\|--all]` | Remove one tmux viewer, defaulting to the current repo, or tear down every `autometta-*` viewer with `--all`. Other tmux sessions are never touched. |
 | `autometta tick [--repair\|--reset-halt [--reset-tokens]]` | Run one tick across subscribers: read state, dispatch one worker and/or verifier, write next state, snapshot state onto `autometta/state`, sweep retention and stale run worktrees, exit. A declared pipeline pair may dispatch worker N+1 while verifier N is live, but landing remains ordered and overlap escalates. It never changes the branch checked out in a subscriber's own checkout. `--reset-halt` clears both tick counters and consecutive failures. A token breach stays latched unless spend falls below the cap or you also pass `--reset-tokens` to clear `tokens_spent`. `--repair` requeues every stalled or failed stage across all enabled subscribers, via the same reset `scripts/requeue-stage.sh` performs by hand; it leaves `in_progress` and `verifier_failed` alone, refuses a stage whose card no longer resolves (`stall_marker: card_missing`), skips a repo still over a spend cap, and stops at `repair_attempts` 2 per stage (`AUTOMETTA_REPAIR_ATTEMPT_CAP`). |
 | `autometta phat-controller recovery-plan REPO STAGE` | Print the episode-bound decision form, failed criteria and attempt headroom. The orchestration chat supplies the diagnosis and route. |
@@ -139,9 +141,9 @@ to one backing script.
 | `autometta phat-controller fix-collect REPO STAGE` | Collect the finished round under the same claim. Exit 0 means the `fixed` candidate passed the repair checks. Run the printed `reassess` command to request verification. Exit 3 indicates a dispute, a blocked or refused candidate, a live fixer, or a stale or unowned claim. If the fixer exits without a valid envelope, collection exits 1 and names the log to inspect, whatever the state of the run worktree. |
 | `autometta phat-controller reassess REPO STAGE DECISION.json` | Restore the preserved candidate or accept a bounded child commit. Archive the failure and give the next eligible verifier the evidence index. Decisions and the unattended mandate are described in the escalation and YOLO skills. |
 | `autometta phat-controller recovery-report REPO --since DATE [--limit N]` | Show the first N recorded verifier failures from the given UTC time (default 10), the next route, recorded role spend, newly failing criteria and seconds to independent PASS. Collection starts with this version. Null means pending or unavailable. |
-| `autometta phat-controller <verb> [args]` | Run a queue-minder verb. The verbs inspect, preserve, rebrief, requeue, integrate, journal or escalate work under the guards in `scripts/phat-controller.sh`; `resume-to-verifier <repo> <stage-id> [--accept-partial]` sends a returned worker envelope on to its verifier without a fresh worker dispatch (the flag admits a `partial` envelope). There is no controller agent: the tick does the mechanical recovery and escalations go to the operator's orchestration chat (`docs/proposals/controller-retired.md`). `autometta warden ...` is the deprecated alias. |
-| `autometta drain start [--cap N\|--lift] [--hours H] [--repo PATH] [--reason TEXT]`, `autometta drain status`, `autometta drain end` | Start, inspect or end a bounded, self-expiring host-level drain that temporarily raises the effective token cap without editing repo budgets. |
-| `autometta cost-tolerance show [REPO] [--json]` | Show the selected cost-tolerance profile and, with a repo path, the caps currently in force and their sources. |
+| `autometta phat-controller <verb> [args]` | Run a queue-minder verb. Besides the rows above, the verbs are `picture`, `preserve`, `rebrief`, `propose-amendment`, `requeue`, `stale-halt`, `merge-awaiting` (the landing verb), `smokes`, `push`, `queue-card`, `escalate` and `journal`, each under the guards in `scripts/phat-controller.sh`; `resume-to-verifier <repo> <stage-id> [--accept-partial \| --dispatch-fault HALTED_AT]` sends a returned worker envelope on to its verifier without a fresh worker dispatch (`--accept-partial` admits a `partial` envelope; `--dispatch-fault` takes the `halted_at` of a verifier dispatch-configuration halt, clears that one matching halt and sends the same candidate back to its verifier, and refuses if another hold or stage is active). There is no controller agent: the tick does the mechanical recovery and escalations go to the operator's orchestration chat (`docs/proposals/controller-retired.md`). `autometta warden ...` is the deprecated alias. |
+| `autometta drain start [--cap N\|--lift] [--hours H] [--repo PATH] [--reason TEXT] [--ignore-reserve] [--replace]`, `autometta drain status`, `autometta drain end` | Start, inspect or end a bounded, self-expiring host-level drain that temporarily raises the effective token cap without editing repo budgets. A drain lasts 8 hours unless `--hours` says otherwise, and a request over 12 hours (`AUTOMETTA_DRAIN_MAX_SECONDS`) is refused. `--lift` raises the cap to `AUTOMETTA_DRAIN_LIFT_CAP` (default 1,000,000,000). `--repo` repeats. `--ignore-reserve` suspends the window reserve for the life of the drain. A second start joins a compatible drain and is refused otherwise unless `--replace` is given. See [budget drains](docs/budget.md). |
+| `autometta cost-tolerance show [REPO] [--json]` | Show the selected cost-tolerance profile and, with a repo path, the caps currently in force and their sources. The profile is `low`, `medium` or `high` (default `high`), set by `cost_tolerance:` in the controller home's `config.yaml` or by `AUTOMETTA_COST_TOLERANCE`, which wins. An invalid value exits 2. The command is read-only and no gate enforces the profile yet: every value reports `wired: false`. |
 | `autometta hold REPO [--at UTC \| --on-next-pause]` | Hold new worker and fixer starts now, at a future UTC cutoff (`YYYY-MM-DDTHH:MM[:SS]Z`), or at the next session-reserve pause or provider limit refusal. |
 | `autometta release REPO` | Remove the repo's held, scheduled or armed operator hold. Existing budget and quota gates still apply. |
 | `autometta check-deps` | Verify required tooling is present: bash 3.2+, jq, git, codex, claude, python3, yq, agent-whoami, op-fetch and op are required; tmux is optional (attach viewer). Also refuses credential-bearing symlinks in the checkout. |
@@ -149,7 +151,7 @@ to one backing script.
 | `autometta dashboard [--repo <repo-path>] [--open] [--watch] [--serve] [--interval <secs>] [--port <port>]` | Regenerate the static dashboard under the controller home. `--repo` narrows it to one subscriber; `--open` opens it in the default browser; `--watch` regenerates `data.json` every `--interval` seconds (default 5) until interrupted; `--serve` is `--watch` plus a loopback http server on `--port` (default 8787) so the page polls by fetch. |
 | `autometta failures (<repo-path>\|--fleet) [--json]` | Itemised failures history on demand: every terminal-status stage and every non-pass dispatch, with tokens lost. Moved out of the live ticker panes so they stop competing for space; `--fleet` covers every enabled subscriber instead of one repo. Reads the same aggregated JSON the pane it reports for reads, so the two never disagree. |
 | `autometta first-attempts <repo-path> [--json] [--since <n>]` | Report first-attempt outcomes by run from stage history and commit provenance. |
-| `autometta wake <enable\|disable\|status\|acknowledge\|renew> [options]` | Manage optional native idle wake-ups for orchestration chats. Use `enable --lease-until <UTC time>` with a chat session to set its end up to seven days ahead, or `renew` from an operator terminal to renew all live owners without a delivery error. See [the wake-up contract](docs/tick-loop.md#bounded-native-idle-wake-ups) for leases, caps and delivery requirements. |
+| `autometta wake <enable\|disable\|status\|acknowledge\|renew\|release\|limits> [options]` | Manage optional native idle wake-ups for orchestration chats. A registration lasts 48 hours. Use `enable --lease-until <UTC time>` with a chat session to set its end up to seven days ahead, or `renew` from an operator terminal to renew all live owners without a delivery error. `release <family> --session <id>` closes a session's slots. `limits` prints the rate bounds in force; `limits --set NAME=VALUE` changes one within its allowed range and `limits --clear` returns to the defaults: 15 wakes an hour and 72 a day across the fleet, of which routine wakes may use 6 an hour and 24 a day, with 24 routine wakes a day per chat, 4 an hour per card and a 120-second cooldown. `flush`, `hook` and `wait` are plumbing for the hooks and the tick. See [the wake-up contract](docs/tick-loop.md#bounded-native-idle-wake-ups) for leases, caps and delivery requirements. |
 | `autometta retro-grade [--last N] [--dry-run]` | Build and optionally submit an Anthropic Message Batch that re-runs the current verifier rubric over recent completed stages. |
 | `autometta proposals <verb> [args]` | The harness proposals ledger, `memory/proposals.jsonl`. `add` records a suggested harness change with its evidence; `list` shows open items; `approve`, `reject`, `merge`, `card` and `land` record the weekly review's decisions and the card and commit that followed; `unlifted` lists verifier `HARNESS:` lines across the subscriber registry that no proposal cites yet, and `dismiss` records one as outside the harness; `lint` gates the file. Every write needs the recording agent's identity (`--agent` or `$AUTOMETTA_AGENT`). See [learning log](docs/learning-log.md). |
 | `autometta lessons match REPO CARD --role author\|worker\|verifier [--json]`, `autometta lessons match REPO --role orchestrator [--json]`, `autometta lessons outcomes REPO [--id ID] [--json]` | Read advice from the proposals ledger. `match` ranks the lessons relevant to a card's paths and capability tags, or the lessons tagged for orchestration chats. `outcomes` lists which lessons each dispatch was shown and the verdict that followed. Both are read-only. See [learning log](docs/learning-log.md). |
@@ -158,7 +160,7 @@ to one backing script.
 | `autometta uninstall-launchagent-phat-controller` | macOS: unload and remove the retired phat-controller LaunchAgent. Safe to run when none is installed. |
 | `autometta install-homebrew-local [--dry-run]` | Render and install the local Homebrew tap from the working tree. Rerun after every `git pull` of this repo. |
 | `autometta auth status` | Per-family table: mode (`subscription`, `api`, or codex-only `local`), provenance (env, manifest, default), and ref status. Also prints which `op-refs.local.sh` was loaded, whether `op-fetch` is on PATH, and the sibling `CODEX_HOME` state. No token spend. |
-| `autometta auth check <codex\|claude>` | Probe one family without spending a token. `subscription` reports no-key-fetch; `api` resolves the ref via `op-fetch --print` and, for codex, checks the sibling `CODEX_HOME`; codex `local` runs the Ollama server/model preflight. Each route returns `PASS`, `FAIL`, or the explicit subscription result. |
+| `autometta auth check <codex\|claude> [--role worker\|verifier]` | Probe one family without spending a token. With `--role` the check follows dispatch precedence for that role (role override, family override, manifest keys, then the subscription default) and a refusal names the setting that chose the route. `subscription` reports no-key-fetch; `api` resolves the ref via `op-fetch --print` and, for codex, checks the sibling `CODEX_HOME`; codex `local` runs the Ollama server/model preflight. Each route returns `PASS`, `FAIL`, or the explicit subscription result. |
 | `autometta panel <stage-id> [repo-path]` | Dispatch the read-only verifier panel for a stage card resolved from the repo's canonical or legacy card locations. |
 
 Notes:
@@ -274,6 +276,23 @@ needs integration into its base branch.
 ### Budget and halts
 
 A halt stops the repo at its budget check, a provider pause lasts until its reset, and an operator hold blocks new workers and fixers until release while running work can finish verification and landing.
+
+A pause is a wait, not a halt, and it ends by itself:
+
+- **Limit refusal.** A worker or verifier refused by a provider limit pauses
+  the repo until the reset named in the refusal. Failing that, the tick uses
+  the earliest reset among that provider's exhausted windows in a fresh quota
+  reading. Either is capped at six hours. With neither, the pause is one hour.
+  The tick log says which source it used.
+- **Reserve pause.** A pause for the window reserve ends on the first tick
+  whose fresh reading shows the named window back outside the reserve.
+  `autometta phat-controller stale-halt REPO` clears it on the same proof.
+- **Quota hold.** With nothing in flight, a card held by quota admission keeps
+  its place and the tick starts the first later card that meets its
+  dependencies and gate and passes admission. The repo pauses only when no
+  later card qualifies.
+
+See `docs/tick-loop.md` for the rules in full.
 
 The budget file (`state/budget.json`) is the only safety. When a cap is hit the
 tick writes `halted: true` with one of these canonical `halt_reason` values:
@@ -475,6 +494,23 @@ The observability layer plugs into both manual and loop dispatches. Any
 dispatcher registers an agent; the heartbeat and ticker read that registry
 without further coupling.
 
+### Recommended day-to-day view: Cat Herdr
+
+[Cat Herdr](https://github.com/aw-pr/cat-herdr) is a separate terminal
+dashboard for Claude Code and Codex sessions in tmux. When it finds the
+Autometta home it adds Runs, Alerts and Notices views: live and finished
+runs, each card's state and full text, pending escalations and halts, and
+lifecycle notices, beside every chat on the machine. Install it with
+`brew install aw-pr/cat-herdr/cat-herdr` (its README covers Linux); it needs
+tmux and `yq` version 4. It is not part of this repo and nothing here
+depends on it.
+
+The views below are built in and are the detail views. Only they show
+heartbeat flags, hold, pause and drain rows, spend and cost, fix-loop
+counters, per-dispatch tokens, the fleet-watch digest and the tick log, and
+they are the whole surface on a machine without Cat Herdr.
+`docs/observability.md` compares the two.
+
 ### Terminal UI
 
 `autometta tui [repo-path]` opens two pages over one repo. **Run** shows the
@@ -483,12 +519,15 @@ current run, live agents, escalations (with the pending count from
 completed card outcomes and the fourteen-day spend view.
 
 Use `[` and `]` to change page, `j`/`k` or the arrow keys to move, and Enter to
-pin a card. On the run page, `0` to `4` focus a panel (`0` is the card detail)
-and Tab cycles them. On the history page `1` and `2` switch page, and Esc
-returns to the run page. `q` quits.
+pin a card. `h` and `r` jump to History and Run from either page. On the run
+page, `0` to `5` focus a panel (`0` is the card detail, `5` is Status updates)
+and Tab cycles panels `1` to `5`. `o` pages the pinned card read-only and `O`
+opens it in the desktop's default application, which may be an editor. On the
+history page `1` and `2` switch page, and Esc returns to the run page. `q`
+quits.
 
 The TUI polls `scripts/aggregate-dashboard.sh --repo <path>` asynchronously
-every five seconds, so a slow read never freezes keyboard input and every
+every five seconds (override with `AUTOMETTA_TUI_INTERVAL`), so a slow read never freezes keyboard input and every
 operator view shares the same data definitions. For deterministic rendering
 and smoke tests, set `AUTOMETTA_TUI_CAPTURE=true`; optional
 `AUTOMETTA_TUI_COLUMNS`, `AUTOMETTA_TUI_ROWS`, `AUTOMETTA_TUI_KEYS` and
@@ -505,7 +544,8 @@ and smoke tests, set `AUTOMETTA_TUI_CAPTURE=true`; optional
 
 - **Heartbeat** walks `state/active-agents/`, checks liveness and budget, and
   writes `state/heartbeat.json`. It moves dead entries to `state/recent-agents/`
-  with `outcome: exited`. It is a watchdog, not a gate.
+  with `outcome: exited`. It is a watchdog, not a gate; its two kills are
+  the token outlier and the Codex weekly run cap (`docs/observability.md`).
 
 - **Watch** a manual dispatch until it terminates or stalls:
   ```sh
@@ -523,12 +563,13 @@ and smoke tests, set `AUTOMETTA_TUI_CAPTURE=true`; optional
   down all Autometta viewers.
 
 - **Fleet viewer**: `autometta attach /path/to/autometta` opens
-  `autometta-autometta` landing on the repo-scoped fleet page for autometta
-  itself (TOTALS and ESCALATIONS, no REPOS table). The fleet-wide page,
+  `autometta-autometta`, which lands on `tui` like any other session. Its
+  `repo` window is the fleet page scoped to autometta itself (TOTALS and
+  ESCALATIONS, no REPOS table). The fleet-wide page,
   every enabled subscriber, its operational state and why, queue depth,
   today's spend and spend against the cap that binds, plus one ESCALATIONS
   row per halted, paused, attempt-capped, stale-vendor or over-budget
-  condition, is a `tmux next-window` away, sourced from the same read-only
+  condition, is the `fleet` window, sourced from the same read-only
   dashboard `data.json`. Completed roles are excluded from provider-limit
   scans so source text and commit subjects cannot cry wolf. The itemised
   failures list and per-role spend breakdown are reachable with

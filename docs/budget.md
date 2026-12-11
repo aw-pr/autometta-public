@@ -2,6 +2,10 @@
 
 A budget drain is a temporary host-level decision to raise the token cap for a deliberate run. It is stored as one `drain.json` document under the controller home and never changes a subscriber's resting `budget.json`, daily runaway cap, or window reserve configuration.
 
+## Duration and cap
+
+A drain lasts 8 hours unless `--hours` gives a whole number of hours. A request longer than 12 hours is refused, not shortened; `AUTOMETTA_DRAIN_MAX_SECONDS` (default 43200) sets that maximum. One of `--cap` or `--lift` is required. `--cap N` names the token cap for the duration. `--lift` uses the lift ceiling instead, `AUTOMETTA_DRAIN_LIFT_CAP` (default 1,000,000,000). `--repo PATH` limits the drain to one repo and may be repeated. `--ignore-reserve` suspends the `window_reserve` hold for the life of the drain; when `window_reserve.overnight.stop_outside` is true, a drain that would still be running past the end of that window is refused at start.
+
 ## Starting and joining a drain
 
 `drain start` creates a drain when none is active. A repeated start does not silently revoke the drain already in force.

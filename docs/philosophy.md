@@ -22,11 +22,11 @@ Autometta is that packaging.
 3. **Sandbox is the role boundary.** The Codex `workspace-write` sandbox prevents checks and writes that require wider permissions. The worker's self-check cannot substitute for independent acceptance in the verifier's declared seat. GUI or network requirements must be explicit.
    See [the bounded worker SDK postmortem](experiments/worker-sdk-postmortem.md): an SDK worker still needs an independently enforced role boundary.
 4. **Cross-family verification by default.** Worker in family A, verifier in family B. This separates authorship from judgement; it does not eliminate shared model errors or faults in the requirement.
-5. **Cron + tick > daemon.** Long-running work does not require a resident orchestration process. A tick reads state, makes one transition per stage, writes state and exits. A terminal landing may dispatch an eligible next stage in the same fire. A declared pipeline pair may overlap worker N+1 with verifier N, with landing kept in order. An N-worker sweep remains [design-only](design/sweep-stage.md).
+5. **Cron + tick > daemon.** Long-running work does not require a resident orchestration process. A tick reads state, makes one transition per stage, writes state and exits. A terminal landing may dispatch an eligible next stage in the same fire. A declared pipeline pair may overlap worker N+1 with verifier N, with landing kept in order. A card that opts into a stacked start may begin its worker while its one unlanded prerequisite is still being verified, and is verified and landed only after that prerequisite lands. An N-worker sweep remains [design-only](design/sweep-stage.md).
    See [the bounded SDK controller postmortem](experiments/sdk-controller-postmortem.md).
 6. **Budget files, not retries.** A budget file is the authority for bounded spend, checked before further dispatch. Bounded mechanical recovery does not replace it. Token accounting happens after dispatch, so work already admitted can overshoot a cap; quota admission and heartbeat limits add controls, not a promise of an exact cash ceiling.
 7. **Operational failures are normal.** Tests fail, code crashes, agents hang. The tick handles bounded mechanical recovery and preserves failed attempts. Decisions about criteria, frozen contracts or further attempts belong to the operator's orchestration chat, delivered as escalations.
-8. **Observability reads the same files.** Logs, a liveness registry and heartbeat reports feed tmux tickers, the terminal UI and a browser dashboard. No separate telemetry database. Dashboard cost equivalents are estimates, not subscription invoices.
+8. **Observability reads the same files.** Logs, a liveness registry and heartbeat reports feed tmux tickers, the terminal UI and a browser dashboard. An outside tool can read them too: [Cat Herdr](https://github.com/aw-pr/cat-herdr), the recommended day-to-day view of chats and runs, is a separate project that reads the same state files and adds no store of its own. No separate telemetry database. Dashboard cost equivalents are estimates, not subscription invoices.
 
 *Considered and deferred:* serving stage cards as MCP resources rather than file paths (multi-machine readiness). The server would read cards from git and the filesystem path stays the mandatory fallback. Design only, see [`docs/design/mcp-cards.md`](design/mcp-cards.md).
 
@@ -52,7 +52,7 @@ Patterns are adopted, not invented. Autometta stands on:
 
 - **Gas Town** (Steve Yegge / gastownhall): the git-backed ledger, persistent agent identity and explicit stall detection informed this design. Autometta does not take a runtime dependency on it.
 - **Aider architect/coder**: the role split between planning and implementation informed the protocol. Autometta adds an independent verifier and uses permissions to enforce the role boundary.
-- **The Unix philosophy.** Small tools, plain text, pipes. `state.yaml` is just a file; `tick.sh` is just a shell script; `events.log` is just append-only text.
+- **The Unix philosophy.** Small tools, plain text, pipes. `state.yaml` is just a file; `tick.sh` is just a shell script; `state/cost-log.jsonl` is just append-only text.
 - **fractals-from-the-90s**: the original dispatch contract and five headless gotchas, recorded in the lessons file.
 - **agentic-rag-kimble pass 28-29**: the autonomous loop scaffold, budget file pattern and cross-family verification protocol.
 
@@ -71,7 +71,7 @@ Autometta is successful if:
 
 1. A new project can adopt the dispatch contract: copy the templates, define acceptance and dispatch a worker and verifier.
 2. The same operator can automate that contract: install the tick, review a bounded queue and budget, then let the scheduler run it.
-3. The five fractals lessons and the four kimble quirks are never relearned the hard way again.
+3. The numbered gotchas in `docs/lessons.md` are never relearned the hard way again.
 4. The protocol remains clear enough to extend to another CLI family without rewriting the contract. The reference implementation currently supports Claude Code and Codex CLI.
 
 If Autometta is doing more than that, it's drifted out of scope.

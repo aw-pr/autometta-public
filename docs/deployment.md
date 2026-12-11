@@ -69,7 +69,16 @@ autometta_root: /path/to/autometta
 max_per_fire: 20
 default_weight: 100
 log_level: info
+token_cap_total: 100000000
 ```
+
+`token_cap_total` is the daily token cap a subscribed repo inherits when its
+own `state/budget.json` sets none. `init-host` asks for it on a terminal, or
+takes `AUTOMETTA_HOST_TOKEN_CAP`, and defaults to 100,000,000. It also
+installs `phat-controller-mandate.yaml` beside the config when none exists;
+that file carries the provider-window reserve. `init-host` runs `check-deps`
+first and stops if a required command is missing. See
+[machine setup](setup.md#2-one-time-machine-setup).
 
 `max_per_fire` is a legacy configuration field written by `init-host`; the
 tick does not enforce it and visits every enabled subscriber. Do not use it

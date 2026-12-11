@@ -113,6 +113,11 @@ editing the checkout does not update it; until you refresh deliberately, run
 
 ## Daily drive
 
+For watching chats and runs through the day, the recommended view is
+[Cat Herdr](https://github.com/aw-pr/cat-herdr), a separate tool. The
+commands below are built in, work without it and carry the detail it does
+not; [observability](observability.md#what-an-operator-now-has) compares them.
+
 1. Start with the fleet summary after an overnight run. It shows subscribed
    repositories, the active stage, halts and queue depth; see
    [observability](observability.md#commands).
@@ -205,6 +210,12 @@ editing the checkout does not update it; until you refresh deliberately, run
    Set `window_reserve.claude_window: 5-hour` when this reserve is specifically
    for Claude's session rather than its weekly allowance. A new card is checked
    when either its worker or verifier uses the Claude subscription.
+   A provider limit refusal pauses the repo to the provider's stated reset.
+   Where the refusal gives none, the pause runs to the reset in a fresh quota
+   reading, and where that is missing too it lasts one hour. A
+   reserve pause ends on the first fresh reading outside the reserve. A quota
+   hold holds its card, and the tick starts a later admissible card before it
+   pauses the repo.
    Set `window_reserve.overnight.stop_outside: true` to stop new workers
    outside the window regardless of quota; this curfew defaults off.
    An overnight percentage of zero allows spending freely inside it. A stage
