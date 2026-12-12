@@ -82,3 +82,7 @@ Both seats require every Check to exit 0 on the candidate and record the revisio
 ## Family-specific notes
 
 Run from the checkout root with Bash and the fixture tools named by the Checks. Use isolated local fixtures only. Neither seat needs live controller state, external sessions or network access.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-12T01:04:15Z on base 2ce8d42bc7de97f064083be40762c6d1936a8420. Fixed from a9c242bbcd6e0741ee97a29f4b992b0907de835a (wip/287-card-test-unavailable-attempt-1) in 73276f0e674c8757b0a2f9dbb0c9f3a11b8f6657. Ordinary Codex sandbox Check mismatches with an explicit Seat gap lost advisory GAP treatment when the missing-executable classification was introduced. Restored the sandbox GAP branch after the PASS and exit 126/127 guards. The card-test CLI delegates to this runner, and add-stage consumes its receipts.. Evidence in state/uat/287-card-test-unavailable/fix/1/evidence.md.
