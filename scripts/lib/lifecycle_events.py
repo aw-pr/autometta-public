@@ -317,15 +317,22 @@ def publish_dispatch_pause(repo, pause):
         print(f"paused\t{episode}")
 
 
-def read_wake_state(repo, kind):
+def read_queue_state(repo):
     try:
-        if kind == "run_blocked":
-            return json.loads((Path(repo) / "state/budget.json").read_text())
         path = Path(repo) / "state/state.yaml"
         if path.is_file():
             return json.loads(subprocess.check_output(["yq", "-o=json", ".", str(path)],
                                                       stderr=subprocess.DEVNULL, timeout=5))
     except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def read_wake_state(repo, kind):
+    if kind != "run_blocked":
+        return read_queue_state(repo)
+    try:
+        return json.loads((Path(repo) / "state/budget.json").read_text())
+    except (OSError, ValueError):
         return None
 
 
@@ -340,6 +347,12 @@ def live_wake_episode(record, state):
         if (state.get("halted") is not True or not is_timestamp(halted_at)
                 or not isinstance(reason, str) or not reason or stage_id):
             return None
+        if reason == "token-cap":
+            queue = read_queue_state(record["repo"])
+            stages = queue.get("stages") if isinstance(queue, dict) else None
+            if (not isinstance(stages, list) or not all(isinstance(row, dict) for row in stages)
+                    or not any(row.get("status") in ("pending", "in_progress") for row in stages)):
+                return None
         old_episode = episode
     else:
         stages = state.get("stages")
