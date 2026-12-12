@@ -13,14 +13,14 @@ escalations_dir() {
 escalation_write() (
   local repo="$1" stage="$2" kind="$3" summary="$4" detail="${5:-}" admission="${6:-}"
   local dir stamp created base path tmp envelope verifier suffix=1
-  local stage_row="" recorded="" alert facts
+  local stage_row="" recorded="" alert facts episode="" binding_tmp=""
   dir="$(escalations_dir)" || return 1
   mkdir -p "$dir/pending" "$dir/processed" || return 1
   stamp="$(date -u +%Y%m%dT%H%M%SZ)" || return 1
   created="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   base="$stamp-$(basename "$repo")-${stage:-run}-$kind"
   tmp="$(mktemp "$dir/pending/.write.XXXXXX")" || return 1
-  trap 'rm -f "$tmp"' EXIT
+  trap 'rm -f "$tmp"; if [[ -n "$binding_tmp" ]]; then rm -f "$binding_tmp"; fi' EXIT
 
   if [[ -n "$stage" ]]; then
     if [[ -f "$repo/state/state.yaml" ]]; then
@@ -30,6 +30,31 @@ escalation_write() (
     fi
     verifier="${recorded:-state/verifiers/$stage.json}"
     [[ "$verifier" == /* ]] || verifier="$repo/$verifier"
+  fi
+  if [[ -n "$stage_row" || "$kind" == halted ]]; then
+    episode="$(python3 -B - "$escalations_script_dir/lib" "$repo" "$stage" "$kind" "$created" \
+      3<<<"$stage_row" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from lifecycle_events import read_wake_state
+from wakeups import epoch, escalation_episode
+
+repo, stage, kind, created = sys.argv[2:]
+try:
+    with os.fdopen(3) as snapshot:
+        state = ({"stages": [json.load(snapshot)]} if stage
+                 else read_wake_state(repo, "run_blocked"))
+    resolved = escalation_episode(str(Path(repo).resolve()), stage, kind, state)
+    if resolved and epoch(created) >= int(resolved[1]):
+        print(json.dumps(resolved[0]["id"]))
+except (OSError, TypeError, ValueError, RuntimeError):
+    pass
+PY
+    )" || episode=""
   fi
 
   {
@@ -186,6 +211,12 @@ PY
     suffix=$((suffix + 1))
     path="$dir/pending/$base-$suffix.md"
   done
+  # Keep the broker's binding outside the escalation file's fixed layout.
+  if [[ -n "$episode" ]] && mkdir -p "$dir/pending/.episodes" \
+    && binding_tmp="$(mktemp "$dir/pending/.episodes/.write.XXXXXX")"; then
+    printf '%s\n' "$episode" >"$binding_tmp" \
+      && mv "$binding_tmp" "$dir/pending/.episodes/${path##*/}.json" || true
+  fi
   if [[ "${AUTOMETTA_NOTIFY:-1}" != 0 ]]; then
     osascript -e 'on run argv
       display notification (item 1 of argv) with title "Autometta escalation"
@@ -266,7 +297,8 @@ escalations_main() {
         mkdir -p "$dir/processed" || return 1
         [[ ! -e "$dir/processed/$id.md" ]] || return 1
         printf '\nacked: %s\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$note" >> "$path" || return 1
-        mv "$path" "$dir/processed/$id.md"
+        mv "$path" "$dir/processed/$id.md" || return 1
+        rm -f "$dir/pending/.episodes/$id.md.json" || true
       fi
       ;;
     *)
