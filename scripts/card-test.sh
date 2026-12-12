@@ -221,11 +221,52 @@ def tool_result(check, argv, *, lint=False):
         return None
 
 
+def check_command(command, gap_cause):
+    argv = ["bash", "-c", command]
+    if not gap_cause:
+        return argv, None
+
+    # A literal command and arguments let the probe identify the executable
+    # without interpreting shell syntax or expansions.
+    word = r"""(?:[A-Za-z0-9_./,:=@%+-]|'[^'\n]*'|"[^"$`\\\n]*")+"""
+    match = re.fullmatch(rf"[ \t]*([A-Za-z0-9_./+-]+)(?:[ \t]+{word})*[ \t]*", command)
+    if not match:
+        return argv, None
+
+    executable = match[1]
+    marker = "card-test-absent-" + os.urandom(16).hex()
+    probe = """
+import os
+import sys
+
+name = sys.argv[1]
+paths = [name] if "/" in name else [os.path.join(p, name) for p in os.get_exec_path()]
+for path in paths:
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        continue
+    except OSError:
+        sys.exit(1)
+    else:
+        sys.exit(1)
+"""
+    wrapper = r"""
+if ! command -v -- "$1" >/dev/null && python3 -I -c "$2" "$1"; then
+    printf '%s\n' "$3"
+fi
+exec bash -c "$4"
+"""
+    argv = ["bash", "-c", wrapper, "card-test", executable, probe, marker, command]
+    return argv, (executable, marker)
+
+
 def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_cause=None):
     try:
         with checkout() as (clone, local_env):
             deadline = time.monotonic() + args.timeout
             prepare_dependencies(clone, local_env, deadline, allow_implicit=test_file is None)
+            absence = None
             if test_file is not None:
                 path = (clone / test_file).resolve()
                 if Path(test_file).is_absolute() or not path.is_relative_to(clone) or not path.is_file():
@@ -249,10 +290,10 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
                            "its red proof rests on the card's red Checks")
                     return
             else:
-                argv = ["bash", "-c", command]
                 syntax, detail = run(["bash", "-n", "-c", command], clone, local_env, deadline=deadline)
                 if syntax:
                     raise ReplayError(f"invalid shell command: {detail}")
+                argv, absence = check_command(command, gap_cause)
             if sandbox:
                 # A launcher refusal and a failing assertion can have the same
                 # exit code. Only the child inside the seat can attest it ran.
@@ -267,6 +308,12 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
                     raise SandboxUnavailable(str(exc))
             else:
                 rc, detail = run(argv, clone, local_env, deadline=deadline)
+        if rc == 127 and absence:
+            executable, marker = absence
+            if marker in detail.splitlines():
+                record("GAP", check, f"top-level executable {executable} absent "
+                       f"(exit 127, declared seat gap: {gap_cause})")
+                return
         if rc in (126, 127) or rc < 0:
             raise ReplayError(f"could not complete command (exit {rc}): {detail}")
         matched = (rc == 0) == (colour == "green")
@@ -429,7 +476,7 @@ def check_card():
         replay("frozen-test", "red", test_file=test_file)
     else:
         record("WARN", "frozen-test", "no frozen test named")
-    run_checks(checks)
+    run_checks(checks, seat_gaps=plan["seat_gaps"])
     if checks and codex_seat(plan):
         try:
             run_checks(checks, sandbox=True, seat_gaps=plan["seat_gaps"])

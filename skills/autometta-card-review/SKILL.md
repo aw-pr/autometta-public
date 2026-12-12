@@ -189,21 +189,23 @@ enough that its diff fits one sentence:
    the card. Cat-herdr card 38 required populated tmux rows without saying
    how to seed them.
 
-3. **Baseline.** Fill in `## Checks` with each literal command and the red
-   or green result expected on the base. Use the card-test replay below for
-   host and Codex evidence. Pin the planning revision by commit SHA and run
-   every literal acceptance command as written on that revision. Record the
-   command, SHA, seat, environment, exit status and observed passed, failed
-   and skipped counts where the command reports them. Include any explicit
-   environment settings needed to reproduce a stated count. For a
-   seat-specific requirement, probe
-   required socket operations, including localhost bind. Specify a bind-capable
-   seat when transport itself is under test, or name the offline fixture that
-   exercises the assertion. Record a denied bind as a capability gap.
+3. **Baseline.** Draft `## Checks` with each literal command and its expected
+   red or green result. Before the cold read, commit the draft card and oracle
+   on the planning base and run `autometta card-test REPO CARD`. Take the
+   labels from the isolated replay, which gives the host and applicable Codex
+   seats a disposable controller home and sets `AUTOMETTA_HOME`. Use the
+   replay to run each literal Check as written. Record the command, base SHA,
+   seat, environment, exit status and observed passed, failed and skipped
+   counts where the command reports them. Include any explicit environment
+   settings needed to reproduce a stated count. For a seat-specific
+   requirement, probe required socket operations, including localhost bind.
+   Specify a bind-capable seat when transport itself is under test, or name
+   the offline fixture that exercises the assertion. Record a denied bind as
+   a capability gap.
    An unintended baseline failure (card 116), or
    one that forbids what a tool does by design (card 122), is a card
-   defect. An environment gap (a missing Python module) is recorded on the
-   card as unchanged-from-base, not made a criterion.
+   defect. Record environment gaps in the baseline evidence and give each
+   replay GAP a disposition before the cold read.
 4. **Surfaces.** Every surface the change touches (CLI and TUI, table and
    detail pane, schema and fixtures) is a deliverable with an assertion.
 5. **Claims closure.** For every symbol, field or rule the card changes,
@@ -331,12 +333,18 @@ digest, and xhigh or max effort with no `Effort approved` line (lower it
 per autometta-run-design section 2 unless the operator asked). A `frontier-tier` NOTE does not block: confirm the
 pairing rationale says why the role needs Fable or Astra (high complexity
 or UI work as worker; a judgement-heavy verification as verifier). Keep the
-pin when it does; do not trade it down by default. Commit the card and oracle
-on the base and run `autometta card-test REPO CARD`. Review mismatches and
-any WARN about unavailable sandbox evidence. Queue insertion reads the
-receipt and warns if it is absent, unreadable, stale or contains a FAIL.
-Declare each known worker-seat gap with its cause using `- **Seat gap:** check N: CAUSE`,
-and treat the resulting GAP as a replay mismatch.
+pin when it does; do not trade it down by default. Commit the final card and
+oracle on the admission base and rerun `autometta card-test REPO CARD` from
+that exact HEAD before queueing. Rerun if HEAD moves, including when a
+prerequisite lands. Record the final replay revision in the preparation
+receipt and review mismatches and any WARN about unavailable sandbox evidence.
+Queue insertion reads the receipt and warns if it is absent, unreadable,
+stale or contains a FAIL.
+
+Declare each known seat gap with its cause using `- **Seat gap:** check N: CAUSE`.
+The author must review each GAP as a preparation mismatch and record its
+disposition before queueing, including any authorised coverage exception.
+Queue insertion accepts GAP in an otherwise fresh passing receipt.
 
 A check this review needed that lint does not make, a lint pass that
 `add-stage.sh` then refused, or a template heading that misled the author
