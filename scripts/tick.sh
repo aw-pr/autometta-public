@@ -35,6 +35,7 @@ controller_home="$(autometta_controller_home)"
 controller_log_dir="$controller_home/log"
 
 log() {
+  [[ "${quiet_dispatch_scan:-false}" != true ]] || return 0
   local msg="$1"
   mkdir -p "$controller_log_dir"
   printf '%s %s\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$msg" | tee -a "$controller_log_dir/tick-$(date +%F).log" >&2
@@ -253,9 +254,14 @@ quota_gate_family_dispatch() {
   esac
   mandate_path="${AUTOMETTA_CONTROLLER_MANDATE:-$controller_home/phat-controller-mandate.yaml}"
   if [[ "$family" == codex ]] && quota_codex_card_policy; then
+    local unknown_reason
     reading="$(printf '%s' "$AUTOMETTA_QUOTA_TICK_JSON" | jq -c '.families.codex')"
     QUOTA_GATE_RESOLVED_WINDOW="codex-card"
     if quota_gate_codex_reading "$reading"; then return 0; fi
+    unknown_reason="$(jq -r 'select(.status == "unknown") | .reason // "reading unavailable"' <<<"$reading")"
+    if [[ -n "$unknown_reason" ]]; then
+      QUOTA_GATE_REASON="Codex quota reading unknown: $unknown_reason"
+    fi
     log "quota ${what} (codex): ${QUOTA_GATE_REASON}; no new card, active work may finish"
     return 1
   fi
@@ -341,7 +347,7 @@ quota_gate_stage_family() {
   if quota_gate_family_dispatch "$repo" "$family" "$label $stage" "$model" "$mode"; then
     return 0
   fi
-  if [[ "$mode" != probe && -z "$QUOTA_GATE_RESET" ]]; then
+  if [[ -z "$QUOTA_GATE_RESET" ]]; then
     quota_data_holds="$(jq -c --arg family "$family" --arg role "$role" --arg stage "$stage" \
       --arg reason "$QUOTA_GATE_REASON" '. + [{$family,$role,$stage,$reason}] | unique_by([.stage,.role,.family])' \
       <<< "${quota_data_holds:-[]}")"
@@ -439,11 +445,13 @@ quota_gate_role_dispatch() {
 }
 
 # Only status 1 permits stepping past the card. Status 2 is a schedule stop.
-probe_worker_quota() (
-  # Keep probe diagnostics and quota gate variables out of the real dispatch.
-  log() { :; }
+probe_worker_quota() {
+  # Publish data holds while keeping the probe's gate results local to the scan.
+  local quiet_dispatch_scan=true
+  local QUOTA_GATE_WINDOW="" QUOTA_GATE_RESET="" QUOTA_GATE_REASON=""
+  local QUOTA_GATE_RESOLVED_WINDOW="" QUOTA_SCHEDULE_STOP_REASON=""
   quota_gate_role_dispatch "$@" worker probe
-)
+}
 
 repair_worktree_available() {
   local repo="$1" stage="$2" mode="${3:-check-unclaimed}"
@@ -5619,7 +5627,7 @@ dispatch_pending_stage_if_available() {
     budget_halt "$repo_root" "invalid-stage-id"
     return 1
   fi
-  local card_path now_iso quota_held_stage=""
+  local card_path now_iso
   card_path="$(stage_card_for_id "$repo_root" "$next_stage" "$manifest_path")"
   if [[ -n "$card_path" ]]; then
     local probe_rc=0 candidate candidate_card
@@ -5630,12 +5638,12 @@ dispatch_pending_stage_if_available() {
         candidate_card="$(stage_card_for_id "$repo_root" "$candidate" "$manifest_path")"
         [[ -f "$candidate_card" ]] || continue
         if probe_worker_quota "$repo_root" "$state_yaml" "$candidate"; then
-          quota_held_stage="$next_stage"
+          log "quota hold: ${next_stage} stays pending; selected ${candidate} for dispatch"
           next_stage="$candidate"
           card_path="$candidate_card"
           break
         fi
-      done < <(select_next_dispatchable_stage "$state_yaml" "$repo_root" "$base_branch" "$next_stage")
+      done < <(quiet_dispatch_scan=true select_next_dispatchable_stage "$state_yaml" "$repo_root" "$base_branch" "$next_stage")
     fi
   fi
   if [[ -z "$card_path" ]]; then
@@ -5701,9 +5709,6 @@ dispatch_pending_stage_if_available() {
         log "stage ${next_stage} halted: worker dispatch command failed before an agent started (dispatch-configuration-fault, exit ${worker_spawn_rc})"
       else
         budget_dispatch_started "$repo_root" "$next_stage" worker
-        if [[ -n "$quota_held_stage" ]]; then
-          log "quota hold: ${quota_held_stage} stays pending; dispatched ${next_stage}"
-        fi
       fi
     fi
   fi

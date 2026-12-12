@@ -85,6 +85,16 @@ import sys
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+
+def claude_reset_zone(parenthesis):
+    if parenthesis is None:
+        return None
+    if re.fullmatch(r"in\s+(?:about\s+)?\d+\s+(?:days?|hours?|minutes?|seconds?)",
+                    parenthesis.strip(), re.IGNORECASE):
+        return None
+    return ZoneInfo(parenthesis)
+
+
 line = sys.argv[1]
 now_epoch = sys.argv[2]
 grace_seconds = int(sys.argv[3])
@@ -118,7 +128,7 @@ if meridiem:
 
 try:
     now_epoch = int(now_epoch) if now_epoch else int(time.time())
-    zone = ZoneInfo(zone_name) if zone_name is not None else None
+    zone = claude_reset_zone(zone_name)
     if month is not None:
         months = "jan feb mar apr may jun jul aug sep oct nov dec".split()
         target = dt.datetime(int(year), months.index(month.lower()) + 1, int(day), hour, minute)
