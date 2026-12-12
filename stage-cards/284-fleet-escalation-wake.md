@@ -81,3 +81,7 @@ Both seats require every Check to exit 0 on the candidate and record the revisio
 ## Family-specific notes
 
 Run from the checkout root with Bash and the fixture tools named by the Checks. Use isolated local fixtures only. Neither seat needs live controller state, external sessions or network access.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-12T00:19:13Z on base f0f0e1741bd69ace8b90325ed92907c33b923b09. Fixed from 2f009a0a01786fe74de02857afc0fae15d7a9989 (wip/284-fleet-escalation-wake-attempt-1) in 25512eeb9d07fc7a44d8c1d5f3f96384ede27321. Internal episode metadata added a fifth front-matter key to the fixed four-key escalation document format. The writer now keeps that binding in an adjacent JSON file and removes it on acknowledgement. The broker still matches older records by creation time and rejects a binding to a different live episode.. Evidence in state/uat/284-fleet-escalation-wake/fix/1/evidence.md.
