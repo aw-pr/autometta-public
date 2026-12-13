@@ -6126,6 +6126,18 @@ _process_repo_locked() {
 
   local budget_rc=0
   budget_check_caps "$repo_root" || budget_rc=$?
+  # Report an overrun during a pause, but latch it only on return to
+  # admission. An existing halt or unreadable budget still stops collection.
+  if (( budget_rc == 0 || budget_rc == 1 )) && budget_pause_active "$repo_root"; then
+    local paused_until_epoch paused_reason_text budget_path_p
+    budget_path_p="$(budget_file "$repo_root")"
+    paused_until_epoch="$(jq -r '.paused_until // 0' "$budget_path_p")"
+    paused_reason_text="$(jq -r '.paused_reason // "provider limit"' "$budget_path_p")"
+    log "paused ${repo_root} until $(date -r "$paused_until_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$paused_until_epoch"): ${paused_reason_text}"
+    reap_paused_roles "$repo_root" "$state_yaml" "$manifest_path"
+    return 0
+  fi
+
   case "$budget_rc" in
     0)
       ;;
@@ -6149,16 +6161,6 @@ _process_repo_locked() {
       return 1
       ;;
   esac
-
-  if budget_pause_active "$repo_root"; then
-    local paused_until_epoch paused_reason_text budget_path_p
-    budget_path_p="$(budget_file "$repo_root")"
-    paused_until_epoch="$(jq -r '.paused_until // 0' "$budget_path_p")"
-    paused_reason_text="$(jq -r '.paused_reason // "provider limit"' "$budget_path_p")"
-    log "paused ${repo_root} until $(date -r "$paused_until_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$paused_until_epoch"): ${paused_reason_text}"
-    reap_paused_roles "$repo_root" "$state_yaml" "$manifest_path"
-    return 0
-  fi
 
   local loop_stage loop_row start_tick_kind=work state_before_dispatch
   local collecting_reassessment=false current_stage
