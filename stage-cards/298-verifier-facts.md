@@ -20,6 +20,7 @@
 - **Pairing rationale:** Sol at high effort for the scoped change and Opus CLI at high effort for independent evidence review. Both use subscription routes.
 - **Open decisions:** none
 - **Cold read:** Independent Claude Opus, 13 December 2026, read-only batch review read3, no commands run by reviewer. Isolated home and route settings, fixed selector ownership, added direct renderer and run-tree checks, and made 291 and live-path source traces mandatory.
+- **Seat gap:** check 4: The same panel run-tree command in 291 failed in Codex workspace-write at `/bin/ps: Operation not permitted`. Require the complete host replay by the independent verifier.
 - **Depends on:** 291-panel-failure-criteria
 
 ## Path claims
@@ -68,7 +69,7 @@ Both seats must run `bash scripts/panel-failure-criteria-contract-smoke.sh` unch
 
 ## Acceptance criteria
 
-1. Both seats run the Checks and required 291 regression. The CLI, panel dry run, production panel renderer called from another directory and combined SDK blocks omit the marker and empty section with no ledger. With evidence they show one headed section with the CLI caution and identical rows, excluding unrelated evidence. No facts in the SDK static block.
+1. Both seats run Checks 1 to 3 and the required 291 regression. The verifier must also pass Check 4 on the host. The CLI, panel dry run, production panel renderer called from another directory and combined SDK blocks omit the marker and empty section with no ledger. With evidence they show one headed section with the CLI caution and identical rows, excluding unrelated evidence. No facts in the SDK static block.
 2. The independent verifier runs `git diff <dispatch-base-sha> -- scripts` and `rg -n 'work_dir|render_panel_prompt|codex_prompt|build_static_block|build_variable_block|facts' scripts/spawn-verifier{,-panel}.sh scripts/verify-sdk{,-agent,-openai}.py`. Cite file and line evidence for the real run_panel Codex prompt through both launch branches, both Claude panellists and the Claude API, Agent and OpenAI SDK launches. For each trace the verified directory, card and stage through the selector to the delivered prompt. Confirm all SDK launches still change into the worktree, the CLI selector retains the 20-row cap and the 291 synthesis is intact. Fail on any missing trace, preview-only substitution, controller ledger, dropped section or changed selection. No live provider call.
 
 ## Contract test
@@ -88,7 +89,7 @@ Both seats must run `bash scripts/panel-failure-criteria-contract-smoke.sh` unch
 
 ## Dispatch envelope
 
-Both seats run every Check from the checkout root and require exit 0 on the candidate. Record revision, command, status and observed result. Colours describe the base. The independent verifier checks the digest, runs `git diff --name-status <dispatch-base-sha>` and reads the full diff against that SHA. Fail on skipped checks, missing evidence, changed oracle or edits outside the three listed files. The listed cases are exhaustive. Record unrelated findings in `additional_findings`.
+Run every Check from the checkout root. The worker must report a sandbox denial of process inspection on Check 4 as a gap with the exact error. Only this specific denial can be covered by the independent verifier. Require exit 0 on all four host Checks and all other worker Checks on the candidate. Record revision, command, status and observed result. Colours describe the base. The independent verifier checks the digest, runs `git diff --name-status <dispatch-base-sha>` and reads the full diff against that SHA. Fail on skipped checks, missing evidence, changed oracle or edits outside the three listed files. The listed cases are exhaustive. Record unrelated findings in `additional_findings`.
 
 ## Family-specific notes
 
