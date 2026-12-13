@@ -967,7 +967,6 @@ main() {
   template="$(<"$template_path")" || exit 1
   check_verifier_template "$template_path" "$template" || exit 1
 
-  mkdir -p "$logs_dir" "$verifiers_dir"
   local verifier_identity stage_id family log_path artefact_path pid prompt
   local claude_transport="cli"
   local codex_transport="cli"
@@ -980,7 +979,7 @@ main() {
   if [[ ${#AUTOMETTA_EFFORT_ARGV[@]} -gt 0 ]]; then
     log_msg "verifier effort: ${effort} (${stage_id})"
   fi
-  local requires_gui codex_sandbox requires_network requires_agent_home
+  local requires_gui codex_sandbox requires_network
   requires_gui="$(extract_requires_gui "$card_path")"
   codex_sandbox="$(resolve_codex_sandbox_for_card "$repo_root" "$requires_gui")"
   if [[ "$codex_sandbox" == "danger-full-access" ]]; then
@@ -992,13 +991,6 @@ main() {
   if [[ ${#AUTOMETTA_CODEX_NETWORK_ARGV[@]} -gt 0 ]]; then
     log_msg "verifier keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
   fi
-  requires_agent_home="$(extract_requires_agent_home "$card_path")"
-  codex_agent_home_argv_for_card "$requires_agent_home" "$codex_sandbox"
-  if [[ ${#AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]} -gt 0 ]]; then
-    log_msg "verifier may write the agent home dir: card declares Requires agent home (${stage_id})"
-  fi
-  codex_state_argv_for_repo "$repo_root"
-  claude_mcp_config_argv_for_repo "$repo_root" "$requires_gui"
   log_path="$logs_dir/${stage_id}-verifier.log"
   artefact_path="state/verifiers/${stage_id}.json"
   local family_notes established_facts facts_section
@@ -1031,6 +1023,14 @@ main() {
   local auth_pairs="" codex_mode="" codex_home_override="" claude_mode=""
   local sdk_script agent_sdk_script
   prepare_verifier_route "$family" "$repo_root" || exit "$?"
+  mkdir -p "$logs_dir" "$verifiers_dir"
+
+  local requires_agent_home
+  requires_agent_home="$(extract_requires_agent_home "$card_path")"
+  codex_agent_home_argv_for_card "$requires_agent_home" "$codex_sandbox"
+  if [[ ${#AUTOMETTA_CODEX_AGENT_HOME_ARGV[@]} -gt 0 ]]; then
+    log_msg "verifier may write the agent home dir: card declares Requires agent home (${stage_id})"
+  fi
 
   local cloud_model="$AUTOMETTA_MODEL_CODEX"
   if [[ "$family" == "codex" ]]; then
@@ -1044,6 +1044,7 @@ main() {
   # Redirect each background wrapper so it cannot hold open the caller's PID pipe.
   case "$family" in
     codex)
+      codex_state_argv_for_repo "$repo_root"
       if [[ "$codex_transport" == "sdk" ]]; then
         local artefact_glob sdk_out notes_arg sdk_script sdk_effort_arg
         sdk_script="$script_dir/verify-sdk-openai.py"
@@ -1157,6 +1158,7 @@ main() {
               ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} \
               ${notes_arg[@]+"${notes_arg[@]}"} ) </dev/null >"$log_path" 2>&1 &
       else
+        claude_mcp_config_argv_for_repo "$repo_root" "$requires_gui"
         # Stream JSON + claude-token-log.sh forward progress and restore the
         # "Total tokens:" line; see spawn-worker.sh claude branch.
         # shellcheck disable=SC2086
