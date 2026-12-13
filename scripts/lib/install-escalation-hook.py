@@ -20,6 +20,25 @@ WAKE_MARKER = "scripts/wakeups.sh"
 EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse")
 
 
+def is_managed(item):
+    return any(marker in item.get("command", "") for marker in (MARKER, WAKE_MARKER))
+
+
+def managed_groups_last(settings):
+    """Move each event's managed groups after its unrelated ones, keeping relative order."""
+    result = copy.deepcopy(settings)
+    hooks = result.get("hooks")
+    if not isinstance(hooks, dict):
+        return result
+    for event, groups in hooks.items():
+        unrelated, managed = [], []
+        for group in groups:
+            owned = any(is_managed(item) for item in group.get("hooks", []))
+            (managed if owned else unrelated).append(group)
+        hooks[event] = unrelated + managed
+    return result
+
+
 def expected_settings(current, script, family):
     result = copy.deepcopy(current)
     hooks = result.setdefault("hooks", {})
@@ -27,8 +46,7 @@ def expected_settings(current, script, family):
         kept = []
         for group in groups:
             original = group.get("hooks", [])
-            remaining = [item for item in original
-                         if not any(marker in item.get("command", "") for marker in (MARKER, WAKE_MARKER))]
+            remaining = [item for item in original if not is_managed(item)]
             if len(remaining) == len(original):
                 kept.append(group)
             elif remaining:
@@ -58,7 +76,7 @@ def expected_settings(current, script, family):
 def install(path, script, family, check):
     current = json.loads(path.read_text()) if path.exists() else {}
     expected = expected_settings(current, script, family)
-    if current == expected:
+    if current == expected or (check and managed_groups_last(current) == expected):
         print(f"installed: {family} escalation hooks in {path}")
         return True
     if check:
