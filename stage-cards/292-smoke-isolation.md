@@ -15,7 +15,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Amendment authority:** park
 - **Path claims:** scripts/effort-flags-smoke.sh, scripts/claude-chrome-smoke.sh, scripts/mcp-isolation-smoke.sh, scripts/state-writable-smoke.sh
 - **Pairing rationale:** Operator selected Sol 6.2 for the scoped change and Opus 5.5 for independent verification, both high effort on subscription via CLI.
@@ -93,3 +93,8 @@ Both seats require every Check to exit 0 on the candidate and record the revisio
 ## Family-specific notes
 
 Run from the checkout root with Bash and the fixture tools named by the Checks. Use isolated local fixtures only. Neither seat needs live controller state, external sessions or network access.
+
+## Recovery log
+
+- Attempt 1 started at 2026-12-13T20:57:59Z on `7e2ac418cb67018b179e7aea541a5b4c79ffc66f`. The worker passed the three Checks and returned partial. The contract gate refused the annotation on card 101's digest before independent verification. One fixer round disputed the refusal and the referee upheld the dispute. The frozen block was unchanged. Evidence is in `state/uat/292-smoke-isolation/attempt-1/`. The candidate is preserved at `wip/292-smoke-isolation-attempt-1` (`51b9e9cc17ba846c5cddd826a46549a9ee305687`). Commit `4cae131a406a783b4da70dfaa0d6864ffd4da81d` moved the annotation without changing the digest. Attempt 2 retains the existing charges and limits.
+- Attempt 2 starts from the corrected dispatch base. Restore only the four deliverables from `51b9e9cc17ba846c5cddd826a46549a9ee305687` unchanged. Confirm the four paths match the preserved candidate byte for byte and no other path differs from the new base. If a deliverable has changed on the base since attempt 1, stop and report the overlap. Leave card 101 and the gate alone. Run every Check and the required contract gate on the restored candidate. Fresh independent verification must cover all three criteria, including the full script review.
