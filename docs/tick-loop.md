@@ -377,7 +377,9 @@ Per [`decision-verifier-handoff-naming`](../memory/decision-verifier-handoff-nam
 }
 ```
 
-A criterion's `verdict` is `PASS`, `FAIL`, `NOT JUDGED` or `OPERATOR`. For a single verifier, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED; for an individual panellist, exactly when at least one entry is FAIL. Panel synthesis derives `overall` from the vote and copies the first voting panellist's criteria. On intake the tick asks once for a missing failure class and corrects a single report's PASS that holds a `NOT JUDGED` or undeclared `OPERATOR` entry to FAIL, keeping the verifier's own bytes as `state/verifiers/<stage-id>.as-written.json`; see [verification.md](verification.md#intake-by-the-tick).
+A criterion's `verdict` is `PASS`, `FAIL`, `NOT JUDGED` or `OPERATOR`. A single verifier reports FAIL when at least one entry is FAIL or NOT JUDGED. An individual panellist reports FAIL when at least one entry is FAIL. Panel synthesis derives `overall` from the vote. A PASS synthesis copies the first voting panellist's full criteria array. For every FAIL synthesis, including a tie or missing quorum, the tick reads all `FAIL` rows from FAIL voters and all `NOT JUDGED` or `OPERATOR` rows from either voting side. The synthesis preserves rows in Opus, Sonnet, Codex order and in each voter's original row order.
+
+On intake the tick asks once for a missing failure class and corrects a single report's PASS that holds a `NOT JUDGED` or undeclared `OPERATOR` entry to FAIL, keeping the verifier's own bytes as `state/verifiers/<stage-id>.as-written.json`. See [verification.md](verification.md#intake-by-the-tick).
 Each FAIL names its `failure_class` (`environment`, `card`, `oracle` or `implementation`, in repair order), describes the wider set of cases in `defect_class`, and cites what it breaks in `breaks`. Each breached constraint or failed required check gets its own FAIL entry after the card's numbered criteria. Quote the constraint or name the check in `breaks`. Findings outside the card's criteria, rules and constraints go in `additional_findings` and do not affect the verdict.
 The classification fields are optional in the schemas. Recovery plans and reports show `unclassified` for each absent field.
 
@@ -818,7 +820,7 @@ records the UTC decision time (`decided_at`), the `rule`, a redacted one-line
 `detail` of up to 240 characters and the sorted string IDs of any
 `unclassified` criteria. The rules are `unclassified` for a missing or
 unknown failure class, `malformed-verdict` for an unreadable FAIL criteria
-list, `card-missing` for an absent card, `settings-invalid` for rejected
+list or a FAIL without evidence that supports admission, `card-missing` for an absent card, `settings-invalid` for rejected
 settings, `ceiling-zero` for zero permitted rounds and `referee-declined`
 for a class hand-off that did not open. The episode's escalation includes
 `No fix loop opened: <rule>. <detail>` followed by

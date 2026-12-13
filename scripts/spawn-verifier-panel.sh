@@ -331,17 +331,31 @@ run_panel() {
        {id: 2, identity: $id2, artefact_path: (if $ap2 == "" then null else $ap2 end), overall: (if $ov2 == "" then null else $ov2 end)}
      ]')"
 
-  # Criteria and findings come from the first panellist that voted.
   local criteria_json="[]" raw_findings="see panellist artefacts."
-  local src src_vote
+  local src src_vote first_voter="" rows failure_rows=""
   for src in "$p0_out:$p0_overall" "$p1_out:$p1_overall" "$p2_out:$p2_overall"; do
     src_vote="${src##*:}"
     src="${src%:*}"
     [[ -n "$src_vote" ]] || continue
-    criteria_json="$(jq -c 'if (.criteria | type) == "array" then .criteria else [] end' "$src" 2>/dev/null || printf '[]')"
-    raw_findings="$(jq -r '.additional_findings // ""' "$src" 2>/dev/null || true)"
-    break
+    if [[ -z "$first_voter" ]]; then
+      first_voter="$src"
+      raw_findings="$(jq -r '.additional_findings // ""' "$src" 2>/dev/null || true)"
+    fi
+    if [[ "$overall" == PASS ]]; then
+      criteria_json="$(jq -c 'if (.criteria | type) == "array" then .criteria else [] end' "$src" 2>/dev/null || printf '[]')"
+      break
+    fi
+    if rows="$(jq -cs --arg vote "$src_vote" '
+      select(length == 1 and (.[0] | type) == "object" and .[0].overall == $vote)
+      | .[0].criteria | arrays | .[] | objects
+      | select((.verdict == "FAIL" and $vote == "FAIL") or (.verdict | IN("NOT JUDGED", "OPERATOR")))
+    ' "$src" 2>/dev/null)"; then
+      failure_rows+="$rows"$'\n'
+    fi
   done
+  if [[ "$overall" == FAIL ]]; then
+    criteria_json="$(jq -cs '.' <<<"$failure_rows")"
+  fi
   [[ -n "$criteria_json" ]] || criteria_json="[]"
 
   local ran_at tmp_synth
