@@ -203,24 +203,36 @@ verification and final acceptance instead of paying for a full implementation
 in a preparation session. Explain material differences between dashboard
 predictions and historical estimates before using them for the cost comparison.
 
-Before queue review, run `scripts/readiness-headroom.sh REPO CARD BATCH RETRY`
-for each card against the same batch and retry estimates. CARD estimates one
-worker/verifier attempt. BATCH includes CARD and all planned first attempts;
-RETRY is additional estimated retry demand, not a replacement for BATCH.
+Before queue review, run
+`scripts/readiness-headroom.sh REPO CARD BATCH RETRY WORK_TICKS`
+for each card against the same batch, retry and work tick estimates. CARD
+estimates one worker/verifier attempt. BATCH includes CARD and all planned
+first attempts. RETRY is additional estimated retry demand on top of BATCH.
 Use nonnegative integer tokens with the same accounting basis as recorded
 window spend in `state/budget.json`. Estimates and retry allowance are planning
 inputs; recorded spend is observed usage, not another estimate.
 
-Report the effective cap, recorded spend, remaining headroom and card, batch
-and batch-plus-retry shortfalls to the operator before queue review. The helper
-resolves an active scoped drain, repo cap, host default and floor in that order,
-without changing any of them, even for an expired drain. Unknown spend or invalid
-inputs exit nonzero and leave readiness unresolved. A valid shortfall exits zero
-as information; it does not authorise dispatch or raising caps. Only the operator
-can authorise cap changes or opening a drain; otherwise reduce the proposed plan.
+Estimate `WORK_TICKS` separately from tokens. Count each expected work tick
+left to run in the current UTC day, including dispatch, in-flight supervision
+and planned repairs. Exclude idle polls. There is no fixed charge per stage.
+Five planned work ticks plus two for repairs give `WORK_TICKS=7`.
+
+Report the effective token cap, recorded spend, remaining headroom and card,
+batch and batch-plus-retry token shortfalls to the operator before queue review.
+Include the work tick forecast, with projected remaining ticks or the shortfall
+and the reset time (`reset_at`, the next UTC midnight). For an earlier
+recorded window, only the tick forecast starts from zero used. The token
+figures still use recorded spend. The forecast is advisory and grants no
+dispatch authority.
+
+The helper resolves an active scoped drain, repo cap, host default and floor
+in that order, without changing any of them, even for an expired drain.
+Unknown spend or invalid inputs exit nonzero and leave readiness unresolved.
+A valid shortfall exits zero. If the plan requires more headroom, reduce it or
+seek operator authorisation for a cap change or drain.
 
 Worked example: with a 650,000-token cap and 100,000 recorded tokens spent,
-`scripts/readiness-headroom.sh REPO 700000 900000 400000` compares a 700,000
+`scripts/readiness-headroom.sh REPO 700000 900000 400000 7` compares a 700,000
 card estimate, a 900,000 batch estimate including that card and a 400,000 retry
 allowance against 550,000 headroom. Report shortfalls of 150,000 for the card,
 350,000 for the batch and 750,000 for the batch plus retries before queue review.

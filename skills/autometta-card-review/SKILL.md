@@ -300,19 +300,27 @@ is reported and the card can still queue. Restore the source before dispatch.
 The tick checks again and reports copy or unsafe symlink errors as runtime
 deferrals. See [Worktree dependencies](../../docs/setup.md#worktree-dependencies).
 
-Before queue review, run `scripts/readiness-headroom.sh REPO CARD BATCH RETRY`.
-Use nonnegative integer token estimates: CARD is one worker/verifier attempt,
+Before queue review, run
+`scripts/readiness-headroom.sh REPO CARD BATCH RETRY WORK_TICKS`.
+Use nonnegative integer token estimates. CARD is one worker/verifier attempt,
 BATCH is the planned batch including CARD (use CARD for a standalone stage),
 and RETRY is additional estimated demand from the permitted retries. These
 estimates and the retry allowance are distinct from recorded window spend,
 which the helper reads from `state/budget.json`.
 
-Report the effective cap, recorded spend, remaining headroom and all three
-shortfalls to the operator before queue review. A nonzero exit means the
-comparison is unavailable or invalid; unknown spend must not be treated as
-zero. A valid shortfall is informational success, not dispatch authority.
-Only the operator can authorise a cap change or a drain; this read-only
-comparison changes neither caps nor queue admission. Reduce the proposed
+Estimate `WORK_TICKS` separately from tokens. Count each expected work tick
+left to run in the current UTC day, including dispatch, in-flight supervision
+and planned repairs. Exclude idle polls. There is no fixed charge per stage.
+Five planned work ticks plus two for repairs give `WORK_TICKS=7`.
+
+Report the effective token cap, recorded spend, remaining headroom and all
+three token shortfalls to the operator before queue review. Include the work
+tick forecast, with projected remaining ticks or the shortfall and the reset
+time (`reset_at`, the next UTC midnight). For an earlier recorded window, only
+the tick forecast starts from zero used. The token figures still use recorded
+spend. A nonzero exit means the comparison is unavailable or invalid. A valid
+shortfall exits zero. The forecast is advisory and grants no dispatch authority.
+Only the operator can authorise a cap change or a drain. Reduce the proposed
 scope or obtain that authority if the plan requires more headroom.
 
 Pin Sol verification to `gpt-6.1-sol`. Strict lint flags another Sol
