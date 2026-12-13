@@ -245,11 +245,41 @@ needs a tighter bound sets the lines explicitly.
 
 ## 6. Hand over
 
+**Before enqueue,** run `scripts/wakeups.sh status` as a read-only check.
+In the raw `owners` records, select the entry keyed by the resolved subscriber
+path. Compare its `family` and exact session ID (`session`) with the intended
+chat or agreed delegate. Check the lease and pending wakes (`pending`), noting
+any batch ID and status and the current `last_received` for comparison at
+handoff. A registration is live only when `closed` is false and `expires_at`
+is strictly later than the observation time in epoch seconds. Report a missing,
+closed or expired registration as a coverage gap and leave attendance unverified.
+
+**On mismatch,** report the expected and observed families and sessions, lease
+and any pending delivery. Preserve intentional delegation when the operator's
+run instruction or a recorded handoff names the delegate, repo, family and exact
+session ID. Verify that exact session. Without that evidence, report a mismatch.
+Leave the current owner in place and leave reconciliation of any outstanding
+wake to that owner or the operator. Park replacement until pending delivery is
+resolved and there is an explicit operator-authorised handoff. Follow `yolo`
+when unattended and leave a live owner in place. These checks are read-only.
+
 Queue the cards with `add-stage.sh` in gate order, confirm the ticker's
 NEXT section (or the run's card list in Cat Herdr's Runs view, where it is
 installed) shows the intended order, and hand the queue to the tick and
 the operator's escalation chat. The design session's remaining job is feedback, re-briefs
 and landing-boundary commits, not driving dispatches by hand.
+
+**At handoff,** rerun `scripts/wakeups.sh status` and repeat the same comparison
+and mismatch handling for the resolved subscriber path. Report registration,
+native wake receipt and worker pickup separately. Confirm receipt only from a
+new `last_received` on the intended session (or agreed delegate) with the relevant
+batch ID (`id`) and receipt time (`at`). An old receipt and empty `pending` leave
+delivery unverified. A Stop can clear `pending` without updating `last_received`,
+so an empty field proves neither receipt nor a missed wake. Confirm worker pickup
+from a current `worker_started` lifecycle event matching the repo, `run_id` and
+stage. Match `agent_id` to the worker registration and check `created_at`
+against the current attempt's start time. Without that match, report pickup as
+unverified. Queue insertion or a run start alone is insufficient.
 
 Where the harness got in the way of the design (a gate it cannot express, a
 spend basis the caps cannot hold, a pairing a script refuses), record it with
