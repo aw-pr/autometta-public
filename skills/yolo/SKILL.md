@@ -360,11 +360,16 @@ available to a YOLO chat are `scripts/phat-controller.sh stale-halt <repo>`
 and a plain `requeue-stage.sh` (without `--keep-budget`) on the affected stage,
 under the conditions below.
 
+The table describes unattended action. Its reference to a fleet-wide
+reset for tick caps applies to older installations. On this build the
+operator can clear a tick cap early for one subscriber with the scoped
+command above. In either case the unattended chat waits for the UTC reset.
+
 | Halt reason | Alone, you |
 | --- | --- |
 | A stale halt or an elapsed pause | `stale-halt <repo>`. It clears only what it can prove stale. |
 | `token-cap` | Never clear, never drain. Token and tick counters reset every UTC day. If the next reset falls after the stop time, end the run. |
-| `tick-cap`, `idle-tick-cap` | The same wait. Clearing it sooner requires the operator. |
+| `tick-cap`, `idle-tick-cap` | The same wait. Clearing it sooner needs the fleet-wide reset. |
 | `failure-cap` | Diagnose the consecutive failures together. One shared cause, removed by a repair the policy already allows: requeue the failed stages, the first plainly so the halt clears and the rest with `--keep-budget`, once per run. Unrelated causes, no diagnosis, or a second `failure-cap` halt: end the run. |
 | `dispatch-configuration-fault` | Read the fault line. A credential or network fault that has passed (`scripts/preflight-network.sh` succeeds, `autometta auth check <family>` passes): requeue the stage plainly, once. A standing fault (unknown option, missing executable, auth route): end the run. Never change a route, a mode or a pairing to get past it. |
 | `state-corrupt`, `yq-missing`, `invalid-stage-id`, `controller-escalation`, `operator` | End the run. Never hand-edit state. |
