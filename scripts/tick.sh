@@ -3867,7 +3867,7 @@ auto_retry_dead_workers() {
     fi
     marker="$(printf '%s' "$stage" | jq -r '.stall_marker // empty')"
     case "$marker" in
-      dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing) continue ;;
+      dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing|verifier_content_refusal) continue ;;
     esac
     recovery_card="$(stage_card_for_id "$repo_root" "$stage_id" "" || true)"
     if ! recovery_attempt_available "$recovery_card"; then
@@ -6624,6 +6624,7 @@ _process_repo_locked() {
       # Token accounting (stage 10): a previous verifier_pid is dead but
       # left no artefact (the re-dispatch path). Capture its tokens before
       # we spawn a fresh verifier, then clear verifier_pid for idempotency.
+      local verifier_stall_marker=""
       if [[ -n "${verifier_pid:-}" ]]; then
         local stale_verifier_log_path="$repo_root/state/logs/${current_stage}-verifier.log"
         local expected_verifier_artefact="$repo_root/state/verifiers/${current_stage}.json"
@@ -6661,6 +6662,15 @@ _process_repo_locked() {
           return 0
         fi
 
+        if [[ -z "$loop_stage" && -z "$in_progress_elsewhere" && "$on_snapshot" == false \
+              && ! -f "$expected_verifier_artefact" ]] &&
+           provider_content_refusal "$stale_verifier_log_path" &&
+           state_json "$state_yaml" | jq -e --arg id "$current_stage" '
+             .pipeline_pair == null and any(.stages[];
+               .id == $id and .lands_after == null and .stacked.head == null)' >/dev/null; then
+          verifier_stall_marker=verifier_content_refusal
+        fi
+
         local stale_work_dir_acct stale_start_epoch stale_verifier_identity_acct stale_verifier_family_acct
         stale_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$current_stage")"
         stale_start_epoch="$(role_started_epoch "$state_yaml" "$current_stage" verifier)"
@@ -6671,10 +6681,13 @@ _process_repo_locked() {
         # Per-stage snapshot (stage 11).
         stage_snapshot_tokens "$repo_root" "$state_yaml" "$current_stage" "$stale_verifier_log_path" "verifier" \
           "$stale_work_dir_acct" "$stale_start_epoch" "$stale_verifier_family_acct"
-        state_apply_json "$state_yaml" \
-          '(.stages[] | select(.id == $id)).verifier_pid = null' \
-          --arg id "$current_stage"
-        verifier_pid=""
+        # Clear a terminal refusal's PID together with its stalled status.
+        if [[ -z "$verifier_stall_marker" ]]; then
+          state_apply_json "$state_yaml" \
+            '(.stages[] | select(.id == $id)).verifier_pid = null' \
+            --arg id "$current_stage"
+          verifier_pid=""
+        fi
       fi
       # Bound verifier re-dispatch. A verifier that crashes without writing
       # its artefact would otherwise be re-spawned every tick until the
@@ -6687,19 +6700,28 @@ _process_repo_locked() {
         return 1
       fi
       verifier_attempts="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" '.stages[] | select(.id == $id) | .verifier_attempts // 0')"
-      if (( verifier_attempts >= verifier_attempt_cap )); then
+      if (( verifier_attempts >= verifier_attempt_cap )) || [[ -n "$verifier_stall_marker" ]]; then
         if [[ "$current_stage" == "$loop_stage" ]]; then
           fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$current_stage" none
           budget_increment_tick "$repo_root" work
           commit_state_branch "$repo_root"
           return 0
         fi
-        log "verifier attempt cap (${verifier_attempt_cap}) reached for ${current_stage} without artefact, marking stalled"
+        local verifier_stall_reason="verifier attempt cap reached without artefact"
+        if [[ -n "$verifier_stall_marker" ]]; then
+          verifier_stall_reason="$verifier_stall_marker"
+          log "stage ${current_stage} stalled: ${verifier_stall_marker}"
+        else
+          log "verifier attempt cap (${verifier_attempt_cap}) reached for ${current_stage} without artefact, marking stalled"
+        fi
         state_apply_json "$state_yaml" \
-          '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
-          --arg id "$current_stage"
+          '(.stages[] | select(.id == $id)) |=
+             (.status = "stalled" | if $marker == "" then . else
+                .verifier_pid = null | .stall_marker = $marker
+              end) | .current_stage = null' \
+          --arg id "$current_stage" --arg marker "$verifier_stall_marker" || return 1
         preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
-          "verifier attempt cap reached without artefact" "stalled" || true
+          "$verifier_stall_reason" "stalled" || true
         pipeline_after_member_failure "$state_yaml" "$current_stage"
         budget_record_failure "$repo_root"
         budget_increment_tick "$repo_root" work
