@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Both seats use subscription. Sol handles the bounded shell change and Opus independently checks the failure path and evidence.
 - **Open decisions:** none
-- **Cold read:** Pending independent Claude review by the operator before admission.
+- **Cold read:** Claude Opus, read-only on 13 December at `77e029b2` (read1.review, 290). No commands ran in that seat. Disposition below.
 - **Path claims:** scripts/usage-limit.sh, scripts/tick.sh
 
 ## Surfacing concern
@@ -34,16 +34,25 @@ Use the provider record for quota decisions and surface a terminal verifier cont
 
 - `scripts/usage-limit.sh` and `scripts/tick.sh`, shared detector, refusal handler and dead verifier path.
 - `scripts/escalations.sh`, stalled stage scan.
-- `scripts/pause-accounting-contract-smoke.sh`, finished-role fixture.
+- `scripts/budget.sh` and `scripts/cost-log.sh`, pause fields and interrupted-role accounting.
 
 ## Deliverables
 
-1. `scripts/usage-limit.sh` must distinguish the listed provider records from numbered source and retain completion suppression.
-2. `scripts/tick.sh` must settle the content refusal separately with a distinct tick diagnostic and existing stalled escalation.
+1. `scripts/usage-limit.sh` must distinguish the records below, retain completion suppression and correct the stale comment that the scanner sources this file.
+2. `scripts/tick.sh` must settle the terminal verifier refusal through the stalled path and exclude its marker in auto_retry_dead_workers before repair or requeue.
 
 ## Constraints
 
-Claims review found the worker, verifier and pause handler share usage_limit_hit. The dashboard scanner has its own banner rule. Leave it, the reset policy and rewind limits alone. The older keeps-work smoke deliberately expects a rewind for unnumbered session-limit prose. Preserve that case. This change covers numbered excerpts and the explicit terminal refusal below. Ordinary invalid requests need only miss quota detection.
+The worker, verifier and pause handler share usage_limit_hit. The dashboard scanner owns its banner rule. Leave it, reset selection, rewind limits, the existing unnumbered session-limit prose regression and all provider safeguards unchanged. No provider retry, prompt rewrite or route change for a terminal refusal. This applies to a dead verifier missing its verdict on the ordinary serial path. Leave completed reports, worker settlement, fix-loop and pipeline policy alone.
+
+| Record in the offline log | Required interpretation |
+|---|---|
+| Leading spaces, decimal line number, literal tab, then Python source such as `RATE_LIMIT = re.compile(...)` or `cause = "rate_limit"` | Ignore these numbered records. Colon, filename and arrow prefixes are outside this contract. |
+| `You've hit your session limit`, `ERROR: You've hit your usage limit. Try again at 3:49 PM.`, `ERROR: HTTP 429 Too Many Requests` | Genuine quota records. Return the actual matching line, even after numbered source. |
+| `ERROR: This content was flagged for possible cybersecurity risk.` | Match this case-sensitive prefix at column one of the last substantive record, with optional provider detail after a space. Accept a repeated refusal and ignore a trailing Codex `tokens used` line plus its comma-formatted count. The record determines the outcome for either verifier family. |
+| Earlier prompt echo, numbered quote or `ERROR: invalid request` | No terminal content classification from a quote followed by other output. An invalid request is not quota. |
+
+Use the existing interrupted-verifier accounting and attempt-cap preservation path on the first terminal exit. Record one aborted charge and stage snapshot before losing the PID, preserve failed work, record one failure and charge one work tick. Keep the actual attempt count. Set `stall_marker` to `verifier_content_refusal` and emit the timestamped tick message `stage <id> stalled: verifier_content_refusal`. Leave the stage for operator escalation even with recovery attempts remaining.
 
 ## Checks
 
@@ -54,16 +63,19 @@ Claims review found the worker, verifier and pause handler share usage_limit_hit
 ## Acceptance criteria
 
 1. Both seats use Check 1. Numbered Python RATE_LIMIT and rate_limit lines alone or followed by an invalid request, and a content error alone, give exit 1 and no hit. A real Claude session banner, Codex usage banner or HTTP 429 error returns the actual line unless completed. A 429 after source returns that 429.
-2. Both seats use Check 1. For a dead verifier without a verdict, numbered source followed by the cybersecurity content flag leaves quota unpaused, clears the PID and current stage, retains attempt one and the candidate file in its run tree, and raises the stalled escalation without redispatch. Log content refusal, content policy or provider refusal explicitly in the tick trace.
-3. Both seats run Checks 2 and 3 for reset selection and bounded preservation of interrupted work.
+2. Both seats use Check 1. For the Codex trailer and Claude-labelled bare refusal fixtures, verify the marker, exact diagnostic, stalled escalation, null PID and current stage, attempt one, no pause or halt, and no dispatch. Each fixture must retain the run file and WIP pin, one 72,816-token aborted verifier row, matching stage and budget totals, one failure and one work tick.
+3. Both seats use Check 1. With recovery at 1 of 10 the real next-tick auto_retry_dead_workers must leave the terminal stall untouched. The prompt echo and numbered quote followed by an invalid request must instead follow ordinary attempt-cap settlement at three and reach the retry eligibility probe.
+4. Both seats run Checks 2 and 3 for reset selection and bounded preservation of interrupted work.
+5. The independent verifier runs `git diff <dispatch-base-sha> -- scripts/usage-limit.sh scripts/tick.sh` and traces the completed-verdict guard, terminal-record selection, interrupted accounting, preservation and retry exclusion. Cite the relevant functions and lines. Fail if a historical echo alone triggers the branch, an unrelated stall is excluded, any safeguard changes, the scanner comment stays inaccurate or the branch bypasses ordinary accounting or preservation. Confirm the frozen retry probe stops at repair eligibility and no earlier requeue or dispatch can run. Record each result separately.
 
 ## Contract test
 
 - **Test file:** `scripts/provider-error-classification-contract-smoke.sh`
-- **Assertions digest:** `sha256:aa26230981bb1db051290d22911703e9793a14717c3097cdedf539208f604d31`
-- **Oracle proof:** On `48620fce` the red Check exited 1. The real tick paused quota on numbered source followed by the content flag. The standalone banner, completion and content controls passed. A separate mixed probe returned line 48 instead of the 429.
-- **Residual risk:** Dropping the first match alone can hide a genuine later refusal. The mixed fixture checks its exact text.
-- **Preparation receipt:** Harness class. Host Bash in the isolated planning worktree on `48620fce`. Both green Checks exited 0, one PASS each. The scoped rehearsal excludes unrelated contracts. The historical suite in `docs/reviews/2026-12-11-wave-2-baseline.md` predates this base. Full batch regression, independent review and admission replay remain with the operator.
+- **Assertions digest:** `sha256:0b0a2b04030f25c5b8e20d95cd05b0dafb08cc26c5c2b06f7d6ffc86da65d905`
+- **Oracle proof:** Host Bash on `847d4dcd` exited 1. The ordinary attempt-cap, accounting, preservation and positive retry controls passed. The real tick then paused on numbered line 48 before the content refusal. A separate seeded terminal marker reached the real retry gate on this base. The earlier mixed probe returned line 48 instead of the 429.
+- **Cold-read disposition:** Replaced `sha256:aa26230981bb1db051290d22911703e9793a14717c3097cdedf539208f604d31` after read1. Findings 1 and 6 now exercise retry eligibility and accounting. Findings 2 to 5 and 11 are resolved in the record table, scope and verifier review. Findings 7 to 10 now use an embedded fresh unpaused fixture, all three pause fields, anchored diagnostic and tick exit with trace tail. Finding 12 remains independent execution evidence under the Checks.
+- **Residual risk:** The retry probe intercepts repair eligibility before destructive work. Criterion 5 covers ordering and the untouched paths. A later genuine 429 must still be visible after numbered output.
+- **Preparation receipt:** Harness class. The original host rehearsal on `48620fce` passed both green Checks, one PASS each. The operator owns shared regression parity and final replay on the exact committed admission revision. Record that revision and compare it with the tick's dispatch_base_tip. Refresh replay if the base moves. Neither the planning proof nor the read-only review establishes admission parity.
 
 ## Budget
 
