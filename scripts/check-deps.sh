@@ -62,6 +62,59 @@ for cmd in jq git codex claude python3 yq; do
   fi
 done
 
+# Python packages are advisory: tick.sh and init-host.sh gate on this script's
+# exit, and a host without them can still tick. Probe the PATH python3 the
+# consumers run, honouring PYTHONPATH, in one interpreter start that imports
+# each package independently. -B and the stderr redirect keep the probe free
+# of bytecode writes and tracebacks.
+python_package_probe='
+def probe(label, load):
+    try:
+        load()
+    except BaseException:
+        print(label, "fail")
+    else:
+        print(label, "ok")
+
+def load_yaml():
+    import yaml
+
+def load_jsonschema():
+    from jsonschema import Draft202012Validator
+
+probe("PyYAML", load_yaml)
+probe("jsonschema", load_jsonschema)
+'
+
+check_python_packages() {
+  local results remedy reason
+  remedy="install with: python3 -m pip install -r scripts/requirements-core.txt"
+  results="$(python3 -B -c "$python_package_probe" 2>/dev/null || true)"
+  results=$'\n'"$results"$'\n'
+
+  if [[ "$results" == *$'\nPyYAML ok\n'* ]]; then
+    pass "PyYAML"
+  else
+    warn "PyYAML" "import yaml failed on PATH python3; run-summary and run history need it; $remedy"
+  fi
+
+  if [[ "$results" == *$'\njsonschema ok\n'* ]]; then
+    pass "jsonschema"
+  else
+    reason="from jsonschema import Draft202012Validator failed on PATH python3; verifier artefact validation and fix collection need it; $remedy"
+    # Only a lookup: the CLI is never run here, and it cannot stand in for
+    # the import in validate-verifier-artefacts.sh.
+    if command -v jsonschema >/dev/null 2>&1; then
+      reason="$reason; a jsonschema CLI is on PATH, a possible fallback for fix-collect alone"
+    fi
+    warn "jsonschema" "$reason"
+  fi
+}
+
+if command -v python3 >/dev/null 2>&1; then
+  check_python_packages
+fi
+
 # agent-whoami is required by tick.sh to attribute state-branch commits to
 # the correct per-agent author. It ships from mcp-hub/scripts; if missing,
 # install it on PATH (see mcp-hub-dev-rules.md) or symlink from this repo.
