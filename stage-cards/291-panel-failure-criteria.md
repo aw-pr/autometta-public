@@ -19,7 +19,8 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Both seats use subscription. Sol handles the bounded shell change and Opus independently checks the failure path and evidence.
 - **Open decisions:** none
-- **Cold read:** Pending independent Claude review by the operator before admission.
+- **Cold read:** Claude Opus, read-only on 13 December 2026 (read3.review, 291). The reviewer had no shell and ran no Checks. Disposition below.
+- **Seat gap:** check 2: Codex workspace-write denied `/bin/ps: Operation not permitted` during the process-group assertion in combined preflight. The independent verifier must run the entire original smoke on the host.
 - **Path claims:** scripts/spawn-verifier-panel.sh, docs/verifier-panel.md, docs/tick-loop.md, schemas/verifier-panel.json
 
 ## Surfacing concern
@@ -39,14 +40,22 @@ Make a panel FAIL carry the actual failed criteria into ordinary fix-loop admiss
 
 ## Deliverables
 
-1. `scripts/spawn-verifier-panel.sh` must retain the failed rows from FAIL voters in a FAIL synthesis, including distinct findings sharing an ID.
+1. `scripts/spawn-verifier-panel.sh` must collect the rows below for every FAIL synthesis, including ties and missing quorum.
 2. `docs/verifier-panel.md` must describe the PASS-first example and the remaining no-evidence case.
 3. `docs/tick-loop.md` must describe the resulting source of panel FAIL criteria.
-4. `schemas/verifier-panel.json` must reflect that source in the criteria description only.
+4. `schemas/verifier-panel.json` must describe criteria provenance and the existing runtime limitation in the criteria description only.
 
 ## Constraints
 
-Claims review found that the tick consumes the synthesis directly. Reassessment already splits failed rows and retains classification details. Leave both consumers, single verification, dispatch, vote policy and schema validation rules unchanged. No fabricated failure when there is no FAIL voter. Never replace a real class with a guessed implementation label.
+Use Opus, Sonnet, Codex order and preserve row order within each artefact. Only readable PASS and FAIL votes contribute. Keep the vote, quorum, reason prefix and first voting panellist's additional_findings for every result. With no votes retain the existing fallback text.
+
+| Result | Required criteria |
+|---|---|
+| PASS | Keep the first voting panellist's complete criteria even when that voter voted FAIL. |
+| FAIL | Include each FAIL row from every FAIL voter and every `NOT JUDGED` or `OPERATOR` row from either voting side. Omit PASS rows. Keep all original fields and every occurrence, including identical rows and conflicting classes on one ID. |
+| FAIL without retained rows | Emit an empty array. A lone FAIL still supplies its rows. A lone ordinary PASS or zero votes supplies none. |
+
+The tick reads the synthesis directly. Reassessment preserves individual failed rows and the tick counts each failed ID once. The panel schema's criterion enum accepts only PASS and FAIL. Runtime also routes `NOT JUDGED` and undeclared `OPERATOR` to the referee. Preserve the rows verbatim and state this schema limitation in the panel docs. Do not claim those extended reports validate. Keep declared operator criteria for the owner. Leave validation rules, consumers, single reports, provider dispatch and vote policy unchanged.
 
 ## Checks
 
@@ -56,17 +65,19 @@ Claims review found that the tick consumes the synthesis directly. Reassessment 
 
 ## Acceptance criteria
 
-1. Both seats run Check 1. PASS, FAIL, FAIL with implementation defects 1 and 2 retains both failed rows including evidence and supplied classification fields. Real fix_loop_on_fail opens with one streak for each ID. Two distinct implementation and environment reports on ID 1 both survive.
-2. Both seats use Checks 1 to 3. A PASS and a FAIL with one absent voter yield a tie FAIL retaining the failure. A lone PASS yields a no-quorum FAIL without invented failures. PASS, PASS, FAIL retains the first PASS criteria. Preserve quorum counts and reason prefixes, the run-tree regression and the unclassified decline.
-3. The independent verifier uses `git diff <dispatch-base-sha>` to check all three provenance descriptions against Check 1, including that no quorum without failed evidence cannot manufacture a repair. Fail for stale first-voter guidance on FAIL, schema rule changes or a discrepancy with the observed outcomes.
+1. Both seats run Check 1. Require exact criteria arrays, quorum counts, vote results and first-voter findings across all 27 orderings of PASS, FAIL and absent. PASS first with two implementation failures opens the loop with one streak per ID. A lone implementation FAIL retains its repair route. A lone ordinary PASS declines as `malformed-verdict`.
+2. Both seats run Check 1 through real fix_loop_on_fail and fix_loop_referee_handoff. Exact duplicate failures survive with one streak. Implementation and environment findings on ID 1 both survive and trigger `class`. With implementation failures, `NOT JUDGED` or undeclared `OPERATOR` from either voting side triggers `class`. Declared operator ID 5 from either side leaves the implementation route intact. Check 3 must preserve the unclassified decline.
+3. The independent verifier runs Checks 1 to 3 on the candidate host. Check 2 must exercise the complete run-tree regression including process groups and emit `PASS: panel-run-tree-smoke` with exit 0. No partial run, replacement or sandbox GAP satisfies this requirement.
+4. The independent verifier runs `git diff <dispatch-base-sha> -- scripts/spawn-verifier-panel.sh docs/verifier-panel.md docs/tick-loop.md schemas/verifier-panel.json`. Cite the source of the rows, treatment of a no-vote and the unchanged PASS and findings paths. Compare all three descriptions with Check 1. Fail for stale FAIL guidance, an unqualified validation claim, edits outside the schema's criteria description, changes to dispatch or discrepancies with the table. Trace the mixed-class and declared operator cases through `fix_loop_on_fail`, `fix_loop_referee_handoff` and `operator_criteria`. Record the trigger and IDs for each, including why the declared entry is excluded from streaks. No live referee dispatch.
 
 ## Contract test
 
 - **Test file:** `scripts/panel-failure-criteria-contract-smoke.sh`
-- **Assertions digest:** `sha256:1b34d8b43189e445f55552c9cdabe30dd435b53c2491e774fc7427fdbe19f29e`
-- **Oracle proof:** On `48620fce` the red Check exited 1. With PASS first, the real fix loop declined the majority FAIL as malformed-verdict. PASS and no-quorum controls passed. Supplying both literal failed rows directly in a disposable control opened the loop with both streaks, then the original tie synthesis lost its failure.
-- **Residual risk:** A first-FAIL shortcut silently loses the other finding, particularly when IDs coincide. Check 1 covers both distinct and shared IDs. It stubs providers and stops at admission.
-- **Preparation receipt:** Harness class. Host Bash in the isolated planning worktree on `48620fce`. Panel run-tree exited 0 with PASS. The e-unclassified subcase exited 0 (1 of 14 selected). The scoped rehearsal excludes unrelated contracts. The historical suite in `docs/reviews/2026-12-11-wave-2-baseline.md` predates this base. Full batch regression, independent review and admission replay remain with the operator.
+- **Assertions digest:** `sha256:9b94fdfe8c02c571016c3debccf50aa300b87ae87a260438517dbb3e08b58351`
+- **Oracle proof:** Host Bash at `17307445` exited 1 with `PFF declined: malformed-verdict`. In a separate diagnostic run the real panel supplied the expected vote metadata for all 27 orderings. Feeding the literal expected rows directly to admission confirmed all 11 routing controls, including five class hand-offs. These controls do not establish candidate synthesis correctness.
+- **Cold-read disposition:** Replaced `sha256:1b34d8b43189e445f55552c9cdabe30dd435b53c2491e774fc7427fdbe19f29e` after read3. The table settles PASS rows, ordering, lone FAIL, duplicates, findings and both extended verdicts. Check 1 now covers FAIL-first and absent-first cases and observes the class trigger at the referee dispatch boundary. Criterion 4 assigns the schema mismatch and routing trace to the independent verifier.
+- **Residual risk:** Check 1 stubs provider calls, prompt rendering and the referee controller. Check 2 exercises panel launch and settlement on the host. A later change to the same spawner needs fresh regression evidence on that revision.
+- **Preparation receipt:** Harness class. Host Bash on `48620fce` passed the full Check 2 and Check 3 (e-unclassified, 1 of 14 selected). Combined preflight reported a sandbox denial on Check 2. The operator owns shared baseline, parity, admission replay and final receipts. The independent verifier must supply candidate host evidence.
 
 ## Budget
 
@@ -77,7 +88,9 @@ Claims review found that the tick consumes the synthesis directly. Reassessment 
 
 ## Dispatch envelope
 
-Both seats run every Check from the checkout root and record revision, command, exit status and outcome. Colours describe the base. All must exit zero on the candidate. The independent verifier checks the digest and reviews `git diff --name-status <dispatch-base-sha>` and the full diff against Path claims. Missing evidence, a skip, altered oracle or out-of-scope edit fails acceptance. The listed cases are exhaustive. Put unrelated findings in `additional_findings`.
+Both seats attempt every Check from the checkout root and record revision, command, seat, exit status and outcome. Colours describe the base. The worker must pass Checks 1 and 3. For Check 2 the worker must report either the original PASS or the exact `/bin/ps: Operation not permitted` denial with stderr and exit status as GAP. Any other failure blocks acceptance. A GAP is never a PASS.
+
+The independent verifier must replay all three original commands on the host and record exit 0 and the original PASS output for each. Verify the digest and review `git diff --name-status <dispatch-base-sha>` and the full diff against Path claims. Missing evidence, a skipped command, an altered oracle or an out-of-scope edit fails acceptance. The listed cases are exhaustive. Put unrelated findings in `additional_findings`.
 
 ## Family-specific notes
 
