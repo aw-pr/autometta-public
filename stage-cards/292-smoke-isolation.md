@@ -20,11 +20,13 @@
 - **Path claims:** scripts/effort-flags-smoke.sh, scripts/claude-chrome-smoke.sh, scripts/mcp-isolation-smoke.sh, scripts/state-writable-smoke.sh
 - **Pairing rationale:** Operator selected Sol 6.2 for the scoped change and Opus 5.5 for independent verification, both high effort on subscription via CLI.
 - **Open decisions:** none
-- **Cold read:** Pending independent Claude review by the batch owner before admission.
+- **Cold read:** Claude Opus, 13 December 2026, read-only (batch review `read2.review`, 292). The reviewer inspected source only. The author ran the controls below.
 
 ## Surfacing concern
 
 Stub dispatches can still emit real lifecycle events. A stale caller Claude snapshot can also hold the Chrome fixture before it captures argv.
+
+The canonical proposals log records approval of both IDs at 19:56:56 UTC on 13 December. The planning snapshot contains their proposed events only. The wider standalone quota work in P-20261211-cccc is separate. Only Chrome needs its own Claude snapshot here. The harness supplies fresh quota to the other three smokes.
 
 ## Objective
 
@@ -46,7 +48,7 @@ Keep all four smokes' lifecycle writes private and make Chrome admission indepen
 
 ## Constraints
 
-In each script export AUTOMETTA_HOME and PHAT_CONTROLLER_HOME to the same directory under its existing tmp tree before spawning. Keep the EXIT cleanup. Chrome must exercise normal admission with a current fetched_at and usable windows. Preserve all existing stubs, assertions, flags and frozen blocks. No new quota bypass, provider calls or changes to dispatch, lifecycle or quota readers.
+In each script export AUTOMETTA_HOME and PHAT_CONTROLLER_HOME to the same directory under its existing tmp tree before spawning. Keep the EXIT cleanup. Chrome must exercise normal admission with a current fetched_at and usable windows. Preserve all existing stubs, assertions, flags, frozen blocks and the Chrome and state-writable NONE markers. No new quota bypass, provider calls or changes to dispatch, lifecycle or quota readers.
 
 ## Checks
 
@@ -56,16 +58,26 @@ In each script export AUTOMETTA_HOME and PHAT_CONTROLLER_HOME to the same direct
 
 ## Acceptance criteria
 
-1. Both seats run the Checks. All four smokes complete their original assertions with fresh fixture readings. Each worker and verifier sees matching private homes under the smoke's temporary tree. Caller homes stay empty.
-2. The default Check also gives Chrome stale caller quota. Its workers must see a fresh private Claude snapshot and complete the original GUI, manifest and token cases. The verifier checks the full diff for unchanged assertions including the panel, cleanup and normal quota admission. Record the two existing block digests before and after with `scripts/check-contract-test-gate.sh print` on the effort and MCP scripts.
+1. Both seats run the Checks. All four smokes complete their original assertions with fresh fixture readings. All spawns in a smoke, including the effort panel, see the same private home under that smoke's temporary tree. Caller homes stay empty.
+2. The default Check also gives Chrome stale caller quota. Its workers must see a fresh private Claude snapshot and complete the original GUI, manifest and token cases. The harness supplies a private 20% hold reserve, so a missing controller mandate cannot silently disable this check.
+3. The independent verifier runs `git diff <dispatch-base-sha> -- scripts` and inspects the four complete scripts. Record file and line evidence for each item below. Missing evidence or a violation fails acceptance.
+   - Confirm each home and the Chrome quota directory are inside the existing temporary tree, removed by EXIT on success and failure. Confirm original argv assertions, stubs and panel calls remain intact.
+   - Confirm Chrome itself exports AUTOMETTA_CLAUDE_LIVE_READ=0 before spawning, even without the harness. Record the fixture utilisation and timestamp source. All declared windows must have low usage below the fixture hold threshold and be current. Check the original subscription gate still runs without new overrides in any smoke. The existing effort-only reserve override may remain.
+   - Compare the effort and MCP block digests on the dispatch base and candidate using `scripts/check-contract-test-gate.sh print` for each file. Confirm both NONE markers remain unchanged in the diff.
 
 ## Contract test
 
 - **Test file:** `scripts/smoke-isolation-contract-smoke.sh`
-- **Assertions digest:** `sha256:e31c6fded32ec667d4779ef7d1c40655567da535d2962820a16551780e1630df`
-- **Oracle proof:** On `48620fce` the default Check exited 1 at effort-flags with inherited or split controller home. Running the same smoke with `quota` independently rejected Chrome for both inherited homes and a missing private fresh Claude snapshot.
-- **Residual risk:** An empty caller home alone could hide a skipped dispatch. The probe observes copied spawn entry points before cleanup and requires both roles and each original success line.
-- **Preparation receipt:** Harness class. Claims close at the four fixture setups. Spawn and quota consumers need no edits. Both labelled regressions passed on `48620fce` with disposable homes, fresh quota and live reads off. The historical effort failure in `docs/reviews/2026-12-11-wave-2-baseline.md` is covered here with valid future resets. Batch owner to attach the independent review, usage and final admission replay.
+- **Assertions digest:** `sha256:16fc2381c446b6f091fbcafa99f21a5b82eee42bed4962a28d3b44d199ee76d5`
+- **Oracle proof:** On `9167207c` with the revised probe the default Check exited 1 at effort-flags with inherited or split controller home. Running the same smoke with `quota` independently rejected Chrome for both inherited homes and a missing private fresh Claude snapshot.
+- **Residual risk:** The probe checks that argument two is an absolute fixture repo ending in `/repo`. It assumes no landing order with 296. The verifier checks the copied worker, verifier and panel interfaces against their call sites on the actual base. A changed interface invalidates the probe and must be reported before judging isolation. Criterion 3 covers details the outer environment can mask.
+- **Preparation receipt:** Harness class. Claims close at the four fixture setups. Spawn and quota consumers need no edits. Both labelled regressions passed again on `9167207c` with disposable homes, fresh quota and live reads off. The historical effort failure in `docs/reviews/2026-12-11-wave-2-baseline.md` is covered here with valid future resets. Batch owner retains the shared baseline, parity, usage and final replay.
+
+## Cold read disposition
+
+The first oracle (`sha256:e31c6fded32ec667d4779ef7d1c40655567da535d2962820a16551780e1630df`) lacked a passing isolation control. Its regression mode checks the original assertions only. The revised probe requires one home per smoke and a panel witness. An allowlist excludes host admission flags, mandate, stale limit and clock. The Chrome worker probe rejects bypass flags and mandate substitution.
+
+On `9167207c` with the revised probe, a disposable copy of all four smokes exported one controller directory per temporary tree. Chrome alone added a private snapshot with 1% usage, current fetched_at and future resets for both windows, with live reads off. The unmodified default Check on that copy exited 0 despite caller settings AUTOMETTA_RESERVE_GATED=1, AUTOMETTA_IGNORE_RESERVE=1, AUTOMETTA_IGNORE_PACE=1, a foreign mandate, a zero stale limit and a clock set to epoch second 1. Adding AUTOMETTA_IGNORE_RESERVE=1 inside the Chrome copy made the quota case exit 1 with `Chrome admission override`. No control edits ship.
 
 ## Budget
 
