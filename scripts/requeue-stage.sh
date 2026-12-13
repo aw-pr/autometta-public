@@ -195,19 +195,31 @@ if [ -n "$preserved_sha" ]; then
   echo "requeue: preserved ${stage_id} attempt at ${preserved_sha} (${preserved_branch:-wip ref})"
 fi
 
-# Kill any live agent working this stage, then drop its registration.
+# Keep the original registration in case heartbeat retires it during termination.
+retired_registration=false
 for agent_file in "$repo_root"/state/active-agents/*.json; do
   [ -f "$agent_file" ] || continue
-  card_path="$(jq -r '.card_path // ""' "$agent_file")"
+  registration="$(jq -c '.' "$agent_file")"
+  card_path="$(jq -r '.card_path // ""' <<<"$registration")"
   if [ -n "$card_path" ] && [ "$(basename "$card_path" .md)" = "$stage_id" ]; then
-    pid="$(jq -r '.pid // 0' "$agent_file")"
+    pid="$(jq -r '.pid // 0' <<<"$registration")"
     if [ "$pid" -gt 0 ] && kill -0 "$pid" 2>/dev/null; then
       kill "$pid" 2>/dev/null || true
       sleep 1
       kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
       echo "requeue: killed live agent pid $pid for $stage_id"
     fi
+    python3 -B -c '
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from lifecycle_events import agent_event
+
+agent_event(sys.argv[2], json.load(sys.stdin), finished=True)
+' "$script_dir/lib" "$repo_root" <<<"$registration" || true
     rm -f "$agent_file"
+    retired_registration=true
   fi
 done
 
@@ -294,6 +306,10 @@ if [ "$keep_budget" = false ] && [ -f "$budget_json" ]; then
 fi
 
 rm -f "$repo_root/state/repair-claims/$stage_id.json" || echo "requeue: obsolete repair claim file could not be removed" >&2
+if [ "$retired_registration" = true ]; then
+  bash -ec 'source "$1"; request_fleet_tick "$2"' requeue-scan \
+    "$script_dir/subscribers.sh" "$repo_root" || true
+fi
 echo "requeue: $stage_id in $repo_root reset to pending; stale envelopes purged."
 echo "requeue: next tick dispatches a fresh worker. If the card was re-briefed,"
 echo "requeue: make sure the re-brief references committed work, not the tree."
