@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Astra 6.3 orchestrates the approved batch. Sol 6.2 handles the bounded change and Opus 5.5 independently checks the evidence and policy boundaries. Both dispatches use high effort and subscription routes.
 - **Open decisions:** none
-- **Cold read:** Pending independent Claude review by the operator before admission.
+- **Cold read:** Claude Opus, 13 December 2026, read1.review at combined revision `77e029b2`. Read-only review, no execution. See disposition below.
 - **Path claims:** scripts/readiness-headroom.sh, skills/autometta-card-review/SKILL.md, skills/autometta-run-design/SKILL.md
 
 ## Surfacing concern
@@ -33,6 +33,8 @@ Show the operator how many work ticks a proposed batch would leave or lack and w
 ## Inputs (read these in your own context)
 
 - `scripts/budget.sh`, budget_increment_tick, budget_check_caps and budget_ensure_window.
+- `scripts/tick.sh`, work versus idle polling and budget_increment_tick calls.
+- `docs/runbook.md`, token-only pre-queue command and exit codes.
 - `scripts/readiness-headroom.sh` and both admission guides named below.
 - `scripts/scoped-headroom-contract-smoke.sh`, exact four-argument JSON compatibility.
 
@@ -44,7 +46,19 @@ Show the operator how many work ticks a proposed batch would leave or lack and w
 
 ## Constraints
 
-Use recorded clock_tick_cap and clock_ticks_used for today's UTC window. Remaining is unused capacity floored at zero. Subtract demand from remaining, reporting the positive balance or the deficit as nonnegative projected_remaining and shortfall respectively. Give the next UTC midnight as YYYY-MM-DDT00:00:00Z. Reject invalid estimates (anything except unsigned decimal integers) or missing usage when forecasting. Keep four-argument output unchanged. Never write state, roll the window, change enforcement, alter a cap or grant dispatch authority.
+WORK_TICKS is the operator's estimate of work-charging ticks left to run in this UTC day. Count expected dispatch and in-flight supervision ticks, including planned repairs, once per work tick. Exclude idle polling. There is no fixed charge per stage. Both guides must give the basis and an example such as five planned work ticks plus two for repairs giving 7.
+
+Keep the four-argument command, JSON keys, values and exit codes unchanged even when tick data is missing or stale. With five arguments retain those token figures, including recorded spend on a stale day. Only the tick forecast projects the new day. Explain that distinction in both guides.
+
+| Five-argument input | Exit and stdout |
+|---|---|
+| Invalid estimate, including negative or non-decimal WORK_TICKS | 2, empty stdout. Accept ASCII digits including 0 and leading zeroes. Read 007 as decimal 7. |
+| Unknown token spend | 1, legacy unknown-spend JSON with `ticks: null`. |
+| Missing or invalid tick data | 1, unchanged token report with `ticks: null`. Require a positive integer clock_tick_cap, nonnegative integer clock_ticks_used and a valid window_started_at UTC date (YYYY-MM-DD) no later than today. Strings and booleans are invalid counters. |
+| Today's window | 0, even for a shortfall. Use recorded cap and usage. |
+| Valid earlier window | 0, model the next tick's daily reset in memory. Use the recorded cap and zero used, even if yesterday reached the cap. |
+
+For valid forecasts give the next midnight after today's UTC date as reset_at (YYYY-MM-DDT00:00:00Z). Remaining is cap less used floored at zero. Subtract demand from remaining and report the positive balance or deficit as nonnegative projected_remaining and shortfall respectively. If already over cap, retain actual usage and count only unmet new demand as shortfall. Never write state, roll the stored window, change enforcement, alter a cap or grant dispatch authority.
 
 ## Checks
 
@@ -55,16 +69,21 @@ Use recorded clock_tick_cap and clock_ticks_used for today's UTC window. Remaini
 
 ## Acceptance criteria
 
-1. Both seats run the Checks. With 96 of 100 work ticks used and 700 idle ticks, demand 7 reports 4 left now, 0 projected and 3 short, exit 0. Demand 2 leaves 2 with no deficit. Both report next UTC midnight and preserve the budget. Negative demand and absent work usage fail. Legacy token and drain behaviour stays green.
-2. The independent verifier runs `git diff <dispatch-base-sha>` and compares both instructions with the helper and the named budget functions. Cite the estimate basis, reset, advisory status and unchanged enforcement. Fail for contradictory guidance or any write or policy change.
+1. Both seats run the Checks. With 96 of 100 work ticks used and 700 idle ticks, demand 7 leaves 0 projected and 3 short. Demand 2 leaves 2. Yesterday's 100/100 projects 0 used and 93 left for demand 7. Today's 102/100 leaves 0 and 7 short. Require the exact JSON, exits, unchanged budget and guide commands tested by the frozen smoke.
+2. The independent verifier runs `git diff <dispatch-base-sha>` and compares both guides with the named budget and tick functions. Cite the work estimate example, stale-day distinction, reset timing and advisory wording in each. Trace the helper's read-only cap resolution and reject even transient state writes, a reset call, mutation of drains or any enforcement change. Check 4 protects existing preparation trial wording only.
+3. The independent verifier uses the smoke's disposable budget and environment. Run `scripts/readiness-headroom.sh "$repo" 1000 1100 50` alone and with a fifth argument of 0. Record both JSON results and exits. Both must exit 0 with token shortfalls 10, 110 and 160 and identical token fields. Only the latter adds ticks (demand 0, projected_remaining 4, shortfall 0). Repeat both with CARD set to `bad` and require exit 2 and empty stdout. With valid token inputs and WORK_TICKS 7, separately try a zero cap, boolean usage, malformed date and tomorrow's date. Require exit 1 and null ticks with unchanged token figures in each case. Record commands, fixtures and actual outputs. Missing evidence or a mismatch fails acceptance.
+
+## Cold read disposition
+
+The review identified a stale-day false pass and unspecified inputs. The table, tick source and fixtures now settle these. The smoke isolates HOME, controller and environment, and repeats a fixture once only if UTC midnight crosses the invocation. The runbook describes the still-supported token-only interface, so it stays outside claims. Criterion 3 verifies that documented behaviour alongside the extension. The reviewer could not execute checks. The author reran the targeted baseline below. The operator owns shared baseline comparison, parity and final replay on the admission revision.
 
 ## Contract test
 
 - **Test file:** `scripts/tick-headroom-contract-smoke.sh`
-- **Assertions digest:** `sha256:578016f82814801695ea97796ac02dceb8566c5f1a6ae2f1670ad650c74f08a7`
-- **Oracle proof:** On `48620fce`, the red Check exited 1 at “advisory batch work tick estimate rejected” because the helper accepts only four arguments. Negative cross-checks distinguish shortfall from rejection and unknown usage from zero.
-- **Residual risk:** The date fixture uses the host UTC clock. Check for midnight rollover if the window changes during the smoke.
-- **Preparation receipt:** Harness class. Claims traced through both callers and budget functions. On `48620fce` all three green Checks exited 0 locally, including seven trial cases and the exact legacy JSON comparison. Only the listed regressions cover the selected cases. Other contracts are outside this focused rehearsal. Full-suite status is unverified. The operator records the cold read and final admission replay separately.
+- **Assertions digest:** `sha256:86afc8ffbf817b69d2da0ffdd62f2a74fb2e8638a53ad45e7d1ef4b7fe2d1c5c`
+- **Oracle proof:** On `8213f0bb` the revised smoke exited 1 at “advisory shortfall: exit 2, expected 0”. The helper takes only four arguments. A synthetic stale-day report passed in isolation. Substituting yesterday's usage, a wrong reset or a false shortfall separately failed.
+- **Residual risk:** A final byte comparison cannot detect a transient write. Criterion 2 requires independent inspection. Criterion 3 covers additional input boundaries and token parity.
+- **Preparation receipt:** Harness class. Claims traced through both guides, tick accounting, budget functions and the runbook. On `8213f0bb` all three green Checks exited 0 locally, including seven trial cases and the exact legacy JSON comparison. Both legacy controls in the revised smoke also passed in isolation. Focused rehearsal only.
 
 ## Budget
 
