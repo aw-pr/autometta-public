@@ -33,16 +33,26 @@
 # invented identity is a permanent wrong line. Claude chats get theirs from
 # `agent-whoami --model '<model id>'`; Codex chats from `agent-whoami`.
 #
-# A non-empty $PROPOSALS_LEDGER_PATH overrides the ledger path (smokes point
-# it at a temp file). Without it, write verbs require this script's tree to
-# be a git checkout. Exit 0 on success, 1 when a check fails, 2 on a usage error.
+# Every verb reads and writes one ledger: memory/proposals.jsonl under the
+# effective Autometta root (resolve-root.sh: a usable $AUTOMETTA_ROOT, then a
+# usable controller autometta_root, then this script's own tree). A non-empty
+# $PROPOSALS_LEDGER_PATH names the ledger instead (smokes point it at a temp
+# file) and exempts write verbs from the guard; `lint FILE` reads FILE. Without
+# that override a write verb refuses, before any lookup, lock or append, unless
+# this script's tree is a git checkout and is physically the effective root.
+# A write is never redirected. Exit 0 on success, 1 when a check fails, 2 on a
+# usage error.
 set -euo pipefail
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 schema_path="$repo_root/schemas/proposals-ledger.json"
-ledger_path="${PROPOSALS_LEDGER_PATH:-$repo_root/memory/proposals.jsonl}"
+# shellcheck source=./resolve-root.sh
+source "$script_dir/resolve-root.sh"
+autometta_resolve_root "$repo_root"
+ledger_root="$AUTOMETTA_ROOT_RESOLVED"
+ledger_path="${PROPOSALS_LEDGER_PATH:-$ledger_root/memory/proposals.jsonl}"
 
 usage() {
   sed -n '/^# Usage:/,/^#$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
@@ -95,16 +105,29 @@ lint_ledger() {
 }
 
 match_lessons() {
-  # shellcheck source=./resolve-root.sh
-  source "$script_dir/resolve-root.sh"
-  autometta_resolve_root "$repo_root"
   local key path
   local registry=()
   while IFS= read -r -d '' key && IFS= read -r -d '' path; do
     registry+=("$key" "$path")
   done < <(subscriber_entries)
-  read_ledger "${PROPOSALS_LEDGER_PATH:-$AUTOMETTA_ROOT_RESOLVED/memory/proposals.jsonl}" \
-    match "$AUTOMETTA_ROOT_RESOLVED" "${#registry[@]}" ${registry[@]+"${registry[@]}"} "$@"
+  read_ledger "$ledger_path" \
+    match "$ledger_root" "${#registry[@]}" ${registry[@]+"${registry[@]}"} "$@"
+}
+
+# Write verbs run only from the tree that owns the selected ledger. A packaged
+# copy is refused outright, naming its own ledger path, before roots are
+# compared; a checkout that is not physically the effective root (a batch
+# clone, or a linked worktree while another root wins) is refused naming both.
+# Neither refusal falls through to another ledger.
+guard_ledger_write() {
+  [[ -z "${PROPOSALS_LEDGER_PATH:-}" ]] || return 0
+  autometta_root_is_checkout "$repo_root" ||
+    die "refusing to write $repo_root/memory/proposals.jsonl outside a git checkout. Set autometta_root: in the controller config and use autometta proposals, or set PROPOSALS_LEDGER_PATH."
+  local own effective
+  own="$(cd "$repo_root" && pwd -P)"
+  effective="$(cd "$ledger_root" && pwd -P)"
+  [[ "$own" == "$effective" ]] ||
+    die "refusing to write from $own: the effective root is $effective ($AUTOMETTA_ROOT_ORIGIN) and its memory/proposals.jsonl is the canonical ledger. Use autometta proposals or $effective/scripts/proposals.sh, or set PROPOSALS_LEDGER_PATH to name a ledger."
 }
 
 read_ledger() {
@@ -499,7 +522,7 @@ list_unlifted() {
   while IFS= read -r -d '' _ && IFS= read -r -d '' path; do
     repos+=("$path")
   done < <(subscriber_entries)
-  python3 - "$ledger_path" "$(basename "$repo_root")" ${repos[@]+"${repos[@]}"} <<'PY'
+  python3 - "$ledger_path" "$(basename "$ledger_root")" ${repos[@]+"${repos[@]}"} <<'PY'
 import hashlib, json, subprocess, sys
 from datetime import datetime
 from pathlib import Path
@@ -661,14 +684,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$verb" in
-  add|approve|reject|merge|card|land|dismiss)
-    if [[ -z "${PROPOSALS_LEDGER_PATH:-}" ]]; then
-      # shellcheck source=./resolve-root.sh
-      source "$script_dir/resolve-root.sh"
-      autometta_root_is_checkout "$repo_root" ||
-        die "refusing to write $ledger_path outside a git checkout. Set autometta_root: in the controller config and use autometta proposals, or set PROPOSALS_LEDGER_PATH."
-    fi
-    ;;
+  add|approve|reject|merge|card|land|dismiss) guard_ledger_write ;;
 esac
 
 case "$verb" in

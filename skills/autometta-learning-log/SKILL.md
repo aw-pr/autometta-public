@@ -102,11 +102,19 @@ autometta proposals add --agent "$(agent-whoami --model '<model id>')" \
   means the helper does not know your model: stop and tell the operator,
   never type an identity by hand. Pass it inline as above; an exported
   variable does not survive between tool calls in every harness.
-- **Which ledger.** `autometta proposals` runs the checkout named by
-  `autometta_root:` in `$AUTOMETTA_HOME/config.yaml`; inside the checkout,
-  `scripts/proposals.sh` is the same thing. The Homebrew copy refuses to write
-  unless `PROPOSALS_LEDGER_PATH` names a ledger. Check it once per session:
-  `grep '^autometta_root:'
+- **Which ledger.** Every verb uses `memory/proposals.jsonl` under the
+  effective root: a usable `AUTOMETTA_ROOT`, else `autometta_root:` in
+  `$AUTOMETTA_HOME/config.yaml`, else the script's own tree. Write through the
+  canonical writer: `autometta proposals`, from anywhere, or that root's own
+  `scripts/proposals.sh`. Invoking a batch clone's or another worktree's
+  `scripts/proposals.sh` directly still reads the canonical ledger, but a
+  write verb there refuses with exit 1, names both roots and is never
+  redirected; rerun it through the launcher. The Homebrew copy refuses to
+  write even when the config names a checkout. Only with no usable override
+  or controller root does a checkout write its own local ledger. A non-empty
+  `PROPOSALS_LEDGER_PATH` names a ledger and lifts the guard; keep it for
+  temporary test ledgers, since lines there never reach the canonical one.
+  Check the root once per session: `grep '^autometta_root:'
   "${AUTOMETTA_HOME:-$HOME/.autometta}/config.yaml"`.
 - **title**: the change in under about 80 characters ("Pause a limit refusal
   to the window reset, not a blind hour"), not the symptom ("worker paused
