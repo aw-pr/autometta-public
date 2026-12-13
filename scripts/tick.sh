@@ -3861,7 +3861,9 @@ recovery_attempt_available() {
   [[ -f "$card_path" ]] || return 0
   limit="$(sed -n 's/^- \*\*Recovery attempts:\*\* //p' "$card_path")"
   attempt="$(sed -n 's/^- \*\*Recovery attempt:\*\* //p' "$card_path")"
-  limit="${limit:-3}"
+  if [[ -z "$limit" ]]; then
+    limit="$(python3 -B "$script_dir/lib/reassessment.py" recovery-default)" || return 1
+  fi
   attempt="${attempt:-1}"
   [[ "$limit" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 1
   [[ ${#limit} -le 6 && ${#attempt} -le 6 ]] || return 1

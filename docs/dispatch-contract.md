@@ -81,7 +81,7 @@ them; the template itself writes `Recovery attempts`, `Recovery attempt`,
 | `Worker effort`, `Verifier effort` | The CLI or transport default | `low`, `medium` or `high`. |
 | `Effort approved` | None | Quotes the operator's request. Required beside any effort line set to `xhigh` or `max`. |
 | `Operator criteria` | The verifier judges every criterion | Comma-separated criterion numbers the operator checks. The verifier records `OPERATOR` for them. See [verification.md](verification.md#verdict-values). |
-| `Recovery attempts`, `Recovery attempt` | The template writes 10 and 1. On an older card without the lines, the fix-round ceiling assumes 10 and 1, while the mechanical retry and reassessment assume a limit of 3. | Total worker attempts allowed, and the current one. |
+| `Recovery attempts`, `Recovery attempt` | The template writes 10 and 1. On an older card without the lines, the fix-round ceiling, the mechanical retry and reassessment all assume 10 and 1 at their next evaluation. The ceiling of 10 comes from one default in `scripts/lib/reassessment.py`. | Total worker attempts allowed, and the current one. |
 | `Fix rounds` | The attempts left | Round ceiling for the fix loop, 0 to 100. |
 | `Loop allowance` | Three times the leading figure in `Spend basis` | Spend bound for the fix loop. |
 | `Spend basis` | None; required for a fix loop | Budget line that begins with a token figure such as `4M`, then the reasoning. |

@@ -11,6 +11,9 @@ import subprocess
 import sys
 import tempfile
 
+# Total implementation attempts, counting the first, when a card omits the ceiling.
+RECOVERY_ATTEMPTS_DEFAULT = 10
+
 
 def require(condition, message):
     if not condition:
@@ -99,6 +102,10 @@ def number(card, key, default):
     return int(value)
 
 
+def recovery_ceiling(card):
+    return number(card, "Recovery attempts", RECOVERY_ATTEMPTS_DEFAULT)
+
+
 def loop_field(card, name):
     values = re.findall(r"^- \*\*" + re.escape(name) + r":\*\*[ \t]*(.*)$", card, re.M)
     require(len(values) <= 1, "duplicate " + name)
@@ -170,7 +177,7 @@ def verifier_intake(path, original, card):
 
 
 def fixer_round_limit(card, loop=None):
-    limit = max(0, number(card, "Recovery attempts", 10) - number(card, "Recovery attempt", 1))
+    limit = max(0, recovery_ceiling(card) - number(card, "Recovery attempt", 1))
     value = loop_field(card, "Fix rounds")
     if value is not None:
         digits = re.fullmatch(r"0*([0-9]{1,3})", value)
@@ -417,8 +424,8 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
         require(refusal != "author", "candidate author differs from the dispatched fixer")
         require(log_only, "append the fixer's Recovery log")
     else:
-        limit = number(previous_card, "Recovery attempts", 3)
-        require(number(current, "Recovery attempts", 3) == limit, "attempt limit changed")
+        limit = recovery_ceiling(previous_card)
+        require(recovery_ceiling(current) == limit, "attempt limit changed")
     used = number(previous_card, "Recovery attempt", 1)
     implementation_attempt = used + int(route == "repair" and not fixer)
     require(number(current, "Recovery attempt", 1) == implementation_attempt,
@@ -582,6 +589,9 @@ def inspect_fix_envelope(path, expected, plan, started):
 
 
 def main():
+    if sys.argv[1:] == ["recovery-default"]:
+        print(RECOVERY_ATTEMPTS_DEFAULT)
+        return
     if sys.argv[1] == "operator-criteria":
         print(json.dumps(operator_criteria(Path(sys.argv[2]))))
         return
@@ -639,7 +649,7 @@ def main():
             review=review, repair_activity=current_view(repo, row), episode=binding, route="park", candidate=candidate, diagnosis="", evidence="", dispatch_before=None,
             verifier_cap=int(cap), verifier_attempts_left=attempts_left,
             implementation_attempt=number(card.read_text(), "Recovery attempt", 1),
-            implementation_cap=number(card.read_text(), "Recovery attempts", 3),
+            implementation_cap=recovery_ceiling(card.read_text()),
             verifier_report=verdict_path, verdict=verdict_path,
             **({"not_judged_criteria": not_judged} if not_judged else {}),
             failed_criteria=[dict(id=c.get("id"), name=c.get("name"), verdict=c.get("verdict"),
