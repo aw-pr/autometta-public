@@ -393,6 +393,7 @@ def build_static_block(verifier_identity: str = VERIFIER_IDENTITY) -> str:
         .replace("<<orchestrator-identity>>", "verify-sdk.py")
         .replace("<<family-specific-notes-or-none>>", "None")
         .replace("<<evidence-directory>>", "none (include evidence in `additional_findings`)")
+        .replace("<<established-facts-section>>", "")
         # Replace stage-specific placeholders with descriptive labels so the
         # block remains valid prose without per-stage content.
         .replace("<<stage-id>>", "{stage_id}")
@@ -569,6 +570,22 @@ def contract_check_context(card: Path, base_tip: str | None = None, *, reassesse
     return receipt, 1
 
 
+def render_established_facts(stage_id: str, card: Path) -> str:
+    selector = Path(__file__).resolve().with_name("spawn-verifier.sh")
+    try:
+        result = subprocess.run(
+            [
+                "bash", str(selector), "--render-established-facts",
+                str(Path.cwd()), str(card), stage_id,
+            ],
+            capture_output=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    return result.stdout.decode("utf-8")
+
+
 def build_variable_block(
     stage_id: str,
     card: Path,
@@ -607,6 +624,8 @@ def build_variable_block(
     # The dispatcher passes its already-rendered snapshot through op-fetch.
     lessons = os.environ.get("AUTOMETTA_DISPATCH_LESSONS", "")
     lessons_section = f"{lessons}\n\n" if lessons else ""
+    facts = render_established_facts(stage_id, card)
+    facts_section = f"{facts}\n" if facts else ""
     return (
         "## Stage-specific context\n\n"
         f"- Stage id: `{stage_id}`\n"
@@ -618,6 +637,7 @@ def build_variable_block(
         f"{contract_context}\n"
         f"{partial_section}"
         f"{lessons_section}"
+        f"{facts_section}"
         "## Stage card with line numbers\n\n"
         f"{numbered(card, read_text(card))}\n"
         "## Worker artefacts with line numbers\n\n"

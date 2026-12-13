@@ -172,6 +172,8 @@ render_panel_prompt() {
   fi
   local tmpl="$work_dir/templates/verifier-prompt.md"
   [[ -f "$tmpl" ]] || tmpl="$script_dir/../templates/verifier-prompt.md"
+  local facts_section line
+  facts_section="$(bash "$script_dir/spawn-verifier.sh" --render-established-facts "$work_dir" "$card_path" "$stage_id")"
   sed \
     -e "s|<<stage-id>>|$(sed_replacement_escape "$stage_id")|g" \
     -e "s|<<stage-card-path>>|$(sed_replacement_escape "$card_path")|g" \
@@ -180,7 +182,13 @@ render_panel_prompt() {
     -e "s|<<verifier-tier>>|$(sed_replacement_escape "$PANELLIST_CODEX")|g" \
     -e "s|<<orchestrator-identity>>|spawn-verifier-panel.sh|g" \
     -e "s|<<family-specific-notes-or-none>>|Write the verifier artefact JSON to the artefact-path shown above. stdin redirect already applied.|g" \
-    "$tmpl"
+    "$tmpl" | while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ "$line" == '<<established-facts-section>>' ]]; then
+        [[ -z "$facts_section" ]] || printf '%s\n' "$facts_section"
+      else
+        printf '%s\n' "$line"
+      fi
+    done
   printf '\n\n%s\n' "$PANEL_CONTRACT_CONTEXT"
 }
 
