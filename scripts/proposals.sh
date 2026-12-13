@@ -284,6 +284,12 @@ def card_selectors(text):
             name, values = metadata.groups()
         elif section in ("Path claims", "Capabilities"):
             name, values = section, re.sub(r"^\s*[-*+]\s+", "", line)
+        elif section == "Constraints" and (claim := re.fullmatch(r"[ \t]*Path claims:(.*)", line)):
+            values = claim[1].rstrip()
+            # One closing full stop is sentence punctuation unless it sits inside backticks.
+            if values.endswith(".") and values.count("`") % 2 == 0:
+                values = values[:-1]
+            name = "Path claims"
         else:
             if section in ("Inputs", "Deliverables"):
                 candidates = re.findall(r"`([^`\n]+)`", line)
