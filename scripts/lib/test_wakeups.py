@@ -705,6 +705,38 @@ class WakeupPolicyTests(unittest.TestCase):
         state["owners"][str(repo)]["pending"] = None
         wakeups.save(state)
 
+    def test_pending_contains_only_the_escalation_and_ack_removes_its_binding(self):
+        repo = self.repos[0]
+        self.block(repo)
+        directory = self.root / "escalations"
+        script = wakeups.SCRIPTS / "escalations.sh"
+        with patch.dict(os.environ, AUTOMETTA_ESCALATIONS=str(directory), AUTOMETTA_NOTIFY="0"):
+            subprocess.run(["bash", "-c", 'source "$1"; escalation_write "$2" 01-card failed fixture',
+                            "test", script, repo], check=True, capture_output=True)
+            pending = directory / "pending"
+            document, = pending.glob("*.md")
+            self.assertEqual([p for p in pending.rglob("*") if p.is_file()], [document])
+            binding = directory / ".episodes" / (document.name + ".json")
+            episode = json.loads(binding.read_text())
+
+            def eligible():
+                return wakeups.aged_escalations([repo], set(), {}, self.now + 3600)
+
+            self.assertIn(episode, eligible())
+            binding.write_text(json.dumps("previous episode"))
+            self.assertFalse(eligible())
+            legacy = pending / ".episodes" / binding.name
+            legacy.parent.mkdir(exist_ok=True)
+            binding.rename(legacy)
+            self.assertFalse(eligible())
+            legacy.write_text(json.dumps(episode))
+            binding.write_text(json.dumps(episode))
+            self.assertIn(episode, eligible())
+            subprocess.run([script, "ack", document.stem], check=True, capture_output=True)
+            self.assertFalse(binding.exists())
+            self.assertFalse(legacy.exists())
+            self.assertFalse(eligible())
+
     def test_held_routine_reports_a_live_action_on_another_scope_of_the_chat(self):
         routine, action = self.repos
         self.routine(routine)

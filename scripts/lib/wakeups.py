@@ -423,11 +423,15 @@ def aged_escalations(repo_paths, fleet_actions, authority, now):
             episode = record["id"]
             if episode in fleet_actions or boundary > now:
                 continue
-            binding = path.parent / ".episodes" / (path.name + ".json")
-            try:
-                bound = json.loads(binding.read_text(encoding="utf-8"))
-                matches_episode = bound == episode
-            except FileNotFoundError:
+            # Read older bindings in place until their escalation is acknowledged.
+            for directory in (pending.parent, pending):
+                binding = directory / ".episodes" / (path.name + ".json")
+                try:
+                    matches_episode = json.loads(binding.read_text(encoding="utf-8")) == episode
+                    break
+                except FileNotFoundError:
+                    continue
+            else:
                 matches_episode = created >= boundary
             if not matches_episode:
                 continue

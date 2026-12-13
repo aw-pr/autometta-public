@@ -211,11 +211,11 @@ PY
     suffix=$((suffix + 1))
     path="$dir/pending/$base-$suffix.md"
   done
-  # Keep the broker's binding outside the escalation file's fixed layout.
-  if [[ -n "$episode" ]] && mkdir -p "$dir/pending/.episodes" \
-    && binding_tmp="$(mktemp "$dir/pending/.episodes/.write.XXXXXX")"; then
+  # Pending is scanned recursively by consumers counting escalation files.
+  if [[ -n "$episode" ]] && mkdir -p "$dir/.episodes" \
+    && binding_tmp="$(mktemp "$dir/.episodes/.write.XXXXXX")"; then
     printf '%s\n' "$episode" >"$binding_tmp" \
-      && mv "$binding_tmp" "$dir/pending/.episodes/${path##*/}.json" || true
+      && mv "$binding_tmp" "$dir/.episodes/${path##*/}.json" || true
   fi
   if [[ "${AUTOMETTA_NOTIFY:-1}" != 0 ]]; then
     osascript -e 'on run argv
@@ -298,7 +298,7 @@ escalations_main() {
         [[ ! -e "$dir/processed/$id.md" ]] || return 1
         printf '\nacked: %s\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$note" >> "$path" || return 1
         mv "$path" "$dir/processed/$id.md" || return 1
-        rm -f "$dir/pending/.episodes/$id.md.json" || true
+        rm -f "$dir/.episodes/$id.md.json" "$dir/pending/.episodes/$id.md.json" || true
       fi
       ;;
     *)
