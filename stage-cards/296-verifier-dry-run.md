@@ -67,7 +67,7 @@ Defer writes on the shared single route for both families, including cards decla
 - **Assertions digest:** `sha256:12a158c02344b57d884fa595d52854b732d452f6e243f5b05c0707baa5c23aa0`
 - **Oracle proof:** On `cc399ced` with the revised oracle, the default case exited 1 after rendering the prompt because the MCP file appeared. The seeded case independently exited 1 on changed state. The launch case exited 0 with both directories initially absent. The other three green Checks exited 0 on `48620fce`. The launcher, resolvers and both older smoke files match the reviewed `77e029b2` tree.
 - **Residual risk:** Snapshots miss transient writes. The launch fixture needs an existing ledger for the PID update, so it cannot prove resolution order with no state directory. Criterion 3 covers both gaps.
-- **Preparation receipt:** Harness class. Author traced claims and rehearsed focused regressions in the host shell. The operator owns shared baseline, parity, final replay on the admission revision and receipt. The earlier replay predates this revision.
+- **Preparation receipt:** Harness class. Author traced claims and rehearsed focused regressions in the host shell. Claims reviewed and focused regressions rehearsed. Shared baseline at `f9bd1de3` (160/181 green) and named exclusions in `docs/reviews/2026-12-13-batch-290-299-baseline.md`. The admission receipt records the final revision, host and sandbox replay and separate preparation usage.
 
 ## Budget
 

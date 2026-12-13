@@ -78,7 +78,7 @@ Both seats must run `bash scripts/panel-failure-criteria-contract-smoke.sh` unch
 - **Assertions digest:** `sha256:2ef44b73e3c2622b9d7840a69ca0a0815f30523519b01e67bac39bf393d250a5`
 - **Oracle proof:** On 48620fce the red Check exited 1 at panel empty leaked marker. A disposable CLI-output control passed the judge for both modes. Removing the SDK gate row failed at sdk populated rows. A leak confined to the direct renderer failed at renderer empty leaked marker.
 - **Residual risk:** The shared SDK seam avoids provider calls. Verify production wiring and the 291 diff independently.
-- **Preparation receipt:** Harness class. Claims checked against the consumers in Inputs. Labelled green regressions passed on `48620fce`. The batch owner records the shared baseline, exclusions and exact admission replay separately. Review findings are addressed here without claiming a second read.
+- **Preparation receipt:** Harness class. Claims checked against the consumers in Inputs. Labelled green regressions passed on `48620fce`. Claims reviewed and focused regressions rehearsed. Shared baseline at `f9bd1de3` (160/181 green) and named exclusions in `docs/reviews/2026-12-13-batch-290-299-baseline.md`. The admission receipt records the final revision, host and sandbox replay and separate preparation usage.
 
 ## Budget
 

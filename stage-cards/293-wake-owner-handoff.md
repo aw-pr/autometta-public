@@ -77,7 +77,7 @@ Use the following paragraph openings and terms so the frozen check locates each 
 - **Assertions digest:** `sha256:9a6022b5f0957bb8f6be08dca07e70989ea2662ad524eff766fa9774ff4b6997`
 - **Oracle proof:** With the revised probe on `220214cc` the default Check exited 1 at the missing Before enqueue paragraph. A disposable structural control passed. Seven single changes exited 1 each. They removed queue confirmation, removed the queue action, moved exact session or handoff authority to the wrong step, removed the status recheck, swapped steps or removed worker start evidence.
 - **Residual risk:** Paragraph checks establish location and vocabulary. Criterion 2 independently checks meaning, evidence sources, authority and preservation of existing guidance.
-- **Preparation receipt:** Harness class. Claims close at section 6. Both new green cases and the three retained regressions exited 0 offline on `220214cc`. Batch owner retains shared baseline, parity, usage and final replay.
+- **Preparation receipt:** Harness class. Claims close at section 6. Both new green cases and the three retained regressions exited 0 offline on `220214cc`. Batch owner retains shared baseline, parity, usage and final replay. Claims reviewed and focused regressions rehearsed. Shared baseline at `f9bd1de3` (160/181 green) and named exclusions in `docs/reviews/2026-12-13-batch-290-299-baseline.md`. The admission receipt records the final revision, host and sandbox replay and separate preparation usage.
 
 ## Cold read disposition
 

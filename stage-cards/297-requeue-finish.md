@@ -73,7 +73,7 @@ Only after a successful pending reset and applicable budget handling, request a 
 - **Assertions digest:** `sha256:82fd8493f85804f1e5d8590f522340802e89391c9503d17e23bb21e6f22139bb`
 - **Oracle proof:** On `d8090d07` with the revised smoke, all three reds exited 1 after the reset and sibling assertions. The enabled case lacked both outputs. Disabled and capped lacked the notice, with no scan and the expected exits 0 and 3 respectively. All three green Checks exited 0. Separate helper controls satisfied the enabled and disabled assertions. Injected pending directories failed disabled and unmatched controls.
 - **Residual risk:** Final files cannot prove publication order, live process handling or advisory failure behaviour. Criterion 3 assigns these to independent review.
-- **Preparation receipt:** Harness class. Author traced claims and rehearsed the focused Checks in the host shell. The operator owns shared baseline, parity, final replay and admission receipt. Earlier replay predates this revision.
+- **Preparation receipt:** Harness class. Author traced claims and rehearsed the focused Checks in the host shell. Claims reviewed and focused regressions rehearsed. Shared baseline at `f9bd1de3` (160/181 green) and named exclusions in `docs/reviews/2026-12-13-batch-290-299-baseline.md`. The admission receipt records the final revision, host and sandbox replay and separate preparation usage.
 
 ## Budget
 

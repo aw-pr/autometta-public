@@ -71,7 +71,7 @@ Add guidance only. In each subsection, describe a context warning such as losing
 - **Assertions digest:** `sha256:6142c33e30ef614fe8af3587ae252c543b144540e12496f2f321d055aa6e5c08`
 - **Oracle proof:** On 48620fce the red Check exited 1 at yolo missing Context handover guidance. Disposable sections in both skills passed. Separate mutations replacing the Recovery log with a run log, changing eight hours to nine or requiring a fresh chat each failed its named check.
 - **Residual risk:** Text checks cannot decide whether a later sentence contradicts the original mandate. The verifier must reconcile the three cases against both complete skills. Exclude 233 case 1 from this card’s green gate only. Preserve that known red in the shared comparison and fail on any new regression.
-- **Preparation receipt:** Harness class. Claims checked against the consumers in Inputs. Labelled green regressions passed on `48620fce`. The batch owner records the shared baseline, exclusions and exact admission replay separately. Review findings are addressed here without claiming a second read.
+- **Preparation receipt:** Harness class. Claims checked against the consumers in Inputs. Labelled green regressions passed on `48620fce`. Claims reviewed and focused regressions rehearsed. Shared baseline at `f9bd1de3` (160/181 green) and named exclusions in `docs/reviews/2026-12-13-batch-290-299-baseline.md`. The admission receipt records the final revision, host and sandbox replay and separate preparation usage.
 
 ## Budget
 

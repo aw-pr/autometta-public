@@ -83,7 +83,7 @@ The review identified a stale-day false pass and unspecified inputs. The table, 
 - **Assertions digest:** `sha256:86afc8ffbf817b69d2da0ffdd62f2a74fb2e8638a53ad45e7d1ef4b7fe2d1c5c`
 - **Oracle proof:** On `8213f0bb` the revised smoke exited 1 at “advisory shortfall: exit 2, expected 0”. The helper takes only four arguments. A synthetic stale-day report passed in isolation. Substituting yesterday's usage, a wrong reset or a false shortfall separately failed.
 - **Residual risk:** A final byte comparison cannot detect a transient write. Criterion 2 requires independent inspection. Criterion 3 covers additional input boundaries and token parity.
-- **Preparation receipt:** Harness class. Claims traced through both guides, tick accounting, budget functions and the runbook. On `8213f0bb` all three green Checks exited 0 locally, including seven trial cases and the exact legacy JSON comparison. Both legacy controls in the revised smoke also passed in isolation. Focused rehearsal only.
+- **Preparation receipt:** Harness class. Claims traced through both guides, tick accounting, budget functions and the runbook. On `8213f0bb` all three green Checks exited 0 locally, including seven trial cases and the exact legacy JSON comparison. Both legacy controls in the revised smoke also passed in isolation. Claims reviewed and focused regressions rehearsed. Shared baseline at `f9bd1de3` (160/181 green) and named exclusions in `docs/reviews/2026-12-13-batch-290-299-baseline.md`. The admission receipt records the final revision, host and sandbox replay and separate preparation usage.
 
 ## Budget
 

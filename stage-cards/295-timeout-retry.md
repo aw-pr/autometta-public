@@ -84,7 +84,7 @@ This delivers shared guidance only. A subscriber using a vendored template needs
 - **Assertions digest:** `sha256:090d7e3a86776d0b9398aed940414d29f81f8fed32d7c6444bd4cb0246785240`
 - **Oracle proof:** On `5caf9b9e` the revised smoke exited 1 because item 6 lacks a regression retry instruction. An in-memory wording control passed. Removing “once”, “no assertion failure”, “report both runs”, “otherwise record FAIL”, “subscriber suite”, “never retry the freeze check” or “concurrency probes” individually failed, as did changing the lock limit to 30 seconds.
 - **Residual risk:** Phrase presence cannot settle meaning. Criterion 2 requires independent assessment against items 6, 9 and 11.
-- **Preparation receipt:** Harness class. Claims traced through CLI, panel and SDK template readers. All three green Checks exited 0 locally at `5caf9b9e`, including the dry-run renderer and the single schema-and-text case. Focused rehearsal only. The operator owns shared baseline comparison, parity and final replay on the admission revision.
+- **Preparation receipt:** Harness class. Claims traced through CLI, panel and SDK template readers. All three green Checks exited 0 locally at `5caf9b9e`, including the dry-run renderer and the single schema-and-text case. Claims reviewed and focused regressions rehearsed. Shared baseline at `f9bd1de3` (160/181 green) and named exclusions in `docs/reviews/2026-12-13-batch-290-299-baseline.md`. The admission receipt records the final revision, host and sandbox replay and separate preparation usage.
 
 ## Budget
 
