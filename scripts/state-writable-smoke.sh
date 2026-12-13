@@ -60,6 +60,10 @@ autometta_root="$(autometta_self_root "$script_dir")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+export AUTOMETTA_HOME="$tmp/controller"
+export PHAT_CONTROLLER_HOME="$AUTOMETTA_HOME"
+mkdir -p "$AUTOMETTA_HOME"
+
 printf '== state argv construction (card 29) ==\n' >&2
 
 if ! declare -f codex_state_argv_for_repo >/dev/null 2>&1; then
