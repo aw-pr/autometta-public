@@ -5,9 +5,14 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/298-verifier-facts.md
 cd "$tmp"
+for key in "${!AUTOMETTA_@}" "${!PHAT_CONTROLLER_@}"; do unset "$key"; done
+unset CODEX_HOME CLAUDE_CONFIG_DIR OP_SERVICE_ACCOUNT_ENV OPENAI_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+export HOME="$PWD/home" XDG_CONFIG_HOME="$PWD/home/.config" AUTOMETTA_ROOT="$root"
+export AUTOMETTA_CLAUDE_TRANSPORT=cli AUTOMETTA_CLAUDE_MODE=subscription AUTOMETTA_CODEX_MODE=subscription
+export AUTOMETTA_NOTIFY=0 AUTOMETTA_WAKEUPS=0
 export AUTOMETTA_HOME="$PWD/home" PHAT_CONTROLLER_HOME="$PWD/home" AUTOMETTA_DRY_RUN=1
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-unset AUTOMETTA_VERIFIER_PANEL AUTOMETTA_DISPATCH_LESSONS FACTS_LEDGER_PATH
+unset FACTS_LEDGER_PATH
 mkdir home templates stage-cards memory
 cp "$root/templates/verifier-prompt.md" templates/
 card=stage-cards/90-alpha.md
@@ -42,6 +47,15 @@ FACTS
   fi
   bash "$root/scripts/spawn-verifier.sh" "$PWD/$card" "$PWD" > "$mode.cli"
   bash "$root/scripts/spawn-verifier-panel.sh" "$PWD/$card" "$PWD" > "$mode.panel"
+  (
+    work="$PWD"
+    script_dir="$root/scripts"
+    PANELLIST_CODEX='Fixture'
+    PANEL_CONTRACT_CONTEXT='Fixture contract context.'
+    eval "$(awk '/^sed_replacement_escape\(\) \{/,/^\}/; /^render_panel_prompt\(\) \{/,/^\}/' "$script_dir/spawn-verifier-panel.sh")"
+    cd "$HOME"
+    render_panel_prompt "$work/$card" "$work" 90-alpha "$work/state/verifiers/90-alpha.panel/codex.json" 0
+  ) > "$mode.renderer"
   python3 -I -B - "$root/scripts/verify-sdk.py" "$card" "$mode" <<'PY'
 import runpy, sys
 from pathlib import Path
@@ -62,7 +76,7 @@ rows = ['2026-11-03 | 90-alpha | failed-criterion | alpha & total | a',
         '2026-11-02 | 89-beta | verified-by | gate witness | b',
         '2026-11-04 | 88-other | failed-criterion | near witness | c']
 check(Path('empty.static').read_bytes()==Path('populated.static').read_bytes(), 'SDK static changed')
-for route in ('cli','panel','sdk'):
+for route in ('cli','panel','renderer','sdk'):
     for mode in ('empty','populated'):
         label = route+' '+mode
         parts = ('static','variable') if route=='sdk' else (route,)

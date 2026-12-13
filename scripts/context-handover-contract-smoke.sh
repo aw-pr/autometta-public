@@ -19,14 +19,22 @@ for name in ('yolo','autometta-escalations'):
     section = next((s for s in sections if s.splitlines()[0].strip().lower() == 'context handover'), '')
     require(section, r'\n\s*\S', name+' missing Context handover guidance')
     body = flat(section.partition('\n')[2])
-    for pattern in (r'compact|los[et]|lost|context pressure|cannot recall',
-                    r'optional|consider|may |can (?:suggest|offer|hand over)',
-                    r'fresh chat', r'stage boundar', r'in[ -]flight|still running',
-                    r'verifier', r'verdict', r'run log', r'evidence (?:paths?|links?)|paths? to (?:the )?evidence',
-                    r'attempts?', r'caps?|ceilings?', r'stop time', r'paus', r'next (?:action|step)',
-                    r'(?:check|confirm|reconcile|verify|read).{0,80}live state'):
+    advice = (r'\b(?:optional(?:ly)?|consider|may (?:suggest|offer|use|start))\b',
+              r'\bfresh chat\b', r'\bstage boundar(?:y|ies)\b')
+    if not any(all(re.search(p, sentence) for p in advice) for sentence in re.split(r'[.!?]', body)):
+        raise SystemExit('FAIL: 299-context-handover: '+name+' missing optional fresh chat at a stage boundary')
+    for pattern in (r'\b(?:compaction|context pressure|lost context|losing track|cannot recall)\b',
+                    r'\bin[ -]flight verifier\b', r'\bverdict\b',
+                    r'\bstage\b', r'\b(?:evidence (?:paths?|links?)|paths? to (?:the )?evidence)\b',
+                    r'\b(?:attempts? (?:used|spent|so far)|attempt count|used attempts)\b',
+                    r'\bpauses?\b', r'\bnext (?:action|step)\b',
+                    r'\b(?:recheck|check|confirm|reconcile|verify|read)\b[^.!?]{0,80}\blive state\b'):
         require(body, pattern, name+' missing '+pattern)
     if name == 'yolo':
+        for term in ('run log', 'caps', 'stop time'):
+            require(body, r'\b'+term+r'\b', 'missing attendance field '+term)
+        require(body, r'\b(?:no|does not grant|cannot|do not|never)\b[^.!?]{0,70}\b(?:lease|wake-up|wake)\b',
+                'optional advice must deny new wake authority')
         require(body, r'multi-day|hand over a long attendance', 'missing existing handover rule reference')
         text = flat(skill)
         for rule in ('second compaction or after eight hours of attendance in this chat, whichever comes first',
@@ -35,7 +43,8 @@ for name in ('yolo','autometta-escalations'):
                      'a stricter limit on the card still wins', 'a hold extends neither the stop time nor the wake-up lease'):
             require(text, re.escape(rule), 'lost yolo limit '+rule)
     else:
-        require(body, r'\byolo\b', 'missing unattended cross-reference')
+        require(body, r'\brecovery log\b', 'ordinary recovery needs the Recovery log')
+        require(body, r'\byolo\b[^.!?]{0,65}\bhard stops\b', 'missing yolo hard stops')
 PY
 # AUTOMETTA-CONTRACT-END
 echo 'PASS: 299-context-handover'

@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol at high effort for the scoped change and Opus CLI at high effort for independent evidence review. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** Pending independent Claude review by the batch owner.
+- **Cold read:** Independent Claude Opus, 13 December 2026, read-only batch review read3, no commands run by reviewer. Separated ordinary recovery from attendance, denied new wake authority, tightened the optional advice check and added five focused policy regressions.
 - **Path claims:** skills/yolo/SKILL.md, skills/autometta-escalations/SKILL.md
 
 ## Surfacing concern
@@ -39,11 +39,11 @@ Help a Claude or Codex orchestrator recognise lost context and pass a verifiable
 ## Deliverables
 
 1. `skills/yolo/SKILL.md` adds a short Context handover subsection linking the optional advice to the existing mandatory multi-day rule.
-2. `skills/autometta-escalations/SKILL.md` adds a standalone Context handover subsection for ordinary recovery and points back to yolo when attending unattended.
+2. `skills/autometta-escalations/SKILL.md` adds a standalone Context handover subsection for ordinary recovery and explicitly defers to yolo hard stops during unattended attendance.
 
 ## Constraints
 
-Add guidance only. In each subsection, describe a context warning such as losing track after compaction. Suggest an optional fresh chat at a stage boundary. Preserve an in-flight verifier and account for its verdict before acting. Pass the run log, stage, evidence paths, attempts used, caps, stop time, pauses and next action. Recheck live state against the record. No new rotation threshold, telemetry, causal claim, automatic transfer, requeue or change to authority. Existing hard stops and mandatory handover timing take precedence.
+Add guidance only. In each subsection, describe a context warning such as losing track after compaction. Tie the optional fresh chat to a stage boundary in one sentence. Preserve an in-flight verifier and account for its verdict before acting. Pass the stage, evidence paths, attempts used, pauses and next action. Use the Recovery log for ordinary escalations. Only yolo needs the run log, caps and original UTC stop time. Optional advice grants no new wake or lease authority. Leave a live owner in place. A fresh reader cannot take over attendance, re-register or assume coverage on that advice. Report any coverage gap. Preserve existing closed or lapsed owner procedures and the mandatory multi-day rule. Recheck live state against the record. No new rotation threshold, telemetry, causal claim, automatic transfer, requeue or change to authority. Existing hard stops and mandatory handover timing take precedence.
 
 ## Checks
 
@@ -54,19 +54,24 @@ Add guidance only. In each subsection, describe a context warning such as losing
 - green: bash scripts/yolo-park-card-defect-contract-smoke.sh
 - green: bash scripts/yolo-amend-and-upgrade-docs-contract-smoke.sh
 - green: bash scripts/yolo-stale-quota-contract-smoke.sh
+- green: bash scripts/loop-policy-docs-contract-smoke.sh skill-yolo
+- green: bash scripts/loop-policy-docs-contract-smoke.sh skill-escalations
+- green: bash scripts/wake-lease-until-contract-smoke.sh docs-and-skill
+- green: bash scripts/limit-refusal-reset-contract-smoke.sh docs
+- green: bash scripts/repo-hold-contract-smoke.sh docs-and-skill
 
 ## Acceptance criteria
 
 1. Both seats run the Checks. Each skill gives the context warning, optional stage-boundary handover, in-flight and successor instructions above. Keep the earlier of second compaction and eight hours for multi-day attendance, the original stop time, stricter attempt limits and live wake owner protection.
-2. The independent verifier reads both skills in the diff and records the next action for exactly three cases. At a normal completed stage with lost context a fresh chat is optional. During a paused verification reconcile the actual verdict and pause before any recovery, without restarting or acknowledging work on the strength of the handover. At the existing multi-day threshold follow the original handover and lease rules even if a stage is open. Fail on contradictory advice, reset limits, any new forced rotation or any implied authority to displace a live owner.
+2. The independent verifier runs `git diff <dispatch-base-sha> -- skills/yolo/SKILL.md skills/autometta-escalations/SKILL.md`, reads both complete skills and cites the governing lines for the next action for exactly three cases. At a completed stage with lost context a fresh chat is optional. Show ordinary Recovery log fields and, for that same boundary under yolo with a live owner, show why the original owner retains attendance and the reader cannot register wakes. During a paused verification reconcile the actual verdict and pause before any recovery, without restarting or acknowledging work on the strength of the handover. At the existing multi-day threshold follow the original handover and lease rules even if a stage is open. Fail on contradictory advice, reset limits, any new forced rotation or any implied authority to displace a live owner.
 
 ## Contract test
 
 - **Test file:** `scripts/context-handover-contract-smoke.sh`
-- **Assertions digest:** `sha256:7105becca4989ec5a299491bc0836b67e94cbaa85ca2eb43308d6ce683c107ac`
-- **Oracle proof:** On 48620fce the red Check exited 1 at yolo missing Context handover guidance. Disposable sections in both skills passed. Changing only eight hours to nine in that control failed the existing limit check.
-- **Residual risk:** Text checks cannot decide whether a later sentence contradicts the original mandate. The verifier must reconcile the three cases against both complete skills.
-- **Preparation receipt:** Harness class. Claims checked against the consumers in Inputs. Labelled green regressions passed on `48620fce`. Shared offline frozen suite rehearsal on that base is separate from these focused checks. Record exclusions, Claude cold read and exact admission replay in the batch receipt before queueing.
+- **Assertions digest:** `sha256:6142c33e30ef614fe8af3587ae252c543b144540e12496f2f321d055aa6e5c08`
+- **Oracle proof:** On 48620fce the red Check exited 1 at yolo missing Context handover guidance. Disposable sections in both skills passed. Separate mutations replacing the Recovery log with a run log, changing eight hours to nine or requiring a fresh chat each failed its named check.
+- **Residual risk:** Text checks cannot decide whether a later sentence contradicts the original mandate. The verifier must reconcile the three cases against both complete skills. Exclude 233 case 1 from this card’s green gate only. Preserve that known red in the shared comparison and fail on any new regression.
+- **Preparation receipt:** Harness class. Claims checked against the consumers in Inputs. Labelled green regressions passed on `48620fce`. The batch owner records the shared baseline, exclusions and exact admission replay separately. Review findings are addressed here without claiming a second read.
 
 ## Budget
 
