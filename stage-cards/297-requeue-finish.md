@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 implements the shell change. Opus 5.5 independently verifies the offline fixtures and diff. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** Pending independent Claude review before admission.
+- **Cold read:** Claude Opus, 13 December 2026, read-only (read2.review, 297). No execution claimed. The author confirmed approval in the canonical proposal history at 2026-12-13T20:02:24Z. The review checkout held only the proposal. No dependency on 296.
 - **Path claims:** scripts/requeue-stage.sh
 
 ## Surfacing concern
@@ -43,26 +43,37 @@ When requeue retires a registered agent, preserve its normal finish notice and r
 
 ## Constraints
 
-Keep the existing selection and termination rules. Use the registration's role and episode with `agent_event` in finished mode and the existing `request_fleet_tick` helper. The former reads fresh artefacts and deduplicates events. The latter handles subscriber eligibility and coalescing. Both interfaces already exist. Leave the observer, repair guards and heartbeat alone. Do not run a tick directly.
+Keep selection, process termination, repair guards, budget rules and existing exit codes. Only a full requeue retiring a matching registration triggers this work. That includes `--keep-budget` when it retires one. Housekeeping and a reset without a match do neither.
+
+After existing process handling, call `agent_event` in finished mode with each original registration while its evidence is still in place. This includes an agent stopped by requeue. Keep the normal `unknown` result without a fresh verdict. Leave outcome and recent-agent archival to the existing lifecycle machinery. Do not invent a requeue verdict.
+
+Only after a successful pending reset and applicable budget handling, request a coalesced scan via `request_fleet_tick`. A spend halt with exit 3 retains the finish notice but requests no scan. The helper owns subscriber eligibility. Both notifications are advisory. A failed import, source or helper must not abort the reset or mask its result. Do not invoke a tick directly or change heartbeat or the observer.
 
 ## Checks
 
 - red: bash scripts/requeue-finish-contract-smoke.sh
-- green: bash scripts/requeue-reset-smoke.sh
-- green: bash scripts/attempt-ledger-contract-smoke.sh requeue
+- red: bash scripts/requeue-finish-contract-smoke.sh disabled
+- red: bash scripts/requeue-finish-contract-smoke.sh capped
+- green: bash scripts/requeue-finish-contract-smoke.sh unmatched
+- green: bash scripts/requeue-finish-contract-smoke.sh reset
+- green: bash scripts/requeue-finish-contract-smoke.sh ledger
 
 ## Acceptance criteria
 
-1. A full requeue with an exited verifier and fresh FAIL leaves exactly one matching verifier finish notice carrying the original episode, stage, repo and FAIL result. An enabled disposable subscriber has a pending fleet scan without an observer.
-2. The target returns to pending with its registration and verdict removed. The sibling registration stays byte-identical and receives no finish notice. Existing reset and attempt history Checks stay green.
+1. With an exited verifier and fresh FAIL, publish exactly one matching verifier finish notice carrying the original episode, stage, repo and FAIL. An enabled disposable subscriber gets a pending scan without an observer. A disabled subscriber still gets the notice but no scan. An exhausted tick cap preserves the halt and exit 3, with the notice and no scan.
+2. The target returns to pending with registration and verdict removed. The sibling registration stays byte-identical and receives no finish notice. With only the sibling registered, neither a finish nor a scan appears. The isolated reset and attempt history regressions pass.
+3. The independent verifier runs `nl -ba scripts/requeue-stage.sh` alongside the dispatch-base diff and traces the following paths against the named helpers in Inputs. Record file and line evidence for each. Fail on a missing witness or a conflicting path.
+   - Trace both an exited agent and one stopped by the existing kill path. Confirm the role-independent finished call uses the original episode after termination handling and before artefact deletion, with normal freshness and unknown handling. Reject reconstruction after purge, a fabricated outcome or a new archive requirement.
+   - Trace successful full reset, `--keep-budget`, housekeeping and exit 3. Confirm the scan follows the state write and applicable budget handling only on success with a match. Check the subscriber helper handles absent subscribers and coalesces an observer's existing request. Reject a direct tick.
+   - Inspect error handling under `set -e` for lifecycle import, subscriber sourcing and both calls. Verify failures remain advisory and leave the reset and budget result intact. Do not kill a real process or contact a live controller.
 
 ## Contract test
 
 - **Test file:** `scripts/requeue-finish-contract-smoke.sh`
-- **Assertions digest:** `sha256:75024d0dafcd003e08b516c5d97b03e669f7b1866bdf6f580d5a8d08c0dfee57`
-- **Oracle proof:** On `48620fce` with only the 296 planning pair added, the red Check exited 1 after reset and sibling checks passed. Both the finish notice and scan were absent. Calling the existing event and request helpers separately on the same fixture satisfied both output assertions. Both green Checks exited 0.
-- **Residual risk:** A real observer may also publish. The verifier checks the diff for use of the existing episode and coalescing helpers, with no role-specific shortcut or direct tick.
-- **Preparation receipt:** Harness class. Claims traced and focused regressions rehearsed on `48620fce` in the author host shell. Full frozen suite not replayed here. The operator owns the independent cold read, final replay and admission receipt.
+- **Assertions digest:** `sha256:82fd8493f85804f1e5d8590f522340802e89391c9503d17e23bb21e6f22139bb`
+- **Oracle proof:** On `d8090d07` with the revised smoke, all three reds exited 1 after the reset and sibling assertions. The enabled case lacked both outputs. Disabled and capped lacked the notice, with no scan and the expected exits 0 and 3 respectively. All three green Checks exited 0. Separate helper controls satisfied the enabled and disabled assertions. Injected pending directories failed disabled and unmatched controls.
+- **Residual risk:** Final files cannot prove publication order, live process handling or advisory failure behaviour. Criterion 3 assigns these to independent review.
+- **Preparation receipt:** Harness class. Author traced claims and rehearsed the focused Checks in the host shell. The operator owns shared baseline, parity, final replay and admission receipt. Earlier replay predates this revision.
 
 ## Budget
 
@@ -77,4 +88,4 @@ Both seats run all Checks from the checkout root and record revision, command, e
 
 ## Family-specific notes
 
-Use disposable local fixtures only. No live controller, provider calls, GUI or network required.
+Use only the wrapper commands above. They isolate HOME, both controller homes, scratch and Git config for every requeue. The reset case runs `scripts/requeue-reset-smoke.sh` and ledger runs `scripts/attempt-ledger-contract-smoke.sh requeue` under that isolation. No live controller, provider calls, GUI or network required.
