@@ -328,6 +328,86 @@ def contract_test_finding(test_file, declared, root, card_relative):
     return None
 
 
+def inside(root, path):
+    return os.path.commonpath([root, path]) == root
+
+
+def claimed_owner_findings(claims_value, root, test_file):
+    # Whole-value pairing for frozen smokes the card claims; the card's own
+    # named oracle keeps contract_test_finding's rules.
+    findings = []
+    claims = [claim.strip(" \t") for claim in (claims_value or "").split(",")]
+    for claim in dict.fromkeys(claim for claim in claims if claim):
+        if not os.path.basename(claim).endswith("-smoke.sh"):
+            continue
+        if test_file is not None and os.path.normpath(claim) == os.path.normpath(test_file):
+            continue
+        smoke_path = os.path.join(root, claim)
+        if not os.path.lexists(smoke_path):
+            continue
+        smoke_real = os.path.realpath(smoke_path)
+        if not inside(root, smoke_real):
+            findings.append(("owner-digest", f"claimed smoke '{claim}' resolves outside the repository; claim a file inside it"))
+            continue
+        if not os.path.isfile(smoke_real):
+            continue
+        try:
+            with open(smoke_real, "rb") as handle:
+                begin_lines = [line for line in handle if b"AUTOMETTA-CONTRACT-BEGIN" in line]
+        except OSError:
+            findings.append(("owner-digest", f"claimed smoke '{claim}' cannot be read"))
+            continue
+        if not begin_lines:
+            continue
+
+        owners = [owner for line in begin_lines
+                  for owner in re.findall(r"\bcard=(\S+)", line.decode("utf-8", "replace"))]
+        if len(owners) != 1:
+            named = ", ".join(owners) or "none"
+            findings.append((
+                "owner-digest",
+                f"claimed smoke '{claim}' needs one BEGIN marker naming one card=<path>; it names {named}",
+            ))
+            continue
+        owner = owners[0]
+        pair = f"claimed smoke '{claim}' and its owner '{owner}'"
+        owner_real = os.path.realpath(os.path.join(root, owner))
+        if not inside(root, owner_real):
+            findings.append(("owner-digest", f"{pair}: the owner resolves outside the repository"))
+            continue
+        if not os.path.isfile(owner_real):
+            findings.append(("owner-digest", f"{pair}: the owner card does not exist"))
+            continue
+
+        declaration = subprocess.run([gate, "--read-declaration", owner_real],
+                                     stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if declaration.returncode != 0:
+            reason = declaration.stderr.strip() or "unreadable Contract test declaration"
+            findings.append(("owner-digest", f"{pair}: {reason}"))
+            continue
+        declared_test, declared = json.loads(declaration.stdout)
+        if declared_test is None or os.path.normpath(declared_test) != os.path.normpath(claim):
+            findings.append((
+                "owner-digest",
+                f"{pair}: the owner's Test file is {declared_test or 'not declared'}; name '{claim}' there",
+            ))
+            continue
+        printed = subprocess.run([gate, "print", smoke_real],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if printed.returncode != 0:
+            reason = printed.stderr.strip() or "cannot digest the frozen block"
+            findings.append(("owner-digest", f"{pair}: {reason}"))
+            continue
+        actual = printed.stdout.strip()
+        if declared != actual:
+            findings.append((
+                "owner-digest",
+                f"{pair}: Assertions digest must be exactly {actual} alone on its line "
+                f"(found {declared or 'none'}); move any note to its own line",
+            ))
+    return findings
+
+
 def read_card(argument):
     try:
         with open(argument, encoding="utf-8", newline="") as handle:
@@ -543,6 +623,7 @@ def lint_card(argument):
         contract_finding = declaration.stderr.strip()
     if contract_finding is not None:
         findings.append(("contract-test", contract_finding))
+    findings.extend(claimed_owner_findings(claims_value, root, test_file))
 
     return findings, {
         "checks": checks,
