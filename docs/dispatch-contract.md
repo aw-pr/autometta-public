@@ -478,7 +478,9 @@ A stage in `state/state.yaml` carries one of seven statuses. The enum lives in `
 | `verifier_failed` | yes | yes | The verifier artefact reported `overall: FAIL`. A verdict, not a casualty. |
 | `superseded` | yes | **no** | An operator decided the card should not run. |
 
-`failed` and `stalled` are infrastructure casualties, which is why `tick.sh --repair` puts them back in the queue and `verifier_failed` and `superseded` are left alone: one is a verdict that needs the card re-briefing, the other is a decision that needs no further work at all.
+`failed` and `stalled` are usually infrastructure casualties, which is why `tick.sh --repair` puts eligible ones back in the queue and `verifier_failed` and `superseded` are left alone: one is a verdict that needs the card re-briefing, the other is a decision that needs no further work at all. Any other status is outside bulk repair.
+
+A `failed` or `stalled` stage whose stall marker is terminal is not a casualty, because another attempt would reach the same fault. Bulk repair skips a stage whose stored `stall_marker` is exactly `verifier_content_refusal`, `run_worktree_failed`, `dispatch_base_tip_unresolved` or `card_missing`, or begins with `dispatch_configuration_fault:`. The comparison uses the stored value as it is, without trimming or substring matching, so `card_missing_x` or a bare `dispatch_configuration_fault` is not terminal. Automatic retry applies the same rule. Repair decides this from its locked snapshot before the repair cap, the claim and worktree checks, the card lookup or any requeue. A skipped stage keeps its status, marker and counters, and repair logs one line for it naming the stage, its marker and the skip. A `failed` or `stalled` stage with any other marker, or none, goes through the existing guards: the repair claim, the repair cap, the card check and the spend caps. When requeued, it gains one repair attempt. The summary line keeps its existing counts.
 
 #### `superseded`: a card that should not run, and that is not a failure
 

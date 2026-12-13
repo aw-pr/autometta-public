@@ -460,16 +460,31 @@ repair_worktree_available() {
   fi
 }
 
+# A terminal stall marker records a fault that another attempt cannot clear:
+# a content refusal, a configuration fault, a run worktree or dispatch base
+# that would not resolve, or a card that went missing. Retrying it spends an
+# attempt to reach the same stall, so neither automatic retry nor bulk repair
+# selects it. The stored value is matched exactly, without trimming.
+is_terminal_stall_marker() {
+  case "$1" in
+    dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing|verifier_content_refusal) return 0 ;;
+  esac
+  return 1
+}
+
 # repair_mode: the unattended, every-subscriber form of requeue-stage.sh.
 #
-# Every stage sitting in stalled or failed is an infrastructure casualty --
+# A stage sitting in stalled or failed is usually an infrastructure casualty:
 # an agent that died, an envelope that never arrived, a worktree the sandbox
-# refused to write. Repair puts them back in the queue. It does not touch
-# in_progress (a live worker owns it), verifier_failed (that is a verdict,
-# not a casualty, and re-running it without re-briefing the card just buys
-# the same FAIL again) or superseded (a person decided the card should not
-# run, and repairing it back into the queue would overturn that decision
-# unattended).
+# refused to write. Repair puts those back in the queue. A stalled or failed
+# stage with a terminal stall marker is not a casualty but a fault another
+# attempt would repeat, so repair skips it, reports it on its own line and
+# leaves its status, marker and counters untouched for a person to decide.
+# Repair does not touch in_progress (a live worker owns it), verifier_failed
+# (that is a verdict, not a casualty, and re-running it without re-briefing
+# the card just buys the same FAIL again) or superseded (a person decided the
+# card should not run, and repairing it back into the queue would overturn
+# that decision unattended).
 #
 # The per-stage mechanics are requeue-stage.sh's, called rather than copied:
 # a stage reset has to remove the run worktree and branch, kill any live
@@ -546,11 +561,16 @@ repair_mode() {
     local candidates
     candidates="$(state_json "$state_yaml" | jq -r \
       '.stages[] | select(.status == "stalled" or .status == "failed")
-       | [.id, .status, (.repair_attempts // 0)] | @tsv')"
+       | [.id, .status, (.repair_attempts // 0),
+          (.stall_marker | if type == "string" then . else "" end)] | @tsv')"
 
-    local stage_id status repair_attempts
-    while IFS=$'\t' read -r stage_id status repair_attempts; do
+    local stage_id status repair_attempts stall_marker
+    while IFS=$'\t' read -r stage_id status repair_attempts stall_marker; do
       [[ -n "$stage_id" ]] || continue
+      if is_terminal_stall_marker "$stall_marker"; then
+        log "repair: ${repo_path} ${stage_id} skipped, terminal stall marker ${stall_marker}; staying ${status}, not requeued"
+        continue
+      fi
       [[ "$repair_attempts" =~ ^[0-9]+$ ]] || repair_attempts=0
       repair_worktree_available "$repo_path" "$stage_id" || continue
 
@@ -3866,9 +3886,7 @@ auto_retry_dead_workers() {
       continue
     fi
     marker="$(printf '%s' "$stage" | jq -r '.stall_marker // empty')"
-    case "$marker" in
-      dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing|verifier_content_refusal) continue ;;
-    esac
+    is_terminal_stall_marker "$marker" && continue
     recovery_card="$(stage_card_for_id "$repo_root" "$stage_id" "" || true)"
     if ! recovery_attempt_available "$recovery_card"; then
       log "stage ${stage_id} automatic retry held: recorded recovery allowance exhausted or invalid"
