@@ -102,6 +102,22 @@ Whatever the harness cost you along the way (a halt, a failure it caused, a
 workaround, a signal that never came) is recorded as it happens with
 `autometta-learning-log`, so the weekly review can tune it out.
 
+## Context handover
+
+Losing track of a pending verdict after compaction is a warning to check the
+record. A fresh chat is optional at a stage boundary if you have lost context.
+During unattended attendance, follow the `yolo` hard stops and its mandatory
+multi-day handover timing, even with a stage open.
+
+Use the card's `Recovery log` to brief the fresh chat on the stage, evidence
+paths, attempts used, pauses and next action. Leave an in-flight verifier
+running. Recheck live state against the record and account for the actual
+verdict and any pause before acting on recovery. The handover alone never
+justifies a restart or acknowledgement.
+
+Leave a live owner in place and report any gap in wake-up coverage. This
+optional advice grants no wake or lease authority. A fresh reader cannot take
+over attendance, re-register or assume coverage on the strength of the brief.
 
 ## Choose a recovery route before spending an attempt
 

@@ -469,6 +469,24 @@ stop on replacing a live owner after the operator leaves. Confirm the
 successor's ownership and expiry in `scripts/wakeups.sh status`, then arm its
 backstop if available.
 
+### Context handover
+
+Losing track of a pending verdict after compaction is a warning to check the
+record. A fresh chat is optional at a stage boundary if you have lost context.
+The [Hard stops](#hard-stops) and mandatory timing in
+[Hand over a long attendance](#hand-over-a-long-attendance) take precedence,
+even with a stage open.
+
+Leave an in-flight verifier running. In the run log, record the stage, evidence
+paths, attempts used, pauses and next action. Pass that log, the caps and the
+original UTC stop time. Recheck live state against the record and account for
+the actual verdict and any pause before acting on recovery. The handover alone
+never justifies a restart or acknowledgement.
+
+Leave a live owner in place and report any gap in wake-up coverage. This
+optional advice grants no wake or lease authority. A fresh reader cannot take
+over attendance, re-register or assume coverage on the strength of the brief.
+
 ### Snapshot attendance usage
 
 Record the UTC attendance start and transcript paths in the run log at
