@@ -1,5 +1,7 @@
 # CLAUDE.md / AGENTS.md
 
+For session pickup, read through the first history marker with `sed '/^<!-- handoff:history -->$/q' HANDOFF.md` when the marker exists. Search the indexed topics for the task. Check live Git and runtime state before acting. Treat older instructions as dated evidence.
+
 This file is the shared brief for **any agent** working in this repo - Claude Code, Codex CLI, or any future CLI family. `AGENTS.md` is a symlink to this file; do not edit them separately. One source of truth, two conventional filenames.
 
 ## Two-family invariant
