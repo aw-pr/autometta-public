@@ -1,14 +1,16 @@
-"""Explain adjacent pairing opportunities from a proposed batch of cards."""
+"""Inspect pairing opportunities and suggest an order for a proposed batch."""
 
 import json
 import re
 import sys
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
+from itertools import combinations
 from pathlib import Path
 
 
 HELP = """Usage: python3 scripts/parallel-plan.py [--pair-on MODE] CARD.md [CARD.md ...]
+       python3 scripts/parallel-plan.py --suggest [--pair-on MODE] CARD.md [CARD.md ...]
        python3 scripts/parallel-plan.py --help
 
 Read UTF-8 Markdown cards with unique stage IDs as filename stems. Every
@@ -22,9 +24,24 @@ duplicate fields and unknown worker families are refused.
 The planner ignores environment and manifest settings. Warning: the runtime
 target comparison is unsupported here and may produce different results.
 
-One JSON report gives a reason for each boundary in the supplied order.
-The boundaries are alternatives. A tail cannot simultaneously head another
-pair. The report marks runtime eligibility as unchecked.
+Inspection gives one JSON report with a reason for each boundary in the
+supplied order. The boundaries are alternatives. A tail cannot simultaneously
+head another pair. The report marks runtime eligibility as unchecked.
+
+--suggest gives one greedy order with disjoint pipeline or stacked pairs. It
+keeps prerequisites ahead of their dependants and preserves input order for
+cards with equal or ancestor-related claims. Explicit serial cards and cards
+with no claims are barriers. Each keeps its position relative to every other
+card. A cycle among these constraints is an error.
+
+At each step, emit the earliest ready card in input order as the head. Then
+emit the earliest ready eligible tail in input order, if any, directly after
+it. Assume positions before the head have landed and allow the head to satisfy
+the tail's last unmet prerequisite for a stacked start.
+An adjacent stacked start can include a barrier card if the stacked rules
+are met. Serial cards cannot pipeline. Shared-path replay can stall even when
+the edits affect different hunks. The greedy order may miss other pairings.
+Runtime remains unchecked, and the suggestion grants no dispatch authority.
 
 Reason key in planner priority:
   A stacked tail is handled first:
@@ -78,6 +95,10 @@ class CardError(ValueError):
     pass
 
 
+class OrderError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class Card:
     stage_id: str
@@ -88,6 +109,9 @@ class Card:
 
 
 def parse_arguments(args):
+    suggest = args[:1] == ["--suggest"]
+    if suggest:
+        args = args[1:]
     mode = "family"
     if args[:1] == ["--pair-on"]:
         if len(args) < 2 or args[1] not in ("family", "off"):
@@ -99,7 +123,7 @@ def parse_arguments(args):
     for arg in args:
         if arg.startswith("-"):
             raise ArgumentError(f"unexpected option {arg!r}")
-    return mode, args
+    return suggest, mode, args
 
 
 def read_fields(path):
@@ -257,30 +281,84 @@ def adjacent_reason(head, tail, members, mode):
     return "pipeline"
 
 
+def order_predecessors(cards):
+    predecessors = {card.stage_id: set(card.dependencies) for card in cards}
+    for left, right in combinations(cards, 2):
+        if (
+            "serial" in (left.dispatch, right.dispatch)
+            or not left.claims
+            or not right.claims
+            or claims_overlap(left.claims, right.claims)
+        ):
+            predecessors[right.stage_id].add(left.stage_id)
+    return predecessors
+
+
+def suggest_order(cards, members, mode):
+    predecessors = order_predecessors(cards)
+    remaining = {card.stage_id: card for card in cards}
+    emitted = set()
+    order = []
+    pairs = []
+
+    while remaining:
+        head_id = next(
+            (
+                stage_id for stage_id in remaining
+                if predecessors[stage_id].issubset(emitted)
+            ),
+            None,
+        )
+        if head_id is None:
+            raise OrderError("dependencies and input-order constraints form a cycle")
+
+        head = remaining.pop(head_id)
+        order.append(head_id)
+        emitted.add(head_id)
+
+        for tail_id, tail in remaining.items():
+            if not predecessors[tail_id].issubset(emitted):
+                continue
+            reason = adjacent_reason(head, tail, members, mode)
+            if reason in ("pipeline", "stacked"):
+                break
+        else:
+            continue
+
+        del remaining[tail_id]
+        order.append(tail_id)
+        emitted.add(tail_id)
+        pairs.append([head_id, tail_id, reason])
+    return order, pairs
+
+
 def main(args):
     if args == ["--help"]:
         print(HELP, end="")
         return 0
     try:
-        mode, filenames = parse_arguments(args)
+        suggest, mode, filenames = parse_arguments(args)
         cards = [read_card(filename) for filename in filenames]
         members = graph_members(cards)
+        report = {"runtime": "unchecked", "pair_on": mode}
+        if suggest:
+            report["order"], report["pairs"] = suggest_order(cards, members, mode)
+        else:
+            report["order"] = [card.stage_id for card in cards]
+            report["adjacent"] = [
+                [head.stage_id, tail.stage_id, adjacent_reason(head, tail, members, mode)]
+                for head, tail in zip(cards, cards[1:])
+            ]
     except ArgumentError as exc:
         print(f"parallel-plan: arguments: {exc}", file=sys.stderr)
         return 2
     except CardError as exc:
         print(f"parallel-plan: card: {exc}", file=sys.stderr)
         return 2
+    except OrderError as exc:
+        print(f"parallel-plan: order: {exc}", file=sys.stderr)
+        return 2
 
-    report = {
-        "runtime": "unchecked",
-        "pair_on": mode,
-        "order": [card.stage_id for card in cards],
-        "adjacent": [
-            [head.stage_id, tail.stage_id, adjacent_reason(head, tail, members, mode)]
-            for head, tail in zip(cards, cards[1:])
-        ],
-    }
     print(json.dumps(report))
     return 0
 
