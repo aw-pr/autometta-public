@@ -350,6 +350,12 @@ Queue insertion reads the receipt and warns if it is absent, unreadable,
 stale or contains a FAIL.
 
 Declare each known seat gap with its cause using `- **Seat gap:** check N: CAUSE`.
+Number the Checks rows from 1 in card order and use one declaration per
+affected row. A sandbox mismatch earns GAP when the green Check passes on the
+host, exits 1 in the sandbox and its complete output matches the declared
+cause under card-test's evidence rules. Unrelated failures remain FAIL.
+On either seat, a separate probe can prove that the declared Check's top-level
+executable is absent when the command exits 127. A child returning 127 is FAIL.
 The author must review each GAP as a preparation mismatch and record its
 disposition before queueing, including any authorised coverage exception.
 Queue insertion accepts GAP in an otherwise fresh passing receipt.

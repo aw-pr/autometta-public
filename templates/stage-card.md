@@ -111,8 +111,12 @@ A card is not queued until Open decisions reads `none`. Every design question th
 - **Open decisions:** <<none-or-numbered-open-questions>>
 <!-- To declare a known gap, add `- **Seat gap:** check N: CAUSE` under
 Metadata, once per affected Checks row. Number the rows from 1 in card order
-and give the cause. This covers only the worker-seat replay. Card-test records
-GAP when that replay runs and its result differs from the expected colour. -->
+and give the cause. Card-test records a sandbox mismatch as GAP when the
+green Check passes on the host, exits 1 in the sandbox and gives complete
+evidence matching that row's declared cause. Unrelated failures remain FAIL.
+On either seat, exit 127 can independently earn GAP when card-test proves the
+declared Check's top-level executable is absent. Review each GAP and record
+its disposition before queueing. -->
 
 ## Surfacing concern
 
