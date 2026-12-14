@@ -82,7 +82,7 @@ Create only new linked worktrees with new branches from the pinned commit. Never
 - **Assertions digest:** `sha256:207737effc7685dad42105aa8352701e0c9723cf64ddb3a27089647d47b84b7c`
 - **Oracle proof:** On `a456a812` with the revised smoke, plan, create, refuse and safety each exited 1 at missing scripts/card-lanes.sh after source setup. The isolated Git control exited 0, including the empty-parent branch and missing registration fixtures. Inventory detected config, index, scratch and draft mutations.
 - **Residual risk:** Snapshots cannot establish transient writes, ordering, external effects or concurrent failures. Criterion 3 covers these by inspection. No transactional rollback promised.
-- **Preparation receipt:** Harness class. Claims reviewed against existing consumers. Focused Checks rehearsed with isolated HOME. Shared full baseline, sandbox replay, admission and usage receipt pending with the parent.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 

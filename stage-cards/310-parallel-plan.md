@@ -86,7 +86,7 @@ Report one reason per boundary in this planner priority. The tick checks graph m
 - **Assertions digest:** `sha256:836324a11c7d2c65d4cd5785bb89b896a040e98dccdaee3f865101cc58969160`
 - **Oracle proof:** On `516d92b6` with the revised smoke under isolated HOME, Check 1 exited 1 at roots. Python exited 2 because the entry point is absent. Checks 2 and 3 exited 0 under the same isolation. Later assertions await the planner.
 - **Residual risk:** The missing command blocks later product cases. Source and help review cover side effects beyond the fixture and runtime caveats. Extra diagnostic `bash scripts/ready-siblings-contract-smoke.sh` exited 1 on base because the head lacks a dispatch base tip. The ready fixture marks the head in progress without setting dispatch_base_tip. Excluded from Checks. No runtime eligibility claim.
-- **Preparation receipt:** Harness class. Author traced the single new path and rehearsed focused host Checks. Parent owns final replay and preparation receipt.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 

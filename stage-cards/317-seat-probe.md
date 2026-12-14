@@ -70,7 +70,7 @@ Emit one JSON object with host and codex maps, each containing write, git, ps an
 - **Assertions digest:** `sha256:faa4d2b873f324f22aea80f1caf0dddd9370559c8d9c34d2d7bdb059abe719ca`
 - **Oracle proof:** Operator extension on `f16991fb` replaces `sha256:2924940a4e3d5a74e1a668841f6363cf5ba9b7a085c0a14de7d80990a4afde86`. Red exited 1 at “missing offline seat probe”. Controls exited 0 on host and in the local Codex workspace sandbox. All three ps cases left getpgid equal to the child PID. The isolated 287 regression missed sandbox-check-1 once and passed unchanged on retry. Earlier launcher controls reached Git with exits 0 and 1 for forwarding and denial. Refusal and empty returned 1 and 0 without reaching the payload.
 - **Residual risk:** Doubles cannot establish installed permissions or prove PID ownership. Criteria 3 and 4 require independent inspection and host observation.
-- **Preparation receipt:** Harness class. Searched history and consumers, traced the single new path and rehearsed all three Checks with disposable HOME. Independent root. Parent owns preparation usage and final integrated replay. The existing regression checks adjacent behaviour only. Candidate proof requires the contract Check and verifier evidence.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 

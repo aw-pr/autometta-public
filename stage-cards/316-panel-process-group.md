@@ -62,7 +62,7 @@ Preserve the helper signature and location. Invoke python3 through PATH. Fail no
 - **Assertions digest:** `sha256:7e1577895301fa5e9bbb345e21ed80398e00690f6801e4c2c98c657d00f88275`
 - **Oracle proof:** With the exact panel smoke from `5f9572a9` in isolation, both host and Codex workspace exited 1 at the real leader (helper exit 127 without ps). Both errors controls exited 0. Before extraction the parent confirmed host PASS and sandbox ps denial. On the equivalent scratch extraction the original focused Check and full regression passed with a scratch Python helper on both seats. This predates the extra failure controls. Both draft cards replayed successfully per the parent. Final admission replay remains pending.
 - **Residual risk:** The focused Check extracts the final helper before the marker. Criterion 2 exercises the complete caller and criterion 3 checks the implementation and ownership boundary.
-- **Preparation receipt:** Harness class. Claims and focused regressions reviewed in isolated HOME. Combined baseline, final HEAD replay and separate preparation usage pending with the parent.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 

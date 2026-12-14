@@ -86,7 +86,7 @@ Preserve stage 287's independently proven absent top-level executable on either 
 - **Assertions digest:** `sha256:183740e5f0d67252832b8ca58ab87f746e141efc2ef8f883bf77fad8f5beec21`
 - **Oracle proof:** At `fdade116` with the revised smoke, mixed exited 1 on host and in the Codex workspace at sandbox-check-9. Wrong vote became GAP under a ps denial. All three green Checks passed on both seats. The first host 287 run reported Operation not permitted on check-1 and passed unchanged on retry. A scratch host control withholding only negative declarations passed the mixed receipt assertions. The parent reported a successful draft replay.
 - **Residual risk:** No reference implementation was built. The control tests receipt assertions only. The fixture uses 248's offline launcher. Require all four Checks together on the candidate and criteria 3 and 4 for uncovered paths and guidance.
-- **Preparation receipt:** Harness class. Claims and focused regressions reviewed in isolated HOME. Combined baseline, final HEAD replay, and separate preparation usage pending with the parent.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 

@@ -69,7 +69,7 @@ Exit 0 on successful record or exact hit. On hit print only JSON with base (full
 - **Assertions digest:** `sha256:e85be4bc3597242cc7d9dc22cec010ecf3d9d1548cb669348dde905f152d80f9`
 - **Oracle proof:** On `f16991fb` the revised first Check exited 1 at “missing preparation evidence helper” after proving shared and separate Git identities. The controls Check passed. Separate fixture controls confirmed dirty status, restore, a distinct same-tree commit and clean detached return. The isolated regression exited 0.
 - **Residual risk:** The fixture cannot establish honest caller fingerprints or concurrent publication safety. Criterion 3 covers the implementation boundaries.
-- **Preparation receipt:** Harness class. Searched history and consumers, traced the single new path and rehearsed all three Checks with disposable HOME. Independent root. Parent owns preparation usage and final integrated replay. The existing regression checks adjacent behaviour only. Candidate proof requires the contract Check and verifier evidence.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 

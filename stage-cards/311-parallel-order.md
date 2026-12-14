@@ -77,7 +77,7 @@ On success exit 0 with just one JSON object containing exactly `runtime: "unchec
 - **Assertions digest:** `sha256:52fbb6cca8dcd5408b75b3a09fd742728ed1ce2a729b6cdea86ff684f760216c`
 - **Oracle proof:** On `516d92b6` with the revised smokes under isolated HOME, Check 1 exited 1 at tie and Check 2 exited 1 at roots. Python exited 2 for the absent entry point in each. Check 3 exited 0 under the same isolation. Later assertions await the planner.
 - **Residual risk:** Shared-path replay can stall even for edits to different hunks. A suggested stacked pair proves neither snapshot availability nor safe replay. The current red cannot isolate suggestion behaviour until 310 exists.
-- **Preparation receipt:** Harness class. Author traced shared ownership and rehearsed focused host Checks. Parent owns final replay and preparation receipt.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 

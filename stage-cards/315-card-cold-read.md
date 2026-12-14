@@ -76,7 +76,7 @@ Capture stdout separately from diagnostics. Only a zero exit and non-whitespace 
 - **Assertions digest:** `sha256:b3cd5513dc55e9a96c9002db71cd1a18468d9fcee231207ed8130fc10a2c36eb`
 - **Oracle proof:** On `0bdfa09f` with the revised linked-worktree smoke all six reds exited 1 at missing scripts/card-cold-read.sh. The isolated control exited 0 with a spaced fixture reference, fake Claude reply and fake Codex normal, blank and partial-error responses. A separate control without yq exited 1 with the named missing-tool diagnostic.
 - **Residual risk:** Fake commands prove invocation shape only. Criterion 3 covers the remaining paths by inspection. Live tool permissions, headless operation, native hooks, provider stdout semantics and subscription availability remain untested.
-- **Preparation receipt:** Harness class. Claims reviewed against existing consumers. Focused Checks rehearsed with isolated HOME. Shared full baseline, sandbox replay, admission and usage receipt pending with the parent.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 

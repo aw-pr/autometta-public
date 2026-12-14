@@ -63,7 +63,7 @@ Run `python3 -IB scripts/overlap-report.py FILE` with one explicit UTF-8 cost-lo
 - **Assertions digest:** `sha256:9163b335882be5276612512df2799a2c2f3ff6b40077c57d50b4996247d2c043`
 - **Oracle proof:** At `aab38a85` with the revised smoke on 14 December, host shell with isolated HOME, Check 1 exited 1 with `FAIL: 312-overlap-report: missing offline report entry point`. Check 2 exited 0. No skipped Checks.
 - **Residual risk:** No production entry point exists on base. Canned JSON exercises assertion reachability only. Criterion 3 requires independent inspection alongside real candidate runs.
-- **Preparation receipt:** Harness class. Author checked history, claim boundaries, negative cases, digest, strict lint and focused regressions. Disposable positive control only. Full suite, final integrated card-test and preparation usage receipt remain with the parent at admission.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 

@@ -72,7 +72,7 @@ Guidance only. Keep cross-family verification, pins and conservative planning de
 - **Assertions digest:** `sha256:e57e390bc1d358d60d706d05dfd8f36a9857a349c3a783460233a8aea34f91a8`
 - **Oracle proof:** At `eadc0633` with the revised smoke on 14 December, host shell with isolated HOME, Check 1 exited 1 with `FAIL: 309-run-design-modes: section 4 lacks dispatch: stacked`. Checks 2 to 12 exited 0. No skipped Checks.
 - **Residual risk:** Vocabulary checks cannot establish the meaning of prose. Criterion 3 requires source comparison.
-- **Preparation receipt:** Harness class. Author checked history, claim boundaries, negative cases, digest, strict lint and focused regressions. Disposable positive control only. Full suite, final integrated card-test and preparation usage receipt remain with the parent at admission.
+- **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
 
 ## Budget
 
