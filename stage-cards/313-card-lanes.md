@@ -17,7 +17,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 implements the standalone helper. Opus 5.5 independently verifies the offline fixtures and diff. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** Pending the parent's combined independent Claude review. No review or execution by Claude claimed.
+- **Cold read:** Claude Opus 5.5, 14 December 2026, read-only (read1.review, 313). No execution. Isolated branch collisions, added both-mode refusal and safety checks, clarified boundaries and assigned remaining evidence to criterion 3.
 - **Path claims:** scripts/card-lanes.sh
 
 ## Surfacing concern
@@ -32,17 +32,30 @@ Preview a batch of card authoring lanes and create them only on explicit request
 
 - `scripts/tick.sh` for existing Git worktree conventions and separate dispatch ownership.
 - `scripts/reap-worktrees.sh` for cleanup boundaries.
-- `skills/autometta-run-design/SKILL.md` for parallel preparation.
 
 ## Deliverables
 
-1. New executable `scripts/card-lanes.sh` with usage and no other integration.
+1. New executable `scripts/card-lanes.sh` with usage, callable with macOS Bash 3.2. Inline Python 3 is permitted. No other integration.
 
 ## Constraints
 
-Run `bash scripts/card-lanes.sh [--create] REPO PARENT BATCH LANE...`. Require a Git worktree root with committed HEAD and an existing physical destination directory outside that checkout. Resolve both physically. Require one or more distinct lane names. Batch and lane names each match `^[a-z][a-z0-9-]*$`. Pin the source HEAD once. Ignore uncommitted content. Plan by default with no writes to either tree or Git metadata.
+Run `bash scripts/card-lanes.sh [--create] REPO PARENT BATCH LANE...`. Require a Git worktree root with committed HEAD and an existing physical destination directory outside every registered worktree and the common Git directory. Resolve both physically, including aliases. Reject equality and descendants. Unrelated entries in PARENT are allowed and must survive. Require one or more distinct lane names. Batch and lane names each match `^[a-z][a-z0-9-]*$`. Pin the source HEAD once. Ignore uncommitted content. Plan by default with no writes to either tree or Git metadata.
 
-On success print one JSON object on stdout with mode plan or created, base (full commit ID) and lanes in argument order. Each entry has exactly name (lane), branch (`cards/BATCH-LANE`) and path (absolute `PARENT/BATCH-LANE`). Validate the complete list before creation in either mode. Reject existing refs at those branch names, occupied paths including dangling links and registered destinations. Invalid input or collision means diagnostic on stderr and non-zero with no creation.
+On success print one JSON object on stdout with mode plan or created, base (full commit ID) and lanes in argument order. Each entry has exactly name (lane), branch (`cards/BATCH-LANE`) and path (absolute `PARENT/BATCH-LANE`). Validate the complete list before creation in either mode. Reject existing refs at those branch names, occupied paths including dangling links and registered destinations. On preflight refusal in either mode exit non-zero, leave stdout empty and make no writes to the trees, scratch or Git metadata. Include the applicable standalone word on stderr. Check branch before path when both collide.
+
+| Diagnostic | Condition |
+| --- | --- |
+| invalid-source | Not a worktree root or no committed HEAD |
+| invalid-parent | Missing or not a directory |
+| unsafe-parent | Inside or equal to a protected root |
+| invalid-batch | Bad batch name |
+| invalid-lane | No lanes or a bad lane name, including option-like names after BATCH |
+| duplicate-lane | Repeated lane |
+| existing-branch | Local branch already exists |
+| occupied-path | Existing destination entry including a dangling link |
+| registered-path | Absent destination still registered by Git, even if prunable |
+
+This helper must honour registrations as found. Pruning belongs to the separate reaper.
 
 Create only new linked worktrees with new branches from the pinned commit. Never force, clean, prune, reset, remove or reuse. On unexpected Git failure stop non-zero, identify any completed lanes and failed destination on stderr and preserve partial work. No agent launch, queue, integration, push or controller action.
 
@@ -51,20 +64,24 @@ Create only new linked worktrees with new branches from the pinned commit. Never
 - red: bash scripts/card-lanes-contract-smoke.sh
 - red: bash scripts/card-lanes-contract-smoke.sh create
 - red: bash scripts/card-lanes-contract-smoke.sh refuse
+- red: bash scripts/card-lanes-contract-smoke.sh safety
 - green: bash scripts/card-lanes-contract-smoke.sh control
 
 ## Acceptance criteria
 
 1. Both seats verify the exact two-lane preview and creation receipts, Git registrations, branches and clean committed contents with a spaced parent. The dirty source, including staged and untracked work, survives. The Git control creates a disposable linked worktree.
-2. Both seats verify duplicate, invalid, traversal, aliased in-tree, occupied second destination, existing second branch and repeat creation refusals without partial additions or loss of drafts.
-3. The independent verifier runs `nl -ba scripts/card-lanes.sh` and reviews the dispatch-base diff. Cite lines for single base resolution, complete preflight including dangling links and registered paths, plan purity, non-forcing creation, partial Git failure reporting and absence of destructive commands, dispatch and queue writes. Fail any missing or contradictory witness.
+2. Both seats verify the executable bit and both modes of every diagnostic in the table. Include the empty-parent second-branch collision, dirty repeat, occupied second lane, dangling link, missing detached registration, alias to source, linked subtree and common Git directory. Compare the disposable tree including Git metadata before and after plans and refusals. Preserve drafts and unrelated contents.
+3. The independent verifier runs `nl -ba scripts/card-lanes.sh` and reviews the dispatch-base diff. Record file and line evidence for each item. Fail missing or contradictory evidence.
+   - Trace physical path comparisons, including component boundaries, a separate common Git directory and all registered worktrees. Confirm no pruning or implicit repair. Check that every lane passes preflight before the first write.
+   - Trace a plan and a refusal through all commands for transient writes, optional Git locks and writes outside the fixture. Confirm Bash 3.2 compatibility and one pinned HEAD, including if HEAD advances during creation.
+   - Trace a failed second Git add. Confirm non-forcing creation, non-zero exit, stderr naming successful lanes and failed destination, preservation of partial work and no further creation. Reject destructive commands, queue writes, dispatch, integration or pushes.
 
 ## Contract test
 
 - **Test file:** `scripts/card-lanes-contract-smoke.sh`
-- **Assertions digest:** `sha256:2975bb93e81672bba9b60c5ecfc419a8e0360db72464e05bedf39752cab51a54`
-- **Oracle proof:** At `71d7ea3b` plan, create and refuse each exited 1 at missing scripts/card-lanes.sh after source setup. The isolated Git control exited 0.
-- **Residual risk:** The fixture cannot force concurrent Git failures. Criterion 3 checks the error path. No transactional rollback promised.
+- **Assertions digest:** `sha256:207737effc7685dad42105aa8352701e0c9723cf64ddb3a27089647d47b84b7c`
+- **Oracle proof:** On `a456a812` with the revised smoke, plan, create, refuse and safety each exited 1 at missing scripts/card-lanes.sh after source setup. The isolated Git control exited 0, including the empty-parent branch and missing registration fixtures. Inventory detected config, index, scratch and draft mutations.
+- **Residual risk:** Snapshots cannot establish transient writes, ordering, external effects or concurrent failures. Criterion 3 covers these by inspection. No transactional rollback promised.
 - **Preparation receipt:** Harness class. Claims reviewed against existing consumers. Focused Checks rehearsed with isolated HOME. Shared full baseline, sandbox replay, admission and usage receipt pending with the parent.
 
 ## Budget
