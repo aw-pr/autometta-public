@@ -18,7 +18,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 implements the bounded shell script change. Opus 5.5 independently verifies the evidence and diff. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** Pending combined Claude review by the parent orchestrator before admission.
+- **Cold read:** Claude Opus 5.5, 14 December 2026, read3.review, read-only without execution. Resolved the extraction history and seat split, added failure controls and assigned full replay, fallback and cleanup evidence to the verifier.
 - **Path claims:** scripts/panel-run-tree-smoke.sh
 
 ## Surfacing concern
@@ -41,27 +41,28 @@ Read the actual process group of the recorded verifier PID on both seats. Keep t
 
 ## Constraints
 
-Admission prerequisite for the orchestrator only. Before queueing, complete the authorised 170 oracle correction and proof. Extract the ps pipeline into panel_process_group immediately before the opening marker, leaving the frozen comparison against vpid intact with the helper call. Record the new digest on 170 and verify it. Stop if this base is missing or differs. The worker never edits a frozen block, marker, owner card or digest.
+The orchestrator extracted the ps pipeline on cards/dec14-combined at `5f9572a9`. The frozen equality now calls panel_process_group. Stage 170 moved from `sha256:46f570fbc0549c5571ed98fc265460fdf9d42edc842fcf8e10b0a0625b61d1d7` to `sha256:dfa1d6397b58e4cab25537020dbcba338e392b44b8c278cc494c0136fb62e4a5`. The latter stays fixed across helper edits. The parent checks this prerequisite on the actual integrated admission HEAD and records the dispatch base separately. Stop if the helper or new owner digest is absent. The worker never edits a frozen block, marker, owner card or digest.
 
-Preserve the helper signature and location. Fail non-zero without a group on lookup or interpreter failure. No ps fallback, guessed PID, fake process, relaxed equality, wider permissions or changes to launch, liveness, registration or cleanup.
+Preserve the helper signature and location. Invoke python3 through PATH. Fail non-zero without a group on non-numeric input, lookup or interpreter failure. No ps fallback, guessed PID, fake process, relaxed equality, wider permissions or changes to launch, liveness, registration or cleanup.
 
 ## Checks
 
 - red: bash scripts/panel-process-group-contract-smoke.sh
+- green: bash scripts/panel-process-group-contract-smoke.sh errors
 
 ## Acceptance criteria
 
-1. Both seats run the Check. With ps unavailable a real session leader returns its PID. A live inheriting child returns its parent's group and fails the frozen equality. A reaped PID returns non-zero without a group and fails the equality.
-2. Both seats also run `bash scripts/panel-run-tree-smoke.sh` with isolated HOME and Git config. Require exit 0 and the final PASS line independently in the worker's normal Codex workspace and on the verifier host. Record both results. This mandatory regression has different base colours by seat, green on host and red in the sandbox. No GAP or substitute result counts.
-3. The verifier runs `nl -ba scripts/panel-run-tree-smoke.sh` and `scripts/check-contract-test-gate.sh print scripts/panel-run-tree-smoke.sh`. Compare the digest with 170 and the dispatch base. Cite the supplied PID, os.getpgid call, error propagation, unchanged equality and helper-only diff. Reject a missing witness.
+1. Both seats run both Checks. Without ps, a real leader returns its PID and a live inheriting child returns its parent's group and fails the owner equality. Missing python3, non-numeric input and a reaped PID must return non-zero without a group and fail the equality. Repeat the fixture on demonstrated PID reuse and record both observations.
+2. Mandatory post-dispatch evidence on the same candidate. The worker runs `bash scripts/panel-run-tree-smoke.sh` in the normal workspace. The independent verifier runs that command on the host and separately runs `codex sandbox -P :workspace -C "$PWD" -- bash scripts/panel-run-tree-smoke.sh`. For each run use isolated HOME, controller homes, Git config and a distinct disposable TMPDIR. Record candidate revision and diff identity, seat, command, exit 0 and final PASS line. The host base passes and sandbox base denies ps, so these runs are outside the single-colour preflight Checks. A GAP, skipped run or scratch result cannot satisfy this criterion.
+3. The verifier runs `nl -ba scripts/panel-run-tree-smoke.sh` and `scripts/check-contract-test-gate.sh print scripts/panel-run-tree-smoke.sh`. Compare the digest with 170 and the dispatch base. Cite the supplied PID, os.getpgid call, error propagation, unchanged equality and helper-only diff. Reject any fallback including an absolute ps call. Trace the four recorded supervisor exit checks, the cleanup trap and related pkill and pgrep paths in the panel launcher and tick. After each verifier replay inspect `ps -axo pid,ppid,command` on the host for surviving fixture processes tied to its unique scratch path. Record the filtered outcome and any tool denial. Reject surviving panels, timeouts or missing evidence. Never terminate unrelated processes.
 
 ## Contract test
 
 - **Test file:** `scripts/panel-process-group-contract-smoke.sh`
-- **Assertions digest:** `sha256:877876e5e88eba0dd539176711b51b298ee3cc8997bb9549838b362415666bb5`
-- **Oracle proof:** On an isolated copy of 71d7ea3b with the planned 170 extraction, the Check exited 1 on both seats at the real leader, helper exit 127 without ps. Full regression passed on host and failed at 70-panel-pass with /bin/ps denied in the Codex workspace. A scratch Python helper passed the Check and full regression on both seats. Both helper versions gave owner digest sha256:dfa1d6397b58e4cab25537020dbcba338e392b44b8c278cc494c0136fb62e4a5. No live re-freeze claimed.
+- **Assertions digest:** `sha256:7e1577895301fa5e9bbb345e21ed80398e00690f6801e4c2c98c657d00f88275`
+- **Oracle proof:** With the exact panel smoke from `5f9572a9` in isolation, both host and Codex workspace exited 1 at the real leader (helper exit 127 without ps). Both errors controls exited 0. Before extraction the parent confirmed host PASS and sandbox ps denial. On the equivalent scratch extraction the original focused Check and full regression passed with a scratch Python helper on both seats. This predates the extra failure controls. Both draft cards replayed successfully per the parent. Final admission replay remains pending.
 - **Residual risk:** The focused Check extracts the final helper before the marker. Criterion 2 exercises the complete caller and criterion 3 checks the implementation and ownership boundary.
-- **Preparation receipt:** Harness class. Claims and focused regressions reviewed in isolated HOME. Combined baseline, final HEAD replay, review disposition and separate preparation usage pending with the parent.
+- **Preparation receipt:** Harness class. Claims and focused regressions reviewed in isolated HOME. Combined baseline, final HEAD replay and separate preparation usage pending with the parent.
 
 ## Budget
 

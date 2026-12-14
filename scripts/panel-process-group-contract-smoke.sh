@@ -2,7 +2,7 @@
 set -euo pipefail
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/316-panel-process-group.md
 cd "$(dirname "$0")"
-python3 -IB - <<'PY'
+python3 -IB - "${1:-all}" <<'PY'
 import os
 from pathlib import Path
 import subprocess
@@ -23,7 +23,6 @@ require(block.count(line) == 1, "owner equality missing")
 
 with tempfile.TemporaryDirectory() as tools:
     Path(tools, "tr").symlink_to("/usr/bin/tr")
-    Path(tools, "python3").symlink_to(sys.executable)
 
     def probe(pid, group):
         result = subprocess.run(["/bin/bash", "-euo", "pipefail", "-c",
@@ -32,7 +31,7 @@ with tempfile.TemporaryDirectory() as tools:
                                 text=True, timeout=5)
         if group is None:
             require(result.returncode != 0 and not result.stdout.strip(),
-                    "reaped PID returned success or a group")
+                    f"failed lookup for {pid} returned success or a group")
         else:
             require(result.returncode == 0 and result.stdout.strip() == str(group),
                     f"PID {pid} wanted group {group} without ps, exit {result.returncode}, stdout {result.stdout!r}")
@@ -42,6 +41,12 @@ with tempfile.TemporaryDirectory() as tools:
         require(verdict.returncode == (0 if group == pid else 1),
                 f"wrong owner verdict for {pid}")
 
+    probe(os.getpid(), None)  # No interpreter on PATH.
+    Path(tools, "python3").symlink_to(sys.executable)
+    probe("invalid", None)
+    if sys.argv[1] == "errors":
+        sys.exit(0)
+    require(sys.argv[1] == "all", "unknown case")
     for leader in (True, False):
         with subprocess.Popen([sys.executable, "-I", "-c", "import sys; sys.stdin.read()"],
                               stdin=subprocess.PIPE, start_new_session=leader) as child:
@@ -53,7 +58,12 @@ with tempfile.TemporaryDirectory() as tools:
             finally:
                 child.stdin.close()
                 child.wait(timeout=5)
-    probe(child.pid, None)
+    try:
+        os.getpgid(child.pid)
+    except ProcessLookupError:
+        probe(child.pid, None)
+    else:
+        sys.exit("FAIL: 316-panel-process-group: PID reused, repeat fixture")
 PY
 # AUTOMETTA-CONTRACT-END
 echo "PASS: 316-panel-process-group"
