@@ -3,10 +3,11 @@ name: autometta-run-design
 description: >-
   Design an Autometta run before anything is queued: decompose the work into
   stage cards, set pairings and gates, size the spend, and declare the
-  parallelism plan. Use when the operator asks to "design a run", "plan the
-  batch", "queue up a batch", or hands over a set of goals to turn into
-  cards. This is the planning half; queueing and minding the live queue
-  belong to add-stage.sh and the autometta-escalations skill.
+  parallelism plan. Use for batch carding when the operator says "card these
+  up", "design a run", "plan the batch", "queue up a batch" or supplies
+  several goals to turn into cards. Use subagents for independent drafts
+  where practical. Queueing and attendance belong to add-stage.sh and the
+  autometta-escalations skill.
 ---
 
 # Designing a run
@@ -16,6 +17,43 @@ decided here and written down (in the cards and in the queue order), so the
 tick and the orchestration chat execute a plan rather than improvising one.
 
 ## 1. Decompose into cards
+
+### Draft independent cards in parallel
+
+For a batch, use subagents by default when two or more drafts can proceed
+independently and the time saved justifies coordination. A single small card
+usually stays with the parent. If delegation is unavailable, needs explicit
+permission or would exceed the agreed budget, do the work locally. Respect
+any request for serial preparation.
+
+1. The parent checks existing work, settles shared decisions and maps card
+   IDs, dependencies, file ownership and any frozen cases moving between
+   cards. Keep coupled drafts with one author. Two cards can be drafted
+   together even if their implementations must run in sequence.
+2. Show the assignments, including each author's model and effort. Start a
+   small first wave of Codex or Claude Code subagents within the host limits.
+   Give each author a distinct worktree at the same committed base. Preview
+   `bash "$autometta_root/scripts/card-lanes.sh" REPO PARENT BATCH LANE...`
+   using the root from `autometta --version` and an existing parent directory
+   outside the checkouts. Insert `--create` before REPO to create the lanes.
+   Check the returned base and paths. Uncommitted edits stay in the original
+   checkout.
+3. Assign each author the outcome, constraints, judging seat, owned card and
+   test paths, and spend allowance. Use `autometta-card-review` and
+   `autometta-oracle` for the draft, focused test, red proof and strict lint.
+   Return commits, checks, gaps and preparation usage. Drafting gives no
+   authority to implement, amend existing frozen tests, queue or dispatch.
+4. While authors draft, the parent runs the common baseline once. Review
+   the combined changes for missing coverage and conflicting claims. Obtain
+   the required independent cold reads, resolve findings, then repeat strict
+   lint and `autometta card-test` on the final admission commit for every
+   card. Include every author and reviewer in the preparation receipt.
+   The parent owns integration and any authorised queue insertion.
+
+Choose runtime dispatch separately under section 4. Parallel drafting alone
+does not establish that two workers can safely overlap.
+
+### Card scope
 
 One observable outcome per card, in the shape of `templates/stage-card.md`.
 Before writing a criterion, name the seat that will judge it and the command

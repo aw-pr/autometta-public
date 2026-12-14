@@ -13,6 +13,11 @@ description: >-
 
 # Card interview and readiness review
 
+For requests to card up several changes, use `autometta-run-design` section 1
+first. Use subagents for independent drafts where practical, then apply this
+review to each card. If you are already a delegated author, stay within your
+assigned worktree and return findings to the parent without delegating again.
+
 Across this repo's history, more than half of the failed attempts with a
 known cause traced to the card, not the worker. In order: a criterion the
 judging seat could not satisfy or that was already red on the base,
@@ -106,9 +111,9 @@ or run and compare `cost_usd_est` in USD where prices are available. Record
 incomplete usage or missing prices alongside the known subtotal. See
 [Session receipts](../../docs/cost-log.md#session-receipts).
 
-When preparing several cards, stagger the drafting sessions and read the
-shared `autometta prep-usage` receipt early enough to narrow the remaining
-work.
+For parallel carding, stagger the start of drafting waves and read the shared
+`autometta prep-usage` receipt early enough to narrow the remaining work.
+Include each subagent transcript once. Report missing usage explicitly.
 
 ## Preparation trial
 
