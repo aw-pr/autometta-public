@@ -35,7 +35,10 @@ fail() {
   exit 1
 }
 
-panel_process_group() { ps -o pgid= -p "$1" | tr -d ' '; }
+panel_process_group() {
+  [[ "${1:-}" =~ ^0*[1-9][0-9]*$ ]] || return 1
+  python3 -I -c 'import os, sys; print(os.getpgid(int(sys.argv[1])))' "$1"
+}
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/170-the-panel-verifies-the-run-tree.md
 
