@@ -20,7 +20,7 @@ def card(worker="GPT", claims="src/a", dispatch="", deps=""):
 def snapshot():
     return {p: p.read_bytes() if p.is_file() else None for p in repo.rglob("*")}
 
-def run(name, cards, rows=None, options=(), selected="family"):
+def run(name, cards, rows=None, options=(), selected="family", error="card", suffix=()):
     paths = []
     for key, body in cards:
         path = repo / (key + ".md")
@@ -30,12 +30,14 @@ def run(name, cards, rows=None, options=(), selected="family"):
     env["AUTOMETTA_PIPELINE_PAIR_ON"] = override
     (repo / ".autometta.local.yaml").write_text(f'pipeline:\n  pair_on: "{override}"\n')
     before = snapshot()
-    result = subprocess.run([sys.executable, str(tool), *options, *paths], cwd=repo,
+    result = subprocess.run([sys.executable, str(tool), *options, *paths, *suffix], cwd=repo,
                             env=env, capture_output=True, text=True, timeout=5)
     check(snapshot() == before, name + " modified fixture")
     if rows is None:
-        check(result.returncode == 2 and not result.stdout and result.stderr.strip()
-              and "Traceback" not in result.stderr, name + " expected input error")
+        prefix = f"parallel-plan: {error}: "
+        check(result.returncode == 2 and not result.stdout and result.stderr.startswith(prefix)
+              and result.stderr[len(prefix):].strip() and "Traceback" not in result.stderr,
+              name + " expected " + prefix)
         return
     check(result.returncode == 0, f"{name} exit {result.returncode} {result.stderr[-120:]}")
     want = {"runtime":"unchecked", "pair_on":selected,
@@ -54,6 +56,19 @@ with tempfile.TemporaryDirectory() as tmp:
     serial = card(dispatch="serial")
     stack = card(dispatch="stacked", deps=A)
     run("roots", [(A,a),(B,b),(C,a)], [[A,B,"pipeline"],[B,C,"pipeline"]])
+    run("field boundaries", [(A,a+"- **Worker effort:** high\n- **Worker wall-clock:** 30 minutes\n")], [])
+    run("help guard", [(A,a)], options=("--help",), error="arguments")
+    run("empty", [], error="arguments")
+    run("missing value", [], options=("--pair-on",), error="arguments")
+    run("late option", [(A,a)], suffix=("--pair-on","off"), error="arguments")
+    run("absent file", [], suffix=("99-absent.md",))
+    (repo / "01-one.txt").write_text(a)
+    run("wrong extension", [], suffix=("01-one.txt",))
+    before = snapshot()
+    help_run = subprocess.run([sys.executable, str(tool), "--help"], cwd=repo, env=env,
+                              capture_output=True, text=True, timeout=5)
+    check(help_run.returncode == 0 and "--pair-on" in help_run.stdout and not help_run.stderr
+          and snapshot() == before, "help")
     same = [(A,a),(B,card("Codex","other"))]
     off = ("--pair-on","off")
     run("explicit family", same, [[A,B,"family"]], ("--pair-on","family"))
@@ -68,8 +83,9 @@ with tempfile.TemporaryDirectory() as tmp:
         ("stacked",serial,stack),
     ]:
         run("off "+reason, [(A,left),(B,right)], [[A,B,reason]], off, "off")
-    for options in [("--pair-on","target"), ("--pair-on","bad"), ("--pair-on",), off+off]:
-        run("invalid option", same, options=options)
+    for options in [("--pair-on","target"), ("--pair-on","bad"), ("--pair-on",), off+off,
+                    ("--pair","off"), ("--pair-on=off",)]:
+        run("invalid option", same, options=options, error="arguments")
     for reason, left, right in [
         ("stack-dispatch",a,stack),
         ("stack-dispatch",card(dispatch="pipeline"),stack),
@@ -99,6 +115,10 @@ with tempfile.TemporaryDirectory() as tmp:
     run("conditional stack", [(A,a),(B,card(claims="b",dispatch="pipeline",deps=A)),(C,card(dispatch="stacked",deps=A+", "+B))],
         [[A,B,"graph"],[B,C,"stacked"]])
     for name, cards in [
+        ("no worker",[(A,"- **Path claims:** src\n")]),
+        ("empty claims",[(A,card(claims="")+"- **Path claims:** \n")]),
+        ("absolute",[(A,card(claims="/src"))]),
+        ("fenced duplicate",[(A,serial+"~~~\n- **Dispatch:** serial\n~~~\n")]),
         ("id",[("bad",a)]), ("self",[(A,stack)]),
         ("worker",[(A,a+"- **Worker:** Claude\n")]),
         ("malformed",[(A,a+"- **Dispatch** serial\n")]),

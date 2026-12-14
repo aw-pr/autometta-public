@@ -11,7 +11,9 @@ tool = root / "scripts/parallel-plan.py"
 A, B, C, D = "41-a", "42-b", "43-c", "44-d"
 
 def card(worker, path, mode="", deps=""):
-    body = f"- **Worker:** {worker}\n- **Path claims:** {path}\n"
+    body = f"- **Worker:** {worker}\n"
+    if path:
+        body += f"- **Path claims:** {path}\n"
     if mode:
         body += f"- **Dispatch:** {mode}\n"
     if deps:
@@ -21,7 +23,7 @@ def card(worker, path, mode="", deps=""):
 def snapshot():
     return {p: p.read_bytes() if p.is_file() else None for p in repo.rglob("*")}
 
-def run(name, cards, order=None, pairs=None, options=(), selected="family"):
+def run(name, cards, order=None, pairs=None, options=(), selected="family", error="order", argv=None):
     paths = []
     for key, body in cards:
         path = repo / (key + ".md")
@@ -31,16 +33,19 @@ def run(name, cards, order=None, pairs=None, options=(), selected="family"):
     env["AUTOMETTA_PIPELINE_PAIR_ON"] = override
     (repo / ".autometta.local.yaml").write_text(f'pipeline:\n  pair_on: "{override}"\n')
     before = snapshot()
+    args = ["--suggest", *options, *paths] if argv is None else argv
     outputs = []
     for seed in ("3", "97"):
-        p = subprocess.run([sys.executable, str(tool), "--suggest", *options, *paths],
+        p = subprocess.run([sys.executable, str(tool), *args],
                            cwd=repo, env=dict(env, PYTHONHASHSEED=seed),
                            text=True, capture_output=True, timeout=5)
         if snapshot() != before:
             sys.exit(f"FAIL: 311-parallel-order: {name} wrote to fixture")
         if order is None:
-            if p.returncode != 2 or p.stdout or not p.stderr.strip() or "Traceback" in p.stderr:
-                sys.exit(f"FAIL: 311-parallel-order: {name} expected refusal")
+            prefix = f"parallel-plan: {error}: "
+            if (p.returncode != 2 or p.stdout or not p.stderr.startswith(prefix)
+                    or not p.stderr[len(prefix):].strip() or "Traceback" in p.stderr):
+                sys.exit(f"FAIL: 311-parallel-order: {name} expected {prefix}")
             continue
         if p.returncode:
             sys.exit(f"FAIL: 311-parallel-order: {name} exit {p.returncode} {p.stderr[-120:]}")
@@ -77,7 +82,10 @@ with tempfile.TemporaryDirectory() as tmp:
     ]:
         run("off "+name, [(A,left),(B,right)], [A,B], [], off, "off")
     for options in [("--pair-on","target"), ("--pair-on","bad"), ("--pair-on",), off+off]:
-        run("invalid option", batch, options=options)
+        run("invalid option", batch, options=options, error="arguments")
+    for argv in [("--suggest","--suggest",A+".md"), (*off,"--suggest",A+".md"),
+                 (A+".md","--suggest"), ("--suggest","--pair-on"), ("--suggest",)]:
+        run("syntax", [(A,a)], argv=argv, error="arguments")
     run("no chain", [(A,a),(C,c),(B,b)], [A,C,B], [[A,C,"pipeline"]])
     run("barrier", [(A,a),(B,serial),(C,c)], [A,B,C], [])
     run("ancestor", [(A,a),(B,b),(C,card("Claude","z, b/file")),(D,d)],
@@ -91,11 +99,17 @@ with tempfile.TemporaryDirectory() as tmp:
     run("stored dispatch", [(A,a),(B,serial),(C,card("GPT","c","stacked",A+", "+B))],
         [A,B,C], [[B,C,"stacked"]], off, "off")
     head, tail = "310-parallel-plan", "311-parallel-order"
-    run("shared file", [(k,(root/"stage-cards"/(k+".md")).read_text()) for k in (head,tail)],
+    shared = "scripts/parallel-plan.py"
+    run("shared file", [(head,card("GPT",shared,"serial")),(tail,card("GPT",shared,"stacked",head))],
         [head,tail], [[head,tail,"stacked"]])
+    run("other prerequisite", [(A,serial),(B,a),(C,card("GPT","c","stacked",A+", "+B))],
+        [A,B,C], [])
+    empty = card("GPT","","stacked",A)
+    run("claimless", [(A,serial),(C,empty)], [A,C], [[A,C,"stacked"]])
+    run("claimless barrier", [(C,empty),(A,a)])
     run("serial contradiction", [(C,card("GPT","c","stacked",A)),(B,serial),(A,a)])
     run("conflict contradiction", [(C,card("GPT","a/sub","stacked",A)),(A,a)])
-    run("missing", [(C,card("GPT","c","pipeline",A))])
+    run("missing", [(C,card("GPT","c","pipeline",A))], error="card")
 print("PASS: 311-parallel-order")
 PY
 # AUTOMETTA-CONTRACT-END
