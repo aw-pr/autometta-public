@@ -29,6 +29,12 @@ require(re.search(r"\boff\b.{0,90}\bonly\b.{0,45}alternation", plan),
         "state that off skips only worker alternation")
 require("a value other than exactly serial or pipeline" not in plan,
         "stale two-mode admission rule")
+for stale in ("only ever these classes", "worker families alternate across the pair",
+              "with two alternating worker families", "checking claims, alternating families",
+              "a card without claims must declare dispatch: serial"):
+    require(stale not in plan, "replace stale advice: " + stale)
+for term in ("recorded dispatch", "claims-only", "optional", "prerequisite"):
+    require(term in plan, "section 4 lacks " + term)
 pairing = section(2)
 require("pair_on" in pairing and "alternate the worker family across adjacent stages" not in pairing,
         "replace unconditional alternation in section 2 with configured advice")
