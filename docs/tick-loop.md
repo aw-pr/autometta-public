@@ -34,7 +34,7 @@ A tick is a single non-interactive invocation of `autometta tick`, which delegat
    flights by stage id. It never starts a third stage.
 5. Updates `state.yaml` and `budget.json` atomically. "Atomically" means: write to a temp file in the same directory, then `mv` into place. The `mv` is the atomicity primitive on POSIX filesystems given same-directory restraint.
 6. Snapshots the state update onto the `autometta/state` ref, authored as `Phat Controller <phat-controller@local>`: the loop writes the snapshot, not a model, and `agent-whoami` would name whichever family's config it fell through to. The committer is whatever git is configured with. It does this with git plumbing and never checks the branch out: see (j).
-7. Exits. The next tick is the next cron fire.
+7. Exits. A pending fleet request can start the next tick before the scheduled heartbeat.
 
 A tick makes one transition per stage, not two transitions on the same stage
 within a fire. This is the "cron + tick > daemon" belief from
@@ -139,6 +139,13 @@ dispatch, are unchanged: a second consecutive idle fire still increments
 `tick_count` and still writes no new commit to the state snapshot branch.
 
 ### Pipeline pairs
+
+When a verifier starts with an adjacent pending candidate, the tick requests
+one follow-up fleet scan. A stacked dependant needs a head snapshot. A pipeline
+candidate needs disjoint claims and must pass the serial-path checks. Requests
+coalesce in the existing launchd queue. The next tick checks the live verifier
+and all admission gates before starting a worker. A refusal waits for the
+usual events or heartbeat. There is no repeat request on supervision ticks.
 
 Cards without `Depends on` declare non-empty `path_claims` or
 `- **Dispatch:** serial`. Dependency cards may also choose stacked start.

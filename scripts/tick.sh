@@ -1751,6 +1751,33 @@ pipeline_adjacent_pending_stage() {
       end'
 }
 
+# Short verifiers can finish before the next heartbeat. Publish demand once
+# at launch, leaving all admission decisions to the next locked tick.
+request_overlap_scan() {
+  local repo="$1" state_yaml="$2" head="$3" manifest="$4" tail rows left right
+  tail="$(pipeline_adjacent_pending_stage "$state_yaml" "$head")" || return 0
+  [[ -n "$tail" ]] || return 0
+  rows="$(state_json "$state_yaml" | jq -ce --arg h "$head" --arg t "$tail" '
+    select(.pipeline_pair == null and .current_stage == $h)
+    | {head: first(.stages[] | select(.id == $h and .verifier_pid != null)),
+       tail: first(.stages[] | select(.id == $t))}')" || return 0
+  if jq -e '.tail.dispatch == "stacked"' <<<"$rows" >/dev/null; then
+    jq -e '.head.stack_snapshot != null and .tail.stacked == null and
+      (.head.id as $id | (.tail.depends_on // []) | index($id) != null)' <<<"$rows" >/dev/null || return 0
+  else
+    left="$(jq -ce '.head.path_claims | select(length > 0)' <<<"$rows")" || return 0
+    right="$(jq -ce '.tail.path_claims | select(length > 0)' <<<"$rows")" || return 0
+    if pipeline_stage_declares_serial "$repo" "$state_yaml" "$head" "$manifest" ||
+       pipeline_stage_declares_serial "$repo" "$state_yaml" "$tail" "$manifest" ||
+       pipeline_claims_overlap "$left" "$right" ||
+       pipeline_claims_require_serial "$left" head ||
+       pipeline_claims_require_serial "$right" tail; then
+      return 0
+    fi
+  fi
+  request_fleet_tick "$repo"
+}
+
 pipeline_tail_gate_met() {
   local state_yaml="$1" stage_id="$2" gate_type prerequisite prerequisite_status active_others
   gate_type="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
@@ -6813,6 +6840,9 @@ _process_repo_locked() {
         spawn_verifier_for_stage "$card_path" "$repo_root" "$verifier_work_dir" >"$verifier_preflight" || verifier_spawn_rc=$?
       if (( verifier_spawn_rc == 0 )); then
         budget_dispatch_started "$repo_root" "$current_stage" verifier
+        if [[ -z "$loop_stage" ]]; then
+          request_overlap_scan "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
+        fi
       fi
       cat "$verifier_preflight" 2>/dev/null || true
       local contract_verdict_written=false
