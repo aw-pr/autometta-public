@@ -58,13 +58,16 @@ def write_probe():
 
 
 def git_probe():
-    git = ["git", "-c", "core.hooksPath=" + os.devnull]
+    # Workspace roots may protect .git even when scratch repositories are writable.
+    repo = Path("scratch-repo")
+    git = ["git", "-C", str(repo), "-c", "core.hooksPath=" + os.devnull]
     try:
+        repo.mkdir()
         init = run([*git, "init", "--quiet", "--template="])
-        if init.returncode or not Path(".git").is_dir():
+        if init.returncode or not (repo / ".git").is_dir():
             return "failed"
         verify = run([*git, "rev-parse", "--show-toplevel"])
-        matches = verify.stdout.rstrip(b"\n") == os.fsencode(os.getcwd())
+        matches = verify.stdout.rstrip(b"\n") == os.fsencode(repo.resolve())
         return "ok" if verify.returncode == 0 and matches else "failed"
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return "unavailable"
@@ -143,7 +146,7 @@ def probe(root, name, launcher=None):
     cwd = directory / "work"
     scratch = directory / "tmp"
     try:
-        home.mkdir(parents=True)
+        (home / ".codex").mkdir(parents=True, mode=0o700)
         cwd.mkdir()
         scratch.mkdir()
     except OSError:
