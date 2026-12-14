@@ -18,8 +18,8 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 implements the bounded shell script change. Opus 5.5 independently verifies the evidence and diff. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** Pending combined Claude review by the parent orchestrator before admission.
-- **Path claims:** scripts/card-test.sh
+- **Cold read:** Claude Opus 5.5, 14 December 2026, read3.review, read-only without execution. Resolved the matcher ambiguities in the grammar table, expanded real diagnostic and rejection fixtures, scoped guidance updates and assigned exceptional paths to independent review.
+- **Path claims:** scripts/card-test.sh, templates/stage-card.md, skills/autometta-card-review/SKILL.md
 
 ## Surfacing concern
 
@@ -35,19 +35,36 @@ Keep a declared limitation visible as GAP only when this Check supplies matching
 - `scripts/card-lint.sh`, numbered seat gap plan.
 - `scripts/declared-seat-gaps-contract-smoke.sh`, direct seat predicates and fixture.
 - `scripts/card-test-unavailable-contract-smoke.sh`, top-level absence probe.
-- `scripts/models.sh`, local Ollama diagnostic.
+- `scripts/models.sh` and `scripts/local-worktree-write-smoke.sh`, local Ollama diagnostic and caller.
+- `templates/stage-card.md` and `skills/autometta-card-review/SKILL.md`, seat gap guidance.
 
 ## Deliverables
 
 1. In `scripts/card-test.sh` narrow the sandbox mismatch decision. Bind the declared cause and evidence to the same numbered Check. Preserve diagnostic text and the original cause on GAP.
+2. Update only the seat gap guidance in `templates/stage-card.md` and `skills/autometta-card-review/SKILL.md`. Explain numbered declarations, matching proof, unrelated FAIL and the independent executable absence rule. Preserve the requirement to review each GAP before queueing.
 
 ## Constraints
 
-For ordinary sandbox mismatches require a green expectation, a failing started command and positive evidence for the same declared limitation. Use fixed, reviewed literal signatures. Recognise a declared ps denial with the exact /bin/ps: Operation not permitted diagnostic (a shell file and line prefix is allowed), and a declared local Ollama outage with the codex-local: ollama is not serving locally diagnostic including its normal list-failure explanation. Recognise the existing descriptions naming /bin/ps and its denial or the quoted Ollama message. Ignore the launch marker as evidence. Reject an ambiguous or truncated witness, a different tool, generic permission text, an unrelated assertion alongside the denial or an unexpected success. Do not infer a cause from the exit code or host success alone.
+Apply this closed grammar to ordinary sandbox mismatches after the existing launcher and executable checks. A declaration alone never proves the cause. Match literal text case-sensitively. Use only the current row's declaration, command, host status and observed sandbox result. Never execute a cause, interpret it as a pattern, add probes, rerun a command or widen access.
 
-Keep a direct seat predicate such as `test -z "$SEAT"` as explicit evidence when the declared probe itself passes on host and returns false in the sandbox. Preserve stage 248's tmux and PyPI probes. A compound command or silent failure alone proves nothing. No special cases by fixture path, row number or stage. Never execute a declaration, interpret card text as a pattern, add probes, rerun a command or widen access.
+| Element | Required match |
+|---|---|
+| Eligibility | Declared green Check, host PASS, sandbox command started and exited 1. All other ordinary mismatches FAIL, including expected red returning zero. Matched colours remain PASS. |
+| Evidence boundary | Require the complete combined output, including the launch marker, within the existing 1000-byte tail. Detect overflow before decoding or stripping. Remove only the exact launcher's own first marker line. A second or lookalike marker, missing prefix through truncation, invalid bytes or any extra output disqualifies the witness. Allow a final newline. No search within unrelated output. |
+| ps cause | Cause contains `/bin/ps: Operation not permitted` (291 and 298), or `/bin/ps` and `denies` (265), or `ps -o pgid=` and `was denied` (270). Backticks in prose are optional. A cause identifying both tool families is ambiguous and fails. |
+| ps output | One exact line `/bin/ps: Operation not permitted`, optionally prefixed by a shell script path ending in `.sh` with no colon or newline, followed by `: line N: `. N is a positive decimal. Allow only the optional immediately following panel line below. |
+| Panel line | `FAIL: 170-the-panel-verifies-the-run-tree: ID: the panel process PID does not lead its own process group`. ID is one of `70-panel-pass`, `70-panel-fail`, `70-panel-noquorum`, `70-panel-tie`. PID is a positive decimal. No other assertion qualifies. |
+| Ollama | Cause contains `ollama is not serving locally` (270). Require the complete literal line below, optionally followed immediately by exactly `FAIL: local worker did not start`. |
+| Direct predicate | The whole trimmed command is exactly `test -z "$SEAT"`, with no output after marker removal and the same eligibility rules. Require the exact cause `no tmux socket in the Codex sandbox` or `no PyPI access` for this legacy presence probe. Compare the command literally outside the top-level executable parser. No expansions by the matcher, compounds, alternate commands or fixture identifiers. |
+| Receipt | Keep the expected colour and exit wording, bounded diagnostic text and original cause on GAP. Keep the colour, exit and available diagnostic on FAIL. Preserve receipt shape, metadata grammar, exit policy and advisory admission. |
 
-Preserve stage 287's independently proven absent top-level executable on either seat. Keep matched colours PASS, undeclared mismatches FAIL, ordinary host failures FAIL and existing handling of launcher refusal, timeout, signals and 126/127. Keep metadata grammar, receipt shape, bounded diagnostics, exit policy and advisory admission unchanged.
+Exact Ollama line from the local preflight
+
+```text
+codex-local: ollama is not serving locally (ollama list failed); start it with 'ollama serve' before dispatching, not from an autometta spawn script
+```
+
+Preserve stage 287's independently proven absent top-level executable on either seat. Ordinary host failures stay FAIL. Keep launcher refusal, timeout, signals and 126/127 handling intact.
 
 ## Checks
 
@@ -58,17 +75,18 @@ Preserve stage 287's independently proven absent top-level executable on either 
 
 ## Acceptance criteria
 
-1. Both seats run the first two Checks. The valid receipt exits zero with three evidenced GAP rows retaining their causes and one PASS. The mixed receipt retains these rows and fails with eight sandbox FAIL rows for wrong vote, wrong executable, mismatched cause, pattern text, silent exit, missing declaration, near match and denial plus wrong vote. All host rows pass. Preserve the expected colour and exit in each mismatch.
-2. Both seats run the last two Checks. Preserve multiple declared probes and the existing distinction between genuine executable absence and a child returning 127.
-3. The verifier runs `nl -ba scripts/card-test.sh` and traces the dispatch-base diff. Cite lines for evidence binding, bounded output including truncation, direct predicate handling and literal matching. Trace unexpected green, host failure, matched colours, absent launcher, timeout, signals and 126/127 through to receipt and exit. Reject an unproved exception, executable cause, card-supplied regex, new access, extra command execution or missing witness.
+1. Both seats run the first two Checks. The valid receipt exits zero with seven GAP rows retaining causes and diagnostics and one PASS. The mixed receipt retains these and exits non-zero with fourteen sandbox FAIL rows. Reject unrelated and additional assertions, wrong tool, mismatched cause, pattern text, silent compound, absent declaration, near match, generic denial, shortened Ollama line, extra marker, overflow hiding a failure and unexpected success. All host rows pass.
+2. Both seats run the last two Checks. Preserve stage 248's multiple probes and stage 287's distinction between genuine executable absence and a child returning 127.
+3. The verifier runs `nl -ba scripts/card-test.sh` and traces the dispatch-base diff against every grammar row. Cite lines for host binding, the 1000 versus 1001 byte boundary before trimming, exact marker removal, ambiguous declarations, rejection of a direct predicate under a ps cause, invalid panel IDs and PIDs, and literal comparisons. Trace host failure, matched colours, absent launcher, timeout, signals and 126/127 to receipt and exit. Reject missing witnesses, arbitrary patterns from card text, widened access or extra execution.
+4. The verifier runs `git diff <dispatch-base-sha> -- templates/stage-card.md skills/autometta-card-review/SKILL.md` with the recorded SHA. Cite both guidance changes against deliverable 2. Reject unconditional mismatch forgiveness, lost review requirements or unrelated edits.
 
 ## Contract test
 
 - **Test file:** `scripts/card-test-gap-proof-contract-smoke.sh`
-- **Assertions digest:** `sha256:ad31d91a2f60c00f21e19c0fda625ccf843644b733d5a074d44ab93ea2188498`
-- **Oracle proof:** On 71d7ea3b the mixed Check exited 1 on host and in the Codex workspace at sandbox-check-5. FAIL: wrong vote became GAP under the declared ps denial. All three green Checks exited 0 on host. The valid Check also passed in the Codex workspace. A separate scratch fixture withholding the declarations on negative rows passed the complete mixed status and exit assertions. This is a control for the receipt assertions only.
-- **Residual risk:** The subscriber reuses stage 248's offline launcher. Criterion 3 covers evidence provenance and exceptional paths beyond those fixtures.
-- **Preparation receipt:** Harness class. Claims and focused regressions reviewed in isolated HOME. Combined baseline, final HEAD replay, review disposition and separate preparation usage pending with the parent.
+- **Assertions digest:** `sha256:183740e5f0d67252832b8ca58ab87f746e141efc2ef8f883bf77fad8f5beec21`
+- **Oracle proof:** At `fdade116` with the revised smoke, mixed exited 1 on host and in the Codex workspace at sandbox-check-9. Wrong vote became GAP under a ps denial. All three green Checks passed on both seats. The first host 287 run reported Operation not permitted on check-1 and passed unchanged on retry. A scratch host control withholding only negative declarations passed the mixed receipt assertions. The parent reported a successful draft replay.
+- **Residual risk:** No reference implementation was built. The control tests receipt assertions only. The fixture uses 248's offline launcher. Require all four Checks together on the candidate and criteria 3 and 4 for uncovered paths and guidance.
+- **Preparation receipt:** Harness class. Claims and focused regressions reviewed in isolated HOME. Combined baseline, final HEAD replay, and separate preparation usage pending with the parent.
 
 ## Budget
 
@@ -79,7 +97,7 @@ Preserve stage 287's independently proven absent top-level executable on either 
 
 ## Dispatch envelope
 
-Both seats run all Checks from the checkout root. Colours describe the base. Require exit 0 on the candidate. Record revision, command, status and observations. The independent verifier checks the frozen digest and reviews the full diff against the recorded dispatch base. Only `scripts/card-test.sh` may change. Missing evidence, skipped criteria, altered frozen blocks or changes outside scope fail acceptance. The listed cases are exhaustive. Put unrelated findings in `additional_findings`.
+Both seats run all Checks from the checkout root. Colours describe the base. Require exit 0 on the candidate. Record revision, command, status and observations. The independent verifier checks the frozen digest and reviews the full diff against the recorded dispatch base. Only the three Path claims may change. Missing evidence, skipped criteria, altered frozen blocks or changes outside scope fail acceptance. The listed cases are exhaustive. Put unrelated findings in `additional_findings`.
 
 ## Family-specific notes
 
