@@ -3,6 +3,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+# The stub requeue command shares its directory with the real recovery policy.
+mkdir -p "$tmp/bin/lib"
+ln -s "$root/scripts/lib/reassessment.py" "$tmp/bin/lib/reassessment.py"
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/300-bulk-repair-markers.md
 export HOME="$tmp" TMPDIR="$tmp" AUTOMETTA_HOME="$tmp/controller" PHAT_CONTROLLER_HOME="$tmp/controller"
 export AUTOMETTA_ROOT="$root" PYTHONDONTWRITEBYTECODE=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
