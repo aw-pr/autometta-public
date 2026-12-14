@@ -21,16 +21,19 @@ def card(worker, path, mode="", deps=""):
 def snapshot():
     return {p: p.read_bytes() if p.is_file() else None for p in repo.rglob("*")}
 
-def run(name, cards, order=None, pairs=None):
+def run(name, cards, order=None, pairs=None, options=(), selected="family"):
     paths = []
     for key, body in cards:
         path = repo / (key + ".md")
         path.write_text(body)
         paths.append(path.name)
+    override = "family" if selected == "off" else "off"
+    env["AUTOMETTA_PIPELINE_PAIR_ON"] = override
+    (repo / ".autometta.local.yaml").write_text(f'pipeline:\n  pair_on: "{override}"\n')
     before = snapshot()
     outputs = []
     for seed in ("3", "97"):
-        p = subprocess.run([sys.executable, str(tool), "--suggest", *paths],
+        p = subprocess.run([sys.executable, str(tool), "--suggest", *options, *paths],
                            cwd=repo, env=dict(env, PYTHONHASHSEED=seed),
                            text=True, capture_output=True, timeout=5)
         if snapshot() != before:
@@ -41,7 +44,7 @@ def run(name, cards, order=None, pairs=None):
             continue
         if p.returncode:
             sys.exit(f"FAIL: 311-parallel-order: {name} exit {p.returncode} {p.stderr[-120:]}")
-        want = {"runtime":"unchecked", "pair_on":"family", "order":order, "pairs":pairs}
+        want = {"runtime":"unchecked", "pair_on":selected, "order":order, "pairs":pairs}
         if json.loads(p.stdout) != want:
             sys.exit(f"FAIL: 311-parallel-order: {name} expected {want}, got {p.stdout[:300]}")
         outputs.append(p.stdout)
@@ -60,6 +63,21 @@ with tempfile.TemporaryDirectory() as tmp:
     c, d = card("Claude","c"), card("Claude","d")
     serial = card("GPT","b","serial")
     run("tie", [(A,a),(B,b),(D,d),(C,c)], [A,D,B,C], [[A,D,"pipeline"],[B,C,"pipeline"]])
+    off = ("--pair-on","off")
+    batch = [(A,a),(B,b),(D,d),(C,c)]
+    run("explicit family", batch, [A,D,B,C], [[A,D,"pipeline"],[B,C,"pipeline"]],
+        ("--pair-on","family"))
+    run("off", batch, [A,B,D,C], [[A,B,"pipeline"],[D,C,"pipeline"]], off, "off")
+    for name, left, right in [
+        ("serial head",serial,a), ("serial tail",a,serial),
+        ("overlap",a,card("GPT","a/file")), ("protected",a,card("GPT","scripts/lib/a")),
+        ("graph",a,card("GPT","b","pipeline",A)),
+        ("no stored dispatch",a,card("GPT","b","stacked",A)),
+        ("root pipeline",card("GPT","a","pipeline"),card("GPT","b","stacked",A)),
+    ]:
+        run("off "+name, [(A,left),(B,right)], [A,B], [], off, "off")
+    for options in [("--pair-on","target"), ("--pair-on","bad"), ("--pair-on",), off+off]:
+        run("invalid option", batch, options=options)
     run("no chain", [(A,a),(C,c),(B,b)], [A,C,B], [[A,C,"pipeline"]])
     run("barrier", [(A,a),(B,serial),(C,c)], [A,B,C], [])
     run("ancestor", [(A,a),(B,b),(C,card("Claude","z, b/file")),(D,d)],
@@ -69,7 +87,9 @@ with tempfile.TemporaryDirectory() as tmp:
     run("siblings", [(C,card("Claude","c","pipeline",A)),(B,b),(A,a),
                      (D,card("GPT","d","pipeline",A))], [B,A,C,D], [[C,D,"pipeline"]])
     run("two parents", [(C,card("GPT","c","stacked",A+", "+B)),(A,a),(B,b)],
-        [A,B,C], [[B,C,"stacked"]])
+        [A,B,C], [])
+    run("stored dispatch", [(A,a),(B,serial),(C,card("GPT","c","stacked",A+", "+B))],
+        [A,B,C], [[B,C,"stacked"]], off, "off")
     head, tail = "310-parallel-plan", "311-parallel-order"
     run("shared file", [(k,(root/"stage-cards"/(k+".md")).read_text()) for k in (head,tail)],
         [head,tail], [[head,tail,"stacked"]])

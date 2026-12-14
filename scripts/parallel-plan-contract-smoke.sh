@@ -20,14 +20,17 @@ def card(worker="GPT", claims="src/a", dispatch="", deps=""):
 def snapshot():
     return {p: p.read_bytes() if p.is_file() else None for p in repo.rglob("*")}
 
-def run(name, cards, rows=None):
+def run(name, cards, rows=None, options=(), selected="family"):
     paths = []
     for key, body in cards:
         path = repo / (key + ".md")
         path.write_text(body)
         paths.append(path.name)
+    override = "family" if selected == "off" else "off"
+    env["AUTOMETTA_PIPELINE_PAIR_ON"] = override
+    (repo / ".autometta.local.yaml").write_text(f'pipeline:\n  pair_on: "{override}"\n')
     before = snapshot()
-    result = subprocess.run([sys.executable, str(tool), *paths], cwd=repo,
+    result = subprocess.run([sys.executable, str(tool), *options, *paths], cwd=repo,
                             env=env, capture_output=True, text=True, timeout=5)
     check(snapshot() == before, name + " modified fixture")
     if rows is None:
@@ -35,7 +38,7 @@ def run(name, cards, rows=None):
               and "Traceback" not in result.stderr, name + " expected input error")
         return
     check(result.returncode == 0, f"{name} exit {result.returncode} {result.stderr[-120:]}")
-    want = {"runtime":"unchecked", "pair_on":"family",
+    want = {"runtime":"unchecked", "pair_on":selected,
             "order":[k for k, _ in cards], "adjacent":rows}
     check(json.loads(result.stdout) == want, f"{name} expected {want}, got {result.stdout[:300]}")
 
@@ -46,12 +49,30 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "state/state.yaml").write_text("stages: []\n")
     env = dict(PATH=os.environ["PATH"], HOME=str(repo/"home"), TMPDIR=tmp,
                AUTOMETTA_HOME=str(repo/"controller"), PHAT_CONTROLLER_HOME=str(repo/"controller"),
-               AUTOMETTA_PIPELINE_PAIR_ON="off", PYTHONDONTWRITEBYTECODE="1")
+               PYTHONDONTWRITEBYTECODE="1")
     a, b = card(), card("Claude", "src/ab")
     serial = card(dispatch="serial")
     stack = card(dispatch="stacked", deps=A)
     run("roots", [(A,a),(B,b),(C,a)], [[A,B,"pipeline"],[B,C,"pipeline"]])
+    same = [(A,a),(B,card("Codex","other"))]
+    off = ("--pair-on","off")
+    run("explicit family", same, [[A,B,"family"]], ("--pair-on","family"))
+    run("off", same, [[A,B,"pipeline"]], off, "off")
     for reason, left, right in [
+        ("serial",serial,card(claims="other")),
+        ("serial",a,card(claims="other",dispatch="serial")),
+        ("overlap",a,card(claims="src/a/file")),
+        ("protected",a,card(claims="scripts/tick.sh")),
+        ("graph",a,card(claims="other",dispatch="pipeline",deps=A)),
+        ("stack-dispatch",a,stack),
+        ("stacked",serial,stack),
+    ]:
+        run("off "+reason, [(A,left),(B,right)], [[A,B,reason]], off, "off")
+    for options in [("--pair-on","target"), ("--pair-on","bad"), ("--pair-on",), off+off]:
+        run("invalid option", same, options=options)
+    for reason, left, right in [
+        ("stack-dispatch",a,stack),
+        ("stack-dispatch",card(dispatch="pipeline"),stack),
         ("serial",serial,b), ("serial",b,serial),
         ("serial",card(claims="",dispatch="serial"),b),
         ("family",a,card("Codex","other")),
@@ -71,9 +92,21 @@ with tempfile.TemporaryDirectory() as tmp:
     run("referenced root", [(A,a),(B,b),(C,stack)], [[A,B,"graph"],[B,C,"stack-head"]])
     run("different sets", [(A,a),(B,b),(C,sibling),(D,card(dispatch="pipeline",deps=B))],
         [[A,B,"graph"],[B,C,"graph"],[C,D,"graph"]])
-    run("conditional stack", [(A,a),(B,b),(C,card(dispatch="stacked",deps=A+", "+B))],
+    run("serial dependency", [(A,a),(B,card(claims="",dispatch="serial",deps=A))],
+        [[A,B,"serial"]])
+    run("claimless stacked", [(A,serial),(B,card(claims="",dispatch="stacked",deps=A))],
+        [[A,B,"stacked"]])
+    run("conditional stack", [(A,a),(B,card(claims="b",dispatch="pipeline",deps=A)),(C,card(dispatch="stacked",deps=A+", "+B))],
         [[A,B,"graph"],[B,C,"stacked"]])
     for name, cards in [
+        ("id",[("bad",a)]), ("self",[(A,stack)]),
+        ("worker",[(A,a+"- **Worker:** Claude\n")]),
+        ("malformed",[(A,a+"- **Dispatch** serial\n")]),
+        ("bad mode",[(A,card(dispatch="auto"))]),
+        ("claims",[(A,a+"- **Path claims:** other\n")]),
+        ("duplicate dependency",[(A,a),(B,card(dispatch="stacked",deps=A+","+A))]),
+        ("serial claims",[(A,a),(B,card(dispatch="serial",deps=A))]),
+        ("pipeline claims",[(A,a),(B,card(claims="",dispatch="pipeline",deps=A))]),
         ("duplicate",[(A,a),(A,a)]), ("missing",[(B,stack)]),
         ("cycle",[(A,card(dispatch="stacked",deps=B)),(B,stack)]),
         ("unsafe",[(A,card(claims="../src"))]), ("undeclared",[(A,card(claims=""))]),
