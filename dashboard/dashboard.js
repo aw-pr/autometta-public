@@ -1281,11 +1281,16 @@
   }
 
   function renderSpend(spend, names) {
+    function formatUsd(amount) {
+      return Number.isFinite(amount) ? "$" + amount.toFixed(2) : "unknown";
+    }
+
+    var repos = visibleRepos();
     var byRepoRole = (spend.by_repo_role || []).filter(function (r) { return names[r.repo]; });
     var rows = byRepoRole.map(function (r) {
       return [r.repo, r.role, fmtInt(r.input_tokens), fmtInt(r.cached_input_tokens),
         fmtInt(r.output_tokens), fmtInt(r.productive_tokens), fmtInt(r.lost_tokens),
-        "$" + Number(r.cost_usd_est || 0).toFixed(2)];
+        formatUsd(r.cost_usd_est)];
     });
     // This table is today's cost log, so a repo that last ran yesterday
     // contributes no rows and used to vanish from it entirely -- which reads as
@@ -1293,22 +1298,42 @@
     // explicit zero row says "nothing today" instead of saying nothing at all.
     var seen = Object.create(null);
     byRepoRole.forEach(function (r) { seen[r.repo] = true; });
-    visibleRepos().forEach(function (r) {
+    repos.forEach(function (r) {
       if (seen[r.name]) return;
-      rows.push([r.name, "-", "0", "0", "0", "0", "0", "$0.00"]);
+      var dailySpend = r.spend || {};
+      rows.push([r.name, "-", "0", "0", "0", "0", "0", formatUsd(dailySpend.cost_usd_est)]);
     });
     rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
     renderSimpleTable("spend-table-wrap",
-      ["Repo", "Role", "Input", "Cached", "Output", "Pass", "Lost", "Cost"], rows);
+      ["Repo", "Role", "Input", "Cached", "Output", "Pass", "Lost", "Primary equivalent est. (excludes advisor)"], rows);
     // Totals follow the filter, so a narrowed view reports its own spend
     // rather than the fleet's. The window figure sits beside the daily one
     // because the two differ by orders of magnitude and only one is labelled.
-    var repos = visibleRepos();
     var tokens = repos.reduce(function (n, r) { return n + Number((r.spend || {}).tokens_total || 0); }, 0);
-    var cost = repos.reduce(function (n, r) { return n + Number((r.spend || {}).cost_usd_est || 0); }, 0);
     var window_ = repos.reduce(function (n, r) { return n + Number(r.tokens_spent || 0); }, 0);
+    var economics = repos.map(function (r) { return (r.spend || {}).economics || {}; });
+    var partial = economics.some(function (entry) { return entry.partial_rows !== 0; });
+    var amounts = [
+      ["equivalent_usd", "API equivalent"],
+      ["metered_api_usd_est", "Metered API est."],
+      ["subscription_equivalent_usd", "Subscription equivalent"],
+      ["cache_savings_usd", "Cache reads saved"],
+      ["cache_write_usd", "Cache writes"],
+      ["batch_savings_usd", "Batch saved"]
+    ].map(function (metric) {
+      var total = economics.reduce(function (sum, entry) {
+        var amount = entry[metric[0]];
+        if (!Number.isFinite(amount)) {
+          partial = true;
+          return sum;
+        }
+        return (sum === null ? 0 : sum) + amount;
+      }, null);
+      return metric[1] + " " + formatUsd(total);
+    });
     document.getElementById("spend-total").textContent =
-      "today (UTC) " + fmtInt(tokens) + " tokens / $" + cost.toFixed(2) +
+      "today (UTC) " + fmtInt(tokens) + " tokens / " + amounts.join(" / ") +
+      (partial ? " (partial)" : "") +
       "  -  budget window " + fmtInt(window_) + " tokens";
   }
 

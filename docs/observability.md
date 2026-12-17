@@ -149,6 +149,37 @@ timezone, so its generation time and freshness clock can be compared directly.
 The aggregator still writes `generated_at` to `data.json` as a UTC ISO stamp;
 hover over the generation time in the header to see that full UTC value.
 
+### Dashboard spend
+
+The Spend summary follows the repo filter and uses ledger rows reaped today
+in UTC. Token volume and budget-window usage have their own totals.
+Amounts are in USD and provider billing records establish actual charges.
+
+- **API equivalent** adds each dispatch's standard API value including any
+  advisor once. Older rows can supply their primary equivalent as a fallback.
+- **Metered API est.** adds incremental estimates recorded for API routes.
+- **Subscription equivalent** shows standard API value for subscription routes.
+- **Cache reads saved**, **Cache writes** and **Batch saved** are separate
+  gross pricing measures across nonlocal rows.
+
+For these estimates, identical rows with a nonblank dispatch ID count once
+after day selection. Conflicting rows with the same ID are omitted and count
+as one partial dispatch. Rows without an ID are counted individually.
+A partial marker means some visible ledger coverage is incomplete, for
+example when pricing is missing or approximate, the route is unresolved or
+a required amount is absent. Free local rows with a recorded zero need no
+pricing breakdown. The summary adds available subtotals across visible repos.
+A measure with no applicable rows is zero, and an entirely unpriced measure
+is unknown. A subscriber state error makes its economics unavailable.
+Older snapshots without economics also make the summary partial.
+
+The per-role table shows the primary equivalent estimate excluding advisor
+cost. Provider-window quota readings appear separately as account capacity
+and have no part in the dollar estimates. See [the cost log](cost-log.md)
+for the ledger fields.
+
+### TUI run and history
+
 The TUI has run and history pages. On the run page the number row
 focuses a panel, matching the `[0]`-`[5]` labels the boxes carry (`[5]` is Status updates); on the
 history page, where no numbered panels are drawn, it switches page as the footer's tab
