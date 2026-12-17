@@ -25,8 +25,8 @@ bill = [fee, over, charge, dict(charge, id="b", amount_usd=1),
         dict(charge, start="2026-10-01T00:00:00Z", end=start, amount_usd=93)]
 api = dict(ts=start, identity="GPT-6.2 Sol <gpt-6-2-sol@local>", repo="sample",
            stage_id="10-sample", role="worker", dispatch_id="one", auth_route="api",
-           service_tier="batch", pricing=dict(pricing_status="exact", equivalent_usd=8,
-           service_usd=4), metered_api_usd_est=4, total_cost_usd_est=9, advisor_cost_usd_est=1)
+           service_tier="batch", pricing=dict(pricing_status="exact", equivalent_usd=6,
+           service_usd=3), metered_api_usd_est=4, total_cost_usd_est=7, advisor_cost_usd_est=1)
 second = dict(api, ts="2026-11-30T23:59:59Z", service_tier="standard",
               pricing=dict(pricing_status="exact", equivalent_usd=1, service_usd=1),
               metered_api_usd_est=1, total_cost_usd_est=1, advisor_cost_usd_est=0)

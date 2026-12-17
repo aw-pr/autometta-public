@@ -9,6 +9,7 @@
 - **Base branch:** dev
 - **Run branch:** autometta/324-reconcile-costs
 - **Source:** Operator request, 17 December 2026.
+- **Capabilities:** orchestration
 - **Dispatch:** serial
 - **Depends on:** 321-dispatch-economics
 - **Worker effort:** high
@@ -19,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 implements the offline reader. Opus 5.5 independently checks attribution, evidence and scope. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** Pending parent independent review before admission.
+- **Cold read:** Claude Opus 5.5 on 17 December 2026, review 2 at 6e026a9a. Read only. Reconciled advisor semantics and defined malformed inputs and unknown routes.
 
 ## Surfacing concern
 
@@ -55,6 +56,8 @@ Use only the two supplied local JSONL files. No provider, credential, network, s
 - Exit 0 with one JSON object containing exactly provider, start, end, `subscription_fee_usd`, `overage_usd`, `billed_api_usd`, `metered_api_usd_est`, `api_coverage` and `api_delta_usd`. Use null for each absent subtotal, preserve explicit zero. Coverage is missing when either API subtotal is absent, else partial if any selected API charge is partial or any selected API dispatch lacks a known exact estimate, else complete. Only complete has a numeric delta (billed minus estimated), otherwise null. Completeness describes the supplied data. The operator must align account, period and ledger scope.
 - Input errors including unreadable files, malformed JSON, invalid scope, invalid billing lines, malformed non-null amounts or duplicates exit 2 with empty stdout and a concise stderr reason naming the field or duplicate. No traceback.
 
+The recorded metered field is authoritative, already including any advisor charged by 321. Ignore separate advisor fields to prevent double counting. Synthetic batch inputs exercise externally supplied adjusted estimates. Reject non-object lines, invalid timestamps and invalid billing format before filtering. Validate selected amounts and duplicates after filtering. In-period unknown or missing routes prevent complete API coverage (partial if both amounts present, otherwise missing). Unattributable API identities in period fail with exit 2 regardless of requested provider. As a bill audit, reject duplicates even when a separate operational summary can collapse identical copies.
+
 ## Checks
 
 - red: bash scripts/reconcile-costs-contract-smoke.sh
@@ -63,12 +66,12 @@ Use only the two supplied local JSONL files. No provider, credential, network, s
 
 1. Both seats run the Check. Require both provider reports, UTC boundaries, separate charge sums, route filtering, batch and advisor handling, signed delta, explicit zero, missing sides, partial export, partial price, mixed legacy and unknown-only results. All five refusals must identify the cause. Input bytes must survive each case.
 2. The verifier runs `nl -ba scripts/reconcile-costs.py` and cites lines for offline read-only operation, decimal arithmetic, exact period selection, identity mapping, duplicate keys and error handling. Trace reversed dates, overlapping periods, invalid JSON, unreadable files, unknown API identity and boolean amounts through the stated rules. Missing or contradictory evidence fails.
-3. The verifier runs `cat docs/reconcile-costs.md` and replays its example with disposable synthetic files. Cite the observed report, check the guidance against deliverable 2 and confirm it explains the risk of other account traffic, reap timing and excluded advisor costs.
+3. The verifier runs `cat docs/reconcile-costs.md` and replays its example with disposable synthetic files. Cite the observed report, check the guidance against deliverable 2 and confirm it explains the risk of other account traffic, reap timing and advisor costs already included in recorded estimates.
 
 ## Contract test
 
 - **Test file:** `scripts/reconcile-costs-contract-smoke.sh`
-- **Assertions digest:** `sha256:07661e4fa581b47f3c02eb1e0a7f091298ce4c643f3715ce8ee54bae4345df72`
+- **Assertions digest:** `sha256:ba36222710c9ce0cd5b73249c09ffe08bd3b5fd7e9e32c1a43977b69f71fa982`
 - **Oracle proof:** On 5943d643628e9a96e68cefc9f37351668d8281fb with the draft smoke, the literal Check exited 1 on the author lane with `FAIL: 324-reconcile-costs: missing scripts/reconcile-costs.py`. The direct target assertion precedes fixture construction and uses no prerequisite code. Neither upstream stage supplies this file. Keep red after 321.
 - **Residual risk:** The embedded Python compiled and a fixture-only probe enumerated nine reports and five refusals. No candidate exists for execution witnesses. Empty inputs succeed with missing coverage while invalid charges and duplicate keys refuse independently. Both seats must record the candidate result and the verifier must supply criteria 2 and 3.
 - **Preparation receipt:** Harness draft. Claims checked against the ledger writer and identity resolver. Parent owns independent cold read, regression baseline and exclusions, exact-head admission replay on both seats and preparation usage.
