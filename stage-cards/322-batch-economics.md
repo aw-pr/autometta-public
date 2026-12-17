@@ -20,7 +20,7 @@
 - **Depends on:** 319-usage-pricing
 - **Pairing rationale:** Sol 6.2 implements the Python change. Opus 5.5 independently checks usage accounting and report evidence. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** Pending parent cold read before admission.
+- **Cold read:** Claude Opus 5.5 on 17 December 2026, review 2 at 6e026a9a. Read only. Clarified result validation, model fallback, order and schema documentation.
 
 ## Surfacing concern
 
@@ -40,6 +40,7 @@ Show what returned usage would cost at standard and batch rates, including separ
 1. In `scripts/retro-grade-batch.py` retain each result by custom_id, extract usage independently of verdict parsing, price and aggregate it, and write the advisory report.
 2. In `memory/retro-grade-template.md` add the pricing section below. Keep the closed frontmatter shape.
 3. In `docs/retro-grade.md` explain result states, token accounting, estimates, incomplete coverage, savings and exit behaviour. Restrict the silence rule to graded disagreements.
+4. In `schemas/retro-grade-report.json` update only the description of the body to distinguish drift from usage reporting.
 
 ## Constraints
 
@@ -55,6 +56,8 @@ Use the stage id and PASS or FAIL for a valid grade, the provider type for error
 
 Keep stage_count as requested count. Show the actual graded count on the Stages graded line. Only valid disagreements enter drift. Write the report then exit 1 for unsuccessful or invalid results, 0 for valid grades even with unknown prices. Keep missing and unexpected ids fatal before writing. Preserve dry-run, submission, polling, timeout and advisory boundaries. No live calls during development or verification.
 
+A returned message without a model uses the requested model. A result without a message has model unknown. Do not guess aliases for dated IDs. Empty or non-text success is invalid. Reject duplicate result IDs before writing as for unexpected IDs. Use request order for display. The verifier reviews all four deliverables including the description-only schema change and both obsolete reporting rules.
+
 ## Checks
 
 - red: bash scripts/batch-economics-contract-smoke.sh
@@ -63,7 +66,7 @@ Keep stage_count as requested count. Show the actual graded count on the Stages 
 
 1. Both seats run the Check. Validate the exact returned-model object with reads and both write lifetimes, unknown-model dictionary, combined exact and unknown subtotal, and all-failed null subtotal. Preserve the frontmatter counts, batch token log, PASS to FAIL disagreement and advisory state. Dry run emits its request without loading the SDK. A missing id refuses the report.
 2. Both seats run the same Check for the reversed seven-result batch. Retain three valid grades with one disagreement, one malformed but partially priced response, and three provider failures. Missing usage and unlisted models remain unknown. Require all seven rows, the partial subtotal across both priced responses including both savings columns, and exit 1 after writing.
-3. The verifier runs `nl -ba scripts/retro-grade-batch.py` and `git diff <dispatch-base-sha> -- scripts/retro-grade-batch.py memory/retro-grade-template.md docs/retro-grade.md` using the recorded SHA. Cite the production call and argument mapping to 319, requested-model fallback, invalid counts and missing required counters staying unknown, bad overall retaining usage, unexpected-id rejection, unchanged submission and timeout paths, template substitution, closed frontmatter and documentation of deliverable 3. Reject duplicate pricing logic, invoice claims or writes to dispatch accounting.
+3. The verifier runs `nl -ba scripts/retro-grade-batch.py` and `git diff <dispatch-base-sha> -- scripts/retro-grade-batch.py memory/retro-grade-template.md docs/retro-grade.md schemas/retro-grade-report.json` using the recorded SHA. Cite the production call and argument mapping to 319, requested-model fallback, invalid counts and missing required counters staying unknown, bad overall retaining usage, unexpected-id rejection, unchanged submission and timeout paths, template substitution, closed frontmatter and documentation of deliverable 3. Reject duplicate pricing logic, invoice claims or writes to dispatch accounting.
 
 ## Contract test
 
@@ -82,7 +85,7 @@ Keep stage_count as requested count. Show the actual graded count on the Stages 
 
 ## Dispatch envelope
 
-Both seats run the Check from the checkout root and require exit 0 on the candidate. Record revision, command, status and observations. The verifier checks the digest and runs `git diff --name-only <dispatch-base-sha>` with the recorded SHA. Only the three numbered deliverables may change. Missing evidence, skips, frozen edits or changes outside scope fail acceptance. The listed cases are exhaustive. Put unrelated findings in `additional_findings`.
+Both seats run the Check from the checkout root and require exit 0 on the candidate. Record revision, command, status and observations. The verifier checks the digest and runs `git diff --name-only <dispatch-base-sha>` with the recorded SHA. Only the four numbered deliverables may change. Missing evidence, skips, frozen edits or changes outside scope fail acceptance. The listed cases are exhaustive. Put unrelated findings in `additional_findings`.
 
 ## Family-specific notes
 
