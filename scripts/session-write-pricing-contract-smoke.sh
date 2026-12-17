@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as directory:
         output_tokens=1000000, cache_creation_input_tokens=3000000,
         cache_write_short_tokens=2000000, cache_write_long_tokens=1000000)
     require(price["pricing_status"] == "exact", "mixed write reference unavailable")
-    usd = price["equivalent_usd"]
+    usd = round(price["equivalent_usd"], 6)
 
     def check(row, status, expected, counts):
         require(tokens(row) == counts and row.get("pricing_status") == status
