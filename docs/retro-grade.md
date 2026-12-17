@@ -40,14 +40,13 @@ The wrapper refuses any other argument with exit 1, so `--model`, `--repo` and `
 
 The default is `--last 20` to keep spend predictable. Anthropic batch pricing is lower than live calls, and this job can wait for the batch SLA rather than spending on interactive latency.
 
-The report frontmatter records:
+The report frontmatter and batch token log record valid fresh input and output counters from returned messages, even when a message has an invalid grade or cannot be priced. The log total is their sum. This keeps batch usage separate from the normal worker and verifier token accounting in `state/budget.json`.
 
-- `batch: true`
-- `input_tokens`
-- `output_tokens`
-- `total_tokens`
+The estimates use Anthropic's fresh input, cache creation, cache read and output counters. The shared pricing function takes fresh input plus cache creation as input, counts cache reads separately, and uses the reported five-minute and one-hour write counts for their respective rates. Unreported optional counters count as zero. Missing required input or output counters and invalid counts leave the estimate unknown. Pricing uses the model returned on the message, falling back to the requested model when the message omits it. Unlisted model IDs have unknown prices.
 
-The body repeats those values as a batch token log. This keeps batch usage separate from the normal worker and verifier token accounting in `state/budget.json`.
+`equivalent_usd` estimates the observed usage at standard rates and `service_usd` estimates the same usage at batch rates. `cache_savings_usd` estimates the standard-rate savings from cache reads compared with fresh input. `batch_savings_usd` is the difference between the standard and batch estimates. All figures are list-price estimates.
+
+An `exact` estimate covers the reported usage at known rates. A `partial` row can include cache writes estimated at the fresh input rate when their lifetime rates cannot be applied. An `unknown` row displays unavailable amounts as `null`. Subtotals add the known amounts in each column before rounding, including those from partial rows. A subtotal is `exact` when every row is exact, `unknown` when no row can be priced, and `partial` otherwise.
 
 ## Report
 
@@ -57,7 +56,11 @@ The live report is written to:
 memory/retro-grade-<YYYY-MM-DD>.md
 ```
 
-The report body lists only disagreements. Silence means the retro grade matched the original verdict. A completed stage without a verifier artefact is treated as original `PASS`, because completion is the only stored acceptance signal for that stage.
+The disagreements section includes only valid retro grades that differ from the original verdict. Among graded stages, absence from that section means the verdict matched. A completed stage without a verifier artefact is treated as original `PASS`, because completion is the only stored acceptance signal for that stage.
+
+The estimates table lists every result in request order. `PASS` and `FAIL` are valid grades. A provider can return `errored`, `canceled` or `expired`, and an empty, non-text or malformed response or invalid verdict is marked `invalid`. A result without a message has model `unknown`. The `Stages graded` line counts valid grades, while the frontmatter `stage_count` records how many were requested.
+
+If every request has a valid grade, the command writes the report and exits 0 even when some prices are unknown. If any request failed or returned an invalid grade, it writes the report and exits 1. Missing, duplicate or unexpected result IDs exit 1 before the report is written.
 
 The frontmatter validates against `schemas/retro-grade-report.json`.
 
@@ -67,4 +70,4 @@ Retro-grade is advisory only. It never edits `state/state.yaml`, never overwrite
 
 ## Timeout
 
-Polling has a hard cap, defaulting to 25 hours (see [Options](#options) for how to change it). If the batch has not ended before that cap, the command exits non-zero and prints the batch id for manual recovery. Partial results are not written as a report.
+Polling has a hard cap, defaulting to 25 hours (see [Options](#options) for how to change it). If the batch has not ended before that cap, the command exits non-zero before writing a report and prints the batch id for manual recovery.
