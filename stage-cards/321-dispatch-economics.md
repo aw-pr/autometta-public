@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 handles a bounded accounting change. Opus 5.5 checks the arithmetic and integration independently. Both use subscriptions.
 - **Open decisions:** none
-- **Cold read:** Pending independent parent review before admission.
+- **Cold read:** Claude Opus 5.5 on 17 December 2026, review 1 at 6e026a9a. Read only. Clarified legacy rows, rounding, missing counts, local cost and unresolved routes.
 - **Scope:** scripts/cost-log.sh, docs/cost-log.md
 
 ## Surfacing concern
@@ -46,6 +46,8 @@ Use 320's six-count opt-in for transcript data. Store cache_write_short_tokens, 
 
 Only the Scope paths may change. Use existing dependencies, offline fixtures and relative paths. Do not rewrite historical rows, change admission, spend caps, model selections or provider access. Amounts in USD are estimates unless backed by billing records. Preserve unknown values and label partial coverage.
 
+Read scripts/cost-log.sh and scripts/budget.sh. The verifier enforces Scope in the full diff. Round final ledger amounts to six decimal places. On recorded local T5 usage keep legacy zero cost, unknown nested pricing and null metered cost. On route resolution error use auth_route unknown and null subscription_usage. For recorded counts without a duration split use zero matched counts. Total-only or unknown usage keeps null breakdown including durations and unknown nested pricing. Invalid write counts cannot produce a known estimate. Document the nested pricing object as the distinction from older rows which lack the write premium and may mix in sums. Update stale comments on fallback behaviour.
+
 ## Checks
 
 - red: bash scripts/dispatch-economics-contract-smoke.sh
@@ -54,7 +56,7 @@ Only the Scope paths may change. Use existing dependencies, offline fixtures and
 ## Acceptance criteria
 
 1. Both seats run every Check. Require exit zero on the candidate and verify the literal results against Deliverables.
-2. The independent verifier runs git diff against the recorded dispatch base for every claimed path. Trace each Deliverables rule through the changed code and cite evidence for arithmetic, missing data, compatibility and scope. Reject unproved rules, fabricated totals, double counting or changes outside claims.
+2. The independent verifier runs git diff against the recorded dispatch base for all paths listed in Scope. Trace each Deliverables rule through the changed code and cite evidence for arithmetic, missing data, compatibility and scope. Reject unproved rules, fabricated totals, double counting or changes outside claims.
 
 ## Contract test
 
@@ -78,4 +80,3 @@ Record each command, exit, evidence and revision. Check frozen digest and full d
 ## Family-specific notes
 
 Both seats use disposable data. No network or live account calls.
-

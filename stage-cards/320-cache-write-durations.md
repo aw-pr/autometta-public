@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 extends the shell and embedded Python parser. Opus 5.5 independently checks attribution and budget compatibility. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** Pending independent read arranged by the parent before admission.
+- **Cold read:** Claude Opus 5.5 on 17 December 2026, review 1 at 6e026a9a. Read only. Clarified ordering and the boundary between observed counts and validation.
 
 ## Surfacing concern
 
@@ -53,6 +53,8 @@ For a recorded sample, return one space-separated line of decimal integers from 
 For Claude, input includes fresh input and all `cache_creation_input_tokens` once. Cached counts reads separately. Writes is the aggregate creation count. Sum short and long from `message.usage.cache_creation.ephemeral_5m_input_tokens` and `message.usage.cache_creation.ephemeral_1h_input_tokens` respectively over the same selected, deduplicated records. Missing detail contributes zero for that bucket. Leave any unmatched writes in the aggregate only. Codex retains input net of cached reads and emits zero for each unavailable write field.
 
 Keep opt-ins local to parser calls. Preserve no-usage behaviour, selection, fallback and charging. Leave log parsing, pricing, dispatch wiring, schemas and caps alone.
+
+319 is an ordering dependency. For non-negative integer duration counts exceeding aggregate writes, expose the counts without clamping. An absent aggregate contributes zero. The downstream pricer rejects inconsistent totals. Record the dispatch base from the stage worktree before edits in the worker handoff. The verifier checks it independently, including that parser flags do not escape their calls and the disposable directory is removed after normal exit.
 
 ## Checks
 

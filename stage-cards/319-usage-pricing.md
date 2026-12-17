@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 handles a bounded accounting change. Opus 5.5 checks the arithmetic and integration independently. Both use subscriptions.
 - **Open decisions:** none
-- **Cold read:** Pending independent parent review before admission.
+- **Cold read:** Claude Opus 5.5 on 17 December 2026, review 1 at 6e026a9a. Read only. Clarified savings, unmatched writes, snapshot and the write-rate lookup.
 - **Path claims:** scripts/lib/cost_estimate.py, scripts/rates.sh, docs/cost-log.md
 
 ## Surfacing concern
@@ -41,11 +41,13 @@ Price cache writes and service tiers separately. Keep token volume, standard API
 
 319 adds scripts/lib/cost_estimate.py price_usage(model, *, input_tokens, cached_input_tokens, output_tokens, cache_creation_input_tokens=0, cache_write_short_tokens=0, cache_write_long_tokens=0, service_tier="standard") with input_tokens INCLUDING writes excluding reads. Returns dict {fresh_usd,cache_read_usd,cache_write_usd,output_usd,equivalent_usd,service_usd,cache_savings_usd,batch_savings_usd,pricing_status} standard equivalent, service discount batch 50%, status exact/partial/unknown, unmatched writes base input partial, unknown model or invalid counts null amounts.
 
-Keep estimate_usd and legacy shell interfaces intact. Expose rates via scripts/rates.sh with no duplicate source in Python. Use standard model triples already there. Add explicit short and long write rates per million for Opus 5.5 (5,8), Sonnet 5.5 (2.5,4), Fable 5.2 (10,16), GPT-6.2 Sol (2.5,5) and GPT-6.3 Astra (10,20). Other known models without explicit write rates treat writes as unmatched. Read savings are gross avoided fresh input on hits. Batch savings are equivalent minus service. Components always at standard prices. Do not round intermediate amounts. Price only explicit standard and batch, integer counts >=0 excluding bool, writes within input, duration counts within writes. Unknown status means all amounts null. No shell interpolation of model IDs. Document scope, units, snapshot date and pricing sources https://developers.openai.com/api/docs/pricing and https://platform.claude.com/docs/en/about-claude/pricing in docs/cost-log.md.
+Keep estimate_usd and legacy shell interfaces intact. Expose rates via scripts/rates.sh with no duplicate source in Python. Use standard model triples already there. Add explicit short and long write rates per million for Opus 5.5 (5,8), Sonnet 5.5 (2.5,4), Fable 5.2 (10,16), GPT-6.2 Sol (2.5,5) and GPT-6.3 Astra (10,20). Other known models without explicit write rates treat writes as unmatched. Cache savings are reads times the difference between the standard input and read rates per token. Batch savings are equivalent minus service. Components always at standard prices. Do not round intermediate amounts. Price only explicit standard and batch, integer counts >=0 excluding bool, writes within input, duration counts within writes. Unknown status means all amounts null. No shell interpolation of model IDs. Document scope, units, snapshot date and pricing sources https://developers.openai.com/api/docs/pricing and https://platform.claude.com/docs/en/about-claude/pricing in docs/cost-log.md.
 
 ## Constraints
 
 Only the claimed paths may change. Use existing dependencies, offline fixtures and relative paths. Do not rewrite historical rows, change admission, spend caps, model selections or provider access. Amounts in USD are estimates unless backed by billing records. Preserve unknown values and label partial coverage.
+
+Use 17 December 2026 for the new price snapshot and correct the rates.sh header. Add write_rates_for_model in rates.sh for only the five exact IDs in the fixture. Use a fixed shell command and positional arguments if invoking bash. Shared base rates do not confer shared write rates. No change to the separate MCP Hub catalogue. Unmatched writes count in cache_write_usd at base rate, never in fresh_usd. Only a positive unmatched count makes an otherwise valid standard estimate partial. Short and long mean 5m and 1h for Claude, 30m and 12h for OpenAI. Validate the frozen literals against the above rules.
 
 ## Checks
 
@@ -79,4 +81,3 @@ Record each command, exit, evidence and revision. Check frozen digest and full d
 ## Family-specific notes
 
 Both seats use disposable data. No network or live account calls.
-
