@@ -208,13 +208,11 @@ tick supplies the role start to isolate each dispatch.
 
 ### Cache-creation folding
 
-Anthropic bills cache-creation (write) tokens at roughly 1.25x the base input
-rate, and cache-read tokens at roughly 0.1x. The schema carries two input
-buckets, not three, so cache-creation tokens are folded into `input_tokens`
-and costed at the base input rate. This slightly under-estimates the write
-premium. It keeps the schema to a clean two-bucket model (paid-fresh vs
-paid-cheap) and keeps the logged numbers reconcilable against `cost_usd_est`.
-Reconcile against the provider bill for ground truth.
+The ledger includes cache-creation (write) tokens in `input_tokens` and
+records cache reads separately. Its legacy `cost_usd_est` values writes at
+the base input rate, so the estimate omits any write premium. The separate
+cache-creation count, when recorded, lets callers recover fresh input by
+subtraction and use the duration-aware estimate below.
 
 ## Rate table
 
@@ -240,6 +238,41 @@ counts towards the budget. An unknown identity falls back to T2 rather than
 being treated as free. Subscription rows show an API-equivalent estimate,
 not an incremental subscription charge. Provider bills and account usage are
 separate evidence.
+
+### Duration-aware API estimates
+
+`price_usage` in `scripts/lib/cost_estimate.py` prices supplied token counts
+without changing ledger rows or budget accounting. `input_tokens` includes
+cache writes and excludes cache reads. Pass reads as `cached_input_tokens`,
+all writes as `cache_creation_input_tokens`, and any known duration split as
+`cache_write_short_tokens` and `cache_write_long_tokens`. Short and long mean
+5 minutes and 1 hour for Claude and 30 minutes and 12 hours for OpenAI.
+
+The write-rate snapshot is **17 December 2026** and uses USD per million
+tokens, as do the standard model rates in `scripts/rates.sh`. Explicit write
+rates cover Claude Opus 5.5, Sonnet 5.5, Fable 5.2, GPT-6.2 Sol and GPT-6.3
+Astra. Write rates apply to exact model IDs, including where two IDs share
+the same standard rates. Pricing references are [OpenAI API pricing](https://developers.openai.com/api/docs/pricing)
+and [Claude API pricing](https://platform.claude.com/docs/en/about-claude/pricing).
+
+`fresh_usd` values input after subtracting all cache writes.
+`cache_write_usd` uses the duration rates where available and the base input
+rate for unmatched writes. `cache_read_usd` and `output_usd` use their
+standard model rates. The four standard-price components sum to
+`equivalent_usd`. `service_usd` equals that sum for `standard` and half the
+sum for `batch`. `cache_savings_usd` multiplies reads by the difference
+between the standard input and cache-read rates. `batch_savings_usd` is the
+difference between `equivalent_usd` and `service_usd`. All amounts are USD
+estimates. Billing records establish actual incremental charges.
+
+`pricing_status` is `exact` when the model rates cover the supplied counts,
+or `partial` when a positive write count lacks a matching duration rate.
+An unknown model, unsupported service tier, or invalid count gives
+`unknown` with every amount null. Counts must be non-negative integers and
+exclude booleans. Writes must fit within input, and the two duration counts
+together must fit within writes. The three write arguments default to zero,
+so callers with missing measurements should keep that distinction when
+interpreting pricing coverage.
 
 ## Reading the log
 

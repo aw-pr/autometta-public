@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# rates.sh — single source of truth for the cost-estimation rate table that
-# turns parsed token counts into the cost_usd_est field of a cost-log line
-# (see docs/cost-log.md). This is the ONE place to edit when list prices move
-# or a new tier is added; cost-log.sh sources this file and nothing else
-# carries rate numbers of its own.
+# Autometta's cost-estimation rate table in USD per million tokens.
+# Cache-write pricing snapshot: 17 December 2026 (see docs/cost-log.md).
 #
-# Three mappings live here:
+# Four mappings live here:
 #   1. tier_for_identity  — an agent identity string -> capability tier
 #      (T1 / T2 / T4), matching the agent-orchestrator skill's tier table.
 #   2. rate_for_model     — a model id -> "INPUT CACHED OUTPUT" USD per million
@@ -13,17 +10,15 @@
 #      (Opus 5.5 is $4/$20, Opus 5 $5/$25, GPT-6.1 Sol $2/$10).
 #   3. rate_for_tier      — a tier -> the same triple, used only for a model
 #      rate_for_model does not list.
+#   4. write_rates_for_model — an exact model id -> "SHORT LONG" cache-write
+#      rates, used by the duration-aware pricing helper.
 #
 # rate_for_model mirrors the pricing block of mcp-hub's config/models.json;
 # keep the two in step when a price moves.
 #
-# Rates are list-price ESTIMATES, not invoices. They give FinOps a stable,
-# comparable cost_usd_est per role; reconcile against the real provider bill
-# for ground truth. Cached-input is the cache-read rate (~10% of input on the
-# Anthropic API). Cache-creation (write) tokens are folded into input_tokens
-# upstream and billed at the input rate, which slightly under-estimates the
-# ~1.25x write premium — acceptable for an estimate, documented in
-# docs/cost-log.md.
+# Cached-input rates apply to cache reads. Legacy cost_usd_est treats all
+# writes as base input. Duration-aware pricing applies the write rates where
+# model and duration are known. Reconcile estimates against provider bills.
 #
 # bash 3.2 compatible: case statements only, no associative arrays.
 
@@ -95,6 +90,19 @@ rate_for_model() {
     gpt-5.6-terra)                         printf '2.0 0.2 12.0\n' ;;
     gpt-5.6-luna)                          printf '0.2 0.02 1.2\n' ;;
     *)                                     printf '' ;;
+  esac
+}
+
+# Print "SHORT LONG" USD per million cache-write tokens for an exact model ID.
+# Short/long durations are 5m/1h for Claude and 30m/12h for OpenAI.
+write_rates_for_model() {
+  case "$1" in
+    claude-opus-5-5)   printf '5.0 8.0\n' ;;
+    claude-sonnet-5-5) printf '2.5 4.0\n' ;;
+    claude-fable-5-2)  printf '10.0 16.0\n' ;;
+    gpt-6.2-sol)       printf '2.5 5.0\n' ;;
+    gpt-6.3-astra)     printf '10.0 20.0\n' ;;
+    *)                printf '' ;;
   esac
 }
 
