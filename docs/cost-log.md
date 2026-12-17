@@ -362,6 +362,55 @@ only for complete usage with exact pricing, including at the receipt root.
 Rows with partial or unknown pricing include `known_subtotal` with observed
 token counts and the sum of available estimates. Receipts are read-only.
 
+### Daily cost headroom
+
+```sh
+python3 scripts/cost-headroom.py REPO --day YYYY-MM-DD --api-cap USD [--prep RECEIPT]
+```
+
+The offline report reads `state/cost-log.jsonl` and `state/state.yaml` and
+prints one JSON object. The day is the UTC date of each ledger row's `ts`
+(reap time). Within that day, identical rows with the same non-empty
+`dispatch_id` count once, and conflicting rows with that ID fail the report.
+Rows without an ID each count separately. The invoice audit requires unique
+dispatch IDs. Missing files, malformed input, invalid timestamps or dates,
+and invalid non-null amounts cause a non-zero exit.
+
+| Key | Meaning |
+|---|---|
+| `total_tokens` | Sum of available dispatch `total_tokens` values, including cached tokens. |
+| `equivalent_usd` | Known standard API equivalent across all selected attempts. Uses `total_cost_usd_est` to include advisors once and falls back to `cost_usd_est` when the total is unavailable. |
+| `by_model`, `by_role`, `by_stage` | Dispatch-equivalent subtotals grouped by the corresponding ledger fields. Empty or missing values use the `unknown` bucket. |
+| `failed_usd` | Dispatch-equivalent subtotal for rows with `result: fail`. |
+| `metered_api_usd_est` | Known metered subtotal for API rows, including available partial estimates. |
+| `headroom_usd`, `status` | Cap minus metered API estimate, with `within` above zero and `reached` at zero or below. An unknown route, missing API estimate or API pricing without exact coverage gives null headroom and `unknown` status. |
+| `landed_cards` | Number of distinct selected stage IDs whose current state is `completed`. |
+| `per_landed_usd` | Selected dispatch equivalent plus the optional preparation equivalent, divided by `landed_cards`. Null if there are no touched landings or the dispatch or preparation equivalent is incomplete. |
+| `partial_rows` | Number of selected rows with incomplete equivalent or API cap coverage. Each such row counts once. |
+| `observed`, `unavailable` | Subscription rows with a shared-account observation marked `observed` and subscription rows with every other or missing observation status. These are observation counts with no attribution of quota percentages. |
+
+Monetary subtotals sum available values, with zero for an empty sum. Numeric
+partial estimates contribute to subtotals and leave the corresponding
+coverage incomplete. A historical numeric equivalent without a `pricing`
+object contributes at its recorded value and leaves equivalent coverage
+incomplete. Recorded local zero costs need no pricing. The cap is a shadow
+estimate for the selected day's API dispatches.
+Subscription, local and preparation values have no effect on the cap or live
+admission. Actual incremental charges require provider billing records.
+
+The per-card metric expresses daily workload per touched landing. Its
+numerator includes retries and dispatches for stages still open. Its
+denominator uses current state, so a later landing or requeue can change the
+result when the same day is rerun. The UTC day limits dispatch selection,
+while current state determines which of those stages count as landings.
+
+With `--prep`, supply one receipt scoped to the same UTC day. The caller
+must choose non-overlapping usage and exclude transcript activity already
+counted by the dispatch ledger. The report adds `totals.cost_usd_est` as
+supplied without trimming the receipt's interval. Null cost, explicitly
+false `pricing_complete`, or partial or unknown receipt pricing makes
+`per_landed_usd` null.
+
 ### Live outlier baseline
 
 The heartbeat judges live uncached tokens (`input_tokens + output_tokens`)
