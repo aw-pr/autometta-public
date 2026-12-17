@@ -328,23 +328,39 @@ measure `attendance` from its recorded start. Pass a UTC `--until` to repeat a
 checkpoint, or omit it to use the current time. Both interval endpoints are
 inclusive. Keep the start fixed when comparing cumulative snapshots.
 
-The receipt reports interval elapsed seconds and the dispatch ledger token
-fields per role and combined. Claude cache creation counts as fresh input.
-Codex input is split into fresh and cache reads. Shared Claude requests go to
-the first source that contains them. Within the interval, Codex counts the
-increase from the last cumulative sample before the start, or from zero for a
-session that started within the interval. A malformed, unterminated trailing
-line is skipped so a live append can finish. Take another snapshot when the
-append completes to pick up the new reading.
+The receipt reports interval elapsed seconds and token counts per role and
+combined. `total_tokens` sums `input_tokens`, `cached_input_tokens` and
+`output_tokens`. Claude cache creation is included once in `input_tokens`,
+with cache reads counted separately. Shared Claude requests go to the first
+source that contains them, along with their 5-minute and 1-hour write counts.
+Codex input is split into fresh input and cache reads. Within the interval,
+Codex counts the increase from the last cumulative sample before the start,
+or from zero for a session that started within the interval. A malformed,
+unterminated trailing line is skipped so a live append can finish. Take
+another snapshot when the append completes to pick up the new reading.
 
 Compare the receipt and dispatch ledger for the same card or run using
 cache-inclusive `total_tokens` and estimated USD. Supply transcripts for
 preparation, cold reads and attendance whose usage is outside the dispatch
-rows. A receipt with unknown usage exits nonzero, marks `complete` false,
-and includes diagnostics and any known subtotal. Usage can be complete when a
-model has no list price. In that case `pricing_complete` is false and
-`cost_usd_est` is null. Receipts leave the transcripts, dispatch ledger and
-budget untouched.
+rows. The receipt sums standard API list-price estimates into `cost_usd_est`
+and rounds reported amounts to six decimal places. Each role and the combined
+totals report `pricing_status`.
+
+- `exact` means all measured usage has a price. Measured zero is exact.
+- `partial` means the estimate includes writes charged at the base input rate
+  because a duration or matching rate is missing. An absent duration bucket
+  contributes zero matched writes. `cost_usd_est` remains numeric.
+- `unknown` means usage or a price is unavailable. `cost_usd_est` is null and
+  the receipt includes diagnostics. An unlisted model or an invalid duration
+  split, including counts that exceed aggregate writes, keeps the measured
+  token counts and exits 0 if usage is complete. Incomplete usage makes the
+  affected token totals null, sets `complete` false and exits 1.
+
+When combining observations or roles, `unknown` takes precedence over
+`partial`, which takes precedence over `exact`. `pricing_complete` is true
+only for complete usage with exact pricing, including at the receipt root.
+Rows with partial or unknown pricing include `known_subtotal` with observed
+token counts and the sum of available estimates. Receipts are read-only.
 
 ### Live outlier baseline
 
