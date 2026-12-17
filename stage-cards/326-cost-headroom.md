@@ -82,3 +82,7 @@ Record each command, exit, evidence and revision. Check frozen digest and full d
 ## Family-specific notes
 
 Both seats use disposable data. No network or live account calls.
+
+## Recovery log
+
+- Fixer round 2, dispatched 2026-12-17T09:47:47Z on base 528204d3eef9c34cbe6a9a138c308d6f52583498. Fixed from e637679623525b08a7530b406e72eae597b292f7 (wip/326-cost-headroom-attempt-1) in 018a23ccb45ebd9bad0ad3cab9c8c0f79b3c8c69. The report used a numeric equivalent as proof of complete pricing when the pricing object was missing or null. Equivalent completeness now requires exact pricing or a recorded local zero. The only production entry point is the report CLI; the sweep exercises its route, fallback and optional receipt paths.. Evidence in state/uat/326-cost-headroom/fix/2/evidence.md.
