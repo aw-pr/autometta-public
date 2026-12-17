@@ -24,13 +24,15 @@ rules.
 `<repo>/state/cost-log.jsonl`, alongside `budget.json` and `logs/`. Like the
 rest of `state/` runtime content it is gitignored (`state/**`), so it is a
 local on-disk record, not a committed artefact. A dashboard reads it directly
-from disk. Each write goes through a temporary file and an atomic replacement of the ledger: earlier complete lines are kept verbatim, and only an incomplete final line left by an older writer may be dropped.
+from disk. Ordinary completions append a line. Interrupted dispatch accounting
+uses an atomic replacement that preserves earlier complete lines and may
+discard an incomplete final line.
 
 ## Schema
 
-One JSON object per line. This example shows the core fields; newer rows also
-carry the model, cache-creation and subscription-observation fields described
-below. Historical rows are retained without backfilling.
+One JSON object per line. This historical example shows the core fields.
+New dispatches also carry model, pricing, cache-creation and
+subscription-observation fields. The ledger retains historical rows as written.
 
 ```json
 {
@@ -61,23 +63,36 @@ below. Historical rows are retained without backfilling.
 | `role` | string | `worker`, `fixer`, `verifier` or `referee`. Historical rows may contain `phat-controller`, the retired scheduled role. |
 | `identity` | string | The full agent identity string from the stage card / state. |
 | `tier` | string | Capability tier derived from the identity (`T0`, `T1`, `T2`, `T4`, `T5`), matching the agent-orchestrator tier table. Supplies the fallback rate when the model has no explicit rate. |
-| `auth_route` | string | `subscription`, `api`, or `local` (codex only), resolved per role, the same way the dispatch resolves it (`scripts/auth-route.sh --print-mode --role`): per-role env override `AUTOMETTA_<FAMILY>_MODE_<ROLE>`, family env override `AUTOMETTA_<FAMILY>_MODE`, per-role manifest key `auth.<family>.<role>.mode`, family manifest key `auth.<family>.mode`, then subscription. A fixer resolves on the worker route and a referee on the verifier route. A resolution failure records `subscription`. |
-| `input_tokens` | int or null | Fresh (non-cached) input tokens. Cache-creation (write) tokens are folded in here, see below. Null when no full breakdown was recovered. |
+| `auth_route` | string | `subscription`, `api`, or `local` (Codex only), resolved per role using `scripts/auth-route.sh --print-mode --role`. A fixer resolves on the worker route and a referee on the verifier route. A resolution error records `unknown`. |
+| `model` | string or null | Resolved cloud model identifier, where available. |
+| `service_tier` | string | `standard` for ordinary dispatches, regardless of stage or role names. |
+| `input_tokens` | int or null | Input tokens excluding cache reads and including cache writes. Null when no full breakdown was recovered. |
 | `cached_input_tokens` | int or null | Input tokens served from the prompt cache (the cache-read count). Null when no full breakdown was recovered. |
 | `output_tokens` | int or null | Generated output tokens. Null when no full breakdown was recovered. |
+| `cache_creation_input_tokens` | int or null | Aggregate cache-write tokens, already included in `input_tokens`. Null when the breakdown is unavailable. |
+| `cache_write_short_tokens`, `cache_write_long_tokens` | int or null | Observed short and long writes. Unavailable splits in recorded usage contribute zero matched writes. Both fields are null when the breakdown is unavailable. |
 | `total_tokens` | int or null | Input including cached input, plus output. This remains populated for a `total_only` row. Null means usage could not be read. |
 | `usage_status` | string | `recorded` for a full breakdown, `total_only` when only a real aggregate was recovered, or `unknown` when no usage signal was readable. |
 | `wall_clock_s` | int | Estimated wall-clock seconds for the role. |
-| `cost_usd_est` | float or null | Estimated USD equivalent from model rates, falling back to tier rates. Null when the breakdown is unavailable, because assigning a total to one rate would fabricate a cost. Excludes any advisor spend. |
+| `pricing` | object | Duration-aware pricing for the primary model, with status `exact`, `partial` or `unknown`. See [Duration-aware API estimates](#duration-aware-api-estimates). |
+| `cost_usd_est` | float or null | Standard API equivalent for the primary model, with a legacy tier estimate when the model lacks a listed rate and the counts are valid. Zero on recorded local runs. Null when the breakdown is unavailable or pricing cannot use it. |
 | `advisor_model` | string or null | Model named on the `advisor:` line an SDK verifier logs when it ran with `--advisor` ([sdk-verifier.md](sdk-verifier.md)). Null when the role used no advisor. |
 | `advisor_tier` | string or null | Tier derived from `advisor_model`. Null when there was no advisor. |
 | `advisor_input_tokens` | int | Advisor input tokens from that log line; 0 without an advisor. No cache breakdown is recorded for the advisor. |
 | `advisor_output_tokens` | int | Advisor output tokens; 0 without an advisor. |
 | `advisor_cost_usd_est` | float | Advisor tokens priced at the advisor model's own rate, falling back to its tier rate; 0 without an advisor. |
 | `total_cost_usd_est` | float or null | `cost_usd_est` plus `advisor_cost_usd_est`. Null whenever `cost_usd_est` is null. |
+| `metered_api_usd_est` | float or null | Estimated API spend including the advisor once. Numeric only when `auth_route` resolves to `api` and `pricing.service_usd` is available, including partial estimates. |
 | `cache_hit_rate` | float or null | `cached_input_tokens / (input_tokens + cached_input_tokens)`, 0 when recorded input was genuinely zero, null when the breakdown is unavailable. |
 | `result` | string | For a fixer, `fixed` records `pass`, `dispute` records `partial`, `blocked` records `fail`, and an absent or invalid envelope records `stalled`. For a referee, a collected ruling records `pass` and anything else, including a missing or refused ruling, records `fail`. The loop's terminal verdict for this role: `pass`, `fail`, `partial`, `stalled`, `aborted`, or `refused` for a provider limit rewind. |
 | `dispatch_id` | string, optional | Durable interrupted-role identity: stage, role, PID and original role start time. Historical and ordinary completion rows may omit it. |
+
+The writer resolves the route again when it records completion. The resolver
+uses the per-role environment override, family environment override, per-role
+manifest key, family manifest key, then the subscription default. Changes to
+the environment or manifest during a dispatch can make the recorded route
+differ from the one used at launch. A resolution error also leaves
+`subscription_usage` null. Provider billing records establish actual charges.
 
 ### Worker vs verifier
 
@@ -101,13 +116,15 @@ ledger.
 
 ### Stage totals
 
-The cost log records dispatch spend. The stage attempt record is
+The cost log records dispatch usage and estimates. The stage attempt record is
 `state/uat/<stage-id>/attempts.jsonl`. A stage total sums non-null
 `total_tokens` (including cached input) and `cost_usd_est` over all of the
 stage's cost rows, across requeues and fixer rounds. It includes token sums
 by role and counts worker rows as attempts and fixer rows as fixer rounds.
 `unread_rows` counts rows with null tokens. `unpriced_rows` counts rows with
-null cost, and an entirely unpriced total has null cost.
+null cost, and an entirely unpriced total has null cost. These sums can mix
+historical base-rate estimates, legacy tier fallbacks and duration-aware
+values from newer rows. They can also mix subscription and API routes.
 
 The total excludes `autometta prep-usage` receipts, whose session spend
 has no stage attribution. Inspect a stage with
@@ -180,7 +197,7 @@ run.
 | Route | Usage signal | What we get |
 |---|---|---|
 | Codex CLI (`codex exec`) | Latest valid cumulative `total_token_usage` or `thread_token_usage` in the matching Codex session JSONL | Full breakdown. Codex `input_tokens` includes cached input, so the producer records fresh input as `input_tokens - cached_input_tokens`, cached input separately, and output as emitted. The three fields reconcile to Codex `total_tokens`. |
-| Claude CLI (`claude -p`) | Per-message usage in the matching Claude Code transcript | Full breakdown, deduplicated by request and summed from dispatch start. Cache creation is folded into fresh input and cache reads remain separate. |
+| Claude CLI (`claude -p`) | Per-message usage in the matching Claude Code transcript | Full breakdown, deduplicated by request and summed from dispatch start. Cache creation is included in input, short and long writes are captured when present, and cache reads remain separate. |
 | SDK verifier (`verify-sdk.py`) | `cache: write=W read=R input=I output=O` | Full breakdown. `input_tokens = I + W`, `cached_input_tokens = R`, `output_tokens = O`. |
 | Claude CLI with stream JSON output | The final `result` line's `usage` object with `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` | Full breakdown when present in stdout. `claude-token-log.sh` also reads that result line to write `Total tokens: N`; this is a fallback when the matching Claude transcript is unavailable. |
 | Terminal fallback | Codex `tokens used` or Claude `Total tokens: <N>` | `usage_status: "total_only"`, the real aggregate in `total_tokens`, and null breakdown, cost and cache-rate fields. |
@@ -206,45 +223,33 @@ transcripts and log-only dispatches retain their fallbacks. Unscoped legacy
 callers without a dispatch start retain their sum of matching sessions; the
 tick supplies the role start to isolate each dispatch.
 
-### Cache-creation folding
-
-The ledger includes cache-creation (write) tokens in `input_tokens` and
-records cache reads separately. Its legacy `cost_usd_est` values writes at
-the base input rate, so the estimate omits any write premium. The separate
-cache-creation count, when recorded, lets callers recover fresh input by
-subtraction and use the duration-aware estimate below.
-
 ## Rate table
 
-`cost_usd_est` comes from [scripts/rates.sh](../scripts/rates.sh). The
-producer first calls `rate_for_model` with the dispatched model; only an
-unrecognised model falls back to `rate_for_tier`. Rates are USD per one million
-tokens, with separate input, cached-read and output values. Tier orders
-capability and is not a price ranking.
+The standard rates in [scripts/rates.sh](../scripts/rates.sh) are USD per
+million tokens, with separate input, cached-read and output values.
+The legacy tier fallback uses those three rates, treating any writes as
+base input. An unknown identity falls back to T2. A fallback dollar amount
+retains `pricing_status: "unknown"` and leaves the metered estimate null.
 
 The numeric table is kept in code rather than duplicated here. It is an
 operator-maintained estimate, not a live provider-price feed. When reviewing
 or changing it, verify the model's pricing and update the matching rate row;
 do not substitute a neighbouring model's price because it shares a tier.
 
-For `usage_status: "recorded"`, `cost_usd_est = (input_tokens * input_rate +
-cached_input_tokens * cached_rate + output_tokens * output_rate) / 1e6`.
-It is null for `total_only` and `unknown` rows. Cache-creation tokens remain
-folded into input for this estimate; the separate field supports analysis of
-that limitation.
-
-The Codex `local` route has a zero USD rate, while its real token usage still
-counts towards the budget. An unknown identity falls back to T2 rather than
-being treated as free. Subscription rows show an API-equivalent estimate,
-not an incremental subscription charge. Provider bills and account usage are
-separate evidence.
+Recorded local usage retains zero primary cost, unknown nested pricing and
+a null metered estimate. Local tokens still count towards the budget.
+Subscription rows with priceable usage carry an API equivalent and a null
+metered estimate. A resolved API route with priceable usage carries a metered
+estimate. Advisor input and output are valued separately at standard rates.
+The advisor is added once to each available total. Dollar fields are rounded
+to six decimal places after calculating the amounts and totals.
 
 ### Duration-aware API estimates
 
-`price_usage` in `scripts/lib/cost_estimate.py` prices supplied token counts
-without changing ledger rows or budget accounting. `input_tokens` includes
-cache writes and excludes cache reads. Pass reads as `cached_input_tokens`,
-all writes as `cache_creation_input_tokens`, and any known duration split as
+The producer uses `price_usage` in `scripts/lib/cost_estimate.py` to fill
+`pricing`. `input_tokens` includes cache writes and excludes cache reads.
+The helper takes reads as `cached_input_tokens`, all writes as
+`cache_creation_input_tokens`, and the duration split as
 `cache_write_short_tokens` and `cache_write_long_tokens`. Short and long mean
 5 minutes and 1 hour for Claude and 30 minutes and 12 hours for OpenAI.
 
@@ -265,6 +270,10 @@ between the standard input and cache-read rates. `batch_savings_usd` is the
 difference between `equivalent_usd` and `service_usd`. All amounts are USD
 estimates. Billing records establish actual incremental charges.
 
+`pricing` identifies rows written by the duration-aware producer. Older
+rows lack the object and their dollar estimates valued cache writes at base
+input rates. Use this field when comparing estimates across the change.
+
 `pricing_status` is `exact` when the model rates cover the supplied counts,
 or `partial` when a positive write count lacks a matching duration rate.
 An unknown model, unsupported service tier, or invalid count gives
@@ -279,11 +288,14 @@ interpreting pricing coverage.
 It is plain JSONL, so `jq` works directly:
 
 ```sh
-# Per-stage estimated spend
+# Primary-model API equivalent by stage and role
 jq -r '"\(.stage_id) \(.role): $\(.cost_usd_est)"' state/cost-log.jsonl
 
-# Total known estimated spend for the repo
-jq -s 'map(.cost_usd_est // 0) | add' state/cost-log.jsonl
+# Sum of available primary-model estimates (may mix historical and new rows)
+jq -s '[.[].cost_usd_est | numbers] | add' state/cost-log.jsonl
+
+# Sum of available metered API estimates, including partial estimates
+jq -s '[.[].metered_api_usd_est | numbers] | add' state/cost-log.jsonl
 
 # Dispatches whose usage needs investigation
 jq -c 'select((.usage_status // "legacy") != "recorded")' state/cost-log.jsonl
@@ -432,13 +444,12 @@ line. Both routes cache, they just expose it differently:
 
 ### Subscription observations and cache writes
 
-New rows also carry `model`, `cache_creation_input_tokens` and
-`subscription_usage`. Cache creation remains included in `input_tokens` for
-compatibility with existing totals and budget gates. Subtract the separate
-cache-creation field to recover fresh input; a missing field on an old record
-means unknown, not zero. The transcript readers retain their three-number
-contract unless the cost-log producer opts into the additional cache-write
-field with `AUTOMETTA_TOKEN_CACHE_WRITES=1`.
+Cache creation remains included in `input_tokens` for compatibility with
+existing totals and budget gates. Subtract `cache_creation_input_tokens` to
+recover fresh input. A missing field on a historical row leaves write usage
+unknown. The transcript readers return three counts by default. The ledger
+producer sets `AUTOMETTA_TOKEN_CACHE_WRITES=1` to include aggregate writes
+and `AUTOMETTA_TOKEN_CACHE_DURATIONS=1` for the two duration counts.
 
 Registration reads the existing credential-free quota reader and saves a
 snapshot under `state/usage-starts/<agent-id>.json`. This survives removal of
