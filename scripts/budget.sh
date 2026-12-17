@@ -1115,7 +1115,12 @@ if sessions:
     valid = [item[2] for item in selected if item[2] is not None]
     if valid:
         inp, cached, out = (sum(values) for values in zip(*valid))
-        print(f"{inp} {cached} {out}" + (" 0" if os.environ.get("AUTOMETTA_TOKEN_CACHE_WRITES") == "1" else ""))
+        fields = [inp, cached, out]
+        if os.environ.get("AUTOMETTA_TOKEN_CACHE_WRITES") == "1":
+            fields.append(0)
+            if os.environ.get("AUTOMETTA_TOKEN_CACHE_DURATIONS") == "1":
+                fields.extend((0, 0))
+        print(*fields)
 PY
 }
 
@@ -1128,7 +1133,7 @@ PY
 # token_cap_total could ever fire. The transcript JSONL is appended per turn
 # and survives the kill, so it is the ground truth for the claude family.
 #
-# Prints "INPUT CACHED OUTPUT" where INPUT folds cache creation in, matching
+# The default "INPUT CACHED OUTPUT" folds cache creation into INPUT, matching
 # costlog_parse_breakdown's triple. Prints nothing when no usage is found.
 # Entries are deduplicated on requestId (a resumed or forked session repeats
 # earlier turns verbatim) and filtered to those at or after since_epoch so a
@@ -1152,7 +1157,9 @@ except ValueError:
     since = 0
 
 seen = set()
-inp = cached = out = writes = 0
+inp = cached = out = writes = short = long = 0
+include_writes = os.environ.get("AUTOMETTA_TOKEN_CACHE_WRITES") == "1"
+include_durations = include_writes and os.environ.get("AUTOMETTA_TOKEN_CACHE_DURATIONS") == "1"
 
 for base, _dirs, files in os.walk(root):
     for name in files:
@@ -1189,13 +1196,28 @@ for base, _dirs, files in os.walk(root):
                         continue
                     seen.add(key)
                 inp += usage.get("input_tokens", 0) or 0
-                inp += usage.get("cache_creation_input_tokens", 0) or 0
-                writes += usage.get("cache_creation_input_tokens", 0) or 0
+                creation = usage.get("cache_creation_input_tokens", 0) or 0
+                inp += creation
+                writes += creation
                 cached += usage.get("cache_read_input_tokens", 0) or 0
                 out += usage.get("output_tokens", 0) or 0
+                if include_durations:
+                    details = usage.get("cache_creation")
+                    if isinstance(details, dict):
+                        five_min = details.get("ephemeral_5m_input_tokens", 0)
+                        one_hour = details.get("ephemeral_1h_input_tokens", 0)
+                        if type(five_min) is int and five_min >= 0:
+                            short += five_min
+                        if type(one_hour) is int and one_hour >= 0:
+                            long += one_hour
 
 if inp or cached or out:
-    print(f"{inp} {cached} {out}" + (f" {writes}" if os.environ.get("AUTOMETTA_TOKEN_CACHE_WRITES") == "1" else ""))
+    fields = [inp, cached, out]
+    if include_writes:
+        fields.append(writes)
+        if include_durations:
+            fields.extend((short, long))
+    print(*fields)
 PY
 }
 
@@ -1203,6 +1225,12 @@ PY
 # for the family that actually ran. Keeping this explicit prevents a manual
 # Codex session in the same cwd from being charged to a Claude dispatch, or
 # vice versa.
+# The default fields are input, cached reads and output. Set
+# AUTOMETTA_TOKEN_CACHE_WRITES=1 on the call to append aggregate writes. Also
+# set AUTOMETTA_TOKEN_CACHE_DURATIONS=1 to append observed five-minute and
+# one-hour writes, in that order. Missing duration counts and Codex write
+# fields are zero. Claude input includes aggregate writes once. Duration
+# counts are reported as observed even if they exceed the aggregate.
 budget_parse_dispatch_tokens_from_transcript() {
   local work_dir="$1"
   local since_epoch="${2:-0}"
