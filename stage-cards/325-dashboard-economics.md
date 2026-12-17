@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 handles a bounded accounting change. Opus 5.5 checks the arithmetic and integration independently. Both use subscriptions.
 - **Open decisions:** none
-- **Cold read:** Pending independent parent review before admission.
+- **Cold read:** Claude Opus 5.5 on 17 December 2026, review 3 at 6e026a9a. Read only. Defined the visible equivalent, ledger coverage, duplicate and browser aggregation rules.
 - **Scope:** scripts/aggregate-dashboard.sh, dashboard/dashboard.js, docs/observability.md
 
 ## Surfacing concern
@@ -48,6 +48,8 @@ In dashboard/dashboard.js renderSpend, show filtered totals in spend-total with 
 
 Only the Scope paths may change. Use existing dependencies, offline fixtures and relative paths. Do not rewrite historical rows, change admission, spend caps, model selections or provider access. Amounts in USD are estimates unless backed by billing records. Preserve unknown values and label partial coverage.
 
+Use UTC reap time ts. For economics only collapse identical nonblank dispatch IDs after day selection and exclude conflicting groups as partial. Keep anonymous rows separate. Cache and batch measures apply to all nonlocal rows. Missing or empty file means no applicable rows. A state error yields unavailable amounts and a partial marker. Across visible repos sum available amounts and mark partial if any incomplete, display unknown when none known. Replace the old unlabelled dollar total with the advisor-inclusive equivalent and label the legacy column as primary equivalent excluding advisor. Use spend-total.textContent for the whole summary, including lowercase partial when incomplete. Preserve the existing renderSpend function layout and globals used in the frozen probe. The verifier checks Scope through the diff.
+
 ## Checks
 
 - red: bash scripts/dashboard-economics-contract-smoke.sh
@@ -56,7 +58,7 @@ Only the Scope paths may change. Use existing dependencies, offline fixtures and
 ## Acceptance criteria
 
 1. Both seats run every Check. Require exit zero on the candidate and verify the literal results against Deliverables.
-2. The independent verifier runs git diff against the recorded dispatch base for every claimed path. Trace each Deliverables rule through the changed code and cite evidence for arithmetic, missing data, compatibility and scope. Reject unproved rules, fabricated totals, double counting or changes outside claims.
+2. The independent verifier runs git diff against the recorded dispatch base for all paths listed in Scope. Trace each Deliverables rule through the changed code and cite evidence for arithmetic, missing data, compatibility and scope. Reject unproved rules, fabricated totals, double counting or changes outside claims.
 
 ## Contract test
 
@@ -80,4 +82,3 @@ Record each command, exit, evidence and revision. Check frozen digest and full d
 ## Family-specific notes
 
 Both seats use disposable data. No network or live account calls.
-
