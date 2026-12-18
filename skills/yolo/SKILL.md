@@ -67,6 +67,8 @@ This is the only time you may ask anything. Do all of it in one go.
      if it is on. YOLO sets no figure of its own.
    - **Repo token cap:** the resting cap and the headroom left in this UTC
      day. Offer a drain only if the queued cards' spend basis exceeds it.
+     `autometta cost-tolerance show <repo>` prints the caps in force and
+     their sources; its profile is read-only and not yet enforced.
    - **Consecutive failures:** read `consecutive_failure_cap` and the current
      `consecutive_failures` in `<repo>/state/budget.json`. Compare them with
      the run sheet if there is one and warn of any mismatch in the start report.
