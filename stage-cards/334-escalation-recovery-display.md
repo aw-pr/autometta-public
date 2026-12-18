@@ -20,7 +20,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes a bounded change to one Python block inside a shell script and two doc paragraphs. Opus 5.5 checks the display rules and the doc wording independently from the other family. Both use subscription routes.
-- **Open decisions:** 1. The approved 946a behaviour turns the frozen 262 smoke `scripts/escalation-file-facts-contract-smoke.sh` red at case `attempt-unavailable`: fixture `34-garbled` has `Recovery attempt: 2` and no `Recovery attempts` line, and 262 freezes `Attempt: unavailable` for it. This card needs `Attempt: 2 of 10, 8 left (default limit)`. Recommendation: the operator amends that one assertion; the alternative is narrowing 946a so a card with one line absent stays unavailable. 2. The approved aea4 behaviour turns the same smoke red at case `layout`: fixture `31-verdict` has card attempt 3 and two `worker_started` rows, and 262 compares the whole body exactly, so the new `Worker starts: 2 recorded, card says attempt 3` line after `Attempt:` breaks it. Recommendation: the operator amends the 262 layout expectation to include that line; the alternative is narrowing aea4 to flag only when recorded starts exceed the card attempt, which the operator approved as "differs".
+- **Open decisions:** none
 - **Cold read:** pending, parent
 - **Path claims:** scripts/escalations.sh, docs/tick-loop.md, scripts/escalation-recovery-display-contract-smoke.sh
 
@@ -39,7 +39,7 @@ What an operator reads about a stage's recovery allowance is true: the escalatio
 - `scripts/lib/attempt_ledger.py`, `read` and the `worker_started` event.
 - `scripts/tick.sh`, `is_terminal_stall_marker`, `recovery_attempt_available` and `auto_retry_dead_workers`.
 - `docs/tick-loop.md`, the **Automatic retry** paragraph in section (g) and the `### Escalations` section.
-- `scripts/escalation-file-facts-contract-smoke.sh`, the frozen 262 grammar this card extends.
+- `scripts/escalation-file-facts-contract-smoke.sh`, the frozen 262 grammar this card extends, as re-pinned on 18 December. Do not edit it.
 - `scripts/escalation-recovery-display-contract-smoke.sh`, this card's frozen test.
 
 ## Deliverables
@@ -68,6 +68,7 @@ Display only. Do not change any card, attempt ledger, `state/state.yaml`, counte
 ## Checks
 
 - red: bash scripts/escalation-recovery-display-contract-smoke.sh
+- red: bash scripts/escalation-file-facts-contract-smoke.sh
 - green: bash scripts/escalations-smoke.sh
 - green: bash scripts/tick-loop-signals-contract-smoke.sh
 - green: bash scripts/loop-policy-docs-contract-smoke.sh
@@ -76,16 +77,16 @@ Display only. Do not change any card, attempt ledger, `state/state.yaml`, counte
 ## Acceptance criteria
 
 1. Both seats run every Check. All exit zero on the candidate. The first Check judges deliverables 1 to 4; its twelve cases are the complete list.
-2. The verifier runs `bash scripts/escalation-file-facts-contract-smoke.sh` and requires exit zero against the version of that smoke the operator settles under Open decisions. Until the operator decides, this card is not queued.
+2. The second Check is card 262's frozen smoke, re-pinned by the orchestrator on 18 December 2026 with the operator's approval (see the amendment on `stage-cards/262-escalation-file-states-the-facts.md`). Its `attempt-unavailable` and `layout` cases are red on the base and all nine cases pass on the candidate. The worker does not edit it.
 3. The independent verifier runs `git diff <dispatch-base-sha> HEAD --name-only` with the recorded dispatch base and requires only Path claims. It reads the diff of `scripts/escalations.sh` and confirms the default comes from `RECOVERY_ATTEMPTS_DEFAULT`, the ledger is only read, and nothing outside the Python fact block changed behaviour. Anything further goes in `additional_findings` and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/escalation-recovery-display-contract-smoke.sh`
 - **Assertions digest:** `sha256:11dd741c3151c5a6924fa19cb3e3dc22b209bf40a9299620a4dd093a7d749a38`
-- **Oracle proof:** At base `69c2a725` the smoke exits 1 at case `default-limit`: `missing line [Attempt: 2 of 10, 8 left (default limit)] for 41-default-limit; fact lines: [Attempt: unavailable|Pinned: not pinned|]`. Run by name, `default-both`, `default-attempt`, `shared-default`, `malformed`, `starts-differ`, `docs-retry` and `docs-default` each fail for their own reason; the controls `explicit`, `no-card`, `starts-quiet` and `display-only` pass on the base by design. A scratch stand-in passed all twelve cases, and twelve single-gate mutants (literal default, malformed as unavailable, flag on equal counts, flag only when ahead, flag with no ledger, default for a missing card, card write, no starts line, suffix on explicit values, each doc omission) each failed their case.
+- **Oracle proof:** At base `69c2a725` the smoke exits 1 at case `default-limit`: `missing line [Attempt: 2 of 10, 8 left (default limit)] for 41-default-limit; fact lines: [Attempt: unavailable|Pinned: not pinned|]`. Run by name, `default-both`, `default-attempt`, `shared-default`, `malformed`, `starts-differ`, `docs-retry` and `docs-default` each fail for their own reason; the controls `explicit`, `no-card`, `starts-quiet` and `display-only` pass on the base by design. A scratch stand-in passed all twelve cases, and thirteen single-gate mutants (literal default, malformed as unavailable, flag on equal counts, flag only when ahead, flag with no ledger, default for a missing card, card write, no starts line, starts line out of place, suffix on explicit values, each doc omission) each failed their case.
 - **Residual risk:** The tick's own retry gate is not exercised; the constraint is judged from the diff. Ordering of `Worker starts:` against the other facts is frozen only as "directly after Attempt".
-- **Preparation receipt:** Harness card. Claims closure: the only code consumers of the `Attempt:` line are `scripts/escalations.sh` and the 262 smoke; docs name it in `docs/tick-loop.md` and `skills/autometta-escalations/SKILL.md`, whose wording stays true. Rehearsal against the stand-in: escalations, tick-loop-signals, loop-policy-docs, shared-recovery-default, fleet-escalation-wake, session-start-escalations and bulk-repair-markers smokes exit 0; the 262 smoke exits 1 as recorded under Open decisions. Cold read and seat replays by the parent.
+- **Preparation receipt:** Harness card. Claims closure: the only code consumers of the `Attempt:` line are `scripts/escalations.sh` and the 262 smoke; docs name it in `docs/tick-loop.md` and `skills/autometta-escalations/SKILL.md`, whose wording stays true. Rehearsal against the stand-in: escalations, tick-loop-signals, loop-policy-docs, shared-recovery-default, fleet-escalation-wake, session-start-escalations and bulk-repair-markers smokes exit 0; the 262 smoke as re-pinned on 18 December passes all nine cases. Cold read and seat replays by the parent.
 
 ## Out of scope
 
