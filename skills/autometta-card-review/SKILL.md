@@ -13,6 +13,11 @@ description: >-
 
 # Card interview and readiness review
 
+For requests to card up several changes, use `autometta-run-design` section 1
+first. Use subagents for independent drafts where practical, then apply this
+review to each card. If you are already a delegated author, stay within your
+assigned worktree and return findings to the parent without delegating again.
+
 Across this repo's history, more than half of the failed attempts with a
 known cause traced to the card, not the worker. In order: a criterion the
 judging seat could not satisfy or that was already red on the base,
@@ -106,9 +111,9 @@ or run and compare `cost_usd_est` in USD where prices are available. Record
 incomplete usage or missing prices alongside the known subtotal. See
 [Session receipts](../../docs/cost-log.md#session-receipts).
 
-When preparing several cards, stagger the drafting sessions and read the
-shared `autometta prep-usage` receipt early enough to narrow the remaining
-work.
+For parallel carding, stagger the start of drafting waves and read the shared
+`autometta prep-usage` receipt early enough to narrow the remaining work.
+Include each subagent transcript once. Report missing usage explicitly.
 
 ## Preparation trial
 
@@ -189,21 +194,23 @@ enough that its diff fits one sentence:
    the card. Cat-herdr card 38 required populated tmux rows without saying
    how to seed them.
 
-3. **Baseline.** Fill in `## Checks` with each literal command and the red
-   or green result expected on the base. Use the card-test replay below for
-   host and Codex evidence. Pin the planning revision by commit SHA and run
-   every literal acceptance command as written on that revision. Record the
-   command, SHA, seat, environment, exit status and observed passed, failed
-   and skipped counts where the command reports them. Include any explicit
-   environment settings needed to reproduce a stated count. For a
-   seat-specific requirement, probe
-   required socket operations, including localhost bind. Specify a bind-capable
-   seat when transport itself is under test, or name the offline fixture that
-   exercises the assertion. Record a denied bind as a capability gap.
+3. **Baseline.** Draft `## Checks` with each literal command and its expected
+   red or green result. Before the cold read, commit the draft card and oracle
+   on the planning base and run `autometta card-test REPO CARD`. Take the
+   labels from the isolated replay, which gives the host and applicable Codex
+   seats a disposable controller home and sets `AUTOMETTA_HOME`. Use the
+   replay to run each literal Check as written. Record the command, base SHA,
+   seat, environment, exit status and observed passed, failed and skipped
+   counts where the command reports them. Include any explicit environment
+   settings needed to reproduce a stated count. For a seat-specific
+   requirement, probe required socket operations, including localhost bind.
+   Specify a bind-capable seat when transport itself is under test, or name
+   the offline fixture that exercises the assertion. Record a denied bind as
+   a capability gap.
    An unintended baseline failure (card 116), or
    one that forbids what a tool does by design (card 122), is a card
-   defect. An environment gap (a missing Python module) is recorded on the
-   card as unchanged-from-base, not made a criterion.
+   defect. Record environment gaps in the baseline evidence and give each
+   replay GAP a disposition before the cold read.
 4. **Surfaces.** Every surface the change touches (CLI and TUI, table and
    detail pane, schema and fixtures) is a deliverable with an assertion.
 5. **Claims closure.** For every symbol, field or rule the card changes,
@@ -298,20 +305,37 @@ is reported and the card can still queue. Restore the source before dispatch.
 The tick checks again and reports copy or unsafe symlink errors as runtime
 deferrals. See [Worktree dependencies](../../docs/setup.md#worktree-dependencies).
 
-Before queue review, run `scripts/readiness-headroom.sh REPO CARD BATCH RETRY`.
-Use nonnegative integer token estimates: CARD is one worker/verifier attempt,
+Before queue review, run
+`scripts/readiness-headroom.sh REPO CARD BATCH RETRY WORK_TICKS`.
+Use nonnegative integer token estimates. CARD is one worker/verifier attempt,
 BATCH is the planned batch including CARD (use CARD for a standalone stage),
 and RETRY is additional estimated demand from the permitted retries. These
 estimates and the retry allowance are distinct from recorded window spend,
 which the helper reads from `state/budget.json`.
 
-Report the effective cap, recorded spend, remaining headroom and all three
-shortfalls to the operator before queue review. A nonzero exit means the
-comparison is unavailable or invalid; unknown spend must not be treated as
-zero. A valid shortfall is informational success, not dispatch authority.
-Only the operator can authorise a cap change or a drain; this read-only
-comparison changes neither caps nor queue admission. Reduce the proposed
+Estimate `WORK_TICKS` separately from tokens. Count each expected work tick
+left to run in the current UTC day, including dispatch, in-flight supervision
+and planned repairs. Exclude idle polls. There is no fixed charge per stage.
+Five planned work ticks plus two for repairs give `WORK_TICKS=7`.
+
+Report the effective token cap, recorded spend, remaining headroom and all
+three token shortfalls to the operator before queue review. Include the work
+tick forecast, with projected remaining ticks or the shortfall and the reset
+time (`reset_at`, the next UTC midnight). For an earlier recorded window, only
+the tick forecast starts from zero used. The token figures still use recorded
+spend. A nonzero exit means the comparison is unavailable or invalid. A valid
+shortfall exits zero. The forecast is advisory and grants no dispatch authority.
+Only the operator can authorise a cap change or a drain. Reduce the proposed
 scope or obtain that authority if the plan requires more headroom.
+
+Pin Sol verification to `gpt-6.1-sol`. Strict lint flags another Sol
+verifier on new cards. Sol 6.2 workers are unaffected. The release of Sol
+6.3 triggers an operator review, with no automatic change of verifier.
+
+For a new Astra role use `agent-whoami --model gpt-6.3-astra`. An
+`astra-version` note identifies an older release. Check for a copied pin
+before freezing a new card. Honour an explicit operator choice and leave
+previously frozen roles alone unless a re-brief is authorised.
 
 `scripts/card-lint.sh --strict <<card>>` must exit 0. It catches unfilled
 placeholders, an open decision, a same-family pairing with no rationale,
@@ -322,12 +346,24 @@ digest, and xhigh or max effort with no `Effort approved` line (lower it
 per autometta-run-design section 2 unless the operator asked). A `frontier-tier` NOTE does not block: confirm the
 pairing rationale says why the role needs Fable or Astra (high complexity
 or UI work as worker; a judgement-heavy verification as verifier). Keep the
-pin when it does; do not trade it down by default. Commit the card and oracle
-on the base and run `autometta card-test REPO CARD`. Review mismatches and
-any WARN about unavailable sandbox evidence. Queue insertion reads the
-receipt and warns if it is absent, unreadable, stale or contains a FAIL.
-Declare each known worker-seat gap with its cause using `- **Seat gap:** check N: CAUSE`,
-and treat the resulting GAP as a replay mismatch.
+pin when it does; do not trade it down by default. Commit the final card and
+oracle on the admission base and rerun `autometta card-test REPO CARD` from
+that exact HEAD before queueing. Rerun if HEAD moves, including when a
+prerequisite lands. Record the final replay revision in the preparation
+receipt and review mismatches and any WARN about unavailable sandbox evidence.
+Queue insertion reads the receipt and warns if it is absent, unreadable,
+stale or contains a FAIL.
+
+Declare each known seat gap with its cause using `- **Seat gap:** check N: CAUSE`.
+Number the Checks rows from 1 in card order and use one declaration per
+affected row. A sandbox mismatch earns GAP when the green Check passes on the
+host, exits 1 in the sandbox and its complete output matches the declared
+cause under card-test's evidence rules. Unrelated failures remain FAIL.
+On either seat, a separate probe can prove that the declared Check's top-level
+executable is absent when the command exits 127. A child returning 127 is FAIL.
+The author must review each GAP as a preparation mismatch and record its
+disposition before queueing, including any authorised coverage exception.
+Queue insertion accepts GAP in an otherwise fresh passing receipt.
 
 A check this review needed that lint does not make, a lint pass that
 `add-stage.sh` then refused, or a template heading that misled the author

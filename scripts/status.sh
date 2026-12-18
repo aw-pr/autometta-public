@@ -51,7 +51,8 @@ print_loop_status() {
     printf 'loop: unknown (launchctl unavailable)\n'
     return 0
   fi
-  if ! launchctl list 2>/dev/null | grep -Fq "$loop_label"; then
+  # Drain the listing so pipefail can report launchctl's own exit status.
+  if ! launchctl list 2>/dev/null | grep -F "$loop_label" >/dev/null; then
     printf 'loop: NOT LOADED -- run: autometta install-launchagent\n'
     return 0
   fi

@@ -34,6 +34,7 @@ env = {k: v for k, v in os.environ.items()
                      "CODEX_HOME", "ZDOTDIR", "PYTHONPATH", "VIRTUAL_ENV")}
 env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
 codex = os.environ.get("AUTOMETTA_CODEX_BIN", "codex")
+OUTPUT_TAIL_BYTES = 1000
 
 
 def git(directory, *argv, git_env=env):
@@ -144,7 +145,7 @@ def checkout():
 
 def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
     helper = scripts / "worktree-readiness.sh"
-    rc, mode = run(
+    rc, mode, _ = run(
         ["bash", "-c", 'source "$1" && worktree_dependency_mode "$2"',
          "card-test", str(helper), relative],
         clone, local_env, capture=True, deadline=deadline)
@@ -158,7 +159,7 @@ def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
             return
 
     try:
-        rc, detail = run(
+        rc, detail, _ = run(
             ["bash", "-c", '''
 source "$1" || exit $?
 source_dir=$(worktree_dependency_source "$2") || exit $?
@@ -195,17 +196,21 @@ def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=No
             log.seek(0)
             if not any(line == start_marker for line in iter(lambda: log.readline(65536), b"")):
                 log.seek(0)
-                raise SandboxUnavailable(log.read(1000).decode(errors="replace").strip()
+                raise SandboxUnavailable(log.read(OUTPUT_TAIL_BYTES).decode(errors="replace").strip()
                                          or f"sandbox exited {rc} before command start")
         end = log.seek(0, os.SEEK_END)
-        log.seek(0 if capture else max(0, end - 1000))
-        return rc, log.read().decode(errors="replace").strip()
+        log.seek(0 if capture else max(0, end - OUTPUT_TAIL_BYTES))
+        output = log.read()
+        witness = None
+        if start_marker and end <= OUTPUT_TAIL_BYTES and output.startswith(start_marker):
+            witness = output.removeprefix(start_marker)
+        return rc, output.decode(errors="replace").strip(), witness
 
 
 def tool_result(check, argv, *, lint=False):
     try:
         with checkout() as (clone, local_env):
-            rc, output = run(argv, clone, local_env, capture=True)
+            rc, output, _ = run(argv, clone, local_env, capture=True)
         if lint:
             plan = json.loads(output)
             reasons = [f"{key}: {message}" for key, message in plan["findings"]]
@@ -221,17 +226,89 @@ def tool_result(check, argv, *, lint=False):
         return None
 
 
-def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_cause=None):
+def check_command(command, gap_cause):
+    argv = ["bash", "-c", command]
+    if not gap_cause:
+        return argv, None
+
+    # A literal command and arguments let the probe identify the executable
+    # without interpreting shell syntax or expansions.
+    word = r"""(?:[A-Za-z0-9_./,:=@%+-]|'[^'\n]*'|"[^"$`\\\n]*")+"""
+    match = re.fullmatch(rf"[ \t]*([A-Za-z0-9_./+-]+)(?:[ \t]+{word})*[ \t]*", command)
+    if not match:
+        return argv, None
+
+    executable = match[1]
+    marker = "card-test-absent-" + os.urandom(16).hex()
+    probe = """
+import os
+import sys
+
+name = sys.argv[1]
+paths = [name] if "/" in name else [os.path.join(p, name) for p in os.get_exec_path()]
+for path in paths:
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        continue
+    except OSError:
+        sys.exit(1)
+    else:
+        sys.exit(1)
+"""
+    wrapper = r"""
+if ! command -v -- "$1" >/dev/null && python3 -I -c "$2" "$1"; then
+    printf '%s\n' "$3"
+fi
+exec bash -c "$4"
+"""
+    argv = ["bash", "-c", wrapper, "card-test", executable, probe, marker, command]
+    return argv, (executable, marker)
+
+
+def matches_gap(cause, command, witness):
+    if not cause or witness is None:
+        return False
+    if command.strip() == 'test -z "$SEAT"':
+        return witness == b"" and cause in ("no tmux socket in the Codex sandbox", "no PyPI access")
+
+    ps_denial = "/bin/ps: Operation not permitted"
+    ps_cause = (ps_denial in cause or ("/bin/ps" in cause and "denies" in cause)
+                or ("ps -o pgid=" in cause and "was denied" in cause))
+    ollama_cause = "ollama is not serving locally" in cause
+    if ps_cause == ollama_cause:
+        return False
+    try:
+        first, separator, followup = witness.decode("utf-8").removesuffix("\n").partition("\n")
+    except UnicodeDecodeError:
+        return False
+
+    if ollama_cause:
+        diagnostic = ("codex-local: ollama is not serving locally (ollama list failed); "
+                      "start it with 'ollama serve' before dispatching, not from an autometta spawn script")
+        return first == diagnostic and (not separator or followup == "FAIL: local worker did not start")
+
+    positive_decimal = r"0*[1-9][0-9]*"
+    shell_prefix = rf"(?:[^:\x00\r\n]*\.sh: line {positive_decimal}: )?"
+    if not re.fullmatch(shell_prefix + re.escape(ps_denial), first):
+        return False
+    panel_failure = (r"FAIL: 170-the-panel-verifies-the-run-tree: 70-panel-(?:pass|fail|noquorum|tie): "
+                     rf"the panel process {positive_decimal} does not lead its own process group")
+    return not separator or re.fullmatch(panel_failure, followup) is not None
+
+
+def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_cause=None, host_pass=False):
     try:
         with checkout() as (clone, local_env):
             deadline = time.monotonic() + args.timeout
             prepare_dependencies(clone, local_env, deadline, allow_implicit=test_file is None)
+            absence = None
             if test_file is not None:
                 path = (clone / test_file).resolve()
                 if Path(test_file).is_absolute() or not path.is_relative_to(clone) or not path.is_file():
                     raise ReplayError(f"invalid frozen test path: {test_file}")
                 if path.suffix == ".sh":
-                    syntax, detail = run(["bash", "-n", str(path)], clone, local_env, deadline=deadline)
+                    syntax, detail, _ = run(["bash", "-n", str(path)], clone, local_env, deadline=deadline)
                     if syntax:
                         raise ReplayError(f"invalid frozen shell test: {detail}")
                     argv = ["bash", str(path)]
@@ -249,10 +326,10 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
                            "its red proof rests on the card's red Checks")
                     return
             else:
-                argv = ["bash", "-c", command]
-                syntax, detail = run(["bash", "-n", "-c", command], clone, local_env, deadline=deadline)
+                syntax, detail, _ = run(["bash", "-n", "-c", command], clone, local_env, deadline=deadline)
                 if syntax:
                     raise ReplayError(f"invalid shell command: {detail}")
+                argv, absence = check_command(command, gap_cause)
             if sandbox:
                 # A launcher refusal and a failing assertion can have the same
                 # exit code. Only the child inside the seat can attest it ran.
@@ -261,12 +338,18 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
                 seat = [codex, "sandbox", "-P", ":workspace", "-C", str(clone), "--",
                         "bash", "-c", wrapper, "card-test", marker, *argv]
                 try:
-                    rc, detail = run(seat, clone, local_env, start_marker=(marker + "\n").encode(),
-                                     deadline=deadline)
+                    rc, detail, witness = run(seat, clone, local_env, start_marker=(marker + "\n").encode(),
+                                              deadline=deadline)
                 except (FileNotFoundError, PermissionError) as exc:
                     raise SandboxUnavailable(str(exc))
             else:
-                rc, detail = run(argv, clone, local_env, deadline=deadline)
+                rc, detail, witness = run(argv, clone, local_env, deadline=deadline)
+        if rc == 127 and absence:
+            executable, marker = absence
+            if marker in detail.splitlines():
+                record("GAP", check, f"top-level executable {executable} absent "
+                       f"(exit 127, declared seat gap: {gap_cause})")
+                return
         if rc in (126, 127) or rc < 0:
             raise ReplayError(f"could not complete command (exit {rc}): {detail}")
         matched = (rc == 0) == (colour == "green")
@@ -275,7 +358,7 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
             reason += f": {detail}"
         if matched:
             record("PASS", check, reason)
-        elif sandbox and gap_cause:
+        elif sandbox and colour == "green" and host_pass and rc == 1 and matches_gap(gap_cause, command, witness):
             record("GAP", check, f"{reason} (declared seat gap: {gap_cause})")
         else:
             record("FAIL", check, reason)
@@ -402,7 +485,7 @@ def replay_checks(checks):
             yield after if landed else before, command, None
 
 
-def run_checks(checks, *, sandbox=False, seat_gaps=()):
+def run_checks(checks, *, sandbox=False, seat_gaps=(), host_passes=()):
     prefix = "sandbox-check-" if sandbox else "check-"
     gap_causes = {gap["check"]: gap["cause"] for gap in seat_gaps}
     for number, (colour, command, warning) in enumerate(checks, 1):
@@ -410,7 +493,8 @@ def run_checks(checks, *, sandbox=False, seat_gaps=()):
         if warning:
             record("WARN", check, warning)
         else:
-            replay(check, colour, command, sandbox=sandbox, gap_cause=gap_causes.get(number))
+            replay(check, colour, command, sandbox=sandbox, gap_cause=gap_causes.get(number),
+                   host_pass=f"check-{number}" in host_passes)
 
 
 def check_card():
@@ -429,10 +513,11 @@ def check_card():
         replay("frozen-test", "red", test_file=test_file)
     else:
         record("WARN", "frozen-test", "no frozen test named")
-    run_checks(checks)
+    run_checks(checks, seat_gaps=plan["seat_gaps"])
     if checks and codex_seat(plan):
+        host_passes = {row["check"] for row in results if row["status"] == "PASS"}
         try:
-            run_checks(checks, sandbox=True, seat_gaps=plan["seat_gaps"])
+            run_checks(checks, sandbox=True, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
         except SandboxUnavailable as exc:
             record("WARN", "sandbox", str(exc))
     check_inputs(plan["inputs"])

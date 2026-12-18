@@ -295,6 +295,16 @@ before the app loads on the same commit, record the runtime error and when it
 was observed. A product assertion has a verdict once the probe succeeds and
 the assertion actually runs.
 
+### Object store
+
+When checking object-store behaviour, create a scratch tree with
+`git worktree add`. A linked worktree shares the repository's object store,
+whereas a clone has its own.
+
+Git's automatic maintenance silently skips the repository while a stale
+`objects/maintenance.lock` exists. Remove a stale lock only when no Git
+process is running in the repository.
+
 ## 4. Scheduling
 
 macOS uses one fleet LaunchAgent, `com.autometta.tick.fleet`, installed once per
@@ -317,11 +327,12 @@ autometta install-launchagent [<path-to-repo>] [--interval N]
 New cards and successful verifier resumes or reassessments for enabled
 subscribers request a scan via `$AUTOMETTA_HOME/tick-requests` after saving
 state and releasing the repo lock. On macOS, a detached observer also
-requests a scan when the recorded verifier process exits, including the
-aggregate process for a panel. A report written while the verifier is
-still running waits for its exit. The observer stops at the verifier's
-wall-clock allowance plus 50% grace, using a ten-minute allowance when
-the registration has none.
+requests a scan when the recorded worker or verifier process exits, including
+the aggregate verifier process for a panel. The timer handles a worker exit
+observed within 60 seconds of its stage start if no dispatch envelope exists.
+A report written while the verifier is still running waits for its exit.
+The observer stops at the registered wall-clock allowance plus 50% grace,
+using a ten-minute allowance when the registration has none.
 
 The fleet job clears coalesced requests at the start of a scan. Arrivals
 during a scan can request another pass. Each scan applies the usual

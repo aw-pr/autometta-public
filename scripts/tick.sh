@@ -35,6 +35,7 @@ controller_home="$(autometta_controller_home)"
 controller_log_dir="$controller_home/log"
 
 log() {
+  [[ "${quiet_dispatch_scan:-false}" != true ]] || return 0
   local msg="$1"
   mkdir -p "$controller_log_dir"
   printf '%s %s\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$msg" | tee -a "$controller_log_dir/tick-$(date +%F).log" >&2
@@ -253,9 +254,14 @@ quota_gate_family_dispatch() {
   esac
   mandate_path="${AUTOMETTA_CONTROLLER_MANDATE:-$controller_home/phat-controller-mandate.yaml}"
   if [[ "$family" == codex ]] && quota_codex_card_policy; then
+    local unknown_reason
     reading="$(printf '%s' "$AUTOMETTA_QUOTA_TICK_JSON" | jq -c '.families.codex')"
     QUOTA_GATE_RESOLVED_WINDOW="codex-card"
     if quota_gate_codex_reading "$reading"; then return 0; fi
+    unknown_reason="$(jq -r 'select(.status == "unknown") | .reason // "reading unavailable"' <<<"$reading")"
+    if [[ -n "$unknown_reason" ]]; then
+      QUOTA_GATE_REASON="Codex quota reading unknown: $unknown_reason"
+    fi
     log "quota ${what} (codex): ${QUOTA_GATE_REASON}; no new card, active work may finish"
     return 1
   fi
@@ -283,7 +289,8 @@ quota_gate_family_dispatch() {
   local session_pause=false
   [[ "$QUOTA_GATE_WINDOW" != "5-hour" ]] || session_pause=true
   budget_pause_until "$repo_root" "$QUOTA_GATE_RESET" \
-    "quota reserve: ${family} ${QUOTA_GATE_WINDOW}${model:+ for ${model}}; resets at $(date -u -r "$QUOTA_GATE_RESET" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '%s' "$QUOTA_GATE_RESET")" "$session_pause"
+    "quota reserve: ${family} ${QUOTA_GATE_WINDOW}${model:+ for ${model}}; resets at $(date -u -r "$QUOTA_GATE_RESET" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '%s' "$QUOTA_GATE_RESET")" \
+    "$session_pause" "$QUOTA_GATE_WINDOW"
   log "quota ${what} (${family}${model:+ model ${model}}): held in ${reserve}% reserve on ${QUOTA_GATE_WINDOW} (${QUOTA_GATE_RESOLVED_WINDOW} schedule); paused until $(date -r "$QUOTA_GATE_RESET" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || printf '%s' "$QUOTA_GATE_RESET")"
   return 1
 }
@@ -340,7 +347,7 @@ quota_gate_stage_family() {
   if quota_gate_family_dispatch "$repo" "$family" "$label $stage" "$model" "$mode"; then
     return 0
   fi
-  if [[ "$mode" != probe && -z "$QUOTA_GATE_RESET" ]]; then
+  if [[ -z "$QUOTA_GATE_RESET" ]]; then
     quota_data_holds="$(jq -c --arg family "$family" --arg role "$role" --arg stage "$stage" \
       --arg reason "$QUOTA_GATE_REASON" '. + [{$family,$role,$stage,$reason}] | unique_by([.stage,.role,.family])' \
       <<< "${quota_data_holds:-[]}")"
@@ -438,11 +445,13 @@ quota_gate_role_dispatch() {
 }
 
 # Only status 1 permits stepping past the card. Status 2 is a schedule stop.
-probe_worker_quota() (
-  # Keep probe diagnostics and quota gate variables out of the real dispatch.
-  log() { :; }
+probe_worker_quota() {
+  # Publish data holds while keeping the probe's gate results local to the scan.
+  local quiet_dispatch_scan=true
+  local QUOTA_GATE_WINDOW="" QUOTA_GATE_RESET="" QUOTA_GATE_REASON=""
+  local QUOTA_GATE_RESOLVED_WINDOW="" QUOTA_SCHEDULE_STOP_REASON=""
   quota_gate_role_dispatch "$@" worker probe
-)
+}
 
 repair_worktree_available() {
   local repo="$1" stage="$2" mode="${3:-check-unclaimed}"
@@ -451,16 +460,31 @@ repair_worktree_available() {
   fi
 }
 
+# A terminal stall marker records a fault that another attempt cannot clear:
+# a content refusal, a configuration fault, a run worktree or dispatch base
+# that would not resolve, or a card that went missing. Retrying it spends an
+# attempt to reach the same stall, so neither automatic retry nor bulk repair
+# selects it. The stored value is matched exactly, without trimming.
+is_terminal_stall_marker() {
+  case "$1" in
+    dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing|verifier_content_refusal) return 0 ;;
+  esac
+  return 1
+}
+
 # repair_mode: the unattended, every-subscriber form of requeue-stage.sh.
 #
-# Every stage sitting in stalled or failed is an infrastructure casualty --
+# A stage sitting in stalled or failed is usually an infrastructure casualty:
 # an agent that died, an envelope that never arrived, a worktree the sandbox
-# refused to write. Repair puts them back in the queue. It does not touch
-# in_progress (a live worker owns it), verifier_failed (that is a verdict,
-# not a casualty, and re-running it without re-briefing the card just buys
-# the same FAIL again) or superseded (a person decided the card should not
-# run, and repairing it back into the queue would overturn that decision
-# unattended).
+# refused to write. Repair puts those back in the queue. A stalled or failed
+# stage with a terminal stall marker is not a casualty but a fault another
+# attempt would repeat, so repair skips it, reports it on its own line and
+# leaves its status, marker and counters untouched for a person to decide.
+# Repair does not touch in_progress (a live worker owns it), verifier_failed
+# (that is a verdict, not a casualty, and re-running it without re-briefing
+# the card just buys the same FAIL again) or superseded (a person decided the
+# card should not run, and repairing it back into the queue would overturn
+# that decision unattended).
 #
 # The per-stage mechanics are requeue-stage.sh's, called rather than copied:
 # a stage reset has to remove the run worktree and branch, kill any live
@@ -537,11 +561,16 @@ repair_mode() {
     local candidates
     candidates="$(state_json "$state_yaml" | jq -r \
       '.stages[] | select(.status == "stalled" or .status == "failed")
-       | [.id, .status, (.repair_attempts // 0)] | @tsv')"
+       | [.id, .status, (.repair_attempts // 0),
+          (.stall_marker | if type == "string" then . else "" end)] | @tsv')"
 
-    local stage_id status repair_attempts
-    while IFS=$'\t' read -r stage_id status repair_attempts; do
+    local stage_id status repair_attempts stall_marker
+    while IFS=$'\t' read -r stage_id status repair_attempts stall_marker; do
       [[ -n "$stage_id" ]] || continue
+      if is_terminal_stall_marker "$stall_marker"; then
+        log "repair: ${repo_path} ${stage_id} skipped, terminal stall marker ${stall_marker}; staying ${status}, not requeued"
+        continue
+      fi
       [[ "$repair_attempts" =~ ^[0-9]+$ ]] || repair_attempts=0
       repair_worktree_available "$repo_path" "$stage_id" || continue
 
@@ -598,10 +627,55 @@ repair_mode() {
   exit 0
 }
 
-# reset_halts_mode: the documented recovery path. Clears the halt flag *and*
-# the counters that produce a halt, because clearing the flag alone put every
-# subscriber straight back into halted/tick-cap on the following tick (card
-# 37, defect C). only --reset-tokens clears the recorded token spend.
+reset_repo_halt() {
+  local repo_path="$1" reset_tokens="$2"
+  local budget_path="$repo_path/state/budget.json"
+  local before_reason before_ticks still_over
+  before_reason="$(jq -r '.halt_reason // "none"' "$budget_path")"
+  before_ticks="$(jq -r '"\(.clock_ticks_used)/\(.clock_tick_cap)"' "$budget_path")"
+  still_over="$(set -e; budget_reset_halt "$repo_path" "$reset_tokens")"
+  if [[ -n "$still_over" ]]; then
+    log "reset halt state for ${repo_path} (was ${before_reason}, ticks ${before_ticks}); tick and failure counters cleared but ${still_over} is still over cap, so the halt stays latched"
+  else
+    log "reset halt state for ${repo_path} (was ${before_reason}, ticks ${before_ticks}); counters cleared"
+  fi
+}
+
+reset_scoped_halt() (
+  local target="$1" repo_path registrations subscriber_file enabled registered matches=0
+  if ! repo_path="$(CDPATH= cd -P -- "$target" 2>/dev/null && pwd -P)"; then
+    log "--reset-halt: repo path does not resolve to a directory: $target"
+    return 1
+  fi
+
+  registrations="$(sort_subscribers)"
+  while IFS= read -r subscriber_file; do
+    [[ -n "$subscriber_file" ]] || continue
+    enabled="$(read_subscriber_field "$subscriber_file" enabled)"
+    [[ "$enabled" == true ]] || continue
+    registered="$(read_subscriber_field "$subscriber_file" repo_path)"
+    if [[ -n "$registered" && "$repo_path" -ef "$registered" ]]; then
+      matches=$((matches + 1))
+    fi
+  done <<< "$registrations"
+  if (( matches != 1 )); then
+    log "--reset-halt: expected exactly one enabled registration for $repo_path, found $matches"
+    return 1
+  fi
+
+  if ! acquire_repo_lock "$repo_path"; then
+    log "--reset-halt: could not acquire the tick lock for $repo_path"
+    return 1
+  fi
+  trap 'release_repo_lock "$repo_path"' EXIT
+
+  if ! budget_readable "$repo_path"; then
+    log "--reset-halt: budget file missing or unreadable for $repo_path"
+    return 1
+  fi
+  reset_repo_halt "$repo_path" false
+)
+
 reset_halts_mode() {
   local reset_tokens="${1:-false}"
   local subscriber_file
@@ -622,15 +696,7 @@ reset_halts_mode() {
       log "budget file missing for ${repo_path}, skipping reset"
       continue
     fi
-    local before_reason before_ticks still_over
-    before_reason="$(jq -r '.halt_reason // "none"' "$budget_path")"
-    before_ticks="$(jq -r '"\(.clock_ticks_used)/\(.clock_tick_cap)"' "$budget_path")"
-    still_over="$(budget_reset_halt "$repo_path" "$reset_tokens")"
-    if [[ -n "$still_over" ]]; then
-      log "reset halt state for ${repo_path} (was ${before_reason}, ticks ${before_ticks}); tick and failure counters cleared but ${still_over} is still over cap, so the halt stays latched; pass --reset-tokens to clear it"
-    else
-      log "reset halt state for ${repo_path} (was ${before_reason}, ticks ${before_ticks}); counters cleared"
-    fi
+    reset_repo_halt "$repo_path" "$reset_tokens"
   done < <(sort_subscribers)
   exit 0
 }
@@ -1112,20 +1178,21 @@ role_started_epoch() {
   fi
 }
 
-# limit_refusal_pause_epoch <refusal_line> <family> [now_epoch]
-# Print the pause deadline and its source, separated by a tab.
+# limit_refusal_pause_epoch <refusal_line> <family> [now_epoch] [with-window]
+# Print the pause deadline and its source, optionally followed by its window.
 limit_refusal_pause_epoch() {
   local line="$1" family="$2" now_epoch="${3:-$(date -u +%s)}"
-  local reset_epoch
+  local reset_epoch reading_reset source window=unknown
+  local weekly='(^|[^[:alnum:]])[Ww]eekly (usage )?limit'
+  local session='(^|[^[:alnum:]])5[- ]hour (usage )?limit'
+  if [[ "$line" =~ $weekly ]]; then window=weekly; fi
+  if [[ "$line" =~ $session ]]; then window=5-hour; fi
   if reset_epoch="$(usage_limit_reset_epoch "$line" "$now_epoch")" && [[ -n "$reset_epoch" ]]; then
-    printf '%s\tparsed\n' "$reset_epoch"
-    return 0
-  fi
-
+    source=parsed
   # A Codex rollout can still be marked known when live refresh is unavailable.
   # Check its age with the quota reader's rules and use the cached data only.
-  if [[ "$family" == claude || "$family" == codex ]] && [[ -n "${AUTOMETTA_QUOTA_TICK_JSON:-}" ]] &&
-     reset_epoch="$(python3 -B -c '
+  elif [[ "$family" == claude || "$family" == codex ]] && [[ -n "${AUTOMETTA_QUOTA_TICK_JSON:-}" ]] &&
+     reading_reset="$(python3 -B -c '
 import json
 import runpy
 import sys
@@ -1142,18 +1209,26 @@ fetched_at = parse_time(reading.get("fetched_at"))
 if fetched_at is None or now - fetched_at > reader["stale_seconds_limit"]():
     sys.exit(0)
 
-resets = (parse_time(window.get("resets_at")) for window in reading["windows"]
-          if window["utilization"] >= 100)
-earliest = min((reset for reset in resets if reset is not None and reset > now), default=None)
+resets = ((parse_time(window.get("resets_at")), window.get("label") or "unknown")
+          for window in reading["windows"] if window["utilization"] >= 100)
+earliest = min(((reset, label) for reset, label in resets if reset is not None and reset > now),
+               key=lambda item: item[0], default=None)
 if earliest is not None:
-    print(min(int(earliest), now + cap))
+    reset, label = earliest
+    print(f"{min(int(reset), now + cap)}\treading\t{label}")
 ' "$script_dir/quota-window.py" "$family" "$now_epoch" "$USAGE_LIMIT_MAX_PAUSE_SECONDS" \
-       <<<"$AUTOMETTA_QUOTA_TICK_JSON" 2>/dev/null)" && [[ -n "$reset_epoch" ]]; then
-    printf '%s\treading\n' "$reset_epoch"
-    return 0
+       <<<"$AUTOMETTA_QUOTA_TICK_JSON" 2>/dev/null)" && [[ -n "$reading_reset" ]]; then
+    IFS=$'\t' read -r reset_epoch source window <<<"$reading_reset"
+  else
+    reset_epoch="$(( now_epoch + 3600 ))"
+    source=fallback
   fi
 
-  printf '%s\tfallback\n' "$(( now_epoch + 3600 ))"
+  if [[ "${4:-}" == with-window ]]; then
+    printf '%s\t%s\t%s\n' "$reset_epoch" "$source" "$window"
+  else
+    printf '%s\t%s\n' "$reset_epoch" "$source"
+  fi
 }
 
 # handle_limit_refusal: if a dead role's log is a provider limit refusal,
@@ -1172,15 +1247,15 @@ handle_limit_refusal() {
   local stage_id="$2"
   local role="$3"
   local log_path="$4"
-  local hit identity family pause pause_started_epoch reset_epoch reset_source
+  local hit identity family pause pause_started_epoch reset_epoch reset_source window
   hit="$(usage_limit_hit "$log_path")" || return 1
   identity="$(state_json "$repo_root/state/state.yaml" 2>/dev/null | jq -r --arg id "$stage_id" --arg role "$role" \
     '.stages[] | select(.id == $id) | .[$role] // empty')" || identity=""
   family="$(agent_family_for_identity "$identity")"
   pause_started_epoch="$(date -u +%s)"
-  pause="$(limit_refusal_pause_epoch "$hit" "$family" "$pause_started_epoch")"
-  IFS=$'\t' read -r reset_epoch reset_source <<<"$pause"
-  budget_pause_until "$repo_root" "$reset_epoch" "$hit"
+  pause="$(limit_refusal_pause_epoch "$hit" "$family" "$pause_started_epoch" with-window)"
+  IFS=$'\t' read -r reset_epoch reset_source window <<<"$pause"
+  budget_pause_until "$repo_root" "$reset_epoch" "$hit" true "$window"
   record_pause_window "$repo_root" "$pause_started_epoch" "$reset_epoch" "$hit"
   log "stage ${stage_id} ${role} was refused by the provider, not failed: ${hit}"
   log "  stage left untouched; dispatch paused until $(date -r "$reset_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$reset_epoch") (reset source: $reset_source)"
@@ -1279,8 +1354,8 @@ stage_snapshot_tokens() {
 # Emit one worker cost-log line (docs/cost-log.md). Reads the worker
 # identity and start time from state.yaml, derives the role's result from the
 # dispatch envelope (pass|fail|partial, else stalled), and estimates
-# wall-clock as now - started_at at reap time. Non-fatal; the cost-log is
-# observability, never a gate.
+# wall-clock as now - started_at at reap time. With a dispatch key, the
+# cost row also owns the replay-safe budget charge.
 costlog_emit_worker() {
   local repo_root="$1"
   local state_yaml="$2"
@@ -1307,7 +1382,129 @@ costlog_emit_worker() {
     start_epoch=0
   fi
   costlog_append "$repo_root" "$stage_id" worker "$worker_identity" "$worker_log" "$wall" "$result" \
-    "$(worktree_path_for_stage "$repo_root" "$stage_id")" "$start_epoch" || true
+    "$(worktree_path_for_stage "$repo_root" "$stage_id")" "$start_epoch" "${5:-}" || { [[ -z "${5:-}" ]] || return 1; }
+}
+
+# Account for a returned worker and retain its handoff for verifier admission.
+reap_worker_handoff() {
+  local repo_root="$1" state_yaml="$2" current_stage="$3" worker_pid="$4" started_at="$5"
+  local handoff="$6" on_snapshot="$7" paused="${8:-false}"
+  local worker_log_path="$repo_root/state/logs/${current_stage}-worker.log"
+  local worker_work_dir_acct worker_start_epoch worker_identity_acct worker_family_acct
+  worker_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$current_stage")"
+  worker_start_epoch="$(role_started_epoch "$state_yaml" "$current_stage" worker)"
+  worker_identity_acct="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" \
+    '.stages[] | select(.id == $id) | .worker // empty')"
+  worker_family_acct="$(costlog_family_for_identity "$worker_identity_acct")"
+  local dispatch_charge=""
+  if [[ -n "$worker_identity_acct" ]]; then
+    dispatch_charge="$current_stage:worker:$worker_pid:$started_at"
+  else
+    budget_account_tokens_from_dispatch "$repo_root" "$worker_log_path" "worker" \
+      "$worker_work_dir_acct" "$worker_start_epoch" "$worker_family_acct" || true
+  fi
+  # Per-stage snapshot (stage 11).
+  stage_snapshot_tokens "$repo_root" "$state_yaml" "$current_stage" "$worker_log_path" "worker" \
+    "$worker_work_dir_acct" "$worker_start_epoch" "$worker_family_acct"
+  # Cost-log: the worker has exited and its log is final. Result is
+  # read from the dispatch envelope inside the helper.
+  costlog_emit_worker "$repo_root" "$state_yaml" "$current_stage" "$started_at" "$dispatch_charge" || return 1
+  "$script_dir/lesson-receipts.sh" bind-worker "$repo_root" "$current_stage" "$worker_pid" >/dev/null 2>&1 || true
+
+  # Envelope check (stage 17): the worker has exited. The dispatch
+  # envelope, at state/envelopes/<stage-id>.json or the legacy
+  # state/handoffs/<stage-id>.json (card 104), is the sole completion
+  # signal. Process exit alone is no longer sufficient to advance.
+  local envelope_path="$handoff"
+  local invalid_path="${envelope_path%.json}.invalid.json"
+  if [[ ! -f "$envelope_path" ]]; then
+    # Worker exited but wrote no envelope. Mark stalled.
+    state_apply_json "$state_yaml" \
+      '(.stages[] | select(.id == $id)) |=
+        (.status = "stalled" | .worker_pid = null | .stall_marker = "worker_envelope_missing_after_exit")
+       | if .current_stage == $id then .current_stage = null else . end' \
+      --arg id "$current_stage"
+    preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
+      "worker_envelope_missing_after_exit" "stalled" || true
+    pipeline_after_member_failure "$state_yaml" "$current_stage"
+    budget_record_failure "$repo_root"
+    log "stage ${current_stage} stalled: worker exited but wrote no dispatch envelope (worker_envelope_missing_after_exit)"
+    return 0
+  fi
+
+  # Validate the envelope against the schema.
+  local envelope_valid=1
+  if ! jq empty "$envelope_path" 2>/dev/null; then
+    envelope_valid=0
+  else
+    local env_stage env_status env_deliverables env_notes
+    env_stage="$(jq -r '.stage_id // empty' "$envelope_path")"
+    env_status="$(jq -r '.status // empty' "$envelope_path")"
+    env_deliverables="$(jq -r 'if .deliverables | type == "array" then "ok" else "bad" end' "$envelope_path")"
+    env_notes="$(jq -r '.notes // empty' "$envelope_path")"
+    if [[ -z "$env_stage" || -z "$env_status" || "$env_deliverables" != "ok" || -z "$env_notes" ]]; then
+      envelope_valid=0
+    elif [[ "$env_status" != "pass" && "$env_status" != "fail" && "$env_status" != "partial" ]]; then
+      envelope_valid=0
+    fi
+  fi
+
+  if (( envelope_valid == 0 )); then
+    mv "$envelope_path" "$invalid_path" 2>/dev/null || true
+    state_apply_json "$state_yaml" \
+      '(.stages[] | select(.id == $id)) |=
+        (.status = "stalled" | .worker_pid = null | .stall_marker = "worker_envelope_invalid")
+       | if .current_stage == $id then .current_stage = null else . end' \
+      --arg id "$current_stage"
+    preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
+      "worker_envelope_invalid" "stalled" || true
+    pipeline_after_member_failure "$state_yaml" "$current_stage"
+    budget_record_failure "$repo_root"
+    log "stage ${current_stage} stalled: dispatch envelope failed schema validation (worker_envelope_invalid); moved to ${invalid_path}"
+    return 0
+  fi
+
+  local env_notes_val
+  env_notes_val="$(jq -r '.notes // ""' "$envelope_path")"
+  local env_status_val
+  env_status_val="$(jq -r '.status' "$envelope_path")"
+  "$script_dir/lesson-receipts.sh" worker-applied "$repo_root" "$current_stage" "$envelope_path" >/dev/null 2>&1 || true
+  if [[ "$on_snapshot" != true && "$env_status_val" == pass ]]; then
+    stacked_snapshot_worker "$repo_root" "$state_yaml" "$current_stage" pass || true
+  fi
+
+  # fail: the worker itself says the run did not succeed. Do not
+  # dispatch a verifier over a run its own author disowns.
+  if [[ "$env_status_val" == "fail" ]]; then
+    if [[ "$paused" == true ]]; then
+      preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" "$env_notes_val" "worker FAIL" || true
+    fi
+    state_apply_json "$state_yaml" \
+      '(.stages[] | select(.id == $id)) |=
+        (.status = "failed" | .worker_pid = null | .stall_marker = $notes)
+       | if .current_stage == $id then .current_stage = null else . end' \
+      --arg id "$current_stage" --arg notes "$env_notes_val"
+    pipeline_after_member_failure "$state_yaml" "$current_stage"
+    budget_record_failure "$repo_root"
+    log "stage ${current_stage} failed: worker envelope status=fail; notes: ${env_notes_val}"
+    return 0
+  fi
+
+  # partial: a worker-side annotation, not a verdict. The contract
+  # (docs/dispatch-envelope.md) says partial means "substantially done,
+  # some criteria deferred" and that acceptability is the verifier's
+  # call, not the worker's. Treating it as fail throws away a
+  # verify-green build because the worker was honest about what its
+  # sandbox stopped it checking -- which is precisely the case the
+  # sandbox boundary is designed to produce. Record it on the stanza so
+  # spawn-verifier.sh can hand the deferred criteria to the verifier as
+  # a checklist, then take the same path as pass.
+  state_apply_json "$state_yaml" \
+    '(.stages[] | select(.id == $id)) |=
+      (.worker_pid = null | if $status == "partial" then .worker_envelope = "partial" else . end)' \
+    --arg id "$current_stage" --arg status "$env_status_val"
+
+  log "stage ${current_stage} worker envelope status=${env_status_val}"
 }
 
 # Emit one verifier cost-log line. Reads the verifier identity and
@@ -1552,6 +1749,33 @@ pipeline_adjacent_pending_stage() {
     | if $i == null then empty else .stages[$i + 1]
       | select(.status == "pending") | .id
       end'
+}
+
+# Short verifiers can finish before the next heartbeat. Publish demand once
+# at launch, leaving all admission decisions to the next locked tick.
+request_overlap_scan() {
+  local repo="$1" state_yaml="$2" head="$3" manifest="$4" tail rows left right
+  tail="$(pipeline_adjacent_pending_stage "$state_yaml" "$head")" || return 0
+  [[ -n "$tail" ]] || return 0
+  rows="$(state_json "$state_yaml" | jq -ce --arg h "$head" --arg t "$tail" '
+    select(.pipeline_pair == null and .current_stage == $h)
+    | {head: first(.stages[] | select(.id == $h and .verifier_pid != null)),
+       tail: first(.stages[] | select(.id == $t))}')" || return 0
+  if jq -e '.tail.dispatch == "stacked"' <<<"$rows" >/dev/null; then
+    jq -e '.head.stack_snapshot != null and .tail.stacked == null and
+      (.head.id as $id | (.tail.depends_on // []) | index($id) != null)' <<<"$rows" >/dev/null || return 0
+  else
+    left="$(jq -ce '.head.path_claims | select(length > 0)' <<<"$rows")" || return 0
+    right="$(jq -ce '.tail.path_claims | select(length > 0)' <<<"$rows")" || return 0
+    if pipeline_stage_declares_serial "$repo" "$state_yaml" "$head" "$manifest" ||
+       pipeline_stage_declares_serial "$repo" "$state_yaml" "$tail" "$manifest" ||
+       pipeline_claims_overlap "$left" "$right" ||
+       pipeline_claims_require_serial "$left" head ||
+       pipeline_claims_require_serial "$right" tail; then
+      return 0
+    fi
+  fi
+  request_fleet_tick "$repo"
 }
 
 pipeline_tail_gate_met() {
@@ -2041,6 +2265,7 @@ pipeline_try_dispatch_tail() {
     log "pipeline pair ${head_stage} + ${tail_stage} dropped to serial: tail worker dispatch failed"
     return 1
   fi
+  budget_dispatch_started "$repo_root" "$tail_stage" worker
   state_apply_json "$state_yaml" '.current_stage = $head' --arg head "$head_stage" || return 1
   log "pipeline pair formed: worker ${tail_stage} dispatched while verifier ${head_stage} is running (p95 ${p95}, headroom ${headroom})"
   return 0
@@ -2509,6 +2734,8 @@ stacked_try_dispatch_tail() {
   if (( spawn_rc != 0 )); then
     halt_dispatch_configuration_fault "$repo_root" "$tail" worker
     log "stacked dependant ${tail} worker dispatch failed (exit ${spawn_rc})"
+  else
+    budget_dispatch_started "$repo_root" "$tail" worker
   fi
   state_apply_json "$state_yaml" '.current_stage = $head' --arg head "$head" || return 1
   (( spawn_rc == 0 )) || return 1
@@ -2963,71 +3190,70 @@ push_awaiting_run_branch() {
   printf 'pushed\n'
 }
 
+state_branch_capture() {
+  local p
+  for p in state/state.yaml state/budget.json state/facts-pending.jsonl; do
+    if [[ -f "$p" ]] && git add -f -- "$p" >/dev/null 2>&1; then
+      captured+=( "$p" )
+    fi
+  done
+  for p in state/verifiers state/envelopes state/handoffs; do
+    if [[ -e "$p" ]] && git add -- "$p" >/dev/null 2>&1; then
+      captured+=( "$p" )
+    fi
+  done
+}
+
 commit_state_branch() {
   local repo_root="$1"
-  local index_file
-  index_file="$(mktemp)"
-  rm -f "$index_file"
   if ! (
-    cd "$repo_root"
-    export GIT_INDEX_FILE="$index_file"
+    cd "$repo_root" || exit 1
+    local object_dir scratch tree parent
+    object_dir="$(git rev-parse --path-format=absolute --git-path objects)" || exit 1
+    scratch="$(mktemp -d)" || exit 1
+    trap 'rm -rf -- "$scratch"' EXIT
+    export GIT_INDEX_FILE="$scratch/index"
     local -a captured=()
-    local p
-    for p in state/state.yaml state/budget.json state/facts-pending.jsonl; do
-      if [[ -f "$p" ]] && git add -f -- "$p" >/dev/null 2>&1; then
-        captured+=( "$p" )
-      fi
-    done
-    for p in state/verifiers state/envelopes state/handoffs; do
-      if [[ -e "$p" ]] && git add -- "$p" >/dev/null 2>&1; then
-        captured+=( "$p" )
-      fi
-    done
-    local tree parent
-    tree="$(git write-tree)"
     parent="$(git rev-parse -q --verify "${state_snapshot_ref}^{commit}" 2>/dev/null || true)"
     if [[ -n "$parent" ]]; then
-      local parent_tree
-      parent_tree="$(git rev-parse -q --verify "${parent}^{tree}" 2>/dev/null || true)"
-      if [[ "$parent_tree" == "$tree" ]]; then
-        exit 0
-      fi
-      # Bookkeeping-only short-circuit (card 114). The raw-tree compare
-      # above never matches while tick_count/last_tick_at/idle_ticks_used
-      # bump every fire, so every idle tick paid a real commit. Build two
-      # throwaway comparison trees -- this fire's captured content and the
-      # parent commit's, each with only those fields stripped -- and skip
-      # the commit when THAT comparison also finds nothing changed. Every
-      # other captured path (verifiers/envelopes/handoffs/facts-pending,
-      # and the rest of state.yaml/budget.json) still participates in the
-      # comparison unchanged, so a real content change still commits; only
-      # the decision to commit is affected, never what a real commit holds.
-      local norm_index_file
-      norm_index_file="$(mktemp)"
-      rm -f "$norm_index_file"
-      local norm_current_tree norm_parent_tree
-      norm_current_tree="$(
-        cp "$index_file" "$norm_index_file"
-        GIT_INDEX_FILE="$norm_index_file" state_branch_stage_normalized "."
-        GIT_INDEX_FILE="$norm_index_file" git write-tree
-      )"
-      norm_parent_tree="$(
-        : > "$norm_index_file"
-        GIT_INDEX_FILE="$norm_index_file" git read-tree "${parent}^{tree}" 2>/dev/null
-        local parent_scratch
-        parent_scratch="$(mktemp -d)"
-        mkdir -p "$parent_scratch/state"
-        git show "${parent}:state/state.yaml" > "$parent_scratch/state/state.yaml" 2>/dev/null || true
-        git show "${parent}:state/budget.json" > "$parent_scratch/state/budget.json" 2>/dev/null || true
-        GIT_INDEX_FILE="$norm_index_file" state_branch_stage_normalized "$parent_scratch"
-        rm -rf "$parent_scratch"
-        GIT_INDEX_FILE="$norm_index_file" git write-tree
-      )"
-      rm -f "$norm_index_file"
-      if [[ -n "$norm_current_tree" && "$norm_current_tree" == "$norm_parent_tree" ]]; then
+      # The comparison can read the real store, including in a linked
+      # worktree, while all new blobs and trees go to the scratch store.
+      local comparison
+      comparison="$(
+        mkdir -p "$scratch/objects/info" "$scratch/parent/state" || exit 1
+        printf '%s\n' "$object_dir" > "$scratch/objects/info/alternates" || exit 1
+        export GIT_OBJECT_DIRECTORY="$scratch/objects"
+        export GIT_INDEX_FILE="$scratch/compare-index"
+        state_branch_capture
+        local current_tree parent_tree
+        current_tree="$(git write-tree)" || exit 1
+        parent_tree="$(git rev-parse --verify "${parent}^{tree}")" || exit 1
+        if [[ "$current_tree" == "$parent_tree" ]]; then
+          printf 'unchanged\n'
+          exit 0
+        fi
+
+        # Strip only the odometer fields from both trees. Every other
+        # captured path still participates in the comparison.
+        state_branch_stage_normalized "."
+        current_tree="$(git write-tree)" || exit 1
+        export GIT_INDEX_FILE="$scratch/parent-index"
+        git read-tree "$parent_tree" || exit 1
+        git show "${parent}:state/state.yaml" > "$scratch/parent/state/state.yaml" 2>/dev/null || true
+        git show "${parent}:state/budget.json" > "$scratch/parent/state/budget.json" 2>/dev/null || true
+        state_branch_stage_normalized "$scratch/parent"
+        parent_tree="$(git write-tree)" || exit 1
+        if [[ "$current_tree" == "$parent_tree" ]]; then
+          printf 'unchanged\n'
+        fi
+      )" || exit 1
+      if [[ "$comparison" == unchanged ]]; then
         exit 0
       fi
     fi
+
+    state_branch_capture
+    tree="$(git write-tree)" || exit 1
     # IFS is newline/tab in this script, so join the list in a subshell
     # rather than letting ${captured[*]} fold it onto separate lines.
     local body
@@ -3049,7 +3275,6 @@ commit_state_branch() {
   ); then
     log "commit_state_branch: state snapshot failed for ${repo_root} (non-fatal)"
   fi
-  rm -f "$index_file"
   return 0
 }
 
@@ -3663,7 +3888,9 @@ recovery_attempt_available() {
   [[ -f "$card_path" ]] || return 0
   limit="$(sed -n 's/^- \*\*Recovery attempts:\*\* //p' "$card_path")"
   attempt="$(sed -n 's/^- \*\*Recovery attempt:\*\* //p' "$card_path")"
-  limit="${limit:-3}"
+  if [[ -z "$limit" ]]; then
+    limit="$(python3 -B "$script_dir/lib/reassessment.py" recovery-default)" || return 1
+  fi
   attempt="${attempt:-1}"
   [[ "$limit" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 1
   [[ ${#limit} -le 6 && ${#attempt} -le 6 ]] || return 1
@@ -3688,9 +3915,7 @@ auto_retry_dead_workers() {
       continue
     fi
     marker="$(printf '%s' "$stage" | jq -r '.stall_marker // empty')"
-    case "$marker" in
-      dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing) continue ;;
-    esac
+    is_terminal_stall_marker "$marker" && continue
     recovery_card="$(stage_card_for_id "$repo_root" "$stage_id" "" || true)"
     if ! recovery_attempt_available "$recovery_card"; then
       log "stage ${stage_id} automatic retry held: recorded recovery allowance exhausted or invalid"
@@ -4251,6 +4476,16 @@ fix_loop_spend() {
   printf '%s\n' "$spent"
 }
 
+fix_loop_spawn_fixer() {
+  local repo="$1" stage="$2" prior_pid
+  prior_pid="$(fix_loop_row "$repo/state/state.yaml" "$stage" | jq -r '.fixer_pid // empty')" || prior_pid=unknown
+  pc_fix_locked "$@" || return $?
+  if [[ "$prior_pid" != unknown ]] && fix_loop_row "$repo/state/state.yaml" "$stage" |
+    jq -e --arg prior "$prior_pid" '.fixer_pid != null and (.fixer_pid | tostring) != $prior' >/dev/null; then
+    budget_dispatch_started "$repo" "$stage" fixer
+  fi
+}
+
 # Opening classification and decisions inside an open loop share this
 # referee hand-off.
 fix_loop_referee_handoff() {
@@ -4265,7 +4500,10 @@ fix_loop_referee_handoff() {
   if [[ -z "$next" ]]; then
     result="$(pc_referee_locked "$repo" "$stage" "$trigger" "$repo/state/verifiers/$stage.json")" || rc=$?
     case "$(jq -r '.status // empty' <<<"$result")" in
-      dispatched|running) echo open; return ;;
+      dispatched)
+        if (( rc == 0 )); then budget_dispatch_started "$repo" "$stage" referee; fi
+        echo open; return ;;
+      running) echo open; return ;;
       ruled) next="$(jq -r .next <<<"$result")" ;;
       *) echo park; return ;;
     esac
@@ -4296,7 +4534,7 @@ fix_loop_referee_handoff() {
     pc_reassessment_locked reassess "$repo" "$stage" "$path/decision.json" >&2 || rc=$?
     python3 -B "$script_dir/lib/repair_activity.py" tick-release "$repo" "$stage" >&2 || { echo park; return; }
   else
-    pc_fix_locked "$repo" "$stage" "$path/brief.md" >&2 || rc=$?
+    fix_loop_spawn_fixer "$repo" "$stage" "$path/brief.md" >&2 || rc=$?
   fi
   if (( rc == 75 )); then echo open; return; fi
   state_apply_json "$yaml" 'del((.stages[] | select(.id == $id)).fix_loop.referee_next)' --arg id "$stage" || { echo park; return; }
@@ -4374,13 +4612,16 @@ fix_loop_record_decline() {
     --argjson ids "$unclassified" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
-# Returns 1 only when the ordinary FAIL path should count the verdict.
+# Returns 1 when the ordinary FAIL path should count the verdict, or 75
+# when recovery remains to be decided after a pause.
 fix_loop_on_fail() {
   local repo="$1" yaml="$2" stage="$3" artefact="$4" manifest="$5"
+  local paused="${6:-false}"
   local row phase findings implementation failures card declared='[]' settings spent reason fallback=""
   row="$(fix_loop_row "$yaml" "$stage")" || return 2
   phase="$(jq -r '.fix_loop.state // ""' <<<"$row")" || return 2
   [[ "$phase" != closed ]] || return 1
+  [[ "$phase" != open || "$paused" != true ]] || return 75
   card="$(stage_card_for_id "$repo" "$stage" "$manifest")"
   if jq -e 'any(.criteria[]?; .verdict == "OPERATOR")' "$artefact" >/dev/null 2>&1; then
     declared="$(python3 -B "$script_dir/lib/reassessment.py" operator-criteria "$card")" || return 2
@@ -4427,6 +4668,7 @@ fix_loop_on_fail() {
       fix_loop_record_decline "$repo" "$yaml" "$stage" ceiling-zero "The card allows zero fix rounds on this attempt." || return 2
       return 1
     fi
+    [[ "$paused" != true ]] || return 75
     if [[ "$implementation" != true ]]; then
       # Admission needs the preserved FAIL. Publish the loop and raise the
       # cap only once the referee starts, before a later fire can collect it.
@@ -4617,7 +4859,7 @@ fix_loop_drive() {
   fi
   pc_fixer_dispatch_gate "$repo" "$yaml" "$stage" || return 0
   python3 -B "$claim" tick-claim "$repo" "$stage" || return 0
-  pc_fix_locked "$repo" "$stage" >/dev/null || rc=$?
+  fix_loop_spawn_fixer "$repo" "$stage" >/dev/null || rc=$?
   if (( rc != 0 )); then
     python3 -B "$claim" tick-release "$repo" "$stage" || return 1
     fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" fix-refused "$spent"
@@ -4641,6 +4883,7 @@ _process_verifier_artefact() {
   local artefact_rel="$4"
   local manifest_path="$5"
   local operator_criteria="${6:-[]}"
+  local paused="${7:-false}"
   local artefact_abs="$repo_root/$artefact_rel"
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier landing" || return 1
 
@@ -4654,17 +4897,19 @@ _process_verifier_artefact() {
   if [[ "$overall" == "FAIL" ]]; then
     local loop_rc=0
     preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" || true
+    fix_loop_on_fail "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" "$manifest_path" "$paused" || loop_rc=$?
+    (( loop_rc != 75 )) || return 75
     if ! jq -e 'any(.criteria[]?; .verdict | IN("NOT JUDGED","OPERATOR"))
         and all(.criteria[]?; .verdict != "FAIL")' "$artefact_abs" >/dev/null 2>&1; then
       facts_queue_failed_criterion "$repo_root" "$state_yaml" "$stage_id" "$artefact_rel" "$artefact_abs" || true
     fi
-    fix_loop_on_fail "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" "$manifest_path" || loop_rc=$?
     case "$loop_rc" in
       1)
         state_apply_json "$state_yaml" \
-          '(.stages[] | select(.id == $id)).status = "verifier_failed" | .current_stage = null' \
+          '(.stages[] | select(.id == $id)).status = "verifier_failed"
+           | if .current_stage == $id then .current_stage = null else . end' \
           --arg id "$stage_id" || return 1
-        budget_record_failure "$repo_root"
+        budget_record_failure "$repo_root" || return 1
         ;;
       0) ;;
       *) return 1 ;;
@@ -5048,6 +5293,15 @@ merge_failure_classes() {
       )' "$original"
 }
 
+classifiable_failure_criteria() {
+  jq -ce '
+    select(.overall == "FAIL" and (.criteria | type) == "array")
+    | [.criteria[] | select(.verdict == "FAIL" and
+        (.failure_class | IN("implementation","oracle","card","environment") | not)) | .id]
+    | select(length > 0 and all(.[]; type == "number" or (type == "string" and length > 0)))
+    | unique_by(tostring)' "$1" 2>/dev/null
+}
+
 collect_missing_failure_classes() (
   local repo="$1" yaml="$2" stage="$3" artefact="$4" card="$5" work_dir="$6"
   local verdict="$repo/$artefact" answer="$repo/state/verifiers/$stage-classify.json"
@@ -5072,12 +5326,7 @@ collect_missing_failure_classes() (
   if jq -e --arg dispatch "$dispatch" '.verifier_completed_receipt.dispatch == $dispatch' <<<"$row" >/dev/null; then
     return 0
   fi
-  criteria="$(jq -ce '
-    select(.overall == "FAIL" and (.criteria | type) == "array")
-    | [.criteria[] | select(.verdict == "FAIL" and
-        (.failure_class | IN("implementation","oracle","card","environment") | not)) | .id]
-    | select(length > 0 and all(.[]; type == "number" or (type == "string" and length > 0)))
-    | unique_by(tostring)' "$verdict" 2>/dev/null)" || return 0
+  criteria="$(classifiable_failure_criteria "$verdict")" || return 0
 
   local scratch digest fields rc=0 outcome
   scratch="$(mktemp -d "${verdict%/*}/.classify.XXXXXX")" || return 1
@@ -5119,34 +5368,45 @@ collect_missing_failure_classes() (
 # an in-progress stage found by the verdict backstop.
 consume_verifier_artefact() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4" manifest_path="$5"
+  local paused="${6:-false}"
   local verifier_log_path verifier_work_dir_acct verifier_start_epoch
   local verifier_identity_acct verifier_family_acct verifier_overall verifier_result
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier artefact" || return 1
 
-  local landing_receipt dispatch_charge="" card operator_criteria
+  local landing_receipt dispatch_charge card operator_criteria row defer_classification=false
+  row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
   landing_receipt="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || return 1
   if [[ -n "$landing_receipt" ]]; then
     dispatch_charge="$stage_id:verifier:${landing_receipt##*/}"
+  else
+    dispatch_charge="$(jq -r --arg id "$stage_id" '
+      if .verifier_pid != null and .verifier_started_at != null
+      then [$id, "verifier", .verifier_pid, .verifier_started_at]
+      else [$id, "verifier", "completion", .run_id, .started_at, .verifier_attempts, .verifier_started_at]
+      end | join(":")' <<<"$row")" || return 1
   fi
   card="$(stage_card_for_id "$repo_root" "$stage_id" "$manifest_path")"
   verifier_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$stage_id")"
-  collect_missing_failure_classes "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$card" "$verifier_work_dir_acct" ||
-    log "stage $stage_id: failed to collect missing verifier failure classes"
-  operator_criteria="$(python3 -B "$script_dir/lib/reassessment.py" verifier-intake "$repo_root/$artefact" \
-    "$repo_root/state/verifiers/$stage_id.as-written.json" "$card")" || return 1
-  stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
+  if [[ "$paused" != true ]]; then
+    collect_missing_failure_classes "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$card" "$verifier_work_dir_acct" ||
+      log "stage $stage_id: failed to collect missing verifier failure classes"
+  elif [[ -f "$repo_root/state/logs/$stage_id-verifier.log" && -d "$verifier_work_dir_acct" && -f "$card" ]] &&
+       classifiable_failure_criteria "$repo_root/$artefact" >/dev/null; then
+    # A completion stamp also closes classification for this dispatch.
+    defer_classification=true
+  fi
 
   verifier_log_path="$repo_root/state/logs/${stage_id}-verifier.log"
   verifier_start_epoch="$(role_started_epoch "$state_yaml" "$stage_id" verifier)"
-  verifier_identity_acct="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
-    '.stages[] | select(.id == $id) | .verifier // empty')"
+  verifier_identity_acct="$(jq -r '.verifier // empty' <<<"$row")"
   verifier_family_acct="$(costlog_family_for_identity "$verifier_identity_acct")"
   # A panel's synthesis log carries the sum of its three panellists. Any one
   # panellist's transcript in the run worktree would be charged alone.
   if jq -e 'has("panellists")' "$repo_root/$artefact" >/dev/null 2>&1; then
     verifier_work_dir_acct=""
   fi
-  if [[ -z "$dispatch_charge" ]]; then
+  # Older stage rows can lack the verifier identity required by cost-log.
+  if [[ -z "$verifier_identity_acct" && "$paused" != true && -z "$landing_receipt" ]]; then
     budget_account_tokens_from_dispatch "$repo_root" "$verifier_log_path" "verifier" \
       "$verifier_work_dir_acct" "$verifier_start_epoch" "$verifier_family_acct" || true
   fi
@@ -5157,13 +5417,33 @@ consume_verifier_artefact() {
     PASS) verifier_result="pass" ;;
     *)    verifier_result="fail" ;;
   esac
+  if [[ "$paused" == true ]]; then
+    costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
+    # Reassessment guards can close a fix loop, so run them after release.
+    if [[ "$defer_classification" == true ]]; then
+      if ! jq -e '(.reassessment // {}) != {}' <<<"$row" >/dev/null; then
+        preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$repo_root/$artefact" || true
+      fi
+      return 0
+    fi
+    if [[ "$verifier_result" == pass ]] || jq -e '(.reassessment // {}) != {}' <<<"$row" >/dev/null; then
+      stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
+      return 0
+    fi
+  fi
+
+  operator_criteria="$(python3 -B "$script_dir/lib/reassessment.py" verifier-intake "$repo_root/$artefact" \
+    "$repo_root/state/verifiers/$stage_id.as-written.json" "$card")" || return 1
+  stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
   if ! guard_reassessment "$repo_root" "$state_yaml" "$stage_id" "" consume; then
     costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" fail "$verifier_work_dir_acct" "$dispatch_charge" || return 1
     fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$stage_id" fix-refused
     return 0
   fi
-  costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
-  settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result" "$operator_criteria"
+  if [[ "$paused" != true ]]; then
+    costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
+  fi
+  settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result" "$operator_criteria" "$paused"
 }
 
 # settle_verifier_verdict <repo> <state-yaml> <stage> <artefact-rel> <manifest> <pass|fail>
@@ -5173,15 +5453,20 @@ consume_verifier_artefact() {
 # writes when the candidate fails the required contract check.
 settle_verifier_verdict() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4" manifest_path="$5" verifier_result="$6"
-  local operator_criteria="${7:-[]}" card
+  local operator_criteria="${7:-[]}" paused="${8:-false}" card landing_rc=0
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier verdict" || return 1
   "$script_dir/lesson-receipts.sh" consume "$repo_root" "$stage_id" "$artefact" >/dev/null 2>&1 || true
   card="$(stage_card_for_id "$repo_root" "$stage_id" "$manifest_path")"
   python3 -B "$script_dir/lib/attempt_ledger.py" verdict "$repo_root" "$stage_id" "$repo_root/$artefact" \
     "$(facts_stage_field "$state_yaml" "$stage_id" verifier)" --card "$card" ||
     log "attempt ledger: could not record verdict for $stage_id" || true
-  _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$operator_criteria"
-  local landing_rc=$?
+  if [[ "$paused" == true ]]; then
+    _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$operator_criteria" "$paused" || landing_rc=$?
+    (( landing_rc != 75 )) || return 0
+  else
+    _process_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$operator_criteria"
+    landing_rc=$?
+  fi
   (( landing_rc == 0 )) || return "$landing_rc"
   if [[ "$verifier_result" != pass || -d "$repo_root/state/uat/$stage_id/verification-history" ]]; then
     python3 -B "$script_dir/lib/recovery_report.py" observe "$repo_root" "$stage_id" "$repo_root/$artefact" "$card" ||
@@ -5307,6 +5592,48 @@ consume_orphaned_verifier_artefacts() {
     | [.id, (.verifier_artefact // ""), (.verifier_pid // "")] | @tsv')
 }
 
+# A pause holds admission and landing. Only collect roles with final output;
+# exits without output still go through the ordinary refusal and retry paths.
+reap_paused_roles() {
+  local repo_root="$1" state_yaml="$2" manifest_path="$3"
+  local stage_id row artefact verifier_pid worker_pid envelope started_at on_snapshot
+  local reaped=false
+  while IFS= read -r stage_id; do
+    validate_stage_id "$stage_id" || continue
+    row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
+    jq -e '.status == "in_progress" and .verifier_route_fault.resume_armed != true' <<<"$row" >/dev/null || continue
+    worker_pid="$(jq -r '.worker_pid // empty' <<<"$row")"
+    if [[ -n "$worker_pid" ]] && kill -0 "$worker_pid" 2>/dev/null; then
+      continue
+    fi
+    artefact="$(jq -r '.verifier_artefact // empty' <<<"$row")"
+    verifier_pid="$(jq -r '.verifier_pid // empty' <<<"$row")"
+    if [[ -n "$artefact" || -n "$verifier_pid" ]]; then
+      [[ -n "$artefact" ]] || continue
+      verifier_completion_ready "$repo_root/$artefact" "$verifier_pid" || continue
+      jq -e '.verifier | strings | length > 0' <<<"$row" >/dev/null || continue
+      stacked_refuse_snapshot "$state_yaml" "$stage_id" "paused verifier artefact" || continue
+      consume_verifier_artefact "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" true
+      reaped=true
+      continue
+    fi
+    [[ -n "$worker_pid" ]] || continue
+    # Rows without an identity use legacy accounting on the ordinary path.
+    jq -e '.worker | strings | length > 0' <<<"$row" >/dev/null || continue
+    envelope="$(worker_envelope_path "$repo_root" "$stage_id")"
+    [[ -f "$envelope" ]] || continue
+    started_at="$(jq -r '.started_at // empty' <<<"$row")"
+    on_snapshot=false
+    if stacked_on_snapshot "$state_yaml" "$stage_id"; then on_snapshot=true; fi
+    stacked_snapshot_worker "$repo_root" "$state_yaml" "$stage_id" reap || true
+    reap_worker_handoff "$repo_root" "$state_yaml" "$stage_id" "$worker_pid" "$started_at" "$envelope" "$on_snapshot" true
+    reaped=true
+  done < <(state_json "$state_yaml" | jq -r '.stages[] | select(.status == "in_progress") | .id')
+  if [[ "$reaped" == true ]]; then
+    commit_state_branch "$repo_root"
+  fi
+}
+
 operator_hold_dispatch_gate() {
   if budget_hold_in_force "$1"; then
     log "operator hold: refusing start for $2"
@@ -5347,7 +5674,7 @@ dispatch_pending_stage_if_available() {
     budget_halt "$repo_root" "invalid-stage-id"
     return 1
   fi
-  local card_path now_iso quota_held_stage=""
+  local card_path now_iso
   card_path="$(stage_card_for_id "$repo_root" "$next_stage" "$manifest_path")"
   if [[ -n "$card_path" ]]; then
     local probe_rc=0 candidate candidate_card
@@ -5358,12 +5685,12 @@ dispatch_pending_stage_if_available() {
         candidate_card="$(stage_card_for_id "$repo_root" "$candidate" "$manifest_path")"
         [[ -f "$candidate_card" ]] || continue
         if probe_worker_quota "$repo_root" "$state_yaml" "$candidate"; then
-          quota_held_stage="$next_stage"
+          log "quota hold: ${next_stage} stays pending; selected ${candidate} for dispatch"
           next_stage="$candidate"
           card_path="$candidate_card"
           break
         fi
-      done < <(select_next_dispatchable_stage "$state_yaml" "$repo_root" "$base_branch" "$next_stage")
+      done < <(quiet_dispatch_scan=true select_next_dispatchable_stage "$state_yaml" "$repo_root" "$base_branch" "$next_stage")
     fi
   fi
   if [[ -z "$card_path" ]]; then
@@ -5427,8 +5754,8 @@ dispatch_pending_stage_if_available() {
       if (( worker_spawn_rc != 0 )); then
         halt_dispatch_configuration_fault "$repo_root" "$next_stage" worker
         log "stage ${next_stage} halted: worker dispatch command failed before an agent started (dispatch-configuration-fault, exit ${worker_spawn_rc})"
-      elif [[ -n "$quota_held_stage" ]]; then
-        log "quota hold: ${quota_held_stage} stays pending; dispatched ${next_stage}"
+      else
+        budget_dispatch_started "$repo_root" "$next_stage" worker
       fi
     fi
   fi
@@ -5818,6 +6145,7 @@ _process_repo_locked() {
   quota_state_due=true
 
   budget_ensure_window "$repo_root"
+  budget_publish_pause_lifecycle "$repo_root"
 
   local due_cutoff
   due_cutoff="$(budget_apply_hold_cutoff "$repo_root")" || return 1
@@ -5830,19 +6158,8 @@ _process_repo_locked() {
     log "budget overrun: ${repo_root}: ${overrun}. The repo halts at its next budget check and counters reset at the next UTC day."
   fi
 
-  # Provider limit pause: the window was exhausted, not a cap. Dispatching
-  # into it costs a stage and a failure for work that was never attempted, so
-  # sit the tick out. It clears at the deadline, or earlier for a reserve
-  # pause when the current reading shows room in the named window.
+  # A reserve pause may clear early when the current reading shows room.
   quota_pause_clear_if_reset "$repo_root" || true
-  if budget_pause_active "$repo_root"; then
-    local paused_until_epoch paused_reason_text budget_path_p
-    budget_path_p="$(budget_file "$repo_root")"
-    paused_until_epoch="$(jq -r '.paused_until // 0' "$budget_path_p")"
-    paused_reason_text="$(jq -r '.paused_reason // "provider limit"' "$budget_path_p")"
-    log "paused ${repo_root} until $(date -r "$paused_until_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$paused_until_epoch"): ${paused_reason_text}"
-    return 0
-  fi
 
   # A drain is a deliberate, time-boxed lift of the token cap, so it says so
   # in the log for every tick it is in force. A cap that moved silently is
@@ -5856,6 +6173,18 @@ _process_repo_locked() {
 
   local budget_rc=0
   budget_check_caps "$repo_root" || budget_rc=$?
+  # Report an overrun during a pause, but latch it only on return to
+  # admission. An existing halt or unreadable budget still stops collection.
+  if (( budget_rc == 0 || budget_rc == 1 )) && budget_pause_active "$repo_root"; then
+    local paused_until_epoch paused_reason_text budget_path_p
+    budget_path_p="$(budget_file "$repo_root")"
+    paused_until_epoch="$(jq -r '.paused_until // 0' "$budget_path_p")"
+    paused_reason_text="$(jq -r '.paused_reason // "provider limit"' "$budget_path_p")"
+    log "paused ${repo_root} until $(date -r "$paused_until_epoch" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo "$paused_until_epoch"): ${paused_reason_text}"
+    reap_paused_roles "$repo_root" "$state_yaml" "$manifest_path"
+    return 0
+  fi
+
   case "$budget_rc" in
     0)
       ;;
@@ -6246,124 +6575,14 @@ _process_repo_locked() {
           return 0
         fi
 
-        local worker_work_dir_acct worker_start_epoch worker_identity_acct worker_family_acct
-        worker_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$current_stage")"
-        worker_start_epoch="$(role_started_epoch "$state_yaml" "$current_stage" worker)"
-        worker_identity_acct="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" \
-          '.stages[] | select(.id == $id) | .worker // empty')"
-        worker_family_acct="$(costlog_family_for_identity "$worker_identity_acct")"
-        budget_account_tokens_from_dispatch "$repo_root" "$worker_log_path" "worker" \
-          "$worker_work_dir_acct" "$worker_start_epoch" "$worker_family_acct" || true
-        # Per-stage snapshot (stage 11).
-        stage_snapshot_tokens "$repo_root" "$state_yaml" "$current_stage" "$worker_log_path" "worker" \
-          "$worker_work_dir_acct" "$worker_start_epoch" "$worker_family_acct"
-        # Cost-log: the worker has exited and its log is final. Result is
-        # read from the dispatch envelope inside the helper.
-        costlog_emit_worker "$repo_root" "$state_yaml" "$current_stage" "$started_at"
-        "$script_dir/lesson-receipts.sh" bind-worker "$repo_root" "$current_stage" "$worker_pid" >/dev/null 2>&1 || true
-        state_apply_json "$state_yaml" \
-          '(.stages[] | select(.id == $id)).worker_pid = null' \
-          --arg id "$current_stage"
+        reap_worker_handoff "$repo_root" "$state_yaml" "$current_stage" "$worker_pid" \
+          "$started_at" "$expected_worker_envelope" "$on_snapshot"
         worker_pid=""
-
-        # Envelope check (stage 17): the worker has exited. The dispatch
-        # envelope, at state/envelopes/<stage-id>.json or the legacy
-        # state/handoffs/<stage-id>.json (card 104), is the sole completion
-        # signal. Process exit alone is no longer sufficient to advance.
-        local envelope_path="$expected_worker_envelope"
-        local invalid_path="${envelope_path%.json}.invalid.json"
-        if [[ ! -f "$envelope_path" ]]; then
-          # Worker exited but wrote no envelope. Mark stalled.
-          state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).status = "stalled"
-             | (.stages[] | select(.id == $id)).stall_marker = "worker_envelope_missing_after_exit"
-             | .current_stage = null' \
-            --arg id "$current_stage"
-          preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
-            "worker_envelope_missing_after_exit" "stalled" || true
-          pipeline_after_member_failure "$state_yaml" "$current_stage"
-          budget_record_failure "$repo_root"
-          log "stage ${current_stage} stalled: worker exited but wrote no dispatch envelope (worker_envelope_missing_after_exit)"
+        if [[ "$(facts_stage_field "$state_yaml" "$current_stage" status)" != in_progress ]]; then
           budget_increment_tick "$repo_root" work
           commit_state_branch "$repo_root"
           return 0
         fi
-
-        # Validate the envelope against the schema.
-        local envelope_valid=1
-        if ! jq empty "$envelope_path" 2>/dev/null; then
-          envelope_valid=0
-        else
-          local env_stage env_status env_deliverables env_notes
-          env_stage="$(jq -r '.stage_id // empty' "$envelope_path")"
-          env_status="$(jq -r '.status // empty' "$envelope_path")"
-          env_deliverables="$(jq -r 'if .deliverables | type == "array" then "ok" else "bad" end' "$envelope_path")"
-          env_notes="$(jq -r '.notes // empty' "$envelope_path")"
-          if [[ -z "$env_stage" || -z "$env_status" || "$env_deliverables" != "ok" || -z "$env_notes" ]]; then
-            envelope_valid=0
-          elif [[ "$env_status" != "pass" && "$env_status" != "fail" && "$env_status" != "partial" ]]; then
-            envelope_valid=0
-          fi
-        fi
-
-        if (( envelope_valid == 0 )); then
-          mv "$envelope_path" "$invalid_path" 2>/dev/null || true
-          state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).status = "stalled"
-             | (.stages[] | select(.id == $id)).stall_marker = "worker_envelope_invalid"
-             | .current_stage = null' \
-            --arg id "$current_stage"
-          preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
-            "worker_envelope_invalid" "stalled" || true
-          pipeline_after_member_failure "$state_yaml" "$current_stage"
-          budget_record_failure "$repo_root"
-          log "stage ${current_stage} stalled: dispatch envelope failed schema validation (worker_envelope_invalid); moved to ${invalid_path}"
-          budget_increment_tick "$repo_root" work
-          commit_state_branch "$repo_root"
-          return 0
-        fi
-
-        local env_notes_val
-        env_notes_val="$(jq -r '.notes // ""' "$envelope_path")"
-        local env_status_val
-        env_status_val="$(jq -r '.status' "$envelope_path")"
-        "$script_dir/lesson-receipts.sh" worker-applied "$repo_root" "$current_stage" "$envelope_path" >/dev/null 2>&1 || true
-        if [[ "$on_snapshot" != true && "$env_status_val" == pass ]]; then
-          stacked_snapshot_worker "$repo_root" "$state_yaml" "$current_stage" pass || true
-        fi
-
-        # fail: the worker itself says the run did not succeed. Do not
-        # dispatch a verifier over a run its own author disowns.
-        if [[ "$env_status_val" == "fail" ]]; then
-          state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).status = "failed"
-             | (.stages[] | select(.id == $id)).stall_marker = $notes
-             | .current_stage = null' \
-            --arg id "$current_stage" --arg notes "$env_notes_val"
-          pipeline_after_member_failure "$state_yaml" "$current_stage"
-          budget_record_failure "$repo_root"
-          log "stage ${current_stage} failed: worker envelope status=fail; notes: ${env_notes_val}"
-          budget_increment_tick "$repo_root" work
-          commit_state_branch "$repo_root"
-          return 0
-        fi
-
-        # partial: a worker-side annotation, not a verdict. The contract
-        # (docs/dispatch-envelope.md) says partial means "substantially done,
-        # some criteria deferred" and that acceptability is the verifier's
-        # call, not the worker's. Treating it as fail throws away a
-        # verify-green build because the worker was honest about what its
-        # sandbox stopped it checking -- which is precisely the case the
-        # sandbox boundary is designed to produce. Record it on the stanza so
-        # spawn-verifier.sh can hand the deferred criteria to the verifier as
-        # a checklist, then take the same path as pass.
-        if [[ "$env_status_val" == "partial" ]]; then
-          state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).worker_envelope = "partial"' \
-            --arg id "$current_stage"
-        fi
-
-        log "stage ${current_stage} worker envelope status=${env_status_val}, proceeding to verifier dispatch"
       fi
 
       if [[ "$on_snapshot" == true ]]; then
@@ -6452,6 +6671,7 @@ _process_repo_locked() {
       # Token accounting (stage 10): a previous verifier_pid is dead but
       # left no artefact (the re-dispatch path). Capture its tokens before
       # we spawn a fresh verifier, then clear verifier_pid for idempotency.
+      local verifier_stall_marker=""
       if [[ -n "${verifier_pid:-}" ]]; then
         local stale_verifier_log_path="$repo_root/state/logs/${current_stage}-verifier.log"
         local expected_verifier_artefact="$repo_root/state/verifiers/${current_stage}.json"
@@ -6489,6 +6709,15 @@ _process_repo_locked() {
           return 0
         fi
 
+        if [[ -z "$loop_stage" && -z "$in_progress_elsewhere" && "$on_snapshot" == false \
+              && ! -f "$expected_verifier_artefact" ]] &&
+           provider_content_refusal "$stale_verifier_log_path" &&
+           state_json "$state_yaml" | jq -e --arg id "$current_stage" '
+             .pipeline_pair == null and any(.stages[];
+               .id == $id and .lands_after == null and .stacked.head == null)' >/dev/null; then
+          verifier_stall_marker=verifier_content_refusal
+        fi
+
         local stale_work_dir_acct stale_start_epoch stale_verifier_identity_acct stale_verifier_family_acct
         stale_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$current_stage")"
         stale_start_epoch="$(role_started_epoch "$state_yaml" "$current_stage" verifier)"
@@ -6499,10 +6728,13 @@ _process_repo_locked() {
         # Per-stage snapshot (stage 11).
         stage_snapshot_tokens "$repo_root" "$state_yaml" "$current_stage" "$stale_verifier_log_path" "verifier" \
           "$stale_work_dir_acct" "$stale_start_epoch" "$stale_verifier_family_acct"
-        state_apply_json "$state_yaml" \
-          '(.stages[] | select(.id == $id)).verifier_pid = null' \
-          --arg id "$current_stage"
-        verifier_pid=""
+        # Clear a terminal refusal's PID together with its stalled status.
+        if [[ -z "$verifier_stall_marker" ]]; then
+          state_apply_json "$state_yaml" \
+            '(.stages[] | select(.id == $id)).verifier_pid = null' \
+            --arg id "$current_stage"
+          verifier_pid=""
+        fi
       fi
       # Bound verifier re-dispatch. A verifier that crashes without writing
       # its artefact would otherwise be re-spawned every tick until the
@@ -6515,19 +6747,28 @@ _process_repo_locked() {
         return 1
       fi
       verifier_attempts="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" '.stages[] | select(.id == $id) | .verifier_attempts // 0')"
-      if (( verifier_attempts >= verifier_attempt_cap )); then
+      if (( verifier_attempts >= verifier_attempt_cap )) || [[ -n "$verifier_stall_marker" ]]; then
         if [[ "$current_stage" == "$loop_stage" ]]; then
           fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$current_stage" none
           budget_increment_tick "$repo_root" work
           commit_state_branch "$repo_root"
           return 0
         fi
-        log "verifier attempt cap (${verifier_attempt_cap}) reached for ${current_stage} without artefact, marking stalled"
+        local verifier_stall_reason="verifier attempt cap reached without artefact"
+        if [[ -n "$verifier_stall_marker" ]]; then
+          verifier_stall_reason="$verifier_stall_marker"
+          log "stage ${current_stage} stalled: ${verifier_stall_marker}"
+        else
+          log "verifier attempt cap (${verifier_attempt_cap}) reached for ${current_stage} without artefact, marking stalled"
+        fi
         state_apply_json "$state_yaml" \
-          '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
-          --arg id "$current_stage"
+          '(.stages[] | select(.id == $id)) |=
+             (.status = "stalled" | if $marker == "" then . else
+                .verifier_pid = null | .stall_marker = $marker
+              end) | .current_stage = null' \
+          --arg id "$current_stage" --arg marker "$verifier_stall_marker" || return 1
         preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
-          "verifier attempt cap reached without artefact" "stalled" || true
+          "$verifier_stall_reason" "stalled" || true
         pipeline_after_member_failure "$state_yaml" "$current_stage"
         budget_record_failure "$repo_root"
         budget_increment_tick "$repo_root" work
@@ -6597,6 +6838,12 @@ _process_repo_locked() {
       local verifier_spawn_rc=0 verifier_preflight="$repo_root/state/logs/${current_stage}-verifier-preflight.out"
       mkdir -p "$repo_root/state/logs" &&
         spawn_verifier_for_stage "$card_path" "$repo_root" "$verifier_work_dir" >"$verifier_preflight" || verifier_spawn_rc=$?
+      if (( verifier_spawn_rc == 0 )); then
+        budget_dispatch_started "$repo_root" "$current_stage" verifier
+        if [[ -z "$loop_stage" ]]; then
+          request_overlap_scan "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
+        fi
+      fi
       cat "$verifier_preflight" 2>/dev/null || true
       local contract_verdict_written=false
       # A reassessed candidate already passed this check, so its refusal halts.
@@ -6650,14 +6897,26 @@ _process_repo_locked() {
 main() {
   # Flags are collected before any of them acts, so --reset-halt can be
   # qualified by --reset-tokens whatever order they arrive in.
-  local do_repair=false do_reset_halt=false reset_tokens=false
+  local do_repair=false do_reset_halt=false reset_tokens=false reset_target=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --repair)
         do_repair=true
         ;;
       --reset-halt)
+        if [[ "$do_reset_halt" == "true" ]]; then
+          log "--reset-halt may only be specified once"
+          exit 1
+        fi
         do_reset_halt=true
+        if [[ $# -gt 1 && "$2" != -* ]]; then
+          reset_target="$2"
+          if [[ -z "$reset_target" ]]; then
+            log "--reset-halt: repo path is empty"
+            exit 1
+          fi
+          shift
+        fi
         ;;
       --reset-tokens)
         reset_tokens=true
@@ -6673,6 +6932,14 @@ main() {
   if [[ "$reset_tokens" == "true" && "$do_reset_halt" != "true" ]]; then
     log "--reset-tokens only qualifies --reset-halt; nothing to do"
     exit 1
+  fi
+  if [[ -n "$reset_target" ]]; then
+    if [[ "$reset_tokens" == "true" || "$do_repair" == "true" ]]; then
+      log "scoped --reset-halt cannot be combined with --reset-tokens or --repair"
+      exit 1
+    fi
+    reset_scoped_halt "$reset_target"
+    return
   fi
   if [[ "$do_repair" == "true" ]]; then
     repair_mode

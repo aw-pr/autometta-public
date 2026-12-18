@@ -402,8 +402,9 @@ main() {
       # Stream JSON + claude-token-log.sh forward progress and restore the
       # "Total tokens:" line budget_parse_tokens_from_log needs. stderr goes
       # straight to the log so errors are never filtered.
+      # Redirect the wrapper so it cannot hold open the caller's PID pipe.
       # shellcheck disable=SC2086
-      ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} claude --model "$(claude_model_for_identity "$worker_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" </dev/null 2>"$log_path" | "$script_dir/claude-token-log.sh" >>"$log_path" ) 2>>"$log_path" &
+      ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} claude --model "$(claude_model_for_identity "$worker_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" | "$script_dir/claude-token-log.sh" ) </dev/null >"$log_path" 2>&1 &
       ;;
     *)
       log_msg "unsupported $role family for identity: ${worker_identity}"

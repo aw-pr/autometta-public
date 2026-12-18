@@ -63,27 +63,33 @@ Quorum is 2 of 3. A panellist that crashes, misses the deadline or writes an unr
 
 ## Synthesised artefact
 
-The canonical artefact at `state/verifiers/<stage-id>.json` is the synthesised result, not any individual panellist's output. It validates against `schemas/verifier-panel.json`, which extends `schemas/verifier.json` with:
+The panel writes its synthesis to `state/verifiers/<stage-id>.json`. The panel schema, `schemas/verifier-panel.json`, adds these fields to the single-verifier artefact:
 
 - `panellists`: array of three entries, one per panellist. Each has `id`, `identity`, `artefact_path` (null if crashed), and `overall` (null if crashed).
 - `quorum`: `{required, achieved}` counts.
 
 Individual panellist artefacts are preserved at `state/verifiers/<stage-id>.panel/{opus,sonnet,codex}.json` for audit.
 
+For a PASS synthesis, `criteria` is the first voting panellist's complete array, even when that panellist voted FAIL. For any result, the reason prefix in `additional_findings` is followed by the first voting panellist's findings, or by `see panellist artefacts.` if nobody voted.
+
+The panel schema's criterion verdict enum accepts only `PASS` and `FAIL`. The runtime preserves `NOT JUDGED` and `OPERATOR` rows under the synthesis rules below, so reports containing either verdict fail panel schema validation.
+
 ## After a panel FAIL
 
-The fix loop reads the synthesis exactly as it reads a single report, and the synthesis copies its `criteria` from the first panellist that voted, in the order Opus, Sonnet, Codex. That decides what happens next:
+For every FAIL synthesis, including a tie or missing quorum, `criteria` contains each `FAIL` row from FAIL voters and each `NOT JUDGED` or `OPERATOR` row from either voting side. Only readable PASS and FAIL votes contribute. The synthesis keeps each selected row as written, including duplicates and conflicting classes on the same ID, in Opus, Sonnet, Codex order and in each artefact's row order. An empty selection produces `[]`.
+
+The fix loop reads the synthesis directly and counts each failed ID once towards failure streaks. Declared `OPERATOR` criteria stay with the owner and do not count towards streaks.
 
 | Synthesis criteria | What the tick does |
 |---|---|
-| Every non-PASS entry is a FAIL classed `implementation` | Opens the fix loop: fixer, then a fresh verification. |
+| At least one FAIL, all classed `implementation`, with no `NOT JUDGED` or undeclared `OPERATOR` entries | Opens the fix loop: fixer, then a fresh verification. |
 | Every FAIL is classified and at least one is `oracle`, `card` or `environment`, or an entry is `NOT JUDGED` or an undeclared `OPERATOR` | Hands the stage to the referee with trigger `class`. |
 | A FAIL entry has no valid `failure_class`, and nothing in the row above applies | Declines with `unclassified`; the stage stays `verifier_failed`. |
 | No FAIL, `NOT JUDGED` or undeclared `OPERATOR` entry | Declines with `malformed-verdict`; the stage stays `verifier_failed`. |
 
 The first two rows also need the card: a missing card (`card-missing`), fix loop settings that do not parse (`settings-invalid`) or a round ceiling of zero (`ceiling-zero`) decline the loop, as they do for a single verifier.
 
-The last row is the one to know about. When the first voting panellist voted PASS and the other two voted FAIL, or the verdict is a tie or no quorum reached through a PASS voter, the synthesis is a FAIL whose copied criteria are all PASS. The failing findings are then only in the minority or majority panellists' own artefacts under `state/verifiers/<stage-id>.panel/`, the loop cannot open, and the chat has to read those artefacts to diagnose. Any decline is recorded in the stage's `fix_loop_admission` and named in the escalation.
+For example, when Opus votes PASS and Sonnet and Codex report implementation failures, the synthesis carries both sets of failures into fix-loop admission. A lone FAIL also supplies its rows. A lone PASS with only PASS rows, or a panel with zero votes, produces a FAIL synthesis with empty criteria and the tick declines as `malformed-verdict`. Any decline is recorded in the stage's `fix_loop_admission` and named in the escalation.
 
 Two verdict rules differ from a single verifier's. A panellist's own `overall` is FAIL only when one of its entries is FAIL; a `NOT JUDGED` entry does not fail a panellist. And the tick's intake correction, which turns a single report's PASS into a FAIL when it holds a `NOT JUDGED` or undeclared `OPERATOR` entry, is not applied to a synthesis. See [verification.md](verification.md#verdict-values).
 

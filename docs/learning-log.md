@@ -212,16 +212,42 @@ evidence. `scripts/proposals.sh lint` checks the schema, the per-event
 fields and every transition, and `scripts/proposals-smoke.sh` is its
 regression coverage.
 
-**Write it in the main checkout only.** `scripts/proposals.sh` writes the
-ledger beside itself: `memory/proposals.jsonl` in the tree the script lives
-in, unless `PROPOSALS_LEDGER_PATH` is set. `autometta proposals` runs the
-script from the effective Autometta root (`autometta --version` names it).
-The script has no guard against a second copy. A batch clone or any other separate clone of autometta
-therefore has its own ledger file, and a line appended there diverges from
-the authoritative one and has to be reconciled by hand at merge. Record
-proposals and decisions from the main autometta checkout; a chat working in
-a batch clone notes what it would record, and the line is written from the
-main checkout. This is a convention, not an enforced rule.
+**One ledger, written from the tree that owns it.** Every verb of
+`scripts/proposals.sh` selects the same ledger: `memory/proposals.jsonl`
+under the effective Autometta root. That root is a usable `AUTOMETTA_ROOT`
+first, then a usable `autometta_root:` in the controller config, then the
+tree the script lives in (`autometta --version` names the winner). Reads
+(`list`, `show`, `match`, `unlifted`, `lint`) are never guarded, so a batch
+clone sees the canonical lessons, history and decisions.
+
+To record a proposal or a decision, run the canonical writer:
+`autometta proposals ...`, which runs the effective root's script, or that
+root's own `scripts/proposals.sh`. A write verb (`add`, `approve`, `reject`,
+`merge`, `card`, `land`, `dismiss`) run directly from any other copy exits 1
+with one stderr line before it reads a status, takes the lock or appends:
+
+- A packaged copy, such as the Homebrew build, is not a checkout. It refuses
+  and names its own `memory/proposals.jsonl`, `autometta_root` and
+  `PROPOSALS_LEDGER_PATH`, even when the config names a checkout.
+- A checkout that is not physically the effective root refuses and names
+  both roots. That covers a batch clone and a linked worktree while another
+  checkout wins resolution, whether that win comes from the environment or
+  the config. A symlinked alias of the effective root is the same tree and
+  may write.
+
+A refused write is never redirected to the canonical ledger; rerun it
+through the canonical writer. The fallback has one limit: with no usable
+override or controller root, a checkout, linked worktrees included, resolves
+to itself and writes its own local ledger, as any single checkout always
+has. On a host with `autometta_root:` set, that fallback never applies to
+a second clone.
+
+A non-empty `PROPOSALS_LEDGER_PATH` names the ledger for every verb and
+exempts writes from the guard; smokes use it for a temporary ledger. Use it
+for nothing else, because a line written there never reaches the canonical
+ledger. An empty value is treated as unset and confers no exemption.
+`proposals.sh lint FILE` checks the named file rather than the selected
+ledger.
 
 ## Live lesson lookup
 

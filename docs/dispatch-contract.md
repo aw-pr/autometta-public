@@ -81,7 +81,7 @@ them; the template itself writes `Recovery attempts`, `Recovery attempt`,
 | `Worker effort`, `Verifier effort` | The CLI or transport default | `low`, `medium` or `high`. |
 | `Effort approved` | None | Quotes the operator's request. Required beside any effort line set to `xhigh` or `max`. |
 | `Operator criteria` | The verifier judges every criterion | Comma-separated criterion numbers the operator checks. The verifier records `OPERATOR` for them. See [verification.md](verification.md#verdict-values). |
-| `Recovery attempts`, `Recovery attempt` | The template writes 10 and 1. On an older card without the lines, the fix-round ceiling assumes 10 and 1, while the mechanical retry and reassessment assume a limit of 3. | Total worker attempts allowed, and the current one. |
+| `Recovery attempts`, `Recovery attempt` | The template writes 10 and 1. On an older card without the lines, the fix-round ceiling, the mechanical retry and reassessment all assume 10 and 1 at their next evaluation. The ceiling of 10 comes from one default in `scripts/lib/reassessment.py`. | Total worker attempts allowed, and the current one. |
 | `Fix rounds` | The attempts left | Round ceiling for the fix loop, 0 to 100. |
 | `Loop allowance` | Three times the leading figure in `Spend basis` | Spend bound for the fix loop. |
 | `Spend basis` | None; required for a fix loop | Budget line that begins with a token figure such as `4M`, then the reasoning. |
@@ -478,7 +478,9 @@ A stage in `state/state.yaml` carries one of seven statuses. The enum lives in `
 | `verifier_failed` | yes | yes | The verifier artefact reported `overall: FAIL`. A verdict, not a casualty. |
 | `superseded` | yes | **no** | An operator decided the card should not run. |
 
-`failed` and `stalled` are infrastructure casualties, which is why `tick.sh --repair` puts them back in the queue and `verifier_failed` and `superseded` are left alone: one is a verdict that needs the card re-briefing, the other is a decision that needs no further work at all.
+`failed` and `stalled` are usually infrastructure casualties, which is why `tick.sh --repair` puts eligible ones back in the queue and `verifier_failed` and `superseded` are left alone: one is a verdict that needs the card re-briefing, the other is a decision that needs no further work at all. Any other status is outside bulk repair.
+
+A `failed` or `stalled` stage whose stall marker is terminal is not a casualty, because another attempt would reach the same fault. Bulk repair skips a stage whose stored `stall_marker` is exactly `verifier_content_refusal`, `run_worktree_failed`, `dispatch_base_tip_unresolved` or `card_missing`, or begins with `dispatch_configuration_fault:`. The comparison uses the stored value as it is, without trimming or substring matching, so `card_missing_x` or a bare `dispatch_configuration_fault` is not terminal. Automatic retry applies the same rule. Repair decides this from its locked snapshot before the repair cap, the claim and worktree checks, the card lookup or any requeue. A skipped stage keeps its status, marker and counters, and repair logs one line for it naming the stage, its marker and the skip. A `failed` or `stalled` stage with any other marker, or none, goes through the existing guards: the repair claim, the repair cap, the card check and the spend caps. When requeued, it gains one repair attempt. The summary line keeps its existing counts.
 
 #### `superseded`: a card that should not run, and that is not a failure
 

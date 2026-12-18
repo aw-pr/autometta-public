@@ -12,15 +12,34 @@
 #   4. Re-verification after a citation brings the finding back; a citation made
 #      after the observation suppresses it.
 set -euo pipefail
+fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+tmp=
+completed=false
+finish() {
+  local status="$1"
+  if [[ -n "$tmp" ]]; then
+    rm -rf "$tmp" || exit 1
+  fi
+  if [[ "$status" != 0 ]]; then
+    exit "$status"
+  fi
+  # Bash 3.2 can exit with status zero after an expansion error.
+  [[ "$completed" == true ]] || fail "smoke exited before completing its assertions"
+  printf 'PASS: verifier-clock-smoke\n'
+}
+trap 'finish "$?"' EXIT
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+scratch_root="$(cd "$tmp" && pwd -P)"
 export AUTOMETTA_HOME="$tmp/host" PHAT_CONTROLLER_HOME="$tmp/host" PROPOSALS_LEDGER_PATH="$tmp/ledger.jsonl"
 export AUTOMETTA_AGENT='Fixture <fixture@local>'
 source "$root/scripts/tick.sh"
-fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 repo="$tmp/lab"; state="$repo/state/state.yaml"
 mkdir -p "$repo/state/verifiers" "$repo/state/logs" "$AUTOMETTA_HOME/subscribers"
+for dir in "$repo/state" "$repo/state/verifiers" "$repo/state/logs"; do
+  resolved="$(cd "$dir" && pwd -P)" || fail "cannot resolve fixture directory: $dir"
+  [[ "$resolved" == "$scratch_root/"* ]] || fail "fixture directory escaped temporary root: $resolved"
+done
 printf 'repo_path: "%s"\nenabled: true\n' "$repo" > "$AUTOMETTA_HOME/subscribers/lab.yaml"
 budget_account_tokens_from_dispatch() { return 0; }
 stage_snapshot_tokens() { return 0; }
@@ -37,7 +56,7 @@ printf '{"current_stage":null,"stages":[{"id":"01-a","status":"in_progress","ver
 report 01-a 2099-01-01T00:00:00Z FAIL
 consume_verifier_artefact "$repo" "$state" 01-a "$(rel 01-a)" ""
 first="$(field 01-a .verifier_completed_at)"
-[[ "$first" != null && "$first" != 2099* ]] || fail "attempt 1 not stamped by the harness: $first"
+[[ -n "$first" && "$first" != null && "$first" != 2099* ]] || fail "attempt 1 not stamped by the harness: $first"
 [[ "$(field 01-a .verifier_completed_receipt.reported_at)" == 2099-01-01T00:00:00Z ]] || fail "receipt lost the reported time"
 sleep 2
 consume_verifier_artefact "$repo" "$state" 01-a "$(rel 01-a)" ""
@@ -48,20 +67,28 @@ report 01-a 2099-01-01T00:00:00Z PASS
 consume_verifier_artefact "$repo" "$state" 01-a "$(rel 01-a)" ""
 second="$(field 01-a .verifier_completed_at)"
 [[ "$second" != "$first" ]] || fail "second attempt on the same artefact path reused the older stamp"
+[[ -n "$second" && "$second" != null ]] || fail "attempt 2 not stamped by the harness: $second"
 [[ "$(field 01-a .verifier_completed_receipt.dispatch)" == 2:2026-01-02T00:00:00Z ]] || fail "receipt not bound to the second dispatch"
 
 printf '{"current_stage":null,"stages":[{"id":"02-b","status":"in_progress","verifier":"V","verifier_attempts":1,"verifier_started_at":"2026-01-01T00:00:00Z","verifier_pid":99999,"verifier_artefact":"state/verifiers/02-b.json"}]}\n' > "$state"
 report 02-b 2099-01-01T00:00:00Z PASS
 consume_orphaned_verifier_artefacts "$repo" "$state" ""
-[[ "$VERIFIER_ARTEFACTS_CONSUMED" == 1 ]] || fail "orphan scan consumed $VERIFIER_ARTEFACTS_CONSUMED artefacts"
-[[ "$(field 02-b .verifier_completed_at)" != null ]] || fail "orphan not stamped"
+[[ "${CONSUMED_VERIFIER_STAGES[0]-}" == 02-b ]] &&
+  (( ${#CONSUMED_VERIFIER_STAGES[@]} == 1 )) || fail "orphan scan did not consume exactly stage 02-b"
+orphan_stamp="$(field 02-b .verifier_completed_at)"
+[[ -n "$orphan_stamp" && "$orphan_stamp" != null ]] || fail "orphan not stamped"
 
 rm -f "$repo/state/verifiers/01-a.json"
 # 3 and 4: proposals freshness follows the receipt.
 sh="$root/scripts/proposals.sh"
+assert_no_unlifted() {
+  local findings
+  findings="$("$sh" unlifted)" || fail "could not list unlifted findings"
+  [[ -z "$findings" ]] || fail "$1"
+}
 "$sh" unlifted | grep -F 'HARNESS: clock fixture' >/dev/null || fail "orphan finding not listed"
 "$sh" dismiss --repo lab --stage 02-b --evidence "$(rel 02-b)" --note fixture >/dev/null
-[[ -z "$("$sh" unlifted)" ]] || fail "citation after the observation did not suppress the finding"
+assert_no_unlifted "citation after the observation did not suppress the finding"
 report 02-b 2099-06-01T00:00:00Z PASS
 "$sh" unlifted | grep -F 'HARNESS: clock fixture' >/dev/null || fail "a rewritten report should fall back to its own ran_at and list again"
 # Digest and dispatch binding: re-observe, dismiss, then break each half of the receipt.
@@ -69,11 +96,12 @@ report 02-b 2099-01-01T00:00:00Z PASS
 printf '{"current_stage":null,"stages":[{"id":"02-b","status":"in_progress","verifier":"V","verifier_attempts":1,"verifier_started_at":"2026-01-01T00:00:00Z","verifier_artefact":"state/verifiers/02-b.json"}]}\n' > "$state"
 consume_verifier_artefact "$repo" "$state" 02-b "$(rel 02-b)" ""
 "$sh" dismiss --repo lab --stage 02-b --evidence "$(rel 02-b)" --note digest >/dev/null
-[[ -z "$("$sh" unlifted)" ]] || fail "unchanged replay must stay suppressed"
-jq -c '.additional_findings = "HARNESS: replaced bytes"' "$repo/$(rel 02-b)" > "$tmp/r.json" && mv "$tmp/r.json" "$repo/$(rel 02-b)"
+assert_no_unlifted "unchanged replay must stay suppressed"
+jq -c '.additional_findings = "HARNESS: replaced bytes"' "$repo/$(rel 02-b)" > "$tmp/r.json"
+mv "$tmp/r.json" "$repo/$(rel 02-b)"
 "$sh" unlifted | grep -F 'HARNESS: replaced bytes' >/dev/null || fail "replacement at same path and ran_at must list"
 report 02-b 2099-01-01T00:00:00Z PASS
-[[ -z "$("$sh" unlifted)" ]] || fail "restored bytes should match the receipt again"
+assert_no_unlifted "restored bytes should match the receipt again"
 state_apply_json "$state" '(.stages[0]).verifier_started_at = "2026-01-03T00:00:00Z"'
 "$sh" unlifted | grep -F 'HARNESS: clock fixture' >/dev/null || fail "obsolete receipt for an earlier dispatch must be rejected"
 state_apply_json "$state" '(.stages[0]).verifier_started_at = "2026-01-01T00:00:00Z" | del(.stages[0].verifier_completed_receipt.sha256)'
@@ -87,7 +115,8 @@ consume_verifier_artefact "$repo" "$state" 03-c "$(rel 03-c)" ""
 orig_digest="$(shasum -a 256 < "$repo/$(rel 03-c)" | awk '{print $1}')"
 first_receipt="$(field 03-c '[.verifier_completed_at, .verifier_completed_receipt] | tojson')"
 "$sh" dismiss --repo lab --stage 03-c --evidence "$(rel 03-c)" --note replay >/dev/null
-jq -c '.additional_findings = "HARNESS: replaced in dispatch"' "$repo/$(rel 03-c)" > "$tmp/r.json" && mv "$tmp/r.json" "$repo/$(rel 03-c)"
+jq -c '.additional_findings = "HARNESS: replaced in dispatch"' "$repo/$(rel 03-c)" > "$tmp/r.json"
+mv "$tmp/r.json" "$repo/$(rel 03-c)"
 "$sh" unlifted | grep -F 'HARNESS: replaced in dispatch' >/dev/null || fail "replacement should be listed before reconsumption"
 sleep 2
 consume_verifier_artefact "$repo" "$state" 03-c "$(rel 03-c)" ""
@@ -113,4 +142,4 @@ doc["stages"][0]["verifier_completed_receipt"]["stray"] = 1
 assert any("stray" in e.message for e in v.iter_errors(doc))
 PY2
 fi
-printf 'PASS: verifier-clock-smoke\n'
+completed=true

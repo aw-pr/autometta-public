@@ -50,7 +50,8 @@ refresh_build_status() {
   now="$(date +%s)"
   (( now - build_checked_at < 60 )) && return 0
   build_checked_at="$now"
-  build_sha="$(git -C "$script_dir/.." rev-parse --short HEAD 2>/dev/null || printf unknown)"
+  build_sha="$(git -C "$script_dir/.." rev-parse --verify HEAD 2>/dev/null || printf unknown)"
+  [[ "$build_sha" == unknown ]] || build_sha="${build_sha:0:7}"
   version="$(autometta --version 2>/dev/null || true)"
   installed_sha="$(printf '%s' "$version" | grep -Eo '[0-9a-f]{7,40}' | head -n1 || true)"
   [[ -n "$installed_sha" ]] || installed_sha=unknown

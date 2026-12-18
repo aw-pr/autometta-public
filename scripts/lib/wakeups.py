@@ -16,8 +16,9 @@ import tempfile
 import time
 import uuid
 
-from lifecycle_events import (CATCHUP_SECONDS, QUOTA_CLEARED, QUEUE_SUCCESSOR, RETENTION_SECONDS, fleet_broadcast,
-                              home, live_wake_episode, read_wake_state, records)
+from lifecycle_events import (CATCHUP_SECONDS, QUOTA_CLEARED, QUEUE_SUCCESSOR, RETENTION_SECONDS,
+                              event_id, fleet_broadcast, halt_episode, home, is_timestamp,
+                              live_wake_episode, read_wake_state, records, stage_wake_episode)
 from session_context import codex_socket, interactive
 
 
@@ -26,6 +27,7 @@ PREFIX = "[AUTOMETTA_WAKE:"
 CHECKIN_PREFIX = "[AUTOMETTA_CHECKIN]"
 LEASE = 48 * 3600
 MAX_AGE = CATCHUP_SECONDS
+ESCALATION_AGE = 30 * 60
 HOUR = 3600
 DAY = 24 * HOUR
 LEASE_MAX = 7 * DAY
@@ -115,7 +117,8 @@ def load():
     state = json.loads(path.read_text())
     if (state.get("version") != 1 or not isinstance(state.get("owners"), dict)
             or not isinstance(state.get("attempts"), list) or type(state.get("enabled")) is not bool
-            or not isinstance(state.get("seen_actions", {}), dict)):
+            or not isinstance(state.get("seen_actions", {}), dict)
+            or not isinstance(state.get("fleet_actions", {}), dict)):
         raise ValueError("unreadable wake-up state; refusing to reset safety counters")
     return state
 
@@ -258,11 +261,15 @@ def observe(payload, family, blocking=False):
         save(state)
 
 
-def timestamp(record):
-    stamp = datetime.fromisoformat(record["created_at"].replace("Z", "+00:00"))
+def epoch(value):
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if stamp.tzinfo is None:
         raise ValueError("lifecycle event timestamp has no timezone")
     return stamp.timestamp()
+
+
+def timestamp(record):
+    return epoch(record["created_at"])
 
 
 def card_key(record):
@@ -329,32 +336,150 @@ def native_queue(owner, text):
         raise RuntimeError(f"codex_queue_exit_{result.returncode}")
 
 
-def eligible_events(events, owners, available, seen_actions, now):
+def wake_state(authority, repo, kind):
+    key = (repo, kind == "run_blocked")
+    if key not in authority:
+        authority[key] = read_wake_state(repo, kind)
+    return authority[key]
+
+
+def escalation_episode(repo, stage_id, escalation_kind, state):
+    """Resolve a writer record to the same episode as its lifecycle wake."""
+    if not isinstance(state, dict):
+        return None
+    if escalation_kind == "halted" and not stage_id:
+        kind, run_id = "run_blocked", None
+        episode = halt_episode(state)
+        boundaries = episode[:1]
+    else:
+        kind = "stage_blocked"
+        rows = state.get("stages")
+        if not stage_id or not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            return None
+        matches = [row for row in rows if row.get("id") == stage_id]
+        if len(matches) != 1 or matches[0].get("status") != escalation_kind:
+            return None
+        stage = matches[0]
+        if isinstance(stage.get("fix_loop"), dict) and stage["fix_loop"].get("state") == "open":
+            return None
+        episode = stage_wake_episode(kind, stage)
+        if episode is None:
+            return None
+        run_id = stage.get("run_id")
+        boundaries = [stage.get(key) for key in ("blocked_at", "started_at", "verifier_started_at")]
+    key = event_id(repo, kind, episode, stage_id)
+    record = dict(id=key, repo=repo, kind=kind, stage=stage_id, run_id=run_id, wake_action=True)
+    if not live_wake_episode(record, state):
+        return None
+    return record, max(epoch(value) for value in boundaries if is_timestamp(value))
+
+
+def escalation_fields(path):
+    fields = {}
+    with path.open(encoding="utf-8") as stream:
+        if stream.readline().strip() != "---":
+            return {}
+        for line in stream:
+            if line.strip() == "---":
+                return fields
+            key, _, value = line.partition(":")
+            if key not in ("repo", "stage", "kind", "created"):
+                continue
+            if key in fields:
+                return {}
+            fields[key] = json.loads(value)
+            if not isinstance(fields[key], str):
+                return {}
+    return {}
+
+
+def still_pending(record):
+    path = Path(record["escalation"])
+    try:
+        return path.is_file() and not (path.parent.parent / "processed" / path.name).exists()
+    except OSError:
+        return False
+
+
+def aged_escalations(repo_paths, fleet_actions, authority, now):
+    subscribed = {str(Path(repo).resolve()) for repo in repo_paths}
+    pending = Path(os.environ.get("AUTOMETTA_ESCALATIONS") or home() / "escalations") / "pending"
+    matches = {}
+    for path in pending.glob("*.md"):
+        try:
+            fields = escalation_fields(path)
+            repo = str(Path(fields["repo"]).resolve(strict=True))
+            stage, kind = fields["stage"], fields["kind"]
+            if repo not in subscribed:
+                continue
+            created = epoch(fields["created"])
+            if created > now:
+                continue
+            wake_kind = "run_blocked" if kind == "halted" else "stage_blocked"
+            resolved = escalation_episode(repo, stage, kind, wake_state(authority, repo, wake_kind))
+            if resolved is None:
+                continue
+            record, boundary = resolved
+            episode = record["id"]
+            if episode in fleet_actions or boundary > now:
+                continue
+            # Read older bindings in place until their escalation is acknowledged.
+            for directory in (pending.parent, pending):
+                binding = directory / ".episodes" / (path.name + ".json")
+                try:
+                    matches_episode = json.loads(binding.read_text(encoding="utf-8")) == episode
+                    break
+                except FileNotFoundError:
+                    continue
+            else:
+                matches_episode = created >= boundary
+            if not matches_episode:
+                continue
+            record.update(created_at=fields["created"], wake_episode=episode,
+                          escalation=str(path), fleet_attention=True,
+                          summary=f"Unanswered escalation ({kind})", evidence=str(path))
+            if still_pending(record):
+                matches.setdefault(episode, []).append(record)
+        except (OSError, KeyError, TypeError, ValueError, RuntimeError):
+            continue
+    return {episode: rows[0] for episode, rows in matches.items()
+            if len(rows) == 1 and now - timestamp(rows[0]) >= ESCALATION_AGE}
+
+
+def eligible_events(events, owners, available, seen_actions, now, *, stuck=None,
+                    fleet_actions=None, authority=None):
     grouped = {"action": {}, "routine": {}}
-    authority = {}
+    authority = {} if authority is None else authority
+    stuck = stuck or {}
+    fleet_actions = fleet_actions or {}
     for record in events:
         try:
             created = timestamp(record)
             kind, repo = record["kind"], record["repo"]
-            if kind not in KINDS or not 0 <= now - created <= ACTION_MAX_AGE or record["id"] in seen_actions:
+            if kind not in KINDS or not 0 <= now - created <= ACTION_MAX_AGE:
                 continue
             scope = repo if repo in owners else "fleet"
             scopes = owners if fleet_broadcast(record) else (scope,)
             targets = [scope for scope in scopes if scope in available
                        and created > owners[scope]["registered_at"] and record["id"] not in owners[scope]["seen"]]
-            if not targets:
+            fallback = (repo in stuck and "fleet" in available
+                        and created > owners[repo]["registered_at"])
+            already_seen = record["id"] in seen_actions
+            if not fallback and (already_seen or not targets):
                 continue
             marked = kind == "stage_landed" and record.get("landing_action") == QUEUE_SUCCESSOR
             episode = None
             if kind in ACTION_KINDS and (kind != "stage_landed" or marked):
-                key = (repo, kind == "run_blocked")
-                if key not in authority:
-                    authority[key] = read_wake_state(repo, kind)
-                episode = live_wake_episode(record, authority[key])
+                episode = live_wake_episode(record, wake_state(authority, repo, kind))
+            seen = already_seen or episode in seen_actions
             if episode:
-                if episode not in seen_actions:
+                if (fallback and episode not in fleet_actions
+                        and (not seen or {episode, record["id"]} & stuck[repo])):
+                    grouped["action"].setdefault("fleet", {}).setdefault(
+                        episode, dict(record, wake_episode=episode, fleet_attention=True))
+                elif targets and not seen:
                     grouped["action"].setdefault(scope, {}).setdefault(episode, dict(record, wake_episode=episode))
-            elif not (record.get("wake_action") or marked) and now - created <= MAX_AGE:
+            elif not (seen or record.get("wake_action") or marked) and now - created <= MAX_AGE:
                 for scope in targets:
                     grouped["routine"].setdefault(scope, []).append(record)
         except (KeyError, TypeError, ValueError):
@@ -464,19 +589,37 @@ def read_held_routine(state, now, repo_paths=None):
     return held_routine(state, events, now)
 
 
-def dispatch(state, events, now, ready=lambda owner: True):
+def stuck_actions(owners, chats, attempts, now):
+    batches = {attempt.get("batch"): attempt.get("event_ids", ()) for attempt in attempts}
+    stuck = {}
+    for chat, members in chats.items():
+        for owner in members:
+            pending = owner.get("pending") or {}
+            created = pending.get("created_at")
+            expired = type(created) in (int, float) and now - created > MAX_AGE
+            if owner.get("error") or expired:
+                keys = stuck.setdefault(chat, set())
+                keys.update(pending.get("action_keys") or ())
+                if pending:
+                    keys.update(batches.get(pending.get("id")) or ())
+    return {scope: stuck[chat_key(owner)] for scope, owner in owners.items()
+            if scope != "fleet" and chat_key(owner) in stuck}
+
+
+def dispatch(state, events, now, ready=lambda owner: True, repo_paths=()):
     """Reserve up to per_flush wakes, each for a different chat."""
     limit, jobs = limits(), []
     for reserved in range(limit["per_flush"]):
         before = len(state["attempts"])
-        found = reserve_next(state, events, now, limit, in_flush=reserved > 0, ready=ready)
+        found = reserve_next(state, events, now, limit, in_flush=reserved > 0,
+                             ready=ready, repo_paths=repo_paths)
+        jobs += found
         if len(state["attempts"]) <= before:
             break
-        jobs += found
     return jobs
 
 
-def reserve_next(state, events, now, limit, in_flush, ready):
+def reserve_next(state, events, now, limit, in_flush, ready, repo_paths=()):
     if not state["enabled"]:
         return []
     attempts = [a for a in state["attempts"] if now - a["at"] < DAY]
@@ -505,7 +648,24 @@ def reserve_next(state, events, now, limit, in_flush, ready):
     if not available:
         return []
 
-    grouped = eligible_events(events, owners, available, seen_actions, now)
+    fleet_actions = state.get("fleet_actions", {})
+    authority = {}
+    stuck = stuck_actions(owners, chats, attempts, now) if "fleet" in available else {}
+    grouped = eligible_events(events, owners, available, seen_actions, now, stuck=stuck,
+                              fleet_actions=fleet_actions, authority=authority)
+    if "fleet" in available and repo_paths:
+        aged = aged_escalations(repo_paths, fleet_actions, authority, now)
+        if aged:
+            actions = grouped["action"]
+            for scope, batch in actions.items():
+                if scope != "fleet":
+                    for episode in aged.keys() & batch.keys():
+                        del batch[episode]
+            fleet = actions.setdefault("fleet", {})
+            for episode, event in aged.items():
+                # Keep an independently eligible lifecycle wake if the
+                # escalation is acknowledged before reservation.
+                fleet[episode] = dict(fleet.get(episode, event), fleet_attention=True)
     routine_hour = [a for a in hour if a.get("class") != "action"]
     routine_day = sum(a.get("class") != "action" for a in attempts)
     for reservation_class in ("action", "routine"):
@@ -514,7 +674,8 @@ def reserve_next(state, events, now, limit, in_flush, ready):
             break
         for scope, owner in available.items():
             if reservation_class == "action":
-                selected = list(grouped["action"].get(scope, {}).values())
+                selected = [event for event in grouped["action"].get(scope, {}).values()
+                            if "escalation" not in event or still_pending(event)]
             else:
                 if chat_routine_count(attempts, *chat_key(owner)) >= limit["chat_routine_daily_cap"]:
                     continue
@@ -541,13 +702,18 @@ def reserve(state, owner, scope, reservation_class, selected, same_chat, now):
     attempt = {"at": now, "scope": scope, "session": owner["session"], "family": owner["family"], "batch": batch_id,
                "class": reservation_class, "cards": sorted({card_key(event) for event in represented})}
     if reservation_class == "action":
-        if owner["family"] == "claude":
-            owner["pending"]["action_keys"] = [key for event in represented
-                                                for key in (event["wake_episode"], event["id"])]
+        # Expiring a Claude batch can release ordinary reservations. A fleet
+        # escalation or fallback is a one-off for the live episode.
+        owner["pending"]["action_keys"] = list(dict.fromkeys(
+            key for event in represented if not event.get("fleet_attention")
+            for key in (event["wake_episode"], event["id"])))
         attempt["event_ids"] = [event["id"] for event in represented]
         for event in represented:
             state["seen_actions"][event["wake_episode"]] = now
             state["seen_actions"][event["id"]] = now
+            if scope == "fleet":
+                # A pending escalation can outlive the lifecycle replay window.
+                state.setdefault("fleet_actions", {})[event["wake_episode"]] = now
     else:
         owner["seen"].update({event["id"]: now for event in selected})
         broadcasts = {event["id"]: now for event in selected if fleet_broadcast(event)}
@@ -583,9 +749,10 @@ def flush(ready=lambda owner: True):
     snapshot = load()
     if not snapshot["enabled"] or not any(live(owner, time.time()) for owner in snapshot["owners"].values()):
         return
-    eligible = records(repos())
+    repo_paths = repos()
+    eligible = records(repo_paths)
     with locked() as state:
-        jobs = dispatch(state, eligible, time.time(), ready)
+        jobs = dispatch(state, eligible, time.time(), ready, repo_paths)
         save(state)
     for job in jobs:
         try:

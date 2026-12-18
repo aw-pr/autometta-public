@@ -1,12 +1,28 @@
-"""Wait for a recorded verifier or repair-role PID and publish a scan hint."""
+"""Wait for a recorded dispatch PID and publish a scan hint."""
 
 from contextlib import closing
+from datetime import datetime
 import json
 from pathlib import Path
 import select
 import subprocess
 import sys
 import time
+
+
+USAGE_LIMIT_INSTANT_SECONDS = 60
+
+
+def within_instant_window(row, exited_at):
+    started_at = row.get("started_at")
+    if not isinstance(started_at, str):
+        return False
+    try:
+        started = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+        return (started.tzinfo is not None
+                and exited_at - started.timestamp() <= USAGE_LIMIT_INSTANT_SECONDS)
+    except (ValueError, OverflowError, OSError):
+        return False
 
 
 def start_observer(repo, entry, registration, stage):
@@ -38,9 +54,10 @@ def start_registered_repair(repo, pid, stage, role):
 
 
 def main(repo, entry, registration_id, pid, stage, budget, role="verifier"):
-    if pid <= 0 or not registration_id or role not in ("verifier", "fixer", "referee"):
+    if pid <= 0 or not registration_id or role not in ("worker", "verifier", "fixer", "referee"):
         return
     scripts = Path(__file__).resolve().parent.parent
+    state_dir = Path(repo) / "state"
     budget = int(budget) or 600
     deadline = time.monotonic() + budget + budget // 2
 
@@ -55,20 +72,22 @@ def main(repo, entry, registration_id, pid, stage, budget, role="verifier"):
              str(scripts / "subscribers.sh"), repo])
 
     def current_registration():
-        state = run(["yq", "-o=json", ".", str(Path(repo) / "state" / "state.yaml")], capture=True)
-        recorded = any(
-            row.get("id") == stage and row.get(f"{role}_pid") == pid
+        state = run(["yq", "-o=json", ".", str(state_dir / "state.yaml")], capture=True)
+        recorded = next((
+            row for row in json.loads(state.stdout).get("stages", [])
+            if row.get("id") == stage and row.get(f"{role}_pid") == pid
             and (role != "verifier" or row.get("status") == "in_progress")
-            for row in json.loads(state.stdout).get("stages", [])
-        )
-        if not recorded:
-            return False
+        ), None)
+        if recorded is None:
+            return None
         registration = json.loads(Path(entry).read_text(encoding="utf-8"))
-        return (registration_matches(registration, pid, stage, role)
-                and registration.get("registration_id") == registration_id)
+        if (registration_matches(registration, pid, stage, role)
+                and registration.get("registration_id") == registration_id):
+            return recorded
+        return None
 
     subscriber('tick_request_dir_safe "$(tick_request_dir)" && enabled_subscriber_for_repo "$2"')
-    if not current_registration():
+    if current_registration() is None:
         return
 
     with closing(select.kqueue()) as queue:
@@ -85,9 +104,16 @@ def main(repo, entry, registration_id, pid, stage, budget, role="verifier"):
             events = queue.control(None, 1, max(0, deadline - time.monotonic()))
             if not events or not events[0].fflags & select.KQ_NOTE_EXIT:
                 return
+    exited_at = time.time()
+    worker_without_envelope = role == "worker" and not any(
+        (state_dir / directory / f"{stage}.json").exists()
+        for directory in ("envelopes", "handoffs")
+    )
 
-    if current_registration():
-        subscriber('request_fleet_tick "$2"')
+    row = current_registration()
+    if row is None or (worker_without_envelope and within_instant_window(row, exited_at)):
+        return
+    subscriber('request_fleet_tick "$2"')
 
 
 if __name__ == "__main__" and sys.platform == "darwin":

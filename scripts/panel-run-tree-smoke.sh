@@ -35,6 +35,11 @@ fail() {
   exit 1
 }
 
+panel_process_group() {
+  [[ "${1:-}" =~ ^0*[1-9][0-9]*$ ]] || return 1
+  python3 -I -c 'import os, sys; print(os.getpgid(int(sys.argv[1])))' "$1"
+}
+
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/170-the-panel-verifies-the-run-tree.md
 
 # shellcheck source=./tick.sh
@@ -230,7 +235,7 @@ after_dispatch_checks() {
   smoke_pids+=("$vpid")
   [[ "$(stage_field "$repo" "$id" verifier_artefact)" == "state/verifiers/${id}.json" ]] \
     || fail "${id}: verifier_artefact is '$(stage_field "$repo" "$id" verifier_artefact)', want state/verifiers/${id}.json"
-  [[ "$(ps -o pgid= -p "$vpid" | tr -d ' ')" == "$vpid" ]] \
+  [[ "$(panel_process_group "$vpid")" == "$vpid" ]] \
     || fail "${id}: the panel process ${vpid} does not lead its own process group"
   [[ "$(jq -r '.working_dir // empty' "$repo/state/active-agents/${vpid}.json" 2>/dev/null)" == "$(worktree_path_for_stage "$repo" "$id")" ]] \
     || fail "${id}: the panel process is not registered in state/active-agents with the run worktree as its working_dir"

@@ -132,7 +132,9 @@ to one backing script.
 | `autometta attach [repo-path] [--dry-run]` | Open or refresh the tmux viewer (`autometta-<repo>`). An ordinary subscriber gets `tui`, `repo` (full-window repo ticker) and `log` windows. The `autometta-autometta` control-plane session opens `tui`, `repo`, `status`, `fleet` and `log`, and lands on `tui` like any other session; its `repo` window is the fleet page scoped to the autometta repo. An interactive attach replaces an existing viewer so ticker changes take effect; `--dry-run` prints the commands and `--ensure` (used by `init`) creates only when absent. A separate job refreshes fleet `data.json` every 120 seconds. Orphaned viewers whose subscriber is disabled or gone are reported. |
 | `autometta tui [repo-path]` | Open the full-screen terminal UI for one repo, defaulting to the current directory. It polls the shared per-repo dashboard aggregate every five seconds (`AUTOMETTA_TUI_INTERVAL`). |
 | `autometta detach [repo-path\|--all]` | Remove one tmux viewer, defaulting to the current repo, or tear down every `autometta-*` viewer with `--all`. Other tmux sessions are never touched. |
-| `autometta tick [--repair\|--reset-halt [--reset-tokens]]` | Run one tick across subscribers: read state, dispatch one worker and/or verifier, write next state, snapshot state onto `autometta/state`, sweep retention and stale run worktrees, exit. A declared pipeline pair may dispatch worker N+1 while verifier N is live, but landing remains ordered and overlap escalates. It never changes the branch checked out in a subscriber's own checkout. `--reset-halt` clears both tick counters and consecutive failures. A token breach stays latched unless spend falls below the cap or you also pass `--reset-tokens` to clear `tokens_spent`. `--repair` requeues every stalled or failed stage across all enabled subscribers, via the same reset `scripts/requeue-stage.sh` performs by hand; it leaves `in_progress` and `verifier_failed` alone, refuses a stage whose card no longer resolves (`stall_marker: card_missing`), skips a repo still over a spend cap, and stops at `repair_attempts` 2 per stage (`AUTOMETTA_REPAIR_ATTEMPT_CAP`). |
+| `autometta tick [--repair]` | Run one tick across subscribers: read state, dispatch one worker and/or verifier, write next state, snapshot state onto `autometta/state`, sweep retention and stale run worktrees, exit. A declared pipeline pair may dispatch worker N+1 while verifier N is live, but landing remains ordered and overlap escalates. It never changes the branch checked out in a subscriber's own checkout. `--repair` requeues every stalled or failed stage across all enabled subscribers, via the same reset `scripts/requeue-stage.sh` performs by hand; it leaves `in_progress` and `verifier_failed` alone, refuses a stage whose card no longer resolves (`stall_marker: card_missing`), skips a repo still over a spend cap, and stops at `repair_attempts` 2 per stage (`AUTOMETTA_REPAIR_ATTEMPT_CAP`). |
+| `autometta tick --reset-halt <repo-path>` | Clear tick and failure counters for one enabled subscriber. Retains spend, breach history and any active spend halt. |
+| `autometta tick --reset-halt [--reset-tokens]` | Clear tick and failure counters across all enabled subscribers. The optional flag also clears the current window's token spend. |
 | `autometta phat-controller recovery-plan REPO STAGE` | Print the episode-bound decision form, failed criteria and attempt headroom. The orchestration chat supplies the diagnosis and route. |
 | `autometta phat-controller repair-activity REPO STAGE ACTION PLAN.json [OWNER]` | Use `claim`, `investigating`, `fixing`, `release` or `takeover`. Supply a display name with `claim` and `takeover`. Repeat the current phase to refresh the 30-minute claim. CLI status, the terminal UI, the dashboard and fleet watch show the activity beside the stage outcome. |
 | `autometta phat-controller fix REPO STAGE [BRIEF]` | Dispatch a fixer on the preserved commit under your current repair claim in phase `fixing`. |
@@ -321,21 +323,26 @@ tick writes `halted: true` with one of these canonical `halt_reason` values:
 A window reset that clears a cap halt is recorded in the breach history as
 `window-reset` rather than as a halt reason.
 
-Clear a halt once you have fixed the cause:
+Clear a halt for one subscriber once you have fixed the cause.
 
 ```sh
-autometta tick --reset-halt                  # clears tick and failure counters, retains a live token halt
-autometta tick --reset-halt --reset-tokens   # also clears this UTC day's token spend
+autometta tick --reset-halt <repo-path>
 ```
 
-`--reset-halt` clears `clock_ticks_used`, `idle_ticks_used` and
-`consecutive_failures` alongside the flag, because clearing the flag alone
-left the counter that caused the halt in place and the next tick simply
-re-halted. It will not zero `tokens_spent` unless you ask: that is real spend
-against a real cap, not a polling artefact. If a spend cap is still over after
-the counters are cleared, the halt stays latched against that cap and the
-command says so, rather than unlatching the only safety for one tick and
-letting you find out afterwards.
+The path must resolve to exactly one enabled registration. A busy tick lock
+causes the command to refuse the reset. The reset records any current breach,
+preserves breach history and token spend, and clears `clock_ticks_used`,
+`idle_ticks_used` and `consecutive_failures`. A spend halt stays latched while
+the spend cap is exhausted.
+
+Omit the repo path to reset all enabled subscribers. To also clear this UTC
+day's token spend fleet-wide, pass `--reset-tokens` explicitly. The scoped
+form refuses that flag.
+
+```sh
+autometta tick --reset-halt
+autometta tick --reset-halt --reset-tokens
+```
 
 There is no retry, no exponential backoff, and no circuit breaker by design.
 See `docs/tick-loop.md` for the full FSM and token accounting.

@@ -63,7 +63,30 @@ purge removes the live artefact the proposal should cite.
 
 ## Procedure
 
-Run the mechanical script; it enforces both rules:
+Keep the subscriber ineligible for dispatch while preparing and checking the
+requeue. Use an operator dispatch hold that survives the requeue's halt reset.
+
+Before running `requeue-stage.sh`, commit the re-brief and any pairing edits
+on the dispatch base branch if the card needs changes. Append the re-brief
+below the existing card, preserve its canonical headings and cite the
+preserved `wip_commit`.
+`autometta phat-controller rebrief <repo> <stage-id> <file|->` appends and
+commits the brief on the checked-out branch. Confirm it is the dispatch base
+branch before using the command.
+
+Confirm the base tip contains the intended re-brief and pairing by reading
+the committed card with `git show "$base_tip:$card_path"`, where `card_path`
+is relative to the repo root. If the card has uncommitted edits or a commit
+was refused, resolve the issue and verify the base again before requeue.
+Reassessment via `phat-controller reassess` compares the current card with
+the card at `dispatch_base_tip`. A re-brief left uncommitted at dispatch is
+absent from that base and can be refused as a change outside the allowed
+appendix.
+
+For a changed pairing, set the queued identities under the tick lock as
+described in the repair steps below.
+
+Run the mechanical script to reset the stage.
 
 ```sh
 autometta/scripts/requeue-stage.sh <repo-root> <stage-id>
@@ -76,10 +99,10 @@ artefact the tick could misread as progress, resets the stage record to
 `current_stage` if it pointed at the stage, and clears the repo's halt and
 consecutive failures. While a spend cap (tokens or work ticks) is still
 exhausted it resets the stage, leaves the halt latched and exits 3, naming
-the caps: wait for the next UTC window or run
-`autometta tick --reset-halt [--reset-tokens]`, and never clear the halt by
-hand. `--keep-budget` leaves halt and failure state alone.
-The next tick then cuts a fresh worktree and dispatches a fresh worker.
+the caps. Wait for the next UTC window when token spend still reaches the
+cap. For a diagnosed tick or failure halt, see [the unhalt-only
+procedure](#related-unhalt-only-case). Never clear the halt by hand.
+`--keep-budget` leaves halt and failure state alone.
 
 **It refuses (exit 5, naming the files) when the worktree holds unpreserved
 ignored work.** If no `wip_commit` is recorded for the attempt and the run
@@ -100,22 +123,40 @@ call "newer" than) and when a `wip_commit` is already recorded, because a preser
 attempt's ignored files are expected to still be sitting in the worktree and
 are not a reason to refuse.
 
-After running it:
+After requeue, compare the pending stage's `worker` and `verifier` identities
+in `state/state.yaml` against the committed card before any start. Keep
+dispatch held if either differs and resolve the mismatch under the tick
+lock. Leave other state and budget edits to the scripts.
 
-- If the card was re-briefed, append the re-brief **under the existing card**
-  (keep the canonical template headings intact) and reference the committed
-  WIP SHA.
-- Do not hand-edit `state/state.yaml` or `state/budget.json` for this. The
-  script is the sanctioned path and preserves fields it does not manage. The
-  one exception is a repair's pairing, below.
+Once the queue check passes and dispatch is authorised, release the
+temporary hold and wait for the next eligible scheduled tick. Use the fleet
+LaunchAgent, whose `AbandonProcessGroup=true` setting lets the dispatched
+worker or verifier survive the tick's exit. Avoid starting a manual tick
+in the chat tool's process group. Use a manual tick only under a proven
+detached lifecycle. Test process-group survival with a harmless child that
+writes evidence after both the tick and the launching tool exit. Disown
+alone is insufficient to prove survival, even with stdin redirected.
+
+For any orchestration-owned rehearsal, require a completed worker handoff.
+Wait until the worker has exited and the final envelope is present.
+Use the current attempt's worker PID or recorded exit to confirm completion,
+then read its final worker envelope. An interim passing test or an envelope
+from a live worker is insufficient.
+
+Capture the source revision and source hashes before measurement.
+You can record the source bytes in place of hashes. Include uncommitted
+deliverables and run the measurement against the captured source. Compare
+source hashes after measurement and confirm the source revision still
+matches. Discard stale evidence on any mismatch and repeat with a fresh
+capture.
 
 ## Before re-queuing a verifier FAIL: repair, do not rerun
 
 First consider the verifier-only routes in `autometta-escalations`.
-`phat-controller reassess` keeps the candidate, failed proof and budget;
-`requeue-stage.sh` prepares a fresh worker. Use this section when a worker
-needs to change the implementation. Triage first,
-from the verifier JSON:
+`autometta phat-controller reassess <repo> <stage-id> <json>` preserves the
+candidate, failed proof and budget and queues independent verification for
+the next eligible tick. Use the requeue procedure when a fresh worker needs
+to change the implementation. Triage from the verifier JSON.
 
 1. **Count what passed.** If every criterion passed except a narrow defect
    (one behaviour, one surface), and the fix has a small blast radius (a
@@ -135,20 +176,24 @@ from the verifier JSON:
    in which case the full criterion runs. A same-family pairing is
    acceptable for a repair when the previous cross-family verifier already
    passed the judgement-heavy criteria; say so in the Pairing rationale.
-4. **Update the pairing in the card and stage record.** The card's `Worker`
-   and `Verifier` lines select the models the spawn scripts run. The tick
-   uses the stage record's `worker` and `verifier` in `state/state.yaml` for
-   quota and pace gating, commit attribution and the cost tier. Under
-   `state/.tick.lock`, edit the card lines and set both record fields to the
-   matching identities with `yq` before running `requeue-stage.sh` (the one
-   sanctioned hand edit of that file). Editing the record alone leaves the
-   old models running. Editing the card alone runs the new models with the
-   old identities still used for gating, attribution and cost.
-5. **Apply the recorded recovery policy.** Shared-code repair within the agreed
+4. **Apply the recorded recovery policy.** Shared-code repair within the agreed
    outcome is allowed while attempts and headroom remain, with verification
    widened to its blast radius. Ask for changed requirements, weaker acceptance,
    extra spend/attempts or provider changes. A previous cost overrun changes the
    estimate, never replenishes the allowance or lifts a gate.
+5. **Update the pairing in the card and stage record.** The card's `Worker`
+   and `Verifier` lines select the models the spawn scripts run. The tick
+   uses the stage record's `worker` and `verifier` in `state/state.yaml` for
+   quota and pace gating, commit attribution and the cost tier. Commit the
+   re-brief and pairing edits on the dispatch base branch and confirm both
+   are present in the committed card. Under `state/.tick.lock`, use `yq` to
+   set both fields to the identities in that commit before running
+   `requeue-stage.sh`. This is the one sanctioned hand edit of `state/state.yaml`.
+   Follow the Procedure to requeue and check the queued identities against
+   the committed card before releasing the dispatch hold.
+6. **Bind rehearsal evidence to the completed repair.** Follow the Procedure
+   for worker exit, the final envelope and the source hashes before and
+   after any orchestration-owned measurement.
 
 Card 28 (promo-flow, 2026-10-21) is the precedent: attempt 1 cost about 60M
 (Fable 45M, Astra 15M) and failed only a same-route cmd-K navigation case;
@@ -156,16 +201,23 @@ the repair was Sonnet plus Opus at medium, about 10M.
 
 ## Related unhalt-only case
 
-If nothing needs re-queuing and repos are merely halted (e.g. a stale halt
-from a prior run window that `budget_ensure_window` hasn't yet cleared),
-clear all subscribers at once with:
+If nothing needs re-queuing and you have diagnosed a tick or failure halt
+in one subscriber, use:
 
 ```sh
-autometta/scripts/tick.sh --reset-halt
+autometta tick --reset-halt <repo-path>
 ```
 
-This is safe: a tick re-halts any repo whose halt condition genuinely still
-exists. Before a scheduled window, `ai-schedules/bin/preflight_autometta.sh` (an
+The path must resolve to exactly one enabled registration. A busy tick lock
+causes the command to refuse the reset. It clears both tick counters and
+consecutive failures, retains recorded spend and breach history, and keeps
+the spend halt latched while the token cap is exhausted.
+
+`autometta tick --reset-halt` resets all enabled subscribers. Only the fleet
+form accepts the explicit `--reset-tokens` option to clear current window
+token spend.
+
+Before a scheduled window, `ai-schedules/bin/preflight_autometta.sh` (an
 external scheduling repo, not shipped with Autometta) reports halted subscribers, stale run worktrees/branches, and
 stale-envelope hazards so these are caught before the window opens rather
 than 20 minutes into it.

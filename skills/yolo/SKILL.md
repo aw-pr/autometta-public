@@ -39,9 +39,18 @@ This is the only time you may ask anything. Do all of it in one go.
    `scripts/phat-controller.sh --print-mandate`, and the caps and counters in
    `<repo>/state/budget.json`. Work any pending escalation with the operator
    now; do not carry an undecided one into the night.
-2. **Ask the start questions, once, with the defaults filled in.** One
-   prompt, each line showing the default, the value in force and where it
-   comes from:
+2. **Ask the start questions, once, with the defaults filled in.** Ask before
+   the first dispatch, and before queueing if this chat also queues the run.
+   When the answers arrive, recompute every time-based default against the
+   current clock, including the stop time and the session resets before it.
+   Confirm any default that has passed in the same exchange before the
+   operator leaves. For a run already dispatched, apply the answers from the
+   next start and let work in flight continue. Place no hold while answers
+   are pending. If the operator has already gone, use the defaults in
+   “Run yolo, I'm off”, computed from the current time.
+
+   Use one prompt. Show the default, the value in force and its source for
+   each question.
    - **Claude session ceiling:** default 90% used. In force:
      `100 - window_reserve.percent`, or `overnight.percent` inside a declared
      overnight window.
@@ -60,6 +69,11 @@ This is the only time you may ask anything. Do all of it in one go.
      day. Offer a drain only if the queued cards' spend basis exceeds it.
      `autometta cost-tolerance show <repo>` prints the caps in force and
      their sources; its profile is read-only and not yet enforced.
+   - **Consecutive failures:** read `consecutive_failure_cap` and the current
+     `consecutive_failures` in `<repo>/state/budget.json`. Compare them with
+     the run sheet if there is one and warn of any mismatch in the start report.
+     Say how many more failures in a row would bring the queue to a
+     `failure-cap` halt.
    - **Attempts per stage:** default ten. In force: each card's `Recovery
      attempts`. A higher figure applies only to the cards that carry it, and
      only for this run.
@@ -67,6 +81,9 @@ This is the only time you may ask anything. Do all of it in one go.
      eight hours from now. Spending a window down, it is that window's
      reset. Choose a UTC stop time within the fleet maximum of seven days.
      With carry-over, say how many session resets fall before it.
+   - **Scheduled work:** name any scheduled job on the host that needs the
+     same Claude session before the stop time. Offer
+     `autometta hold <repo> --at <UTC time>` ahead of the job.
 3. **Apply the answers while the operator is still there.** Where an answer
    differs from the value in force, state the exact change, make it and
    record before and after: a mandate edit for a reserve or ceiling (say that
@@ -77,6 +94,8 @@ This is the only time you may ask anything. Do all of it in one go.
    For a no, record `operator_hold` before and after running
    `autometta hold <repo> --on-next-pause`. Confirm it is armed or already
    in force before the operator leaves.
+   If the operator accepts the scheduled hold, apply it here with the agreed
+   cutoff in `YYYY-MM-DDTHH:MM[:SS]Z` format and confirm the recorded time.
    Once the operator has gone the caps are fixed.
 4. **Check that events can reach you.**
    `scripts/install-escalation-hook.sh --check --family all` reports both
@@ -91,6 +110,15 @@ This is the only time you may ask anything. Do all of it in one go.
    operator set others for this run. Routine wakes expire after 15 minutes. Confirmed actions take priority
    and can wait for capacity while the episode and lease remain live. Say what
    you found.
+
+   Read `pmset -g` and `pmset -g assertions`. An idle-sleep assertion such as
+   Amphetamine or `caffeinate -i` does not survive closing a laptop lid. A
+   sleeping host stops the tick and the backstop and makes an agent in flight
+   look stalled. Tell the operator and agree before they leave how the host
+   stays awake until the stop time. The chat may hold `caffeinate -s` only
+   with the operator's agreement at the start prompt, with `-t` set to the
+   seconds left until the stop time, and with the process ID and end time
+   logged. Without that agreement, the chat never holds a sleep assertion.
 5. **Arm the backstop.** If your harness has a native timer (Claude Code: a
    session cron or a scheduled wake-up; Codex has none today), schedule one
    check-in every 30 minutes, no faster, ending at the stop time. Use the prompt
@@ -156,6 +184,14 @@ family or changes auth route. YOLO adds three things:
   a conflict-free awaiting integration; `push` only on a `PUSH` verdict. `ASK`
   is parked, since nobody can answer, and `HOLD` stands.
 
+Orchestrator-owned acceptance work finished while a verifier is running does
+not reach that verifier. Write a UTF-8 evidence index under `state/uat/<stage>/`
+naming each artefact and the criterion it serves, and log the index path. If
+the verifier fails that criterion for missing evidence, pass the index as the
+evidence file through the verifier-only `evidence` route in
+`autometta-escalations` and request reassessment of the same preserved commit
+without spending an implementation attempt.
+
 ## Deciding alone
 
 - **Read before deciding.** A notice or a wake-up is a cue, never the
@@ -203,6 +239,27 @@ gates without waiting for the operator. Record the amendment in the decision
 log and flag it for the operator to review in the `referee-flags` list at
 hand-back.
 
+Before relying on a temporary runner the operator set up for the run, check
+that a harmless child process writes evidence after its parent exits. The
+fleet LaunchAgent template uses `AbandonProcessGroup` to let a child outlive
+its parent. The operator owns runner setup and dispatch stays with the tick.
+
+## Parking an open fix loop
+
+After rechecking the current episode, an unattended chat may use
+`autometta hold <repo>` to park a stage with an open fix loop it has
+classified as a card defect, only when it can establish that no other queued
+stage can move.
+
+If the classification, loop status or queue eligibility is uncertain, do not
+place a hold and record the decision needed from the operator.
+
+Confirm the repo-wide hold is in force. It blocks new fixer dispatches.
+Work already in flight can continue.
+
+Log the stage, diagnosis, queue evidence and confirmed hold. Leave the hold
+for the operator and give `autometta release <repo>` at hand-back.
+
 ## Session holds
 
 Under a hold reserve the tick refuses new work that names
@@ -225,10 +282,21 @@ future reset of an exhausted window in that provider's fresh quota reading.
 Either deadline is capped at six hours. When the line has no usable time
 and there is no usable reading, the tick pauses for one hour before retrying.
 
+For either carry-over choice, record a stale or unknown quota reading. If
+it still prevents dispatch after 30 minutes without a start, end the run.
+A tick-by-tick refusal can leave the operator hold armed.
+
+If carry-over was declined, before signing off for that refusal, run
+`autometta hold <repo>` and confirm `operator_hold.state` is `held`. If
+confirmation fails, alert the operator that dispatch may resume. Log the
+result and leave release to the operator with `autometta release <repo>`.
+
 With carry-over agreed:
 
 - **Take the restart time from the record.** Read the pause deadline in epoch
-  seconds and its reason with `jq '.paused_until, .paused_reason' state/budget.json`.
+  seconds, window and reason from the `dispatch_paused` lifecycle notice.
+  Check the current deadline and reason with
+  `jq '.paused_until, .paused_reason' state/budget.json`.
   For a provider refusal, use the recorded deadline and check the tick log for
   its source. A capped or fallback pause can expire before the provider resets.
   For a Claude reserve hold, also read the `5-hour` window's `resets_at` from
@@ -253,15 +321,16 @@ With carry-over agreed:
   carry-over is agreed and you are still attending, check your own run,
   reserve and stop time. Keep the scheduled check-in while dispatch is
   outstanding. Other runs receive the same notice.
-- A wake-up on the first dispatch after the reset may reach you sooner. Treat
-  it as the same check-in and cancel the timer.
+- The `dispatch_resumed` lifecycle notice identifies the first successful
+  role launch after the pause clears. If the hook delivers it before the
+  timer, treat it as the same check-in and cancel the timer once you confirm
+  the start. An expired deadline or an early clear can still leave a dispatch
+  waiting at another gate.
 - **At the check-in** confirm `paused_until` has cleared and a dispatch has
   started, then arm the backstop again. If the tick has paused again (a
   second blind hour, or a fresh reading still inside the reserve), take the
   new time the same way and schedule once more; a third pause in a row ends
-  the run. A stale or unknown reading makes the tick hold tick by tick until
-  a fresh one arrives; the exporter is not yours to repair. Record it, and
-  after 30 minutes with no dispatch end the run.
+  the run. The exporter is not yours to repair.
 - If the window at its limit is not the session (a weekly window, a
   model-scoped one, or a provider refusal that names either), the reset is
   days away: end the run.
@@ -275,13 +344,28 @@ queue stays stopped for new workers and fixers across the reset. Running
 work can finish, verify and land under the usual gates. Record when the hold
 took effect and tell the operator how to lift it with `autometta release <repo>`.
 
+For a timer the operator set up or asked for outside the harness, read back
+its absolute fire time once it is armed and log it. A `launchctl submit` job
+is not one-shot by itself because launchd restarts it after it exits. After
+the fire time, check that the timer delivered once and was removed, and log
+the delivery and removal results.
+
 ## Halts
 
 Find the reason in `state/budget.json` (`halt_reason`, `halt_reasons`,
-`breaches`) and the tick log before anything is requeued. `tick.sh
---reset-halt` clears every enabled subscriber and is never run from a YOLO
-chat; the per-repo routes are `scripts/phat-controller.sh stale-halt <repo>`
-and a plain `requeue-stage.sh` (no `--keep-budget`) on the affected stage.
+`breaches`) and the tick log before anything is requeued.
+`autometta tick --reset-halt <repo-path>` resets counters for one enabled
+subscriber and keeps any active spend halt latched. With no repo path the
+command covers all enabled subscribers and accepts the explicit
+`--reset-tokens` option. Both forms require the operator. The per-repo routes
+available to a YOLO chat are `scripts/phat-controller.sh stale-halt <repo>`
+and a plain `requeue-stage.sh` (without `--keep-budget`) on the affected stage,
+under the conditions below.
+
+The table describes unattended action. Its reference to a fleet-wide
+reset for tick caps applies to older installations. On this build the
+operator can clear a tick cap early for one subscriber with the scoped
+command above. In either case the unattended chat waits for the UTC reset.
 
 | Halt reason | Alone, you |
 | --- | --- |
@@ -387,6 +471,24 @@ stop on replacing a live owner after the operator leaves. Confirm the
 successor's ownership and expiry in `scripts/wakeups.sh status`, then arm its
 backstop if available.
 
+### Context handover
+
+Losing track of a pending verdict after compaction is a warning to check the
+record. A fresh chat is optional at a stage boundary if you have lost context.
+The [Hard stops](#hard-stops) and mandatory timing in
+[Hand over a long attendance](#hand-over-a-long-attendance) take precedence,
+even with a stage open.
+
+Leave an in-flight verifier running. In the run log, record the stage, evidence
+paths, attempts used, pauses and next action. Pass that log, the caps and the
+original UTC stop time. Recheck live state against the record and account for
+the actual verdict and any pause before acting on recovery. The handover alone
+never justifies a restart or acknowledgement.
+
+Leave a live owner in place and report any gap in wake-up coverage. This
+optional advice grants no wake or lease authority. A fresh reader cannot take
+over attendance, re-register or assume coverage on the strength of the brief.
+
 ### Snapshot attendance usage
 
 Record the UTC attendance start and transcript paths in the run log at
@@ -421,8 +523,12 @@ scripts/proposals.sh add --agent "$(agent-whoami --model '<your model id>')" \
   --kind <skill|policy> --target skills/yolo/SKILL.md \
   --change "<what to change and why>" \
   --evidence <log id>#<entry>,<stage id>[,<escalation id>] \
-  --repo <subscriber basename> --run <run-id>
+  --repo <subscriber basename>
 ```
+
+The ledger accepts only a queued run id of the form `run-YYYYMMDD-HHMMSS`
+in `--run`, as recorded in the stage's `run_id` in `state/state.yaml`. The
+YOLO log id already goes in `--evidence`, so omit `--run` from this template.
 
 Record one per cause, when:
 

@@ -39,7 +39,7 @@
     "criteria": {
       "type": "array",
       "minItems": 0,
-      "description": "Per-criterion verdicts sourced from the first available panellist artefact. May be empty if no panellist returned an artefact.",
+      "description": "A PASS synthesis copies the first voting panellist's full criteria array. A FAIL synthesis retains every FAIL row from FAIL voters and every NOT JUDGED or OPERATOR row from either voting side, in Opus, Sonnet, Codex order and in each artefact's original row order. An empty selection produces an empty array. The runtime can preserve NOT JUDGED and OPERATOR rows, which fall outside this schema's PASS and FAIL verdict enum.",
       "items": {
         "type": "object",
         "additionalProperties": false,

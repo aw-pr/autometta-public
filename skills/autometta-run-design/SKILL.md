@@ -3,10 +3,11 @@ name: autometta-run-design
 description: >-
   Design an Autometta run before anything is queued: decompose the work into
   stage cards, set pairings and gates, size the spend, and declare the
-  parallelism plan. Use when the operator asks to "design a run", "plan the
-  batch", "queue up a batch", or hands over a set of goals to turn into
-  cards. This is the planning half; queueing and minding the live queue
-  belong to add-stage.sh and the autometta-escalations skill.
+  parallelism plan. Use for batch carding when the operator says "card these
+  up", "design a run", "plan the batch", "queue up a batch" or supplies
+  several goals to turn into cards. Use subagents for independent drafts
+  where practical. Queueing and attendance belong to add-stage.sh and the
+  autometta-escalations skill.
 ---
 
 # Designing a run
@@ -16,6 +17,43 @@ decided here and written down (in the cards and in the queue order), so the
 tick and the orchestration chat execute a plan rather than improvising one.
 
 ## 1. Decompose into cards
+
+### Draft independent cards in parallel
+
+For a batch, use subagents by default when two or more drafts can proceed
+independently and the time saved justifies coordination. A single small card
+usually stays with the parent. If delegation is unavailable, needs explicit
+permission or would exceed the agreed budget, do the work locally. Respect
+any request for serial preparation.
+
+1. The parent checks existing work, settles shared decisions and maps card
+   IDs, dependencies, file ownership and any frozen cases moving between
+   cards. Keep coupled drafts with one author. Two cards can be drafted
+   together even if their implementations must run in sequence.
+2. Show the assignments, including each author's model and effort. Start a
+   small first wave of Codex or Claude Code subagents within the host limits.
+   Give each author a distinct worktree at the same committed base. Preview
+   `bash "$autometta_root/scripts/card-lanes.sh" REPO PARENT BATCH LANE...`
+   using the root from `autometta --version` and an existing parent directory
+   outside the checkouts. Insert `--create` before REPO to create the lanes.
+   Check the returned base and paths. Uncommitted edits stay in the original
+   checkout.
+3. Assign each author the outcome, constraints, judging seat, owned card and
+   test paths, and spend allowance. Use `autometta-card-review` and
+   `autometta-oracle` for the draft, focused test, red proof and strict lint.
+   Return commits, checks, gaps and preparation usage. Drafting gives no
+   authority to implement, amend existing frozen tests, queue or dispatch.
+4. While authors draft, the parent runs the common baseline once. Review
+   the combined changes for missing coverage and conflicting claims. Obtain
+   the required independent cold reads, resolve findings, then repeat strict
+   lint and `autometta card-test` on the final admission commit for every
+   card. Include every author and reviewer in the preparation receipt.
+   The parent owns integration and any authorised queue insertion.
+
+Choose runtime dispatch separately under section 4. Parallel drafting alone
+does not establish that two workers can safely overlap.
+
+### Card scope
 
 One observable outcome per card, in the shape of `templates/stage-card.md`.
 Before writing a criterion, name the seat that will judge it and the command
@@ -38,12 +76,20 @@ every card it would have observed.
 
 ## 2. Pairing
 
-Cross-family per stage: worker in one family, verifier in the other, per the
-load-bearing belief. Additionally, **alternate the worker family across
-adjacent stages**. With cross-family verification, alternation puts a stage's
-worker on the same provider as the previous stage's verifier, so the pipeline
-overlap class (section 4) draws on that provider twice. The ordinary
-provider-window quota gate holds such an overlap where headroom is thin.
+Keep each stage cross-family, with the worker in one family and the verifier
+in the other. For pipeline planning (section 4), use the effective
+`pipeline.pair_on` setting. A non-empty `AUTOMETTA_PIPELINE_PAIR_ON` takes
+precedence over `.autometta.local.yaml`. `family` is the default and the
+fallback for an invalid value. It requires different worker families.
+`target` adds the model ID for local workers and compares cloud workers by
+family. `off` skips only worker alternation. Two Sol workers fail `family` and
+can qualify under an already configured `off` if the remaining gates pass.
+
+For either overlap, plan provider pressure from the roles that actually run
+together, the head verifier and the tail worker. With alternating cloud
+workers and cross-family verification, those roles can share a provider
+window. The ordinary quota gate still applies. Stacked dispatch has its own
+admission rules and is independent of `pipeline.pair_on` and pipeline claims.
 
 Route the open-ended brief to the stronger tier and the mechanical sweep to
 the cheaper one; record the reasoning in the card's pairing rationale.
@@ -60,6 +106,17 @@ three times at Fable xhigh on narrow contradictions the cross-family
 verifier caught. A card that failed for lack of reasoning depth, not for
 inconsistency, is the case to raise effort, and only with the operator's
 yes.
+
+Pin Sol verification to `gpt-6.1-sol`. Sol 6.2 remains available as a
+worker. The operator reported extra acceptance tests in Sol 6.2 verdicts.
+Review verification when Sol 6.3 is available. Keep the pin until the
+operator changes it.
+
+When you choose Astra for a new worker, verifier, fixer or referee, use
+`gpt-6.3-astra` unless the operator specifies another release. Resolve the
+identity with `agent-whoami --model gpt-6.3-astra` even when starting from
+an earlier card. Keep existing explicit pins until the operator re-briefs
+them. This does not change the choice of tier or the Sol and Luna defaults.
 
 **Place Fable and Astra by role, not by price.** They are the right worker
 for high-complexity work and UI work, where they land in fewer attempts
@@ -83,24 +140,64 @@ Cleanup and migration cards that need a quiet tree gate on `queue-empty`.
 
 ## 4. The parallelism plan
 
-Declared here, per adjacent pair of stages, and only ever these classes:
+Plan each adjacent pair as serial, pipeline or stacked. These are planning
+choices. The tick decides whether an overlap can start under the policy in
+force. Plan for ordinary dispatch if any gate holds the overlap.
 
-- **`serial`** (declared with `- **Dispatch:** serial`; there is no
-  default, `add-stage.sh` refuses a card that carries neither this line nor
-  `Path claims`): worker N+1 normally dispatches after stage N lands.
-  A later card can start first while an earlier card is held by quota.
-  Correct whenever the pair shares files, either stage touches `tick.sh` or
-  `scripts/lib/`, or either card's scope is open-ended.
-- **`pipeline`**: worker N+1 may dispatch while verifier N is still
-  running. Permitted only when ALL of:
-  1. Both cards carry **path claims** (the paths the stage may modify) and
-     the claims are disjoint.
-  2. Worker families alternate across the pair (section 2). The tail worker
-     can then share the head verifier's provider, and the ordinary quota gate
-     holds the overlap when that provider's headroom is thin.
-  3. Remaining budget headroom covers two large dispatches (p95 of
-     `state/cost-log.jsonl` for this repo, not the median), because the cap
-     bounds new work, not spend.
+### Serial
+
+Choose explicit `Dispatch: serial` for shared files or uncertain scope. Keep
+both cards serial when either touches `scripts/tick.sh` or `scripts/lib/` as a
+planning precaution. A later independent card can start first while the
+earlier stage is held by quota. Use `Depends on` where landing order matters.
+
+For example, one card rewrites `docs/setup.md` and the next updates commands
+in the same file using the new structure. Give both `Dispatch: serial` and
+omit claims. Give the command update `Depends on` naming the rewrite, so it
+starts from the landed rewrite.
+
+### Pipeline
+
+The tail worker may start on the base while the head verifier runs. Plan for
+one of these two cases.
+
+- **Independent roots.** Put a docs update claiming `docs/setup.md` next to
+  one claiming `docs/observability.md`. Omit `Dispatch` for this claims-only
+  pair. Both cards must be outside the dependency graph. A card declaring
+  `Depends on` or named as a prerequisite is a graph member, even if it is a
+  root. A legacy `Gate` alone leaves a card outside the graph.
+- **Ready siblings.** Queue a shared prerequisite first, then two adjacent
+  docs cards with the same `Depends on` set, each with `Dispatch: pipeline`
+  and distinct `Path claims`. The dependency sets must be identical and
+  non-empty, the graph valid and all prerequisites proven landed on the base.
+  Neither sibling is an ancestor of the other. Before cutting the tail's
+  worktree, the base branch must match the head's recorded `dispatch_base_tip`.
+  After cutting, both the worktree and the base branch must still match it.
+  An unproven or moved base leaves the tail pending for ordinary dispatch.
+  The common base check at dispatch is specific to ready siblings. Other
+  graph combinations, including parent and child, are ineligible for pipeline.
+
+The tick requires all of the following for both pipeline cases.
+
+1. The tail is the immediately adjacent queue entry and is pending. Both
+   cards have non-empty, disjoint path claims, including directory coverage.
+   `Dispatch: serial` on either member vetoes pipeline. The tail's legacy
+   gate, if any, must be met.
+2. A claim on `scripts/lib` or a path below it vetoes pipeline on either side.
+   A `scripts/tick.sh` claim vetoes pipeline on the tail. A head claiming
+   `scripts/tick.sh` can qualify mechanically with a disjoint tail, though the
+   conservative plan is serial. Two recorded pairing failures on either
+   member also veto the pair.
+3. The worker comparison follows section 2. `AUTOMETTA_PIPELINE_PAIR_ON`
+   takes precedence over `pipeline.pair_on` in `.autometta.local.yaml` when
+   set to a non-empty value. `family` is the default and invalid-value
+   fallback. `target` refines family by model ID for local identities. Cloud
+   identities still compare by family. `off` skips only worker alternation.
+   For instance, the claims-only example with two Sol workers fails `family`
+   and can qualify under an already configured `off`. The head verifier and
+   tail worker can draw on the same provider window. Plan around the ensuing
+   pressure using the quota rules in force.
+4. The shared overlap gates below also pass.
 
 Landing policy for a `pipeline` pair, written into both cards. It holds for
 every pair, ready siblings and claims-only pairs alike, and at every place a
@@ -133,38 +230,76 @@ and the deprecated commit in the subscriber checkout.
   eligible pair may overlap again (card 113).
 - A pair is two cards. A tail does not head the next pair.
 
-**Ready siblings.** Plan the queue with a shared prerequisite first, then
-its siblings in adjacent queue positions. Siblings that touch disjoint files
-declare the same `Depends on` set, exactly one `- **Dispatch:** pipeline` line
-and `Path claims`; queue them up front and each stays pending until the
-prerequisite has landed on the base. The pair then forms only on a proven
-common base: the head records its dispatch base tip and the base still sits
-at it, before the tail's worktree is cut and again after. If the base has
-moved, the tail simply runs serially. Admission refuses a dependency card with
-claims and no Dispatch line, claims with `Dispatch: serial`,
-`Dispatch: pipeline` without claims, a Gate line, a value other than exactly
-`serial` or `pipeline`, and any card with two or more Dispatch lines, counted
-anywhere in the card, fenced blocks included. Siblings that share a file, a
-parent and child, and a root with a serial dependent stay `serial`. Spend plan:
-only the head's verifier and the tail's worker overlap. With two alternating
-worker families and cross-family verification, the tail worker can sit on the
-head verifier's provider, and the provider-window reserve gate holds that
-overlap where headroom is thin. Provider settings do not change.
+### Stacked
+
+The tail is an immediately adjacent pending dependant with explicit
+`Dispatch: stacked`, `Depends on` and optional claims. For example, queue a
+root that adds an export schema with `Dispatch: serial`. Queue its client
+update next with `Dispatch: stacked` and `Depends on` naming the schema card.
+The client worker can start from the passing schema worker's snapshot with
+the schema verifier still running, if the schema is its sole unlanded
+prerequisite and the gates admit the overlap.
+
+The current head needs recorded dispatch and a usable snapshot from this
+attempt's worker PASS, captured before verification outside reassessment. A
+root heading a stack must explicitly declare `Dispatch: serial` to get that
+record. Serial on the head vetoes pipeline only. Stacked starts are independent
+of the pipeline path vetoes, disjoint-claims check and worker comparison. Keep
+the conservative serial plan for `scripts/tick.sh` and `scripts/lib/` work.
+
+The tick needs a valid dependency report with the head as the tail's sole
+unlanded prerequisite. A previous stacked attempt recorded on the tail, an
+outstanding order link on the head or stacked disablement for the tail's run
+prevents a stacked start. Once all prerequisites land, a pending dependant
+can start ordinarily from the base under the usual dispatch gates.
+
+The head lands first. The tail may finish its worker on the snapshot and
+waits there while the head awaits integration. After the head lands, the tick
+replays the tail onto the landed base before its first verifier starts, subject
+to the ordinary verifier gates and operator hold. The replay checks the tail's
+actual tracked and untracked changes against paths that moved from the snapshot
+to the base, counting both names of a rename. Overlap, a replay conflict or
+missing input stalls the tail with its work preserved. If the head's recovery
+ends without a PASS, the tick preserves a returned `pass` or `partial` tail's
+work on its `wip/` ref and returns it to pending for ordinary dispatch once its
+prerequisites land. An empty attempt needs no pin. If preservation fails, the
+tail stalls with its worktree intact. A replay stall or head failure with a
+started dependant stops further stacked starts for that run. After successful
+replay, the tail can in turn head a stack once snapshotted and under verification.
+
+### Queue admission and live dispatch
+
+`add-stage.sh` refuses duplicate Dispatch lines, including lines in fenced
+blocks, and `Dispatch: stacked` without `Depends on`. Otherwise a root with
+claims needs no particular Dispatch value at this insertion check. Omit the
+line for claims-only pipeline planning and use explicit `Dispatch: serial`
+for serial or to head a stack. A root without claims must declare
+`Dispatch: serial`. A claims-only root and a root labelled `Dispatch: pipeline`
+with claims both lack recorded dispatch. Admission records `serial` on roots
+and dependency cards, `pipeline` only on dependency cards, and `stacked` on
+the dependant that opts in.
+
+A card with dependencies omits `Gate` and declares exactly one of
+`Dispatch: serial` without claims, `Dispatch: pipeline` with claims or
+`Dispatch: stacked` with optional claims.
+
+For both overlaps, the tick tries stacked first, then pipeline, while the
+head's verifier is live. This applies when there is no verifier artefact yet
+and when the artefact exists but its writer is still running. The tick waits
+for the writer to exit before consuming the verdict. Both overlap starts
+respect operator hold and require a clear fix loop, no existing pipeline pair
+or active stacked dependant, and repo p95 dispatch history from
+`state/cost-log.jsonl`. Remaining effective token headroom must cover twice
+that p95. The tail must pass the usual quota, budget and network gates in
+that order, followed by route admission and worktree checks. Queue admission
+alone grants no overlap, and the provider settings and caps in force apply.
+Cross-repo parallelism remains independent. Two subscribers with fed queues
+can run concurrently under one drain.
 
 When a card re-pins a regression by changing an existing frozen test's
 expected result, include every card that runs that regression in the batch
 dependency check. Each of those cards declares `Depends on` for the card
 that re-pinned it.
-
-**Mechanical status.** The bounded pipeline mechanism exists. Queue insertion
-parses each card's `Path claims:` line, and the tick may overlap worker N+1
-with verifier N only after checking claims, alternating families and two-p95
-budget headroom. Landing is head first for every pair and actual-diff
-checked, in the tick and in `merge-awaiting`; a failure drops only the affected
-pair to serial and releases its tail. A card without claims must declare
-`Dispatch: serial` itself; queue insertion refuses one that declares neither. Cross-repo parallelism remains
-independent: two subscribers with fed queues can run concurrently under one
-drain.
 
 ## 5. Spend plan
 
@@ -192,24 +327,36 @@ verification and final acceptance instead of paying for a full implementation
 in a preparation session. Explain material differences between dashboard
 predictions and historical estimates before using them for the cost comparison.
 
-Before queue review, run `scripts/readiness-headroom.sh REPO CARD BATCH RETRY`
-for each card against the same batch and retry estimates. CARD estimates one
-worker/verifier attempt. BATCH includes CARD and all planned first attempts;
-RETRY is additional estimated retry demand, not a replacement for BATCH.
+Before queue review, run
+`scripts/readiness-headroom.sh REPO CARD BATCH RETRY WORK_TICKS`
+for each card against the same batch, retry and work tick estimates. CARD
+estimates one worker/verifier attempt. BATCH includes CARD and all planned
+first attempts. RETRY is additional estimated retry demand on top of BATCH.
 Use nonnegative integer tokens with the same accounting basis as recorded
 window spend in `state/budget.json`. Estimates and retry allowance are planning
 inputs; recorded spend is observed usage, not another estimate.
 
-Report the effective cap, recorded spend, remaining headroom and card, batch
-and batch-plus-retry shortfalls to the operator before queue review. The helper
-resolves an active scoped drain, repo cap, host default and floor in that order,
-without changing any of them, even for an expired drain. Unknown spend or invalid
-inputs exit nonzero and leave readiness unresolved. A valid shortfall exits zero
-as information; it does not authorise dispatch or raising caps. Only the operator
-can authorise cap changes or opening a drain; otherwise reduce the proposed plan.
+Estimate `WORK_TICKS` separately from tokens. Count each expected work tick
+left to run in the current UTC day, including dispatch, in-flight supervision
+and planned repairs. Exclude idle polls. There is no fixed charge per stage.
+Five planned work ticks plus two for repairs give `WORK_TICKS=7`.
+
+Report the effective token cap, recorded spend, remaining headroom and card,
+batch and batch-plus-retry token shortfalls to the operator before queue review.
+Include the work tick forecast, with projected remaining ticks or the shortfall
+and the reset time (`reset_at`, the next UTC midnight). For an earlier
+recorded window, only the tick forecast starts from zero used. The token
+figures still use recorded spend. The forecast is advisory and grants no
+dispatch authority.
+
+The helper resolves an active scoped drain, repo cap, host default and floor
+in that order, without changing any of them, even for an expired drain.
+Unknown spend or invalid inputs exit nonzero and leave readiness unresolved.
+A valid shortfall exits zero. If the plan requires more headroom, reduce it or
+seek operator authorisation for a cap change or drain.
 
 Worked example: with a 650,000-token cap and 100,000 recorded tokens spent,
-`scripts/readiness-headroom.sh REPO 700000 900000 400000` compares a 700,000
+`scripts/readiness-headroom.sh REPO 700000 900000 400000 7` compares a 700,000
 card estimate, a 900,000 batch estimate including that card and a 400,000 retry
 allowance against 550,000 headroom. Report shortfalls of 150,000 for the card,
 350,000 for the batch and 750,000 for the batch plus retries before queue review.
@@ -234,11 +381,41 @@ needs a tighter bound sets the lines explicitly.
 
 ## 6. Hand over
 
+**Before enqueue,** run `scripts/wakeups.sh status` as a read-only check.
+In the raw `owners` records, select the entry keyed by the resolved subscriber
+path. Compare its `family` and exact session ID (`session`) with the intended
+chat or agreed delegate. Check the lease and pending wakes (`pending`), noting
+any batch ID and status and the current `last_received` for comparison at
+handoff. A registration is live only when `closed` is false and `expires_at`
+is strictly later than the observation time in epoch seconds. Report a missing,
+closed or expired registration as a coverage gap and leave attendance unverified.
+
+**On mismatch,** report the expected and observed families and sessions, lease
+and any pending delivery. Preserve intentional delegation when the operator's
+run instruction or a recorded handoff names the delegate, repo, family and exact
+session ID. Verify that exact session. Without that evidence, report a mismatch.
+Leave the current owner in place and leave reconciliation of any outstanding
+wake to that owner or the operator. Park replacement until pending delivery is
+resolved and there is an explicit operator-authorised handoff. Follow `yolo`
+when unattended and leave a live owner in place. These checks are read-only.
+
 Queue the cards with `add-stage.sh` in gate order, confirm the ticker's
 NEXT section (or the run's card list in Cat Herdr's Runs view, where it is
 installed) shows the intended order, and hand the queue to the tick and
 the operator's escalation chat. The design session's remaining job is feedback, re-briefs
 and landing-boundary commits, not driving dispatches by hand.
+
+**At handoff,** rerun `scripts/wakeups.sh status` and repeat the same comparison
+and mismatch handling for the resolved subscriber path. Report registration,
+native wake receipt and worker pickup separately. Confirm receipt only from a
+new `last_received` on the intended session (or agreed delegate) with the relevant
+batch ID (`id`) and receipt time (`at`). An old receipt and empty `pending` leave
+delivery unverified. A Stop can clear `pending` without updating `last_received`,
+so an empty field proves neither receipt nor a missed wake. Confirm worker pickup
+from a current `worker_started` lifecycle event matching the repo, `run_id` and
+stage. Match `agent_id` to the worker registration and check `created_at`
+against the current attempt's start time. Without that match, report pickup as
+unverified. Queue insertion or a run start alone is insufficient.
 
 Where the harness got in the way of the design (a gate it cannot express, a
 spend basis the caps cannot hold, a pairing a script refuses), record it with

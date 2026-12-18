@@ -419,8 +419,9 @@ malformed, older than `AI_QUOTA_STALE_SECONDS` (ten minutes by default), or
 past a window reset, the reader runs
 `claude -p /usage --output-format json --setting-sources project --strict-mcp-config`
 in an empty temporary directory. The command makes no model turn and the
-reader accesses no credential. A successful read publishes Autometta's own
-`claude.json`, replacing any link to an external publisher. A failed read
+reader accesses no credential. The weekly line is required; the session line
+is optional, because a plan with no session limit prints none. A successful
+read publishes Autometta's own `claude.json`, replacing any link to an external publisher. A failed read
 keeps the previous reading and records the failure time in `claude-live-backoff.json`.
 The reader waits five minutes before retrying. Set
 `AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS` to change that interval in seconds

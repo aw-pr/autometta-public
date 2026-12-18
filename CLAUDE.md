@@ -1,5 +1,7 @@
 # CLAUDE.md / AGENTS.md
 
+For session pickup, read through the first history marker with `sed '/^<!-- handoff:history -->$/q' HANDOFF.md` when the marker exists. Search the indexed topics for the task. Check live Git and runtime state before acting. Treat older instructions as dated evidence.
+
 This file is the shared brief for **any agent** working in this repo - Claude Code, Codex CLI, or any future CLI family. `AGENTS.md` is a symlink to this file; do not edit them separately. One source of truth, two conventional filenames.
 
 ## Two-family invariant
@@ -74,6 +76,11 @@ Decisions, not preferences. Diverging needs an explicit conversation, not a quie
 - **Cron + tick > daemon.** A tick reads state, makes one transition, writes state, exits. Resumable, killable, debuggable.
 - **Budget file, not retries.** Hard stop on bounded total spend. No exponential backoff, no circuit breakers. The fix loop obeys the same rule: it is bounded by a spend allowance and a round ceiling recorded on the stage.
 - **MCP is the only tool integration boundary.** No bespoke RPC.
+
+For new cards, use Astra 6.3 when choosing an Astra role. Keep existing explicit
+model pins. When using Sol for verification, pin `gpt-6.1-sol` until the operator
+reviews Sol 6.3 and explicitly approves a change. Sol 6.2 remains available for
+workers.
 
 ## Headless gotchas to never re-learn
 

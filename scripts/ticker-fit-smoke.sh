@@ -89,11 +89,13 @@ printf x >> "$AUTOMETTA_VERSION_COUNT"
 printf 'autometta %s\n' "${AUTOMETTA_FAKE_SHA:-deadbee}"
 EOF
 chmod +x "$bin/autometta"
-head_sha="$(git -C "$script_dir/.." rev-parse --short HEAD)"
+head_id="$(git -C "$script_dir/.." rev-parse --verify HEAD)"
+head_sha="${head_id:0:7}"
+matching_installed_sha="${head_id:0:8}"
 
 common=(AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" AUTOMETTA_CLAUDE_PROJECTS="$claude_root" \
   AUTOMETTA_CODEX_SESSIONS="$codex_root" AUTOMETTA_VERSION_COUNT="$count_file" PATH="$bin:$PATH")
-output="$(env "${common[@]}" AUTOMETTA_FAKE_SHA="$head_sha" AUTOMETTA_TICKER_COLUMNS=39 AUTOMETTA_TICKER_ROWS=15 \
+output="$(env "${common[@]}" AUTOMETTA_FAKE_SHA="$matching_installed_sha" AUTOMETTA_TICKER_COLUMNS=39 AUTOMETTA_TICKER_ROWS=15 \
   "$script_dir/agent-ticker.sh" "$repo" --once)"
 line_count="$(printf '%s\n' "$output" | wc -l | tr -d ' ')"
 (( line_count <= 15 )) || fail "39x15 agent ticker exceeded 15 rows"
@@ -114,7 +116,7 @@ assert_contains "$wide" "tokens:unavailable" "tall frame omitted the unavailable
 assert_contains "$wide" "\$1.25" "SPEND did not format money to two decimals"
 assert_contains "$wide" "exact window: 12521044 / 100000000" "SPEND hid the exact token figures"
 assert_contains "$wide" "BUILD DRIFT: installed deadbee, checkout $head_sha" "agent ticker omitted build drift"
-matching="$(env "${common[@]}" AUTOMETTA_FAKE_SHA="$head_sha" AUTOMETTA_TICKER_COLUMNS=120 \
+matching="$(env "${common[@]}" AUTOMETTA_FAKE_SHA="$matching_installed_sha" AUTOMETTA_TICKER_COLUMNS=120 \
   "$script_dir/agent-ticker.sh" "$repo" --once)"
 assert_not_contains "$matching" "BUILD DRIFT" "matching builds raised a drift warning"
 

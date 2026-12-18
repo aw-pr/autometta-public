@@ -34,7 +34,7 @@ A tick is a single non-interactive invocation of `autometta tick`, which delegat
    flights by stage id. It never starts a third stage.
 5. Updates `state.yaml` and `budget.json` atomically. "Atomically" means: write to a temp file in the same directory, then `mv` into place. The `mv` is the atomicity primitive on POSIX filesystems given same-directory restraint.
 6. Snapshots the state update onto the `autometta/state` ref, authored as `Phat Controller <phat-controller@local>`: the loop writes the snapshot, not a model, and `agent-whoami` would name whichever family's config it fell through to. The committer is whatever git is configured with. It does this with git plumbing and never checks the branch out: see (j).
-7. Exits. The next tick is the next cron fire.
+7. Exits. A pending fleet request can start the next tick before the scheduled heartbeat.
 
 A tick makes one transition per stage, not two transitions on the same stage
 within a fire. This is the "cron + tick > daemon" belief from
@@ -139,6 +139,13 @@ dispatch, are unchanged: a second consecutive idle fire still increments
 `tick_count` and still writes no new commit to the state snapshot branch.
 
 ### Pipeline pairs
+
+When a verifier starts with an adjacent pending candidate, the tick requests
+one follow-up fleet scan. A stacked dependant needs a head snapshot. A pipeline
+candidate needs disjoint claims and must pass the serial-path checks. Requests
+coalesce in the existing launchd queue. The next tick checks the live verifier
+and all admission gates before starting a worker. A refusal waits for the
+usual events or heartbeat. There is no repeat request on supervision ticks.
 
 Cards without `Depends on` declare non-empty `path_claims` or
 `- **Dispatch:** serial`. Dependency cards may also choose stacked start.
@@ -317,7 +324,7 @@ the field existed are not backfilled.
 
 **Work is not polling.** The tick counter used to advance on the unconditional fall-through at the end of the per-repo tick as well as on the early returns above it, so it advanced whether or not an agent was dispatched. A repo with an empty queue therefore reached its cap on a fixed schedule regardless of what it did. On 2026-08-23 five of six enabled subscribers were halted on `tick-cap` having spent zero tokens and zero wall-clock seconds; `aegis-guardrails` holds one stage, that stage is `completed`, and it burned 400 ticks establishing there was nothing to dispatch. The window then reset at midnight, the fleet spent the day's allowance through the small hours, and every subscriber was halted before the evening window opened. A cap whose only reachable effect is to halt an idle repo is worse than no cap: it converts "nothing to do" into "cannot work when there is". Idle polling is now counted separately in `idle_ticks_used` and bounded only if an operator sets `idle_tick_cap`.
 
-**Clearing a halt.** `tick.sh --reset-halt` records any current breach, then clears both tick counters and the consecutive failure count. If token spend still reaches the effective cap, the halt stays latched on `token-cap`. Adding `--reset-tokens` also clears the window's token spend.
+**Clearing a halt.** `autometta tick --reset-halt <repo-path>` requires a path that resolves to exactly one enabled registration and refuses the reset if the repo's tick lock is busy. It records any current breach, then clears both tick counters and the consecutive failure count. It keeps breach history and recorded spend. If token spend still reaches the effective cap, the halt stays latched on `token-cap`. With no repo path, `autometta tick --reset-halt` applies to all enabled subscribers. Only the fleet form accepts `--reset-tokens`, which also clears the window's token spend.
 
 **Where the caps are enforced.** After the window and pause checks, `budget_check_caps` halts the repo if a cap has been reached. The tick may then reap an agent and charge its tokens during the same turn. `budget_gate_dispatch` checks the updated counters immediately before a worker, verifier, fixer or referee dispatch. Every dispatch path must pass this gate.
 
@@ -377,7 +384,9 @@ Per [`decision-verifier-handoff-naming`](../memory/decision-verifier-handoff-nam
 }
 ```
 
-A criterion's `verdict` is `PASS`, `FAIL`, `NOT JUDGED` or `OPERATOR`. For a single verifier, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED; for an individual panellist, exactly when at least one entry is FAIL. Panel synthesis derives `overall` from the vote and copies the first voting panellist's criteria. On intake the tick asks once for a missing failure class and corrects a single report's PASS that holds a `NOT JUDGED` or undeclared `OPERATOR` entry to FAIL, keeping the verifier's own bytes as `state/verifiers/<stage-id>.as-written.json`; see [verification.md](verification.md#intake-by-the-tick).
+A criterion's `verdict` is `PASS`, `FAIL`, `NOT JUDGED` or `OPERATOR`. A single verifier reports FAIL when at least one entry is FAIL or NOT JUDGED. An individual panellist reports FAIL when at least one entry is FAIL. Panel synthesis derives `overall` from the vote. A PASS synthesis copies the first voting panellist's full criteria array. For every FAIL synthesis, including a tie or missing quorum, the tick reads all `FAIL` rows from FAIL voters and all `NOT JUDGED` or `OPERATOR` rows from either voting side. The synthesis preserves rows in Opus, Sonnet, Codex order and in each voter's original row order.
+
+On intake the tick asks once for a missing failure class and corrects a single report's PASS that holds a `NOT JUDGED` or undeclared `OPERATOR` entry to FAIL, keeping the verifier's own bytes as `state/verifiers/<stage-id>.as-written.json`. See [verification.md](verification.md#intake-by-the-tick).
 Each FAIL names its `failure_class` (`environment`, `card`, `oracle` or `implementation`, in repair order), describes the wider set of cases in `defect_class`, and cites what it breaks in `breaks`. Each breached constraint or failed required check gets its own FAIL entry after the card's numbered criteria. Quote the constraint or name the check in `breaks`. Findings outside the card's criteria, rules and constraints go in `additional_findings` and do not affect the verdict.
 The classification fields are optional in the schemas. Recovery plans and reports show `unclassified` for each absent field.
 
@@ -516,6 +525,16 @@ is its `halt_reason` and `halted_at`. The gitignored
 reported again, including after acknowledgement. The scan leaves queue and
 budget state untouched, and a failed escalation write never fails the tick.
 
+Stage escalation files record four facts under the summary:
+
+- `Attempt:` gives the recovery attempt, limit and attempts left from the stage card.
+- `Pinned:` gives the branch and commit recorded for the current attempt in `state/state.yaml`.
+- `Spent:` totals tokens across the stage's roles and attempts in `state/cost-log.jsonl` and marks a partial total as `at least`.
+- `Failed criteria:` lists failed and unjudged criteria from the verifier artefact.
+
+Unreadable facts are marked `unavailable`, with no zero substituted for missing
+data.
+
 Use `scripts/escalations.sh list` to list pending ids oldest first,
 `scripts/escalations.sh show <id>` to read one, and
 `scripts/escalations.sh ack <id> [note]` to append a note and acknowledgement
@@ -584,6 +603,14 @@ The same hooks deliver routine lifecycle notices after pending escalations:
   integration. Run membership uses `run_id`; historic failures in another run
   do not hide completion. Superseded members need no work; pending, active or
   failed members prevent a finished notice. Legacy records form a separate group.
+- A repo-scoped `dispatch_paused` notice when the tick persists a quota reserve
+  or provider-refusal pause. It carries the recorded deadline in epoch seconds,
+  the window (or `unknown`) and the exact budget reason. Updates to the same
+  active pause share one notice. A new pause after a clear gets its own notice.
+- A repo-scoped `dispatch_resumed` notice on the first successful worker,
+  verifier, fixer or referee launch after the pause clears. It names the
+  dispatched stage and role. Several pauses can clear before that first launch
+  and share one resume notice. Both notices arrive through the lifecycle hooks.
 - A fleet-wide `quota_window_cleared` notice when Claude's five-hour session
   was observed at 100% or above and a later reading falls below 100% at or
   after that window's advertised reset. The tick uses the existing Claude quota
@@ -613,8 +640,13 @@ closes earlier stage evidence only within the same project, stage and run
 identity. A finished run can fold its routine notices; it cannot hide an
 unresolved stage failure or awaiting integration. Missing run identities form
 a separate legacy group and never borrow closure from another run finishing.
-Unconfirmed or unresolved evidence stays detailed. Fleet quota broadcasts are
-never folded into completed history.
+A later dispatch of a worker for the same project and stage closes notices
+from the replaced attempt. A superseded or parked stage's condensed history
+folds to one line. A stage is parked when its status is `failed`, `stalled` or
+`verifier_failed` and it has neither an open fix loop nor a role start with
+no matching finish for that role and agent. A parked stage keeps its newest
+actionable notice in full if it has not already been closed. Fleet quota
+broadcasts are never folded into completed history.
 
 Pending escalations take priority, followed during catch-up by outstanding
 failures and integrations, then routine notices. Each group is oldest first.
@@ -795,7 +827,7 @@ records the UTC decision time (`decided_at`), the `rule`, a redacted one-line
 `detail` of up to 240 characters and the sorted string IDs of any
 `unclassified` criteria. The rules are `unclassified` for a missing or
 unknown failure class, `malformed-verdict` for an unreadable FAIL criteria
-list, `card-missing` for an absent card, `settings-invalid` for rejected
+list or a FAIL without evidence that supports admission, `card-missing` for an absent card, `settings-invalid` for rejected
 settings, `ceiling-zero` for zero permitted rounds and `referee-declined`
 for a class hand-off that did not open. The episode's escalation includes
 `No fix loop opened: <rule>. <detail>` followed by
@@ -1151,7 +1183,10 @@ are unchanged. A model-scoped window, keyed `<period>-<name>` such as
 segment. An unnamed seat sees every window. The mandate template retains those
 settings. A reserve pause is cleared early when a fresh reading shows the window
 it names is outside the hold reserve. Provider-refusal pauses run to their
-recorded deadline.
+recorded deadline. Use the pause notice deadline to plan a check-in and check
+`state/budget.json` for the current deadline and any operator hold. Passing
+the deadline makes dispatch eligible for its usual gates. The resume notice
+confirms that a role actually started.
 
 `AUTOMETTA_CODEX_QUOTA_POLICY=reserve` explicitly selects the previous Codex
 reserve behaviour, including its unknown-reading semantics. Historical contract
@@ -1380,7 +1415,9 @@ The `autometta` CLI is the preferred operator surface:
 | `autometta card-test REPO CARD` | Test a card before dispatch and write its receipt. |
 | `autometta add-stage <repo> <card>` | Add a stage card to the repo queue. |
 | `autometta prep-start CARD`, `prep-stop`, `prep-usage` | The passive preparation meter and its receipts; see below. |
-| `autometta tick [--repair \| --reset-halt [--reset-tokens]]` | Run one cron-safe controller tick, resynchronise state after a manual edit (`--repair`, section (b)), or clear a halt (section (c)). |
+| `autometta tick [--repair]` | Run one cron-safe controller tick or requeue stalled and failed stages (`--repair`, section (b)). |
+| `autometta tick --reset-halt <repo-path>` | Reset halt counters for one enabled subscriber and retain any active spend halt (section (c)). |
+| `autometta tick --reset-halt [--reset-tokens]` | Reset halt counters for all enabled subscribers, with an explicit option to clear current token spend (section (c)). |
 | `autometta hold REPO [--at UTC \| --on-next-pause]`, `release REPO` | Set or lift an operator hold (section (c)). |
 | `autometta drain start\|status\|end` | The deliberate overnight run (`docs/dispatch-contract.md`, Drain mode). |
 | `autometta wake <enable\|disable\|status\|acknowledge\|renew>` | Register and manage bounded idle wake-ups for a chat. |

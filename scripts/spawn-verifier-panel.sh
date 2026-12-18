@@ -165,16 +165,30 @@ PANEL_OUTCOME=""
 
 render_panel_prompt() {
   local card_path="$1" work_dir="$2" stage_id="$3" artefact_path="$4"
+  local read_only="${5:-0}"
+  local evidence_directory="\`state/uat/$stage_id/verifier/\`"
+  if [[ "$read_only" == 1 ]]; then
+    evidence_directory='none (include evidence in `additional_findings`)'
+  fi
   local tmpl="$work_dir/templates/verifier-prompt.md"
   [[ -f "$tmpl" ]] || tmpl="$script_dir/../templates/verifier-prompt.md"
+  local facts_section line
+  facts_section="$(bash "$script_dir/spawn-verifier.sh" --render-established-facts "$work_dir" "$card_path" "$stage_id")"
   sed \
     -e "s|<<stage-id>>|$(sed_replacement_escape "$stage_id")|g" \
     -e "s|<<stage-card-path>>|$(sed_replacement_escape "$card_path")|g" \
     -e "s|<<artefact-path>>|$(sed_replacement_escape "$artefact_path")|g" \
+    -e "s|<<evidence-directory>>|$(sed_replacement_escape "$evidence_directory")|g" \
     -e "s|<<verifier-tier>>|$(sed_replacement_escape "$PANELLIST_CODEX")|g" \
     -e "s|<<orchestrator-identity>>|spawn-verifier-panel.sh|g" \
     -e "s|<<family-specific-notes-or-none>>|Write the verifier artefact JSON to the artefact-path shown above. stdin redirect already applied.|g" \
-    "$tmpl"
+    "$tmpl" | while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ "$line" == '<<established-facts-section>>' ]]; then
+        [[ -z "$facts_section" ]] || printf '%s\n' "$facts_section"
+      else
+        printf '%s\n' "$line"
+      fi
+    done
   printf '\n\n%s\n' "$PANEL_CONTRACT_CONTEXT"
 }
 
@@ -185,6 +199,7 @@ render_panel_prompt() {
 run_panel() {
   local card_path="$1" repo_root="$2" work_dir="$3" stage_id="$4" panel_dir="$5"
   local synth_path="$6" synth_log="$7" budget_secs="$8" poll_interval="$9"
+  local read_only="${10:-0}"
   local logs_dir="$repo_root/state/logs"
   local p0_out="$panel_dir/opus.json"
   local p1_out="$panel_dir/sonnet.json"
@@ -229,7 +244,7 @@ run_panel() {
   # Panellist 2: Codex via CLI. The verifier prompt tells Codex to write the
   # JSON artefact directly to p2_out.
   local codex_prompt
-  codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$p2_out")"
+  codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$p2_out" "$read_only")"
   codex_prompt+="$PANEL_LESSONS"
 
   if [[ -n "$PANEL_CODEX_HOME_OVERRIDE" ]]; then
@@ -324,17 +339,31 @@ run_panel() {
        {id: 2, identity: $id2, artefact_path: (if $ap2 == "" then null else $ap2 end), overall: (if $ov2 == "" then null else $ov2 end)}
      ]')"
 
-  # Criteria and findings come from the first panellist that voted.
   local criteria_json="[]" raw_findings="see panellist artefacts."
-  local src src_vote
+  local src src_vote first_voter="" rows failure_rows=""
   for src in "$p0_out:$p0_overall" "$p1_out:$p1_overall" "$p2_out:$p2_overall"; do
     src_vote="${src##*:}"
     src="${src%:*}"
     [[ -n "$src_vote" ]] || continue
-    criteria_json="$(jq -c 'if (.criteria | type) == "array" then .criteria else [] end' "$src" 2>/dev/null || printf '[]')"
-    raw_findings="$(jq -r '.additional_findings // ""' "$src" 2>/dev/null || true)"
-    break
+    if [[ -z "$first_voter" ]]; then
+      first_voter="$src"
+      raw_findings="$(jq -r '.additional_findings // ""' "$src" 2>/dev/null || true)"
+    fi
+    if [[ "$overall" == PASS ]]; then
+      criteria_json="$(jq -c 'if (.criteria | type) == "array" then .criteria else [] end' "$src" 2>/dev/null || printf '[]')"
+      break
+    fi
+    if rows="$(jq -cs --arg vote "$src_vote" '
+      select(length == 1 and (.[0] | type) == "object" and .[0].overall == $vote)
+      | .[0].criteria | arrays | .[] | objects
+      | select((.verdict == "FAIL" and $vote == "FAIL") or (.verdict | IN("NOT JUDGED", "OPERATOR")))
+    ' "$src" 2>/dev/null)"; then
+      failure_rows+="$rows"$'\n'
+    fi
   done
+  if [[ "$overall" == FAIL ]]; then
+    criteria_json="$(jq -cs '.' <<<"$failure_rows")"
+  fi
   [[ -n "$criteria_json" ]] || criteria_json="[]"
 
   local ran_at tmp_synth
@@ -458,7 +487,7 @@ main() {
   [[ -z "$base_tip" ]] || base_tip_argv=("$base_option" "$base_tip")
   PANEL_CONTRACT_CONTEXT="$(cd "$work_dir" && python3 "$script_dir/verify-sdk.py" --contract-context "$card_path" ${base_tip_argv[@]+"${base_tip_argv[@]}"})" || {
     local context_rc=$?
-    render_panel_prompt "$card_path" "$work_dir" "$stage_id" "state/verifiers/${stage_id}.panel/codex.json"
+    render_panel_prompt "$card_path" "$work_dir" "$stage_id" "state/verifiers/${stage_id}.panel/codex.json" "$read_only"
     log_msg "required contract check failed; panel dispatch stopped before acceptance"
     if (( context_rc == CONTRACT_CHECK_REFUSED_STATUS )) && [[ "$base_option" == --base-tip ]] && classified_refusal "$PANEL_CONTRACT_CONTEXT"; then
       contract_refusal_reported=1
@@ -467,6 +496,17 @@ main() {
     exit 1
   }
   PANEL_LESSONS="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role verifier 2>/dev/null)" || PANEL_LESSONS=""
+
+  if [[ "${AUTOMETTA_DRY_RUN:-}" == "1" ]]; then
+    local codex_prompt
+    codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$repo_root/state/verifiers/${stage_id}.panel/codex.json")"
+    codex_prompt+="$PANEL_LESSONS"
+    printf 'panel-0: %s (Claude SDK)\npanel-1: %s (Claude SDK)\npanel-2: %s (Codex CLI)\n' \
+      "$PANELLIST_OPUS" "$PANELLIST_SONNET" "$PANELLIST_CODEX"
+    printf '%s\n' "$codex_prompt"
+    exit 0
+  fi
+
   local effort
   effort="$(sed -n 's/^- \*\*Verifier effort:\*\* //p' "$card_path" | head -n1)"
 
@@ -554,7 +594,7 @@ main() {
     # shellcheck disable=SC2064
     trap "panel_exit_rc=\$?; rm -rf -- '$tmp_panel_dir'; reserve_refusal_status \$panel_exit_rc" EXIT
     run_panel "$card_path" "$repo_root" "$work_dir" "$stage_id" "$tmp_panel_dir" \
-      "$tmp_panel_dir/synthesis.json" "" "$budget_secs" "$poll_interval"
+      "$tmp_panel_dir/synthesis.json" "" "$budget_secs" "$poll_interval" "$read_only"
     cat "$tmp_panel_dir/synthesis.json"
     case "$PANEL_OUTCOME" in
       PASS) exit 0 ;;

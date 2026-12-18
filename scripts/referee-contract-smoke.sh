@@ -74,7 +74,8 @@ die() { printf '%s\n' "$1" >&2; exit 1; }
 ctl() { "$root/bin/autometta" phat-controller "$@"; }
 stage=99-ruled
 sol='GPT-6.2 Sol <gpt-6-2-sol@local>'
-astra='GPT-6.2 Astra <gpt-6-2-astra@local>'
+astra='GPT-6.3 Astra <gpt-6-3-astra@local>'
+astra62='GPT-6.2 Astra <gpt-6-2-astra@local>'
 fable='Claude Fable 5.2 <claude-fable-5-2@local>'
 marker=AUTOMETTA-CONTRACT-
 
@@ -274,6 +275,18 @@ case_a_start() {
   touch "$STUB_HOLD"
   wait_referee
 }
+check_codex_referee() {
+  local expected="$1" model="$2" extra="${3:-}"
+  fixture "$fable" "$extra"
+  referee class || die "Codex referee refused: $(tail -1 "$out.err")"
+  wait_referee
+  [[ "$(field .referee_identity)" == "$expected" ]] || die "wrong Codex referee: $(field .referee_identity)"
+  [[ "$(captures)" == 1 ]] && grep -qx codex "$REF_CAPTURE/argv-0" &&
+    awk -v want="$model" '$0 == "--model" { getline; count++; if ($0 == want) ok=1 } END {exit !(ok && count == 1)}' "$REF_CAPTURE/argv-0" ||
+    die "expected a single Codex launch with --model $model"
+}
+case_a_codex() { check_codex_referee "$astra" gpt-6.3-astra; }
+case_a_pinned() { check_codex_referee "$astra62" gpt-6.2-astra "- **Referee:** $astra62"; }
 case_b_family() {
   fixture "$sol" "- **Referee:** $astra"
   local rc=0 before; before="$(row_without '^$')"
@@ -394,7 +407,7 @@ case_f_rebrief() {
 case_f_step_up() {
   fixture; ruling rebrief '{"brief":"BRIEF-one","step_up":true}'; rule
   [[ "$collected_rc" == 0 ]] || die "(f-step-up) a one-tier step-up was refused: $(tail -n 1 "$out.err")"
-  result | jq -e --arg w "$astra" '.next == "fix" and .fixer_identity == $w' >/dev/null 2>&1 || die "(f-step-up) the fixer was not stepped up to GPT-6.2 Astra: $(result)"
+  result | jq -e --arg w "$astra" '.next == "fix" and .fixer_identity == $w' >/dev/null 2>&1 || die "(f-step-up) the fixer was not stepped up to GPT-6.3 Astra: $(result)"
   [[ "$(field .fixer_step_up.from)" == "$sol" && "$(field .fixer_step_up.to)" == "$astra" ]] || die "(f-step-up) fixer_step_up does not record Sol to Astra"
   unmoved "(f-step-up)"
   local rc=0
@@ -502,7 +515,7 @@ for name, doc in invalid:
 PY
 }
 
-all_cases=(a-start b-family b-gates c-reverify c-correct c-tighten d-tighten-drops d-ruling d-unflagged e-amend e-park-card e-park-run f-rebrief f-step-up g-park g-none h-lint k-readers s-schemas)
+all_cases=(a-start a-codex a-pinned b-family b-gates c-reverify c-correct c-tighten d-tighten-drops d-ruling d-unflagged e-amend e-park-card e-park-run f-rebrief f-step-up g-park g-none h-lint k-readers s-schemas)
 selected=()
 for name in "${all_cases[@]}"; do
   if [[ -z "$only" || "$name" == "$only" || "${name%%-*}" == "$only" ]]; then selected+=("$name"); fi

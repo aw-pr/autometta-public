@@ -93,23 +93,29 @@ def actionable(record):
             or str(record.get("result", "")).lower() in ("fail", "partial", "unknown", "failed", "verifier_failed", "stalled"))
 
 
-def completed_history(notices, now):
-    """Select old, closed evidence without treating an unrelated run as closure."""
+def completed_history(notices, now, stage_rows):
+    """Select old, closed notices and collect parked and superseded stage history."""
     landed = {}
     finished = {}
     dated = []
+    by_stage = {}
     for record in notices:
         if record.get("record_type") != "lifecycle":
             continue
+        created = None
         try:
             stamp = datetime.fromisoformat(record["created_at"].replace("Z", "+00:00"))
-            if stamp.tzinfo is None:
-                continue
-            created = stamp.timestamp()
+            if stamp.tzinfo is not None:
+                created = stamp.timestamp()
         except (ValueError, TypeError):
+            pass
+        repo, stage = record["repo"], record.get("stage")
+        if isinstance(stage, str) and stage and not fleet_broadcast(record):
+            by_stage.setdefault((repo, stage), []).append((record, created))
+        if created is None:
             continue
         dated.append((record, created))
-        key = (record["repo"], record.get("run_id"), record.get("stage"))
+        key = (repo, record.get("run_id"), stage)
         if record["kind"] == "stage_landed":
             landed[key] = max(landed.get(key, float("-inf")), created)
         if record["kind"] == "run_finished" and record.get("run_id"):
@@ -127,18 +133,60 @@ def completed_history(notices, now):
         if (record["kind"] in ("stage_landed", "run_finished") or stage_closed
                 or (run_closed and not actionable(record))):
             closed.add(record["path"])
-    return closed
+    collapsed_stages = {}
+    for key, history in by_stage.items():
+        row = stage_rows.get(key, {})
+        status = row.get("status")
+        fix_loop = row.get("fix_loop")
+        starts, finishes = set(), set()
+        for record, _ in history:
+            role, _, event = record["kind"].rpartition("_")
+            agent = record.get("agent_id")
+            if isinstance(agent, str) and agent:
+                if event == "started":
+                    starts.add((role, agent))
+                elif event == "finished":
+                    finishes.add((role, agent))
+        live = bool(starts - finishes) or (isinstance(fix_loop, dict) and fix_loop.get("state") == "open")
+        collapse = status == "superseded" or (status in BLOCKED_STATUSES and not live)
+        ordered = sorted((entry for entry in history if entry[1] is not None),
+                         key=lambda entry: (entry[1], entry[0]["id"]), reverse=True)
+        latest_worker = next((created for record, created in ordered if record["kind"] == "worker_started"),
+                             float("-inf"))
+        keep = next((record["path"] for record, _ in ordered if actionable(record)), None)
+        if collapse:
+            collapsed_stages[key] = (status, history)
+        for record, created in ordered:
+            if created > now - CATCHUP_SECONDS:
+                continue
+            if created < latest_worker or (collapse and (status == "superseded" or record["path"] != keep)):
+                closed.add(record["path"])
+    return closed, collapsed_stages
 
 
-def history_summary(notices):
+def history_summary(notices, collapsed_stages):
     repos = {record["repo"] for record in notices}
     runs = {(record["repo"], record.get("run_id") or record["id"])
             for record in notices if record["kind"] == "run_finished"}
     stages = {(record["repo"], record.get("run_id"), record.get("stage"))
               for record in notices if record["kind"] == "stage_landed"}
-    return (f"Catch-up: summarised {len(notices)} completed-history lifecycle notice(s) across "
-            f"{len(repos)} project(s): {len(runs)} finished run(s), {len(stages)} landed stage(s). "
-            f"Historical detail remains in {home() / 'lifecycle-events'}.")
+    lines = [f"Catch-up: summarised {len(notices)} completed-history lifecycle notice(s) across "
+             f"{len(repos)} project(s): {len(runs)} finished run(s), {len(stages)} landed stage(s). "
+             f"Historical detail remains in {home() / 'lifecycle-events'}."]
+    condensed_stages = {(record["repo"], record.get("stage")) for record in notices}
+    for repo, stage in sorted(collapsed_stages.keys() & condensed_stages):
+        status, history = collapsed_stages[repo, stage]
+        attempts = sum(record["kind"] == "worker_started" for record, _ in history)
+        verdict, _ = max(
+            ((record, created) for record, created in history
+             if created is not None and record["kind"] in ("verifier_finished", "worker_finished")),
+            key=lambda entry: (entry[0]["kind"] == "verifier_finished", entry[1], entry[0]["id"]),
+            default=({}, None),
+        )
+        evidence = verdict.get("evidence") or Path(repo) / "state/state.yaml"
+        lines.append(f"Stage {stage} in {repo}: {status}; {attempts} attempt(s) on record; "
+                     f"last verdict {verdict.get('result') or 'none'}; evidence {evidence}")
+    return "\n".join(lines)
 
 
 def agent_event(repo, doc, finished=False):
@@ -248,15 +296,43 @@ def halt_episode(budget):
     return [budget.get("halted_at"), budget.get("halt_reason")]
 
 
-def read_wake_state(repo, kind):
+def publish_dispatch_pause(repo, pause):
+    episode = pause["id"]
+    until, window, reason = (pause[key] for key in ("until_epoch", "window", "reason"))
+    evidence = str(Path(repo) / "state/budget.json")
+    if not pause.get("notified"):
+        if not emit(repo, "dispatch_paused", episode, until_epoch=until, window=window, reason=reason,
+                    summary=f"Dispatch paused until epoch {until} ({window}): {reason}",
+                    evidence=evidence, wake_action=False):
+            return
+    started = pause.get("started")
+    if started:
+        role, stage = started["role"], started["stage"]
+        if emit(repo, "dispatch_resumed", episode, stage, role=role,
+                summary=f"Dispatch resumed: {role} started for {stage}",
+                evidence=evidence, wake_action=False):
+            print(f"resumed\t{episode}")
+            return
+    if not pause.get("notified"):
+        print(f"paused\t{episode}")
+
+
+def read_queue_state(repo):
     try:
-        if kind == "run_blocked":
-            return json.loads((Path(repo) / "state/budget.json").read_text())
         path = Path(repo) / "state/state.yaml"
         if path.is_file():
             return json.loads(subprocess.check_output(["yq", "-o=json", ".", str(path)],
                                                       stderr=subprocess.DEVNULL, timeout=5))
     except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def read_wake_state(repo, kind):
+    if kind != "run_blocked":
+        return read_queue_state(repo)
+    try:
+        return json.loads((Path(repo) / "state/budget.json").read_text())
+    except (OSError, ValueError):
         return None
 
 
@@ -271,6 +347,12 @@ def live_wake_episode(record, state):
         if (state.get("halted") is not True or not is_timestamp(halted_at)
                 or not isinstance(reason, str) or not reason or stage_id):
             return None
+        if reason == "token-cap":
+            queue = read_queue_state(record["repo"])
+            stages = queue.get("stages") if isinstance(queue, dict) else None
+            if (not isinstance(stages, list) or not all(isinstance(row, dict) for row in stages)
+                    or not any(row.get("status") in ("pending", "in_progress") for row in stages)):
+                return None
         old_episode = episode
     else:
         stages = state.get("stages")
@@ -364,6 +446,8 @@ def main():
             emit(repo, "run_blocked", halt_episode(budget), wake_action=True,
                  summary=f'Run blocked: {budget.get("halt_reason", "unknown")}',
                  evidence=str(Path(repo) / "state/budget.json"))
+        elif mode == "dispatch-pause":
+            publish_dispatch_pause(repo, json.load(sys.stdin))
     except Exception:
         pass
 

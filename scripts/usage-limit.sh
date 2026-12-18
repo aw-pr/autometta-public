@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage-limit.sh — shared detection for provider limit refusals.
+# usage-limit.sh - shared detection for provider refusals.
 #
 # A subscription worker that has run out of window does not crash and does not
 # work: the CLI prints one short refusal and exits clean. On 2026-08-16 that
@@ -12,14 +12,8 @@
 # refusals walked the consecutive-failure cap into a halt. A refusal is not a
 # failure — the work has not been tried yet.
 #
-# Sourced by tick.sh (to treat a refusal as a non-event and park the loop) and
-# by scan-usage-limits.sh (report-only, for the dashboard and the menu bar
-# app). The pattern lives here so those two can never drift apart: the scanner
-# previously matched "usage limit" and "limit reached" but not "session
-# limit", so it missed the exact wording that halted the fleet.
-#
-# Detection is deliberately broad and the consequence is deliberately mild
-# (wait and retry, never mark a stage bad), so a false positive costs one tick.
+# Sourced by tick.sh to classify provider refusals. The dashboard scanner
+# uses its own banner rule in scan-usage-limits.sh.
 
 # Matched case-insensitively against the whole log.
 USAGE_LIMIT_PATTERN='session[ _-]limit|usage[ _-]limit|limit reached|hit your .{0,24}limit|reached your .{0,24}limit|too many requests|rate[ _-]limit|overloaded_error|quota exceeded|credit balance|insufficient credit|at capacity|HTTP 429|status 429|"code": *429'
@@ -29,6 +23,7 @@ USAGE_LIMIT_PATTERN='session[ _-]limit|usage[ _-]limit|limit reached|hit your .{
 # load-bearing distinction between a provider refusal and completed work that
 # discussed one. Applied after USAGE_LIMIT_PATTERN, never instead of it.
 USAGE_LIMIT_EXCLUDE='scan-usage-limits|usage-limit\.sh|USAGE_LIMIT_|usage_limit_|--usage-limit'
+PROVIDER_CONTENT_REFUSAL_PATTERN='^ERROR: This content was flagged for possible cybersecurity risk[.]($| .+)'
 
 # A reset named shortly before the refusal was parsed has already happened.
 USAGE_LIMIT_RESET_GRACE_SECONDS=900
@@ -63,9 +58,30 @@ usage_limit_hit() {
   local hit
   hit="$(grep -iE "$USAGE_LIMIT_PATTERN" "$log_path" 2>/dev/null \
          | grep -ivE "$USAGE_LIMIT_EXCLUDE" 2>/dev/null \
+         | grep -vE -e $'^ *[0-9]+\t' -e "$PROVIDER_CONTENT_REFUSAL_PATTERN" \
          | head -n 1 || true)"
   [[ -n "$hit" ]] || return 1
   printf '%s\n' "$hit"
+}
+
+# Match the last substantive record, skipping a complete Codex usage trailer.
+provider_content_refusal() {
+  local log_path="$1"
+  [[ -f "$log_path" ]] || return 1
+  awk -v refusal_pattern="$PROVIDER_CONTENT_REFUSAL_PATTERN" '
+    /[^[:space:]]/ {
+      sub(/\r$/, "")
+      before_trailer = previous
+      previous = last
+      last = $0
+    }
+    END {
+      if (previous ~ /^[[:space:]]*tokens used[[:space:]]*$/ &&
+          last ~ /^[[:space:]]*[0-9]+(,[0-9][0-9][0-9])*[[:space:]]*$/)
+        last = before_trailer
+      exit (last !~ refusal_pattern)
+    }
+  ' "$log_path"
 }
 
 # usage_limit_reset_epoch <refusal_line> [now_epoch]
@@ -84,6 +100,16 @@ import re
 import sys
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+def claude_reset_zone(parenthesis):
+    if parenthesis is None:
+        return None
+    if re.fullmatch(r"in\s+(?:about\s+)?\d+\s+(?:days?|hours?|minutes?|seconds?)",
+                    parenthesis.strip(), re.IGNORECASE):
+        return None
+    return ZoneInfo(parenthesis)
+
 
 line = sys.argv[1]
 now_epoch = sys.argv[2]
@@ -118,7 +144,7 @@ if meridiem:
 
 try:
     now_epoch = int(now_epoch) if now_epoch else int(time.time())
-    zone = ZoneInfo(zone_name) if zone_name is not None else None
+    zone = claude_reset_zone(zone_name)
     if month is not None:
         months = "jan feb mar apr may jun jul aug sep oct nov dec".split()
         target = dt.datetime(int(year), months.index(month.lower()) + 1, int(day), hour, minute)

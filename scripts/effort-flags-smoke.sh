@@ -98,6 +98,10 @@ autometta_root="$(autometta_self_root "$script_dir")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+export AUTOMETTA_HOME="$tmp/controller"
+export PHAT_CONTROLLER_HOME="$AUTOMETTA_HOME"
+mkdir -p "$AUTOMETTA_HOME"
+
 stub_dir="$tmp/bin"
 mkdir -p "$stub_dir"
 cat >"$stub_dir/op-fetch" <<'STUB'

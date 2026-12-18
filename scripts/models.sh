@@ -17,15 +17,9 @@ AUTOMETTA_MODEL_FABLE="claude-fable-5-1"
 # so the identity now drives the model as well as the git attribution and the
 # cost tier. An identity that names none of them still lands here.
 #
-# Astra (gpt-6-astra, 2026-09-03) is the frontier coding option and OpenAI's
-# own pick for software engineering, at T0 rates -- the same $10/$50 as Fable.
-# It is opt-in per card rather than the default on purpose: this fallback is
-# what every card written before Astra existed dispatches to, and silently
-# moving all of them onto a 3x tier is a bill, not an upgrade. A card that
-# wants the best model for its task names it; one that does not need it keeps
-# Sol, Terra, Luna or a local model, which is the point of the per-card
-# mechanism.
+# Astra is an opt-in frontier model. Unnamed Codex roles stay on Sol.
 AUTOMETTA_MODEL_CODEX="gpt-6.1-sol"
+AUTOMETTA_ASTRA_IDENTITY="GPT-6.3 Astra <gpt-6-3-astra@local>"
 # The codex `local` auth route (auth.codex.mode: local) runs this Ollama model
 # id via `codex exec --oss --local-provider=ollama -m <id>` instead of the API
 # model above. One place to bump when a faster or better-pulled local model
@@ -71,7 +65,7 @@ fixer_step_up_identity() {
     Claude*Sonnet*) printf '%s\n' 'Claude Opus 5.5 <claude-opus-5-5@local>' ;;
     Claude*Opus*) printf '%s\n' 'Claude Fable 5.2 <claude-fable-5-2@local>' ;;
     GPT*Luna*|GPT*Terra*) printf '%s\n' 'GPT-6.2 Sol <gpt-6-2-sol@local>' ;;
-    GPT*Sol*) printf '%s\n' 'GPT-6.2 Astra <gpt-6-2-astra@local>' ;;
+    GPT*Sol*) printf '%s\n' "$AUTOMETTA_ASTRA_IDENTITY" ;;
   esac
 }
 
@@ -101,6 +95,7 @@ codex_local_model_for_identity() {
 # this dispatching exactly as it did.
 codex_cloud_model_for_identity() {
   case "$1" in
+    *GPT-6.3\ Astra*|*gpt-6.3-astra*|*gpt-6-3-astra@local*) printf 'gpt-6.3-astra' ;;
     *GPT-6.2\ Astra*|*gpt-6.2-astra*|*gpt-6-2-astra@local*) printf 'gpt-6.2-astra' ;;
     *GPT-6.2\ Sol*|*gpt-6.2-sol*|*gpt-6-2-sol@local*) printf 'gpt-6.2-sol' ;;
     *GPT-6\ Astra*|*gpt-6-astra*)     printf 'gpt-6-astra' ;;

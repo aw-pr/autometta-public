@@ -13,9 +13,12 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from lifecycle_events import (home as state_home, records as lifecycle_records,
-                              actionable, completed_history, history_summary)
+                              actionable, completed_history, history_summary, read_wake_state)
 from session_context import headless_command, headless_ancestor
 from wakeups import observe
+
+
+HISTORY_VERSION = 2
 
 
 def orchestration_lessons(cwd):
@@ -82,7 +85,7 @@ def deliver(payload, family):
             pass
         seen = state.get("seen", {})
         reset = event == "SessionStart" and payload.get("source") in ("compact", "clear")
-        catchup = (state.get("history_version") != 1 or reset
+        catchup = (state.get("history_version") != HISTORY_VERSION or reset
                    or (event == "SessionStart" and payload.get("source") == "startup"))
         if reset:
             seen = {}
@@ -100,7 +103,16 @@ def deliver(payload, family):
         seen = {name: digest for name, digest in seen.items() if name in pending}
         condensed = []
         if catchup:
-            closed = completed_history(records, now)
+            stage_rows = {}
+            projects = {record["repo"] for record in records
+                        if record.get("record_type") == "lifecycle" and record.get("stage")}
+            for repo in projects:
+                project_state = read_wake_state(repo, "stage_blocked")
+                rows = project_state.get("stages") if isinstance(project_state, dict) else None
+                if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+                    stage_rows.update({(repo, row["id"]): row for row in rows
+                                       if isinstance(row.get("id"), str)})
+            closed, collapsed_stages = completed_history(records, now, stage_rows)
             condensed = [record for record in changed if record["path"] in closed]
             changed = [record for record in changed if record["path"] not in closed]
             for name in closed:
@@ -115,7 +127,7 @@ def deliver(payload, family):
                      f"{len(changed) - escalation_count} lifecycle notice(s). Escalations first; "
                      "outstanding actions first during catch-up; oldest first within each group."]
             if condensed:
-                lines.append(history_summary(condensed))
+                lines.append(history_summary(condensed, collapsed_stages))
             for record in changed[:10]:
                 lines.append(json.dumps(record, ensure_ascii=True))
                 seen[record["path"]] = pending[record["path"]]
@@ -142,7 +154,7 @@ def deliver(payload, family):
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": event, "additionalContext": "\n".join(lines),
             }}), flush=True)
-        state.update(checked_at=now, seen=seen, history_version=1)
+        state.update(checked_at=now, seen=seen, history_version=HISTORY_VERSION)
         fd, temporary = tempfile.mkstemp(dir=cache, prefix=".delivery-")
         try:
             with os.fdopen(fd, "w") as output:

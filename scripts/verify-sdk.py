@@ -198,7 +198,7 @@ These reminders are part of the cached rubric block.
 
 - Evaluate the **dirty working tree** only, not a committed snapshot.
 - Ground every verdict in concrete file:line evidence.
-- Do not commit. Do not mutate any file outside the artefact path.
+- Do not commit. Include independent evidence in `additional_findings`. The SDK runner saves the JSON report to the artefact path.
 - In your report, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED.
 - For each FAIL entry, set `failure_class` using the rubric's repair order, describe the wider set of cases in `defect_class`, and cite the criterion, rule or constraint in `breaks`.
 - Give each breached constraint and each failed required check its own FAIL entry after the card's numbered criteria, quoting the constraint or naming the check in `breaks`.
@@ -392,6 +392,8 @@ def build_static_block(verifier_identity: str = VERIFIER_IDENTITY) -> str:
         .replace("<<verifier-tier>>", verifier_identity)
         .replace("<<orchestrator-identity>>", "verify-sdk.py")
         .replace("<<family-specific-notes-or-none>>", "None")
+        .replace("<<evidence-directory>>", "none (include evidence in `additional_findings`)")
+        .replace("<<established-facts-section>>", "")
         # Replace stage-specific placeholders with descriptive labels so the
         # block remains valid prose without per-stage content.
         .replace("<<stage-id>>", "{stage_id}")
@@ -568,6 +570,22 @@ def contract_check_context(card: Path, base_tip: str | None = None, *, reassesse
     return receipt, 1
 
 
+def render_established_facts(stage_id: str, card: Path) -> str:
+    selector = Path(__file__).resolve().with_name("spawn-verifier.sh")
+    try:
+        result = subprocess.run(
+            [
+                "bash", str(selector), "--render-established-facts",
+                str(Path.cwd()), str(card), stage_id,
+            ],
+            capture_output=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    return result.stdout.decode("utf-8")
+
+
 def build_variable_block(
     stage_id: str,
     card: Path,
@@ -606,6 +624,8 @@ def build_variable_block(
     # The dispatcher passes its already-rendered snapshot through op-fetch.
     lessons = os.environ.get("AUTOMETTA_DISPATCH_LESSONS", "")
     lessons_section = f"{lessons}\n\n" if lessons else ""
+    facts = render_established_facts(stage_id, card)
+    facts_section = f"{facts}\n" if facts else ""
     return (
         "## Stage-specific context\n\n"
         f"- Stage id: `{stage_id}`\n"
@@ -617,6 +637,7 @@ def build_variable_block(
         f"{contract_context}\n"
         f"{partial_section}"
         f"{lessons_section}"
+        f"{facts_section}"
         "## Stage card with line numbers\n\n"
         f"{numbered(card, read_text(card))}\n"
         "## Worker artefacts with line numbers\n\n"

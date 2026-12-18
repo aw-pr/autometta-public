@@ -32,6 +32,8 @@
 # `requeue-stage.sh --worktree-only`, the one implementation of that removal.
 # When the containment check shows a human has since merged an 'awaiting'
 # stage, the record is closed out to 'merged' before the worktree goes.
+# Terminal failures can also carry stale awaiting records after their
+# worktrees are gone. Sweep those records independently of worktree removal.
 #
 # Usage: reap-worktrees.sh <repo-root> [--dry-run]
 #
@@ -84,6 +86,38 @@ stage_field() {
 }
 
 current_stage="$(jq -r '.current_stage // ""' "$state_snapshot" 2>/dev/null || printf '')"
+
+clear_stale_awaiting() {
+  local stage_id status removed_status
+  while IFS=$'\t' read -r stage_id status; do
+    validate_stage_id "$stage_id" || continue
+    repair_worktree_available "$repo_root" "$stage_id" check-housekeeping >/dev/null 2>&1 || continue
+    if $dry_run; then
+      say "${stage_id}: would remove stale awaiting integration record (status=${status})"
+      continue
+    fi
+
+    # Report only the deletion selected by the writer's fresh state read.
+    removed_status="$(state_apply_json "$state_yaml" '
+      .current_stage as $current
+      | (.stages[] | select(
+          .id == $id and .id != $current and .status == $status
+          and .fix_loop.state != "open" and .integration.state == "awaiting"
+        )) |= (($status | stderr) as $removed | del(.integration))' \
+      --arg id "$stage_id" --arg status "$status" 2>&1)" || {
+        printf '%s\n' "$removed_status" >&2
+        return 1
+      }
+    if [[ "$removed_status" == "$status" ]]; then
+      say "${stage_id}: removed stale awaiting integration record (status=${status})"
+    fi
+  done < <(jq -r '
+    .current_stage as $current
+    | .stages[]
+    | select(.id != $current and .integration.state == "awaiting")
+    | select(.status | IN("failed", "verifier_failed", "stalled"))
+    | [.id, .status] | @tsv' "$state_snapshot")
+}
 
 preserve_fixer_envelope() {
   local stage="$1" wip="$2" tip="$3" envelope="$repo_root/state/fixers/$1.json"
@@ -143,6 +177,8 @@ except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError)
 PY
 }
 
+clear_stale_awaiting
+
 # Registered-but-gone worktrees are administrative litter with no directory
 # behind them; git's own prune is the right tool and removes nothing on disk.
 git -C "$repo_root" worktree prune >/dev/null 2>&1 || true
@@ -172,17 +208,6 @@ consider() {
   fi
   integration_state="$(jq -r --arg id "$stage_id" \
     '.stages[] | select(.id == $id) | .integration.state // ""' "$state_snapshot" 2>/dev/null || printf '')"
-  if [[ "$status" != "completed" && "$integration_state" == "awaiting" ]]; then
-    if $dry_run; then
-      say "${stage_id}: would remove stale awaiting integration record (status=${status})"
-    else
-      state_apply_json "$state_yaml" \
-        'del(.stages[] | select(.id == $id and .status == $status and .integration.state == "awaiting").integration)' \
-        --arg id "$stage_id" --arg status "$status"
-      say "${stage_id}: removed stale awaiting integration record (status=${status})"
-    fi
-  fi
-
   if $held; then
     [[ -z "$reason" ]] || printf '%s\n' "$reason" >&2
     say "$stage_id: worktree held for failure recovery"
