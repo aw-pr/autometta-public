@@ -38,6 +38,9 @@ fail() { printf 'FAIL: 334-escalation-recovery-display: %s\n' "$1" >&2; exit 1; 
 #   51-no-ledger        1 of 10; no ledger file.
 #   52-no-starts        1 of 10; ledger with verdict and landed rows only.
 #   53-starts-behind    3 of 10; ledger 2 worker starts.
+#   54-empty-limit      Recovery attempts present with an empty value, Recovery attempt 2.
+#   55-both-bad         Recovery attempts "x" and Recovery attempt "y".
+#   56-dup-attempt      Recovery attempt twice, Recovery attempts 10.
 card_line() { printf -- '- **%s:** %s\n' "$1" "$2"; }
 ledger_rows() { # stage starts extra-events...
   local stage="$1" starts="$2" n seq=0 event
@@ -64,7 +67,8 @@ build_fixture() { # scripts-root
     printf 'current_stage: null\nstages:\n'
     for stage in 41-default-limit 42-default-both 43-default-attempt 44-bad-limit \
       45-bad-attempt 46-duplicate 47-explicit 48-no-card 49-starts-ahead \
-      50-starts-default 51-no-ledger 52-no-starts 53-starts-behind; do
+      50-starts-default 51-no-ledger 52-no-starts 53-starts-behind 54-empty-limit \
+      55-both-bad 56-dup-attempt; do
       printf '  - id: %s\n    status: verifier_failed\n    started_at: "2026-12-18T09:00:00Z"\n    verifier_attempts: 1\n' "$stage"
     done
   } >"$repo/state/state.yaml"
@@ -81,6 +85,9 @@ build_fixture() { # scripts-root
   done
   { printf '# 50\n\n## Metadata\n\n'; card_line 'Verifier panel' false; } >"$c/50-starts-default.md"
   { printf '# 53\n\n## Metadata\n\n'; card_line 'Recovery attempts' 10; card_line 'Recovery attempt' 3; } >"$c/53-starts-behind.md"
+  { printf '# 54\n\n## Metadata\n\n'; card_line 'Recovery attempts' ''; card_line 'Recovery attempt' 2; } >"$c/54-empty-limit.md"
+  { printf '# 55\n\n## Metadata\n\n'; card_line 'Recovery attempts' x; card_line 'Recovery attempt' y; } >"$c/55-both-bad.md"
+  { printf '# 56\n\n## Metadata\n\n'; card_line 'Recovery attempts' 10; card_line 'Recovery attempt' 1; card_line 'Recovery attempt' 1; } >"$c/56-dup-attempt.md"
   ledger_rows 47-explicit 3
   ledger_rows 48-no-card 2
   ledger_rows 49-starts-ahead 2 verdict
@@ -155,6 +162,14 @@ case_malformed() {
   has_line 44-bad-limit "Attempt: malformed Recovery attempts" "malformed (non-numeric limit)"
   has_line 45-bad-attempt "Attempt: malformed Recovery attempt" "malformed (zero attempt)"
   has_line 46-duplicate "Attempt: malformed Recovery attempts" "malformed (duplicate limit line)"
+  has_line 55-both-bad "Attempt: malformed Recovery attempt" "malformed (both lines malformed names Recovery attempt)"
+  has_line 56-dup-attempt "Attempt: malformed Recovery attempt" "malformed (duplicate attempt line)"
+}
+
+case_empty_value() {
+  build_fixture "$root/scripts"
+  grep -qxF -- '- **Recovery attempts:** ' "$c/54-empty-limit.md" || fail "empty_value: fixture lost its empty Recovery attempts line"
+  has_line 54-empty-limit "Attempt: 2 of 10, 8 left (default limit)" "empty_value (an empty value counts as absent)"
 }
 
 case_explicit() {
@@ -243,7 +258,7 @@ case_docs_default() {
   done
 }
 
-cases=(default-limit default-both default-attempt shared-default malformed explicit no-card
+cases=(default-limit default-both default-attempt shared-default malformed empty-value explicit no-card
   starts-differ starts-quiet display-only docs-retry docs-default)
 # AUTOMETTA-CONTRACT-END
 
