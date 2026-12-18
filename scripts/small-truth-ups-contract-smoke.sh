@@ -257,7 +257,6 @@ prep_case() {
   fresh_home "$1"
   python3 - "$root" "$case_dir" "$1" <<'PY'
 import json, os, re, subprocess, sys
-from datetime import datetime
 root, base, case = sys.argv[1:]
 
 def fail(reason):
@@ -273,11 +272,11 @@ head = [json.dumps({"type": "session_meta", "timestamp": "2026-11-24T22:00:00Z",
         sample("2026-11-24T23:59:59Z", 100, 90, 10)]
 if case == "prep-times":
     body = [sample("2026-11-25T00:01:00Z", 210, 190, 15), sample("2026-11-25T00:02:30Z", 150, 100, 12)]
-    want = ["2026-11-25T00:01:00", "2026-11-25T00:02:30"]
-    outside = "2026-11-24T23:59:59"
+    want = ["2026-11-25T00:01:00Z", "2026-11-25T00:02:30Z"]
+    outside = "2026-11-24T23:59:59Z"
 else:
     body = [sample("2026-11-25T00:01:00Z", 80, 70, 8)]
-    want = ["2026-11-24T23:59:59", "2026-11-25T00:01:00"]
+    want = ["2026-11-24T23:59:59Z", "2026-11-25T00:01:00Z"]
     outside = None
 source = os.path.join(base, "codex-transcript.jsonl")
 open(source, "w").write("\n".join(head + body) + "\n")
@@ -294,10 +293,14 @@ if case == "prep-times" and receipt["totals"]["known_subtotal"]["total_tokens"] 
 found = [d for d in receipt["diagnostics"] if "Codex cumulative usage went backwards" in d]
 if len(found) != 1:
     fail(f"expected one backwards diagnostic, got {receipt['diagnostics']}")
-instants = [datetime.fromisoformat(m.replace("Z", "+00:00")).replace(tzinfo=None).isoformat()
-            for m in re.findall(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]00:00)", found[0])]
-if instants != want:
-    fail(f"the diagnostic names {instants}, wanted {want} in that order: {found[0]}")
+stamp = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
+bounds = re.search(rf"Codex cumulative usage went backwards between ({stamp}) and ({stamp})(?!\S)", found[0])
+if bounds is None:
+    fail(f"the diagnostic lacks 'between <T1> and <T2>' with YYYY-MM-DDTHH:MM:SSZ stamps: {found[0]}")
+if list(bounds.groups()) != want:
+    fail(f"the diagnostic names {list(bounds.groups())}, wanted {want} in that order: {found[0]}")
+if outside and outside in found[0]:
+    fail(f"the diagnostic names the pre-interval sample {outside}")
 PY
 }
 if run_case prep-times; then prep_case prep-times; printf 'PASS prep-times\n'; fi
@@ -407,6 +410,9 @@ if run_case budget-schema-negative; then
   for mutation in \
     '.pause_windows[0].started_at = "soon"' \
     '.pause_windows[0].reason = 7' \
+    'del(.pause_windows[0].reason)' \
+    'del(.pause_windows[0].until)' \
+    'del(.pause_windows[0].started_at)' \
     '.pause_windows = {}' \
     '.dispatch_charges = []' \
     '.dispatch_charges["fixture-dispatch"] = "paid"' \
@@ -417,4 +423,4 @@ if run_case budget-schema-negative; then
   printf 'PASS budget-schema-negative\n'
 fi
 # AUTOMETTA-CONTRACT-END
-[[ -n "$only" ]] || printf 'PASS: 338-small-truth-ups: five corrections hold\n'
+[[ -n "$only" ]] || printf 'PASS: 338-small-truth-ups: seven corrections hold\n'
