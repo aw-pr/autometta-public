@@ -276,7 +276,9 @@ def read_claude_live() -> tuple[bool, dict[str, Any] | None]:
             "utilization": float(match["used"]),
             "resets_at": claude_reset_time(match["reset"], now),
         }
-    if not {"5-hour", "weekly"} <= windows.keys():
+    # A plan with no session limit prints no session line; the weekly line is
+    # the one every subscription reports.
+    if "weekly" not in windows:
         return True, None
     sanitised = sanitise_windows(list(windows.values()), allow_overage=True)
     if sanitised is None:
