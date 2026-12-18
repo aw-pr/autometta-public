@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 adds one read-only verb to a shell script and replaces a skill snippet. Opus 5.5 checks the output grammar and the skill wording independently from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 18 December 2026, pool-b.review, read-only without execution. Resolved that the grammar binds beyond the frozen cases, that the window reads creation time, and froze field hygiene (tabs, invalid JSON, repeated keys, impossible stamps), the usage bounds and directory creation.
 - **Scope:** scripts/escalations.sh, skills/autometta-weekly-review/SKILL.md, docs/tick-loop.md, scripts/escalations-census-contract-smoke.sh
 
 ## Surfacing concern
@@ -45,16 +45,16 @@ The weekly review tallies the week's processed escalations with an inline `awk` 
 
 | Element | Rule |
 |---|---|
-| Invocation | `escalations.sh census --days N`. N is a decimal integer from 1 to 9999 with no sign. Anything else (no `--days`, no N, 0, a sign, letters, another flag) prints a usage line naming `census` to stderr, nothing to stdout, and exits 2. |
+| Invocation | `escalations.sh census --days N`. N is a decimal integer from 1 to 9999 with no sign. Anything else (no `--days`, no N, 0, above 9999, a leading `+` or `-`, letters, another flag, an extra argument) prints a usage line naming `census` to stderr, nothing to stdout, and exits 2. |
 | Folder | `processed/*.md` directly under `escalations_dir` (so `AUTOMETTA_ESCALATIONS`, else `$AUTOMETTA_HOME/escalations`). `pending/` is never read. A missing folder prints nothing and exits 0. |
-| Window | The id's leading `YYYYMMDDTHHMMSSZ` stamp, read as UTC. A file is in the window when that time is at or after now minus N days. A file whose name has no such stamp is malformed whatever N is. Out-of-window files are not parsed. |
-| Front matter | Line 1 is `---`; it ends at the next `---` line. Each line is `key: value`; a value starting with `"` is decoded as JSON, otherwise taken as written after trimming. `kind` and `repo` must be non-empty. |
+| Window | The id's leading `YYYYMMDDTHHMMSSZ` stamp, read as UTC. This is the escalation's creation time, as the snippet it replaces used; acknowledgement time is not read. A file is in the window when that time is at or after now minus N days. A file whose name has no such stamp, or a stamp that is not a real date and time, is malformed whatever N is. Out-of-window files are not parsed. |
+| Front matter | Line 1 is `---`; it ends at the next `---` line. Each line is `key: value`; a value starting with `"` is decoded as JSON, otherwise taken as written after trimming. A quoted value that is not valid JSON, or a key that appears twice, makes the file malformed. `kind` and `repo` must be non-empty. |
 | Headline | The first non-blank line after the closing `---`, as written. |
 | Proposal ids | Matches of `P-[0-9]{8}-[0-9a-f]{4}` in the ack note only: the lines after the last line starting `acked: `. Each id once, in order of first mention, joined by `,`. No ack line, or no id in the note, gives `-`. Ids in the body never count. |
-| Row | `kind`, repo basename (trailing `/` ignored), headline, id (file name without `.md`), proposal ids: five fields joined by a tab, one line per file. |
+| Row | `kind`, repo basename (trailing `/` ignored), headline, id (file name without `.md`), proposal ids: five fields joined by a tab, one line per file. A tab inside kind, repo or headline is written as one space, so every row has exactly five fields. |
 | Order | Rows sorted as whole lines by byte value (`LC_ALL=C sort`). |
-| Malformed | An in-window file with no front matter, no `kind` or `repo`, or no headline, an unreadable file, or a name with no stamp: one stderr line starting `census: malformed <id>` and continuing with a reason, no stdout row. Valid rows still print. Exit 1 when any file was malformed, otherwise 0. |
-| Effects | Read only. No file under the escalations folder changes. |
+| Malformed | An in-window file with no front matter, a quoted value that is not valid JSON, a repeated key, no `kind` or `repo`, or no headline, an unreadable file, or a name with no valid stamp: one stderr line starting `census: malformed <id>` and continuing with a reason, no stdout row. Valid rows still print. Exit 1 when any file was malformed, otherwise 0. |
+| Effects | Read only. No file or directory under the escalations folder is created, changed or removed. Permissions and timestamps are judged from the verifier's reading of the diff. |
 
 2. In `skills/autometta-weekly-review/SKILL.md` step 1, replace the `cutoff=` and `for f in ...` snippet with `scripts/escalations.sh census --days 7`, and rewrite the sentence after it to describe the five columns and the malformed report. Keep the rest of step 1 ("Open every halt, and every kind that repeats on one repo, and read its ack note" onwards) as it is.
 3. In `docs/tick-loop.md`, the `### Escalations` section names `scripts/escalations.sh census --days N` beside the other verbs, in one sentence.
@@ -71,14 +71,14 @@ Do not change `list`, `show`, `ack`, `escalation_write`, `escalations_scan` or t
 
 ## Acceptance criteria
 
-1. Both seats run every Check. All exit zero on the candidate. The first Check judges deliverables 1 to 3; its eleven cases are the complete list.
-2. The independent verifier runs `git diff <dispatch-base-sha> HEAD --name-only` with the recorded dispatch base and requires only the Scope paths. It reads the diff of `skills/autometta-weekly-review/SKILL.md` and confirms only the snippet and the sentence describing its output changed. Anything further goes in `additional_findings` and fails the stage only when it breaks a listed case or another criterion.
+1. Both seats run every Check. All exit zero on the candidate. The first Check judges deliverables 1 to 3; its twelve cases are the frozen coverage. The Deliverables grammar binds beyond them.
+2. The independent verifier runs `git diff <dispatch-base-sha> HEAD --name-only` with the recorded dispatch base and requires only the Scope paths. It reads the diff of `skills/autometta-weekly-review/SKILL.md` and confirms only the snippet and the sentence describing its output changed, and that the sentence names the five columns and the malformed report. A Deliverables row the candidate violates fails the stage when the verifier shows it with a reproducing command. Anything else goes in `additional_findings` and fails the stage only when it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/escalations-census-contract-smoke.sh`
-- **Assertions digest:** `sha256:2b40d95b51384eb47b0a0940ee062fd1f6dbef15e307238a5eebaeefac506cc5`
-- **Oracle proof:** At lane HEAD `0df3db90` (base `69c2a725` plus the card 334 commit, `scripts/escalations.sh` unchanged) the smoke exits 1 at case `rows`: `exit 2, stderr [Usage: escalations.sh list | show <id> | ack <id> [note]]`, because the verb does not exist. Run by name, every case except `read-only` fails for its own reason; `read-only` passes on the base by design. A scratch stand-in built on the 334 stand-in passed all eleven cases, and fourteen single-gate mutants (whole-file ids, no dedupe, exit 0 on malformed, silent malformed, no window, pending counted, unsorted, full repo path, hard-coded folder, missing folder as error, N of 0 accepted, a write into the folder, the old loop left in the skill, the doc sentence missing) each failed their case.
+- **Assertions digest:** `sha256:7778597dbdb8a6d20762b3f80c6cc7e91970b28f398d90edb7a55e48bd3af202`
+- **Oracle proof:** At lane HEAD `0df3db90` (base `69c2a725` plus the card 334 commit, `scripts/escalations.sh` unchanged) the smoke exits 1 at case `rows`: `exit 2, stderr [Usage: escalations.sh list | show <id> | ack <id> [note]]`, because the verb does not exist. Run by name, every case except `read-only` fails for its own reason (`tabs` at `exit 2`, `usage` at its first invalid call, whose usage line does not name `census`); `read-only` passes on the base by design. A scratch stand-in built on the 334 stand-in passed all twelve cases, and twenty-three single-gate mutants each failed their case: whole-file ids, no dedupe, exit 0 on malformed, silent malformed, no window, pending counted, unsorted, full repo path, hard-coded folder, missing folder as error, N of 0 accepted, a write into the folder, the old loop left in the skill, the doc sentence missing, invalid JSON taken raw, a repeated key overwriting, an impossible stamp accepted, tabs kept, N of 10000 accepted, a leading `+` accepted, an extra argument ignored, a usage line without `census`, and a directory created under the folder.
 - **Residual risk:** The window boundary itself is not frozen, because a fixture on it would race the clock; fixtures sit at least twelve hours from every boundary used.
 - **Preparation receipt:** Harness card. Claims closure: no script or smoke reads the weekly review snippet; `docs/learning-log.md` mentions the census in prose only. Rehearsal against the stand-in is listed in the parent report. `scripts/session-start-escalations-smoke.sh` is left out of Checks: it asserts a one-second hook timing that failed on a loaded host and in the sandbox during card-test, and it does not exercise the census. Cold read and seat replays by the parent.
 

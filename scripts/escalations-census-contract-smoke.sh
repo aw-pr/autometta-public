@@ -148,27 +148,48 @@ case_malformed() {
   write_esc "$processed" "$id_h" $'repo: "/work/repos/autometta"\nstage: "21-nokind"' $'Stage 21 entered stalled'
   printf -- '---\nrepo: "/work/repos/autometta"\nkind: "stalled"\n---\n\n\n' >"$processed/$id_i.md"
   printf 'stray notes\n' >"$processed/notes.md"
+  local id_j id_k id_l
+  id_j="$(stamp_ago 30)-autometta-23-badjson-stalled"
+  id_k="$(stamp_ago 30)-autometta-24-twokinds-stalled"
+  id_l="20261399T250000Z-autometta-25-baddate-stalled"
+  write_esc "$processed" "$id_j" $'repo: "/work/repos/autometta"\nkind: "stalled' $'Stage 23 entered stalled'
+  write_esc "$processed" "$id_k" $'repo: "/work/repos/autometta"\nkind: "stalled"\nkind: "failed"' $'Stage 24 entered stalled'
+  write_esc "$processed" "$id_l" $'repo: "/work/repos/autometta"\nkind: "stalled"' $'Stage 25 entered stalled'
   census --days 7
   [[ "$rc" == 1 ]] || fail "malformed: exit $rc, expected 1"
   expect "malformed (valid rows still printed)" "$(row_d; row_b; row_a; row_c)"
-  for id in "$id_g" "$id_h" "$id_i" notes; do
+  for id in "$id_g" "$id_h" "$id_i" notes "$id_j" "$id_k" "$id_l"; do
     grep -q "^census: malformed $id" <<<"$err" || fail "malformed: stderr does not report [$id]: [$err]"
   done
-  [[ "$(grep -c '^census: malformed ' <<<"$err")" == 4 ]] || fail "malformed: expected exactly 4 reports, stderr [$err]"
+  [[ "$(grep -c '^census: malformed ' <<<"$err")" == 7 ]] || fail "malformed: expected exactly 7 reports, stderr [$err]"
   grep -qF "$id_f" <<<"$err" && fail "malformed: a malformed file outside the window was reported"
   true
+}
+
+case_tabs() {
+  build_fixture
+  local id_t="$(stamp_ago 30)-tab-repo-31-tabs-stalled" line
+  write_esc "$AUTOMETTA_ESCALATIONS/processed" "$id_t" $'repo: "/work/repos/tab\\trepo"\nkind: "stal\\tled"' $'Stage 31\tentered stalled'
+  census --days 7
+  [[ "$rc" == 0 ]] || fail "tabs: exit $rc, stderr [$err]"
+  grep -qxF -- "stal led${T}tab repo${T}Stage 31 entered stalled${T}${id_t}${T}-" <<<"$out" \
+    || fail "tabs: a tab in kind, repo or headline is not written as one space: [$(grep -F "$id_t" <<<"$out" | tr '\t' '>')]"
+  while IFS= read -r line; do
+    [[ "$(awk -F'\t' '{ print NF }' <<<"$line")" == 5 ]] || fail "tabs: a row does not have exactly five fields: [${line//$T/>}]"
+  done <<<"$out"
 }
 
 case_usage() {
   build_fixture
   local args
-  for args in "" "--days" "--days${T}0" "--days${T}abc" "--days${T}-3" "--weeks${T}1"; do
+  for args in "" "--days" "--days${T}0" "--days${T}abc" "--days${T}-3" "--weeks${T}1" \
+    "--days${T}10000" "--days${T}+3" "--days${T}7${T}extra"; do
     rc=0
     # shellcheck disable=SC2086
     "$root/scripts/escalations.sh" census $args >"$scratch/out" 2>"$scratch/err" || rc=$?
     [[ "$rc" == 2 ]] || fail "usage: census [${args//$T/ }] exit $rc, expected 2"
     [[ ! -s "$scratch/out" ]] || fail "usage: census [${args//$T/ }] printed to stdout"
-    [[ -s "$scratch/err" ]] || fail "usage: census [${args//$T/ }] printed no usage to stderr"
+    grep -qF 'census' "$scratch/err" || fail "usage: census [${args//$T/ }] printed no usage line naming census"
   done
   rc=0
   "$root/scripts/escalations.sh" bogus >/dev/null 2>"$scratch/err" || rc=$?
@@ -180,9 +201,13 @@ case_read_only() {
   build_fixture
   local before after
   before="$(cd "$AUTOMETTA_ESCALATIONS" && find . -type f | LC_ALL=C sort | xargs shasum -a 256)"
+  local tree_before tree_after
+  tree_before="$(cd "$AUTOMETTA_ESCALATIONS" && find . | LC_ALL=C sort)"
   census --days 30
   after="$(cd "$AUTOMETTA_ESCALATIONS" && find . -type f | LC_ALL=C sort | xargs shasum -a 256)"
+  tree_after="$(cd "$AUTOMETTA_ESCALATIONS" && find . | LC_ALL=C sort)"
   [[ -n "$before" && "$before" == "$after" ]] || fail "read_only: census changed the escalations folder"
+  [[ -n "$tree_before" && "$tree_before" == "$tree_after" ]] || fail "read_only: census created or removed a file or directory under the escalations folder"
 }
 
 case_regress_verbs() {
@@ -212,7 +237,7 @@ case_docs() {
   grep -qF 'scripts/escalations.sh census --days' <<<"$section" || fail "docs: the tick-loop Escalations section does not name scripts/escalations.sh census --days"
 }
 
-cases=(rows ack-note window home empty malformed usage read-only regress-verbs skill docs)
+cases=(rows ack-note window home empty malformed tabs usage read-only regress-verbs skill docs)
 # AUTOMETTA-CONTRACT-END
 
 selected=("${cases[@]}")
