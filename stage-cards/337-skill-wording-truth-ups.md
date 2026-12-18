@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 handles bounded prose edits to three skills against a frozen test. Opus 5.5 reads the diff against each approved scope and the constraints the test cannot measure. Both use subscriptions.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 18 December 2026, pool-a.review, read-only without execution. No contradiction found. The frozen test covers the wording in part; criteria assign placement, preserved sections and authority limits to the verifier's diff review.
 - **Path claims:** skills/yolo/SKILL.md, skills/autometta-card-review/SKILL.md, skills/autometta-run-design/SKILL.md, scripts/skill-wording-truth-ups-contract-smoke.sh
 
 ## Surfacing concern

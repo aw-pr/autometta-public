@@ -21,7 +21,7 @@
 - **Path claims:** scripts/card-test.sh, scripts/card-test-phase-and-tmux-gap-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 implements a bounded change to one Python-in-bash script. Opus 5.5 verifies the evidence grammar and the diff from the other family and can run the real Codex sandbox launcher from its host seat. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 18 December 2026, pool-a.review, read-only without execution. Resolved the conflict between criterion 4 and the tmux GAP by naming the two refusal forms as its only exception.
 
 ## Surfacing concern
 
@@ -114,7 +114,7 @@ The verifier checks each criterion except those declared in `Operator criteria`.
    - the same command
    
    It runs `scripts/card-test.sh SUBSCRIBER CARD` from the candidate and records the codex-cli, tmux and macOS versions. Expect `check-1` and `check-2` PASS, `sandbox-check-1` GAP and `sandbox-check-2` FAIL, both carrying `error creating` and the socket note. If the sandbox now prints a different refusal, record the exact bytes and fail this criterion, so that the operator decides the grammar. If the launcher cannot start, that is an environment gap and does not earn PASS.
-4. The verifier runs `git diff <dispatch-base-sha> -- scripts/card-test.sh` with the recorded SHA and `nl -ba scripts/card-test.sh`. It cites the lines that tag each phase in the table, including launch, which no frozen case triggers. It confirms that a `FileNotFoundError` or `PermissionError` anywhere in the sandbox launcher's run, its process-group kill included, still becomes `WARN sandbox`, that the tmux branch compares the cause literally and fullmatches one line, and that the 1000-byte boundary and marker removal are untouched. It rejects any change that turns a FAIL into PASS, GAP or WARN, any widened evidence boundary, and any change outside the two Path claims. Anything else the verifier finds goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
+4. The verifier runs `git diff <dispatch-base-sha> -- scripts/card-test.sh` with the recorded SHA and `nl -ba scripts/card-test.sh`. It cites the lines that tag each phase in the table, including launch, which no frozen case triggers. It confirms that a `FileNotFoundError` or `PermissionError` anywhere in the sandbox launcher's run, its process-group kill included, still becomes `WARN sandbox`, that the tmux branch compares the cause literally and fullmatches one line, and that the 1000-byte boundary and marker removal are untouched. It rejects any change that turns a FAIL into PASS or WARN, any change that turns a FAIL into GAP other than the two exact tmux refusal forms under the declared cause that criterion 1 freezes, any widened evidence boundary, and any change outside the two Path claims. Anything else the verifier finds goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
 
 ## Contract test
 
