@@ -12,7 +12,7 @@
 - **Proposal:** P-20261117-046c
 - **Capabilities:** orchestration
 - **Depends on:** 334-escalation-recovery-display
-- **Dispatch:** serial
+- **Dispatch:** stacked
 - **Worker effort:** medium
 - **Verifier effort:** high
 - **Verifier panel:** false
