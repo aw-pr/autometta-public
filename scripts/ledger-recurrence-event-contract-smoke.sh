@@ -185,6 +185,41 @@ case_hand_lines() {
   refused hand_lines "$bad" "lint of a recurred line with no evidence" 1 env PROPOSALS_LEDGER_PATH="$bad" "$sh" lint
 }
 
+case_empty_evidence() {
+  local l="$tmp/empty.jsonl" value
+  seed "$l"
+  recur_ok empty_evidence "$l" "$p_prop" --evidence 'fixture-note#2'
+  for value in '' ','; do
+    refused empty_evidence "$l" "recur with --evidence [$value]" any on "$l" recur "$p_prop" --evidence "$value"
+  done
+}
+
+case_hand_approved() {
+  local l="$tmp/approved.jsonl"
+  seed "$l"
+  hand_recurred "$p_appr" >>"$l"
+  PROPOSALS_LEDGER_PATH="$l" "$sh" lint >/dev/null 2>"$tmp/err" \
+    || fail hand_approved "a recurred line on an approved item does not lint: $(head -n1 "$tmp/err")"
+  [[ "$(field "$l" "$p_appr" 2)" == approved ]] \
+    || fail hand_approved "a recurred line changed approved to [$(field "$l" "$p_appr" 2)]"
+}
+
+case_weekly_review_columns() {
+  local step
+  step="$(awk '/^1\. \*\*Commit, lift, census, then list\.\*\*/ { on = 1 } on && /^2\. / { exit } on { print }' \
+    "$root/skills/autometta-weekly-review/SKILL.md" | tr '\n' ' ' | tr -s ' ')"
+  [[ -n "$step" ]] || fail weekly_review_columns "the weekly review skill has no step 1"
+  grep -Eq 'Then `scripts/proposals\.sh list` prints [^.]*id, status, kind, stage,? (and )?title[^.]*recurrence count\.' <<<"$step" \
+    || fail weekly_review_columns "step 1 does not name the recurrence count after the title in what list prints"
+  local anchor
+  for anchor in 'Chats record proposals as they go' 'continue with `scripts/proposals.sh unlifted`' \
+    'Open every halt, and every kind that repeats on one repo, and read its ack note.' \
+    'A cause recurring across repos is one proposal with every id as evidence.' \
+    'Items already `approved` or `carded` from an earlier week are followed up in step 6 before any new decision is made.'; do
+    grep -Fq "$anchor" <<<"$step" || fail weekly_review_columns "step 1 lost its text: [$anchor]"
+  done
+}
+
 case_list_count() {
   local l="$tmp/count.jsonl" want
   seed "$l"
@@ -306,8 +341,9 @@ case_live_ledger_untouched() {
   [[ "$(file_sum "$live_ledger")" == "$live_before" ]] || fail live_ledger_untouched "memory/proposals.jsonl changed during the run"
 }
 
-cases=(records_on_open refuses_closed status_unchanged hand_lines list_count show_lists_each
-  match_reader unlifted_cites keg_guard usage_and_docs skill_recurrence skill_run_template live_ledger_untouched)
+cases=(records_on_open refuses_closed empty_evidence status_unchanged hand_lines hand_approved list_count
+  show_lists_each match_reader unlifted_cites keg_guard usage_and_docs skill_recurrence skill_run_template
+  weekly_review_columns live_ledger_untouched)
 if [[ $# -gt 0 ]]; then
   [[ " ${cases[*]} " == *" $1 "* ]] || fail "$1" "unknown case"
   cases=("$1" live_ledger_untouched)

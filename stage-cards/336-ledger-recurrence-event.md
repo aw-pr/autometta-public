@@ -19,8 +19,8 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 implements a bounded change to one shell script with an embedded Python reader, its schema and three prose surfaces. Opus 5.5 verifies from the other family, tracing the status rule through every reader. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
-- **Path claims:** scripts/proposals.sh, schemas/proposals-ledger.json, skills/autometta-learning-log/SKILL.md, docs/learning-log.md, MANUAL.md, bin/autometta, scripts/ledger-recurrence-event-contract-smoke.sh
+- **Cold read:** GPT-6.1 Sol, 18 December 2026, pool-c.review, read-only without execution. Resolved: this card now owns the weekly-review column sentence, the frozen cases are named as coverage rather than the whole contract, empty evidence and a recurrence on an approved item are frozen, and the two remaining boundaries go to the verifier by name.
+- **Path claims:** scripts/proposals.sh, schemas/proposals-ledger.json, skills/autometta-learning-log/SKILL.md, docs/learning-log.md, MANUAL.md, bin/autometta, scripts/ledger-recurrence-event-contract-smoke.sh, skills/autometta-weekly-review/SKILL.md
 
 ## Surfacing concern
 
@@ -60,6 +60,7 @@ approve, card or close anything.
 - `docs/learning-log.md` (The record; One ledger, written from the tree that owns it)
 - `MANUAL.md` (the `autometta proposals <verb> [args]` row)
 - `bin/autometta` (the `autometta proposals` usage line)
+- `skills/autometta-weekly-review/SKILL.md` (procedure step 1, the sentence on what `scripts/proposals.sh list` prints)
 
 Do not read anything else unless you need to; keep your context lean.
 
@@ -109,10 +110,18 @@ All files listed here must be created or modified. Paths are relative to repo ro
    `autometta proposals <verb> [args]` row of `MANUAL.md`. In the launcher's
    usage line `autometta proposals <add|...|lint>`, add `recur` between two
    other verbs, never first or last.
+6. `skills/autometta-weekly-review/SKILL.md`: in procedure step 1, the
+   sentence that says what `scripts/proposals.sh list` prints ("one per
+   line: id, status, kind, stage and title") also names the recurrence
+   count, as the last field after the title. Nothing else in that skill
+   changes. Card 335 edits a different paragraph of the same step (it
+   replaces the escalations census snippet and the sentence describing its
+   output). Leave that census paragraph exactly as you find it, whichever
+   card lands first.
 
 ## Constraints
 
-Ledger grammar. A row is one rule; the frozen smoke has at least one case per row.
+Ledger grammar. A row is one rule, and every row binds the candidate. The frozen smoke covers each row; criterion 3 names the boundaries the verifier exercises by hand.
 
 | Element | Rule |
 |---|---|
@@ -135,7 +144,8 @@ Ledger grammar. A row is one rule; the frozen smoke has at least one case per ro
   scripts call `proposals.sh match`. No file under `scripts/lib/` reads the
   ledger.
 - Do not edit `scripts/proposals-smoke.sh`; it must stay green as it is.
-  Do not edit `skills/autometta-weekly-review/SKILL.md` (card 335 owns it).
+  In `skills/autometta-weekly-review/SKILL.md` change only the sentence
+  named in deliverable 6.
 - Never write `memory/proposals.jsonl`. Every test run sets
   `PROPOSALS_LEDGER_PATH` to a temporary file. Never rewrite or reorder an
   existing ledger line.
@@ -165,17 +175,21 @@ Ledger grammar. A row is one rule; the frozen smoke has at least one case per ro
 The verifier checks each criterion except those declared in `Operator criteria`. Failure of any criterion assigned to the verifier is a failure of the stage.
 
 1. Both seats run Check 1 from the checkout root. It must exit 0 on the
-   candidate and print `PASS: 336-ledger-recurrence-event`. Its thirteen cases
-   are the whole of the executable contract for deliverables 1 to 5: the
-   verb records on proposed, approved and carded items with exactly the
+   candidate and print `PASS: 336-ledger-recurrence-event`. Its sixteen cases
+   are the frozen coverage of deliverables 1 to 6, not the whole contract:
+   the verb records on proposed, approved and carded items with exactly the
    given fields; it is refused on rejected, merged, landed, dismissed and
-   unknown ids and without evidence or an agent; status, stage and the next
-   transition are unchanged by a recurrence; `lint` accepts and refuses
-   hand-written lines per the table; `list` shows six fields and the count;
+   unknown ids, without evidence or an agent, and with an empty or
+   comma-only `--evidence` value, writing nothing; status, stage and the
+   next transition are unchanged by a recurrence; `lint` accepts and refuses
+   hand-written lines per the table, and a hand-written recurrence on an
+   approved item lints and leaves it `approved`; `list` shows six fields and the count;
    `show` prints each recurrence; `match` keeps a lesson after a recurrence;
    `unlifted` treats recurrence evidence as a citation; a packaged copy
    refuses `recur`; usage, launcher, manual, doc table and schema name the
-   event; the skill's two passages are updated; the checkout's ledger is
+   event; the learning-log skill's two passages are updated; the
+   weekly-review step 1 sentence names the recurrence count after the title
+   and the step's other fixed text is still there; the checkout's ledger is
    unchanged.
 2. Both seats run Checks 2 to 6. Each must exit 0 on the candidate, as it
    does on the base.
@@ -186,29 +200,41 @@ The verifier checks each criterion except those declared in `Operator criteria`.
    grammar row to the changed lines. It fails the stage on any path that
    lets a `recurred` event set, reopen or close a status, on a reader that
    still takes the newest line as the status, or on an edit under
-   `scripts/lib/` or to `scripts/tick.sh`.
+   `scripts/lib/` or to `scripts/tick.sh`. A Deliverables or grammar row the
+   candidate violates fails the stage when the verifier shows it with a
+   reproducing command, frozen case or not. The verifier exercises two rows
+   by hand on a temporary ledger (`PROPOSALS_LEDGER_PATH` set, never the real
+   one) and records the commands: `recur` with a malformed `--stage` (for
+   example `Bad Stage`) or `--run` (for example `20261201-0900`) is refused
+   and writes nothing (Optional fields row); and a hand-written `recurred`
+   line carrying a field only a `proposed` event may carry (for example
+   `title`) fails `lint` (Optional fields row).
 4. The verifier reads the diff of `skills/autometta-learning-log/SKILL.md`,
-   `docs/learning-log.md`, `MANUAL.md` and `bin/autometta` against
-   deliverables 3 to 5. It also reads the two schema descriptions against
+   `docs/learning-log.md`, `MANUAL.md`, `bin/autometta` and
+   `skills/autometta-weekly-review/SKILL.md` against deliverables 3 to 6,
+   and fails the stage on any weekly-review change beyond the one sentence
+   in deliverable 6. It also reads the two schema descriptions against
    the grammar table. It fails the stage on a statement the code
    contradicts, for example that a recurrence changes a status or may be
    recorded on a closed item, or that `--run` takes a yolo log id.
 
-These are the complete cases. Anything further the verifier finds goes in
-`additional_findings` as a proposed follow-up with its reproduction, and
-fails the stage only when it breaks a listed case or another criterion.
+The frozen cases and the rows named in criterion 3 are the listed cases.
+Anything else the verifier finds goes in `additional_findings` as a proposed
+follow-up with its reproduction. It fails the stage only when it breaks a
+listed case, a Deliverables or grammar row (shown with a reproducing
+command) or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/ledger-recurrence-event-contract-smoke.sh`
-- **Assertions digest:** `sha256:acce518803108e5435239c33a6f0aae476c7e63faa2feeafd329e3319845843e`
-- **Oracle proof:** At `69c2a725`, `bash scripts/ledger-recurrence-event-contract-smoke.sh` exits 1 at `records_on_open: recur on P-... failed: proposals: unknown verb: recur`. Each case run alone at the base is red for its own reason: the verb cases at `unknown verb: recur`; `hand_lines` at the schema enum refusing `recurred`; `match_reader` at `match lost the lesson after a recurrence: []` after its control returned the lesson; `keg_guard` at its PROPOSALS_LEDGER_PATH control; `usage_and_docs` at the usage line; `skill_recurrence` at the old sentence; `skill_run_template` at `--run <run-id>`. `live_ledger_untouched` passes. A scratch stand-in of deliverables 1 to 5 passed every case. Each of 17 mutants of it failed its targeted case, including: recurrence taken as the newest status; a permissive `recurred` status; stage taken from a recurrence; recurrence legal from closed items; no count column; a count of all events; unlifted ignoring recurrences; the guard skipping `recur`; stage and run dropped; evidence optional; recur writing `approved`; and each prose deliverable reverted.
+- **Assertions digest:** `sha256:e09706c4a33e00fe1636232b342e8821aed52d80b1fe9f0215fa9357a584cb6b`
+- **Oracle proof:** At `69c2a725`, `bash scripts/ledger-recurrence-event-contract-smoke.sh` exits 1 at `records_on_open: recur on P-... failed: proposals: unknown verb: recur`. Each case run alone at the base is red for its own reason: the verb cases at `unknown verb: recur`; `hand_lines` at the schema enum refusing `recurred`; `match_reader` at `match lost the lesson after a recurrence: []` after its control returned the lesson; `keg_guard` at its PROPOSALS_LEDGER_PATH control; `usage_and_docs` at the usage line; `skill_recurrence` at the old sentence; `skill_run_template` at `--run <run-id>`; `weekly_review_columns` at the five-field sentence. `empty_evidence` and `hand_approved` are red on the base at their controls (`unknown verb: recur`; the enum), so each was also shown red against a single-gate mutant of the stand-in: the reader accepting empty evidence strings fails `empty_evidence` at `--evidence [,]` accepted; `list` taking the newest line as status fails `hand_approved` at `changed approved to [recurred]`. The empty `--evidence ''` value has two gates (the verb's check and the reader's non-empty list), so removing only the verb check leaves the case green by design. `live_ledger_untouched` passes. A scratch stand-in of deliverables 1 to 6 passed every case. Removing the weekly-review sentence change or the step's final sentence fails `weekly_review_columns`. Each of 17 earlier mutants of it failed its targeted case, including: recurrence taken as the newest status; a permissive `recurred` status; stage taken from a recurrence; recurrence legal from closed items; no count column; a count of all events; unlifted ignoring recurrences; the guard skipping `recur`; stage and run dropped; evidence optional; recur writing `approved`; and each prose deliverable reverted.
 - **Residual risk:** The older-build behaviour is documented, not tested. The cutover in Constraints is an orchestrator step. Only `--role orchestrator` is exercised for `match`; the worker, verifier and author roles share the same loader.
 - **Preparation receipt:** Harness card. Shared exit-status baseline at `69c2a725`: 200 of 218 smokes exit 0, Checks 3 to 6 among them. Check 2 is not in that baseline; it exits 0 on the base when run alone and in the card-test replay. Seat check, claims closure, base red per case, stand-in green, mutant controls and regression rehearsal done in the lane. Rehearsal against the stand-in: `proposals-smoke.sh`, `lesson-lookup-and-ledger-guard`, `canonical-ledger`, `orchestration-lessons`, `live-lesson-lookup`, `claims-lessons`, `wake-owner-handoff`, `lesson-outcomes` and `lesson-receipts-core` all exit 0, as on the base. The parent records the cold read, both seat replays and preparation usage before queueing.
 
 ## Out of scope
 
-- `skills/autometta-weekly-review/SKILL.md`: its step 1 describes the five `list` columns. Card 335 owns that file; the line is reported to the parent.
+- Every part of `skills/autometta-weekly-review/SKILL.md` other than deliverable 6, in particular the census paragraph of step 1, which card 335 edits.
 - Converting existing duplicate proposals into recurrences, or rewriting any ledger line.
 - Ranking `match` lessons or `list` order by recurrence count, a `list --status recurred` filter, and carrying recurrences across a `merge`.
 - `scripts/proposals-smoke.sh`, the yolo and escalations skills, and anything under `scripts/lib/`.
