@@ -543,9 +543,11 @@ Unreadable facts are marked `unavailable`, with no zero substituted for missing
 data.
 
 Use `scripts/escalations.sh list` to list pending ids oldest first,
-`scripts/escalations.sh show <id>` to read one, and
+`scripts/escalations.sh show <id>` to read one,
 `scripts/escalations.sh ack <id> [note]` to append a note and acknowledgement
-timestamp and move it to `processed/`. Writes also send a desktop notification;
+timestamp and move it to `processed/`, and `scripts/escalations.sh census --days N`
+to list processed escalations created in the last N days.
+Writes also send a desktop notification;
 set `AUTOMETTA_NOTIFY=0` to disable it. Notification failures leave the file
 available. Controller escalations write separate `controller-blocking` or
 `controller-nonblocking` files; a blocking escalation's halt is also reported

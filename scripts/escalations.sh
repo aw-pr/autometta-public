@@ -297,6 +297,106 @@ escalations_scan() (
   return "$result"
 )
 
+escalations_census() {
+  local dir="$1"
+  shift
+  python3 -B - "$dir/processed" "$@" <<'PY'
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+
+def census_row(path, escalation_id):
+    lines = path.read_text(encoding="utf-8").split("\n")
+    if lines[0] != "---":
+        raise ValueError("missing front matter")
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        raise ValueError("unclosed front matter") from None
+
+    fields = {}
+    for line in lines[1:end]:
+        key, separator, value = line.partition(":")
+        key, value = key.strip(), value.strip()
+        if not separator or not key:
+            raise ValueError("invalid front matter line")
+        if key in fields:
+            raise ValueError("repeated front matter key")
+        fields[key] = json.loads(value) if value.startswith('"') else value
+
+    kind, repo = fields.get("kind"), fields.get("repo")
+    if not kind or not repo:
+        raise ValueError("missing kind or repo")
+    body = lines[end + 1:]
+    headline = next((line for line in body if line.strip()), None)
+    if headline is None:
+        raise ValueError("missing headline")
+
+    note_start = len(body)
+    for index, line in enumerate(body):
+        if line.startswith("acked: "):
+            note_start = index + 1
+    note = "\n".join(body[note_start:])
+    proposals = dict.fromkeys(re.findall(r"P-[0-9]{8}-[0-9a-f]{4}", note))
+
+    repo = os.path.basename(repo.rstrip("/")) or "/"
+    columns = [field.replace("\t", " ") for field in (kind, repo, headline)]
+    columns.extend((escalation_id, ",".join(proposals) or "-"))
+    if any("\n" in field or "\r" in field or "\t" in field for field in columns):
+        raise ValueError("field contains a row delimiter")
+    return "\t".join(columns).encode("utf-8")
+
+
+args = sys.argv[2:]
+if len(args) == 2 and args[0] == "--days" and re.fullmatch(r"[0-9]+", args[1]):
+    days = args[1].lstrip("0")
+else:
+    days = ""
+if not days or len(days) > 4:
+    print("Usage: escalations.sh census --days N (1..9999)", file=sys.stderr)
+    sys.exit(2)
+
+cutoff = datetime.now(timezone.utc) - timedelta(days=int(days))
+rows = []
+result = 0
+try:
+    paths = list(Path(sys.argv[1]).iterdir())
+except FileNotFoundError:
+    sys.exit(0)
+except OSError as error:
+    print(f"census: {error}", file=sys.stderr)
+    sys.exit(1)
+
+for path in paths:
+    if not path.name.endswith(".md"):
+        continue
+    escalation_id = path.name[:-3]
+    try:
+        if path.is_dir():
+            continue
+        stamp = re.match(r"[0-9]{8}T[0-9]{6}Z", escalation_id)
+        if not stamp:
+            raise ValueError("missing creation stamp")
+        created = datetime.strptime(stamp.group(), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        if created < cutoff:
+            continue
+        if not path.is_file():
+            raise ValueError("unreadable file")
+        rows.append(census_row(path, escalation_id))
+    except (OSError, ValueError) as error:
+        print(f"census: malformed {escalation_id}: {error}", file=sys.stderr)
+        result = 1
+
+for row in sorted(rows):
+    sys.stdout.buffer.write(row + b"\n")
+sys.exit(result)
+PY
+}
+
 escalations_main() {
   local command="${1:-}" id="${2:-}" note="${3:-}" dir path
   dir="$(escalations_dir)" || return 1
@@ -326,8 +426,11 @@ escalations_main() {
         rm -f "$dir/.episodes/$id.md.json" "$dir/pending/.episodes/$id.md.json" || true
       fi
       ;;
+    census)
+      escalations_census "$dir" "${@:2}"
+      ;;
     *)
-      printf 'Usage: escalations.sh list | show <id> | ack <id> [note]\n' >&2
+      printf 'Usage: escalations.sh list | show <id> | ack <id> [note] | census --days N\n' >&2
       return 2
       ;;
   esac
