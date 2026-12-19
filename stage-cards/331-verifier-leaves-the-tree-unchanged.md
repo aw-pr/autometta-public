@@ -85,7 +85,7 @@ Do not read anything else unless you need to; keep your context lean.
 
 The verifier checks each criterion except those declared in `Operator criteria`. Failure of any criterion assigned to the verifier is a failure of the stage.
 
-1. Frozen contract. Seat: verifier, on the host. Command: `bash scripts/verifier-leaves-the-tree-unchanged-contract-smoke.sh` exits 0, prints the complete PASS line with 15 cases, and the frozen block's digest matches the one recorded below. These cases are the frozen coverage:
+1. Frozen contract. Seat: verifier, on the host. Command: `bash scripts/verifier-leaves-the-tree-unchanged-contract-smoke.sh` exits 0, prints the complete PASS line with 16 cases, and the frozen block's digest matches the one recorded below. These cases are the frozen coverage:
    - Modified, deleted, untracked, mode-changed and committed changes under PASS.
    - An empty commit that moves only `HEAD`, named as `HEAD` with no path and no commit id.
    - A file git cannot read, refused with `comparison unavailable`.
@@ -96,8 +96,9 @@ The verifier checks each criterion except those declared in `Operator criteria`.
    - The object-store cost case.
    - The kept reassessment guard.
    - The fingerprint control.
+   - The paragraph of `docs/tick-loop.md` that begins `**Automatic retry.**` names `verifier_changed_tree` in backticks.
 
-   On the base it fails: nine changed-tree cases report the stage `completed` or `verifier_failed`, not `stalled`.
+   On the base it fails: nine changed-tree cases report the stage `completed` or `verifier_failed`, not `stalled`, and the docs case reports that the retry paragraph does not name the marker.
 2. Regression. Seat: verifier, on the host. Every `green` Check above exits 0 on the candidate, run one at a time. Also run `bash scripts/stacked-start-contract-smoke.sh`, as amended under Open decision 1, and `bash scripts/fix-loop-contract-smoke.sh`. Each takes four to seven minutes, which is why neither is a Check, and each must exit 0. `scripts/landing-dispatch-smoke.sh` already fails on the base (`missing log line: worker 02-next`). It is not a criterion, and an unchanged failure there is not a candidate defect.
 3. Diff review against Deliverables and Constraints. Seat: verifier. Command: `git diff <dispatch base> HEAD` over the Path claims. Confirm each of the following:
    - The record is taken in the tick at the dispatch site, before `spawn_verifier_for_stage`, and skipped for a stage with a `reassessment` record.
@@ -106,7 +107,7 @@ The verifier checks each criterion except those declared in `Operator criteria`.
    - The comparison runs before the FAIL/PASS split.
    - The refusal makes no commit, ref or worktree change, counts one failure through the same call the other stall paths make at the dispatch base, exactly once, writes path names only, and marks the stage terminal.
    - A missing record skips the comparison with a log line, and a failed fresh listing refuses.
-   - The docs paragraph says the same as the code, and the paragraph of `docs/tick-loop.md` that begins `**Automatic retry.**` names `verifier_changed_tree` in backticks.
+   - The docs paragraph says the same as the code, and the `**Automatic retry.**` paragraph gains only `verifier_changed_tree`.
    - No file outside Path claims changed.
 
    Exercise two rows by hand in a scratch copy, since no frozen case covers them:
@@ -118,9 +119,9 @@ The verifier checks each criterion except those declared in `Operator criteria`.
 ## Contract test
 
 - **Test file:** `scripts/verifier-leaves-the-tree-unchanged-contract-smoke.sh`
-- **Assertions digest:** `sha256:6364158426aed8c1f5c9349b5b6eb42d3b5d8d39ab7005858816e74df71ca38b`
-- **Oracle proof:** At `69c2a725` (code unchanged at lane tip `fa0090d0`) the smoke exits 1. Eight changed-tree cases fail at the first assertion of `expect_refused`: the seven PASS-verdict cases, `changed-head-only` and `changed-redispatch` among them, report `the stage is 'completed', not stalled, after the verifier changed the tree`, and `changed-fail-verdict` reports `'verifier_failed'`. `changed-unlistable` fails at its first assertion, `a tree that could not be listed is 'completed/'`. The other six cases pass on the base. Reachability: every case drives the real `_process_repo_locked` and has a setup `die` for each step, which never fired. On the base every changed case reached landing (status `completed`) or the FAIL path (`verifier_failed`). In `changed-redispatch` the base re-dispatched the verifier and then landed its edit.
-- **Positive proof:** A scratch stand-in of Deliverables 1 to 3 ran all 15 cases green. Seventeen mutants of the stand-in, each skipping one rule, each turned the case aimed at it red:
+- **Assertions digest:** `sha256:a3d68ee3169d9fa5c0dcc2f0432ddce062c1b8f0ae99f44033ab31ee9d557cea`
+- **Oracle proof:** At `69c2a725` (code unchanged at lane tip `fa0090d0`) the smoke exits 1. Eight changed-tree cases fail at the first assertion of `expect_refused`: the seven PASS-verdict cases, `changed-head-only` and `changed-redispatch` among them, report `the stage is 'completed', not stalled, after the verifier changed the tree`, and `changed-fail-verdict` reports `'verifier_failed'`. `changed-unlistable` fails at its first assertion, `a tree that could not be listed is 'completed/'`. `docs-retry-paragraph` fails at `the Automatic retry paragraph of docs/tick-loop.md does not name verifier_changed_tree in backticks`, checked at lane tip `2cf220ac`. The other six cases pass on the base. Reachability: every case drives the real `_process_repo_locked` and has a setup `die` for each step, which never fired. On the base every changed case reached landing (status `completed`) or the FAIL path (`verifier_failed`). In `changed-redispatch` the base re-dispatched the verifier and then landed its edit.
+- **Positive proof:** A scratch stand-in of Deliverables 1 to 3 ran all 16 cases green, with the marker added to the retry paragraph. Seventeen mutants of the stand-in, each skipping one rule, each turned the case aimed at it red:
   - Ignored output compared: `controls-land`.
   - Always refuse: `controls-unchanged`.
   - Reassessment guard bypassed: `reassessed-guard-kept`.

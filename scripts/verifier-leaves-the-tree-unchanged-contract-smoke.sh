@@ -520,8 +520,19 @@ case_fingerprint_control() {
   [[ "$(fingerprint "$dir")" != "$a" ]] || fail "$name: fingerprint missed an index flag change"
 }
 
+# The retry paragraph names every terminal marker, so a stage stopped this
+# way is never retried blindly by a reader of the docs.
+case_docs_retry_paragraph() {
+  local paragraph
+  paragraph="$(awk '/^\*\*Automatic retry\.\*\*/ { p = 1 } p && /^$/ { exit } p' "$root/docs/tick-loop.md")"
+  [[ -n "$paragraph" ]] || fail "$name: docs/tick-loop.md has no paragraph that begins **Automatic retry.**"
+  grep -Fq '`verifier_changed_tree`' <<<"$paragraph" \
+    || fail "$name: the Automatic retry paragraph of docs/tick-loop.md does not name verifier_changed_tree in backticks"
+}
+
 all_cases=(changed-modified changed-deleted changed-untracked changed-mode changed-committed changed-head-only changed-unlistable changed-fail-verdict
-  changed-redispatch compat-no-record controls-land controls-unchanged cost-no-objects reassessed-guard-kept fingerprint-control)
+  changed-redispatch compat-no-record controls-land controls-unchanged cost-no-objects reassessed-guard-kept fingerprint-control
+  docs-retry-paragraph)
 selected=()
 for name in "${all_cases[@]}"; do
   if [[ -z "$only" || "$name" == "$only" || "${name%%-*}" == "$only" ]]; then selected+=("$name"); fi
