@@ -4494,6 +4494,18 @@ fix_loop_spend() {
   printf '%s\n' "$spent"
 }
 
+fix_loop_forecast_reason() {
+  local repo="$1" yaml="$2" stage="$3" row="$4" spent="$5" offset remaining forecast
+  offset="$(jq -er '.fix_loop.cost_offset' <<<"$row")" || return 1
+  remaining="$(jq -er --argjson spent "$spent" '.fix_loop.allowance_tokens - $spent' <<<"$row")" || return 1
+  forecast="$(python3 -B "$script_dir/lib/attempt_ledger.py" fix-loop-forecast "$repo" "$stage" "$offset" "$remaining")" || return 1
+  if jq -e '. != null and .remaining_tokens < .projected_tokens' <<<"$forecast" >/dev/null; then
+    state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fix_loop.forecast = $forecast' \
+      --arg id "$stage" --argjson forecast "$forecast" || return 1
+    echo forecast
+  fi
+}
+
 fix_loop_spawn_fixer() {
   local repo="$1" stage="$2" prior_pid
   prior_pid="$(fix_loop_row "$repo/state/state.yaml" "$stage" | jq -r '.fixer_pid // empty')" || prior_pid=unknown
@@ -4507,7 +4519,7 @@ fix_loop_spawn_fixer() {
 # Opening classification and decisions inside an open loop share this
 # referee hand-off.
 fix_loop_referee_handoff() {
-  local repo="$1" stage="$2" trigger="$3" yaml="$1/state/state.yaml" row result next path spent rc=0
+  local repo="$1" stage="$2" trigger="$3" yaml="$1/state/state.yaml" row result next path spent reason rc=0
   local pc_tick_repair=true
   local -x AUTOMETTA_REPAIR_SESSION=autometta-tick AUTOMETTA_ACTOR=autometta-tick
   if ! declare -F pc_referee_locked >/dev/null; then
@@ -4537,6 +4549,10 @@ fix_loop_referee_handoff() {
   path="$repo/state/uat/$stage/referee/$(jq -r .referee_round <<<"$row")"
   if [[ "$next" == fix ]]; then
     jq -e '(.fixer_round // 0) < .fix_loop.rounds_limit' <<<"$row" >/dev/null || { echo park; return; }
+    reason="$(fix_loop_forecast_reason "$repo" "$yaml" "$stage" "$row" "$spent")" || { echo park; return; }
+    if [[ -n "$reason" ]]; then
+      echo "$reason"; return
+    fi
     if ! pc_fixer_dispatch_gate "$repo" "$yaml" "$stage" >&2; then
       if [[ "${start_tick_kind:-work}" == idle ]]; then
         echo held
@@ -4562,7 +4578,7 @@ fix_loop_referee_handoff() {
 fix_loop_close() {
   local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5" row opened rounds
   case "$reason" in
-    passed|allowance|rounds-spent|no-progress|class|dispute|blocked|no-envelope|fixer-timeout|fix-refused) ;;
+    passed|allowance|forecast|rounds-spent|no-progress|class|dispute|blocked|no-envelope|fixer-timeout|fix-refused) ;;
     *) log "invalid fix loop stop reason for $stage: $reason"; return 1 ;;
   esac
   row="$(fix_loop_row "$yaml" "$stage")" || return 1
@@ -4572,7 +4588,8 @@ fix_loop_close() {
   state_apply_json "$yaml" '
     (.stages[] | select(.id == $id)) |= (
       .fix_loop |= (.state = "closed" | .reason = $reason | .spend_tokens = $spent
-        | del(.collection, .fixer_timed_out, .failure_streaks))
+        | del(.collection, .fixer_timed_out, .failure_streaks)
+        | if $reason == "forecast" then . else del(.forecast) end)
       | if $reason == "passed" then . else .status = "verifier_failed" end)
     | if .current_stage == $id and $reason != "passed" then .current_stage = null else . end' \
     --arg id "$stage" --arg reason "$reason" --argjson spent "$spent" || return 1
@@ -4582,8 +4599,9 @@ fix_loop_close() {
     stage_record_failure "$repo" "$yaml" "$stage" || return 1
   fi
   fix_loop_event "$repo" "$stage" "$opened" fix_loop_closed \
-    "$(jq -nc --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" \
-      '{reason:$reason, rounds:$rounds, spend_tokens:$spend}')"
+    "$(jq -c --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" \
+      '{reason:$reason, rounds:$rounds, spend_tokens:$spend}
+        + (if $reason == "forecast" then {forecast:.fix_loop.forecast} else {} end)' <<<"$row")"
   log "stage $stage closed its fix loop: $reason ($rounds rounds, $spent tokens)"
 }
 
@@ -4613,6 +4631,7 @@ fix_loop_stop() {
         held) start_tick_kind=idle; return 0 ;;
         open) return 0 ;;
         allowance) reason=allowance ;;
+        forecast) reason=forecast ;;
       esac
       row="$(fix_loop_row "$yaml" "$stage")" || return 1
       spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 1
@@ -4871,6 +4890,11 @@ fix_loop_drive() {
   fi
 
   reason="$(fix_loop_stop_reason "$row" "$spent" true)" || return 1
+  if [[ -n "$reason" ]]; then
+    fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" "$reason" "$spent"
+    return
+  fi
+  reason="$(fix_loop_forecast_reason "$repo" "$yaml" "$stage" "$row" "$spent")" || return 1
   if [[ -n "$reason" ]]; then
     fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" "$reason" "$spent"
     return

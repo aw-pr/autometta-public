@@ -317,8 +317,19 @@
               "allowance_tokens": {"type": "integer", "minimum": 0},
               "spend_tokens": {"type": "integer", "minimum": 0},
               "reason": {
-                "enum": [null, "passed", "rounds-spent", "allowance", "no-progress", "class", "dispute",
+                "enum": [null, "passed", "rounds-spent", "allowance", "forecast", "no-progress", "class", "dispute",
                          "blocked", "no-envelope", "fix-refused", "fixer-timeout"]
+              },
+              "forecast": {
+                "type": "object",
+                "required": ["remaining_tokens", "projected_tokens", "fixer_tokens", "verifier_tokens"],
+                "additionalProperties": false,
+                "properties": {
+                  "remaining_tokens": {"type": "integer"},
+                  "projected_tokens": {"type": "integer"},
+                  "fixer_tokens": {"type": "integer"},
+                  "verifier_tokens": {"type": "integer"}
+                }
               },
               "cost_offset": {"type": "integer", "minimum": 0},
               "failure_streaks": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},

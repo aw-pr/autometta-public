@@ -59,8 +59,19 @@
         "properties": {
           "source": {"const": "live"},
           "reason": {
-            "enum": ["passed", "rounds-spent", "allowance", "no-progress", "class", "dispute",
+            "enum": ["passed", "rounds-spent", "allowance", "forecast", "no-progress", "class", "dispute",
                      "blocked", "no-envelope", "fix-refused", "fixer-timeout"]
+          },
+          "forecast": {
+            "type": "object",
+            "required": ["remaining_tokens", "projected_tokens", "fixer_tokens", "verifier_tokens"],
+            "additionalProperties": false,
+            "properties": {
+              "remaining_tokens": {"type": "integer"},
+              "projected_tokens": {"type": "integer"},
+              "fixer_tokens": {"type": "integer"},
+              "verifier_tokens": {"type": "integer"}
+            }
           },
           "rounds": {"$ref": "#/$defs/count"},
           "spend_tokens": {"$ref": "#/$defs/count"}

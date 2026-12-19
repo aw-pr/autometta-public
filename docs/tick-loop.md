@@ -862,6 +862,19 @@ sums recorded `total_tokens` for the stage's `fixer`, `verifier` and
 `referee` rows written since the loop opened. A dispatch in flight may
 finish past the allowance.
 
+Before starting a fixer round, including one following a referee's `fix`
+ruling, the tick checks for a `forecast` stop after the existing stop checks.
+It projects the stage's largest recorded fixer charge since the loop opened
+plus its largest recorded verifier charge in the entire cost log (zero if
+there is none). Only non-negative integer token counts are used. With no
+valid fixer row since opening, including the first round, there is no
+projection and the usual rules apply. When the allowance minus recorded loop
+spend is strictly less than the projection, the loop stops before starting the
+round. Equality permits
+the round. The stage's `fix_loop.forecast` and the `fix_loop_closed` attempt
+ledger event record `remaining_tokens`, `projected_tokens`, `fixer_tokens`
+and `verifier_tokens`.
+
 The opening FAIL and rounds inside the loop leave the consecutive failure
 count and escalations alone. An unsuccessful stop leaves the stage
 `verifier_failed`, preserves its work and counts and escalates once. A PASS
@@ -870,7 +883,7 @@ dispatch. Current repair ownership by a chat, or a refusal by an existing
 dispatch gate, holds the round. The tick claims each round as
 `autometta-tick` and releases it when collection finishes or the loop stops.
 
-Unsuccessful stop reasons are evaluated in this order:
+The other unsuccessful stop reasons are evaluated in this order:
 
 1. `allowance` when recorded spend has reached the allowance.
 2. `rounds-spent` when the cumulative ceiling bars the next round. An

@@ -37,7 +37,7 @@ fix round is in flight, the tick refuses the round's reassessment because the
 card changed and closes the loop as `fix-refused`. What reaches the chat is
 what the loop leaves, in four forms:
 
-- **A stage that left the loop** (stop reasons such as `allowance`,
+- **A stage that left the loop** (stop reasons such as `allowance`, `forecast`,
   `rounds-spent`, `no-progress`, `class`, `dispute`, `blocked`, `no-envelope`,
   `fixer-timeout` or `fix-refused`): read the stage's attempt record,
   `state/uat/<stage>/attempts.jsonl`, diagnose from it and work it under the
