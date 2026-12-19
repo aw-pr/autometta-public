@@ -93,7 +93,7 @@ autometta proposals add --agent "$(agent-whoami --model '<model id>')" \
   --target <autometta path>[,<path>] \
   --change "<what happened and what it cost; what to change; why>" \
   --evidence <ref>[,<ref>] \
-  [--repo <subscriber registry key>] [--stage <stage-id>] [--run <run-id>] \
+  [--repo <subscriber registry key>] [--stage <stage-id>] [--run run-YYYYMMDD-HHMMSS] \
   [--advice "<one-line check>"] [--applies-to <path>] [--capability <tag>] [--share-advice]
 ```
 
@@ -140,7 +140,8 @@ autometta proposals add --agent "$(agent-whoami --model '<model id>')" \
 - Use `--repo` whenever the observation came from a subscriber. Use the
   filename stem of its subscriber registry entry, usually the repo basename.
   Use `--stage` when one stage shows it and
-  `--run run-YYYYMMDD-HHMMSS` when you know it.
+  `--run run-YYYYMMDD-HHMMSS` when you know it. A yolo log id belongs in
+  `--evidence`; it is not a run id.
 - **advice** is a practical check supported by the evidence. Use one printable
   line of up to 240 UTF-8 bytes. Give it a subscriber-relative file or
   directory with `--applies-to`, an exact card tag with `--capability`, or both.
@@ -172,13 +173,21 @@ autometta proposals add --agent "$(agent-whoami)" --repo emergence-lab \
 
 Look before adding: `autometta proposals list` prints every open item's
 title, and `autometta proposals list --status all | grep -i '<word>'` finds
-closed ones. The ledger has no event that adds evidence to an existing item,
-so:
+closed ones.
 
-- **Same cause, still open:** record it again. Repeat the change as the
-  title and open `--change` with `Recurrence of P-YYYYMMDD-xxxx:`, giving
-  only the new occurrence and its cost. The review merges it into the
-  survivor and counts it; a recurring item is the first one it recommends.
+- **Same cause, still open:** record a recurrence on the proposed, approved
+  or carded item. This adds evidence, is counted by `list` and never changes
+  the status. Use `--note` to describe the new occurrence and its cost.
+
+  ```sh
+  autometta proposals recur <id> --agent "$(agent-whoami)" --evidence <ref>[,<ref>] \
+    [--repo <subscriber registry key>] [--stage <stage-id>] [--run run-YYYYMMDD-HHMMSS] \
+    [--note "<new occurrence and its cost>"]
+  ```
+
+  Evidence citing a verifier artefact lifts its `HARNESS:` lines only when
+  `--repo` names the repo the artefact came from. Without `--repo`, the
+  citation is filed under the Autometta root's own name.
 - **Same cause, already landed or rejected:** record it again and say so. A
   fix that did not hold, or a rejection the new evidence overturns, is what
   the review most needs to see.

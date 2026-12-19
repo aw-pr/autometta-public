@@ -68,7 +68,7 @@ Usage:
   autometta failures (<repo-path> | --fleet) [--json]
   autometta first-attempts <repo-path> [--json] [--since <n>]
   autometta retro-grade [--last N] [--dry-run]
-  autometta proposals <add|list|show|approve|reject|merge|card|land|dismiss|unlifted|lint> [args]
+  autometta proposals <add|recur|list|show|approve|reject|merge|card|land|dismiss|unlifted|lint> [args]
   autometta lessons match REPO CARD --role author|worker|verifier [--json]
   autometta lessons match REPO --role orchestrator [--json]
   autometta lessons outcomes REPO [--id ID] [--json]

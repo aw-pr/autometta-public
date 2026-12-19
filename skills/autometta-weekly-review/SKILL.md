@@ -65,7 +65,7 @@ one-line report and ends.
    stopped the run exactly where they agreed). A cause recurring across
    repos is one proposal with every id as evidence.
    Then `scripts/proposals.sh list` prints proposed, approved and carded items
-   oldest first, one per line: id, status, kind, stage and title. Items
+   oldest first, one per line: id, status, kind, stage, title and recurrence count. Items
    already `approved` or `carded` from an earlier week are followed up in
    step 6 before any new decision is made.
 2. **Read each proposed item with its evidence.** `scripts/proposals.sh show

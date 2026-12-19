@@ -7,14 +7,16 @@
 # proposal has cited yet, and `dismiss` records one judged to be outside the
 # harness, so it stops being listed). The ledger is append-only and
 # committed; every line is one event against a proposal id and the newest
-# event is the proposal's status. The weekly review (skills/autometta-weekly-
-# review) reads it, the operator decides, and approved items become cards.
+# event other than recurred is the proposal's status. The weekly review
+# (skills/autometta-weekly-review) reads it, the operator decides, and approved
+# items become cards.
 # Contract: docs/learning-log.md. Schema: schemas/proposals-ledger.json.
 #
 # Usage:
 #   proposals.sh add --title T --kind K --target PATH[,PATH] --change TEXT \
 #                    --evidence REF[,REF] [--repo NAME] [--stage ID] [--run ID] \
 #                    [--advice TEXT] [--applies-to PATH] [--capability TAG] [--share-advice]
+#   proposals.sh recur <id> --evidence REF[,REF] [--repo NAME] [--stage ID] [--run ID] [--note TEXT]
 #   proposals.sh list [--status proposed|approved|rejected|merged|carded|landed|dismissed|open|all]
 #   proposals.sh show <id>
 #   proposals.sh approve <id> --note TEXT
@@ -149,15 +151,16 @@ NEEDS = {
     "carded": ["stage_id"],
     "landed": ["commit"],
     "dismissed": ["evidence", "note"],
+    "recurred": ["evidence"],
 }
 ADVICE_FIELDS = {"advice", "applies_to", "capability", "share_advice"}
 ONLY_ON_PROPOSED = {"title", "kind", "target", "change"} | ADVICE_FIELDS
-EVIDENCE_EVENTS = {"proposed", "dismissed"}
+EVIDENCE_EVENTS = {"proposed", "dismissed", "recurred"}
 LEGAL = {
     None: {"proposed", "dismissed"},
-    "proposed": {"approved", "rejected", "merged"},
-    "approved": {"carded", "landed", "rejected"},
-    "carded": {"landed", "rejected"},
+    "proposed": {"approved", "rejected", "merged", "recurred"},
+    "approved": {"carded", "landed", "rejected", "recurred"},
+    "carded": {"landed", "rejected", "recurred"},
     "rejected": set(),
     "merged": set(),
     "landed": set(),
@@ -217,7 +220,9 @@ def validate(rec, latest):
         if stray:
             raise ValueError(f"{sorted(stray)[0]!r} belongs on the proposed event only")
     if event not in EVIDENCE_EVENTS and "evidence" in rec:
-        raise ValueError("'evidence' belongs on the proposed or dismissed event only")
+        raise ValueError("'evidence' belongs on proposed, dismissed or recurred events only")
+    if event == "recurred" and {"into", "commit"} & rec.keys():
+        raise ValueError("'into' and 'commit' do not belong on recurred events")
     for key in ("target", "evidence"):
         if key in rec:
             vals = rec[key]
@@ -251,7 +256,8 @@ def load_proposals(ledger, lint=False):
         pid = rec["id"]
         if rec["event"] == "proposed":
             opened[pid] = rec
-        latest[pid] = rec
+        if rec["event"] != "recurred":
+            latest[pid] = rec
     return opened, latest
 
 
@@ -514,8 +520,8 @@ subscriber_entries() {
   done < <(sort_subscribers)
 }
 
-# HARNESS: lines in subscriber verifier artefacts that no proposed or
-# dismissed event cites. A citation names the artefact as repo-relative
+# HARNESS: lines in subscriber verifier artefacts that no proposed, dismissed
+# or recurred event cites. A citation names the artefact as repo-relative
 # evidence under the same repo, and counts only if it was recorded after the
 # artefact's completion time: a stage re-verified since its line was lifted is
 # new. That time is the harness observation recorded in the stage's
@@ -573,7 +579,7 @@ if ledger.is_file():
         if not raw.strip():
             continue
         rec = json.loads(raw)
-        if rec.get("event") not in ("proposed", "dismissed"):
+        if rec.get("event") not in ("proposed", "dismissed", "recurred"):
             continue
         for ref in rec.get("evidence", []):
             citations.append((rec.get("repo") or own_repo, ref, when(rec["recorded_at"])))
@@ -629,7 +635,7 @@ csv_to_json_array() {
 current_status() {
   local pid="$1"
   [[ -f "$ledger_path" ]] || return 1
-  jq -r --arg id "$pid" 'select(.id == $id) | .event' "$ledger_path" | tail -1 | grep . || return 1
+  jq -r --arg id "$pid" 'select(.id == $id and .event != "recurred") | .event' "$ledger_path" | tail -1 | grep . || return 1
 }
 
 transition() {
@@ -660,6 +666,12 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --agent|--title|--kind|--target|--change|--evidence|--repo|--stage|--run|--note|--into|--commit|--status)
       [[ $# -ge 2 ]] || usage_error "$1 needs a value"
+      if [[ "$verb" == recur ]]; then
+        case "$1" in
+          --agent|--evidence|--repo|--stage|--run|--note) [[ -n "$2" ]] || usage_error "$1 needs a value" ;;
+          *) usage_error "$1 does not belong on recur" ;;
+        esac
+      fi
       case "$1" in
         --agent) agent="$2" ;;      --title) title="$2" ;;   --kind) kind="$2" ;;
         --target) target="$2" ;;    --change) change="$2" ;; --evidence) evidence="$2" ;;
@@ -690,7 +702,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$verb" in
-  add|approve|reject|merge|card|land|dismiss) guard_ledger_write ;;
+  add|recur|approve|reject|merge|card|land|dismiss) guard_ledger_write ;;
 esac
 
 case "$verb" in
@@ -718,6 +730,18 @@ case "$verb" in
     append_line "$line" 'add refused'
     printf '%s\n' "$new_id"
     ;;
+  recur)
+    [[ -n "$pid" && -n "$evidence" ]] || usage_error "recur needs <id> --evidence"
+    [[ "$evidence" != *, ]] || die "evidence must be a non-empty list of strings"
+    transition recurred "$pid" "$(jq -nc \
+      --argjson evidence "$(csv_to_json_array "$evidence")" \
+      --arg repo "$repo" --arg stage "$stage" --arg run "$run" --arg note "$note" '
+      {evidence:$evidence}
+      + (if $repo != "" then {repo:$repo} else {} end)
+      + (if $stage != "" then {stage_id:$stage} else {} end)
+      + (if $run != "" then {run_id:$run} else {} end)
+      + (if $note != "" then {note:$note} else {} end)')"
+    ;;
   list)
     [[ -z "$pid" ]] || usage_error "list takes no id"
     case "$status_filter" in
@@ -728,15 +752,17 @@ case "$verb" in
     jq -rs --arg want "$status_filter" '
       group_by(.id) | map({
         id: .[0].id, title: (.[0].title // .[0].note), kind: (.[0].kind // "-"),
-        proposed_at: .[0].recorded_at, status: (.[-1].event),
-        stage: ([.[] | .stage_id // empty] | last // "-")
+        proposed_at: .[0].recorded_at,
+        status: ([.[] | select(.event != "recurred") | .event] | last),
+        stage: ([.[] | select(.event != "recurred") | .stage_id // empty] | last // "-"),
+        recurrences: ([.[] | select(.event == "recurred")] | length)
       })
       | sort_by(.proposed_at)
       | map(select(
           $want == "all"
           or ($want == "open" and (.status == "proposed" or .status == "approved" or .status == "carded"))
           or .status == $want))
-      | .[] | "\(.id)\t\(.status)\t\(.kind)\t\(.stage)\t\(.title)"' "$ledger_path"
+      | .[] | "\(.id)\t\(.status)\t\(.kind)\t\(.stage)\t\(.title)\t\(.recurrences)"' "$ledger_path"
     ;;
   show)
     [[ -n "$pid" ]] || usage_error "show needs an id"

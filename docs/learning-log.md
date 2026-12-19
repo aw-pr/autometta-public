@@ -172,6 +172,7 @@ One proposal is a sequence of events sharing an `id`:
 | Event | Written by | Carries | Legal from |
 | --- | --- | --- | --- |
 | `proposed` | orchestration chat | title, kind, target, change, evidence | nothing |
+| `recurred` | orchestration chat, using `recur` | evidence; status unchanged | proposed, approved, carded |
 | `approved` | weekly review, quoting the operator | note | proposed |
 | `rejected` | weekly review | note | proposed, approved, carded |
 | `merged` | weekly review | into (the surviving id) | proposed |
@@ -182,8 +183,8 @@ One proposal is a sequence of events sharing an `id`:
 `dismissed` opens and closes in one event. It records a verifier `HARNESS:`
 line judged to be outside the harness (the subscriber's own fixture, say),
 so `proposals.sh unlifted` stops listing it without a proposal that would
-never be approved. `unlifted` treats a line as lifted once a `proposed` or
-`dismissed` event under the same repo cites its artefact
+never be approved. `unlifted` treats a line as lifted once a `proposed`,
+`dismissed` or `recurred` event under the same repo cites its artefact
 (`state/verifiers/<file>.json`, optionally with an anchor) after the
 artefact's completion time; a stage re-verified since then is listed again.
 That time is the harness's own observation of the finished verifier
@@ -223,7 +224,7 @@ clone sees the canonical lessons, history and decisions.
 To record a proposal or a decision, run the canonical writer:
 `autometta proposals ...`, which runs the effective root's script, or that
 root's own `scripts/proposals.sh`. A write verb (`add`, `approve`, `reject`,
-`merge`, `card`, `land`, `dismiss`) run directly from any other copy exits 1
+`merge`, `card`, `land`, `dismiss`, `recur`) run directly from any other copy exits 1
 with one stderr line before it reads a status, takes the lock or appends:
 
 - A packaged copy, such as the Homebrew build, is not a checkout. It refuses
