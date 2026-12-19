@@ -27,6 +27,8 @@ In a smoke you write, assemble any contract marker text the smoke emits or uses 
 
 Do not produce any file not listed under "Deliverables". Do not modify files listed under "Out of scope". If you discover a genuine blocker that prevents you completing a deliverable, surface it immediately (see Step 6) rather than working around it silently.
 
+Read the card's scope limits before adding probes, samples, example reads or full test runs beyond its Checks. Obey those limits, including any ban on live, published or corpus content. Skip any probe that would breach a limit and record it in `notes`.
+
 ## Step 5: Check your own output
 
 Before returning, verify:
@@ -77,6 +79,8 @@ If you could not complete within the budget stated in the card, write whatever i
 - Do not embed secrets, tokens, or API keys in any file.
 - Use relative paths inside the repo. Never embed absolute home-directory paths in committed content.
 - Do not run `git commit` or otherwise mutate git state. Leave the working tree dirty for the verifier; the orchestrator commits on verifier-pass.
+- For a baseline comparison, export the dispatch revision with `git archive HEAD` into an isolated directory created with `mktemp -d` and run the comparison there with its own fixture state. If the test needs repository history, leave the comparison to the orchestrator and say so in `notes`.
+- If a compiler or bundler follows the `state` link into archived state files or rejects a symlinked `node_modules`, build in a byte-matched scratch copy with a real copy of `node_modules` and no `state` link. Check it against the worktree with `diff -r` excluding `state` and `node_modules`, which differ by design. Keep the worktree's `state` link in place and never move, replace or remove it. Reproduce any base failure in a matching scratch copy of the base. Run every candidate check needing neither repository history nor live state in the matched copy and name both logs and any checks run in the worktree instead in `notes`.
 - Do not edit the frozen assertion block of any contract test (the lines between `AUTOMETTA-CONTRACT-BEGIN` and `AUTOMETTA-CONTRACT-END`). Satisfy it by changing your implementation, or surface a blocker.
 - Rehearse documented user-setup commands only in a disposable home. Create it with `tmp=$(mktemp -d)` and start a fresh shell with `env HOME="$tmp" ZDOTDIR="$tmp" zsh -f`. Let that shell expand `~` and `$HOME`. Before running the snippet, print each resolved write target from inside that shell and check that it lies inside the disposable home and begins with `"$HOME/"`. Never write to the operator's real startup files, including `.zshrc` and `.bashrc`. If a step cannot be confined there, leave it unexecuted, read the snippet and check its syntax with `zsh -n` or `bash -n` in the disposable shell. Record the step as unrehearsed in the envelope’s `notes` and state which criteria you judged from the snippet as read.
 - A scratch fixture must abort on a failed directory change, for example with `cd "$dir" || exit 1`. Before any write to a `state` path, check that the write target's resolved parent directory is inside the scratch directory, for example by resolving it with `cd "$(dirname "$target")" && pwd -P` in a subshell. Abort if resolution fails or the directory is outside the scratch directory. A `state` entry can be a symlink even under a scratch directory. In a run worktree, `state` is a symlink to the live subscriber state. Never remove or replace it.
