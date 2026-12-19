@@ -114,7 +114,7 @@ The listed cases are the whole of the frozen evidence. Anything further the veri
 ## Out of scope
 
 - Halting or pausing on a referee dispatch fault, and any change to the worker or verifier fault paths, including their 2-second window.
-- The raw matched line that `halt_dispatch_configuration_fault` writes into `halt_reason` for a worker or verifier. It can carry an `op://` reference from op-fetch's `unexpected argument` error. That is a separate follow-up, not this card.
+- The matched line that `halt_dispatch_configuration_fault` writes into `halt_reason` for a worker or verifier. It stays as it is; giving it the same labelled, bounded reason is a separate follow-up, not this card.
 - Keeping each round's referee log. The log is still rewritten by the next round.
 - Escalation wording and `fix_loop_admission.detail`. The chat finds the reason in the stage row and the attempt ledger.
 
