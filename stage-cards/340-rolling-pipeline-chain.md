@@ -75,7 +75,7 @@ Do not read anything else unless you need to; keep your context lean.
 - No new state field and no schema change. The approved behaviour fits the existing `pipeline_pair`, `lands_after` and `pair_rebased_onto` fields; their schema descriptions stay true.
 - Existing frozen tests are binding. Do not edit any frozen block. Every green Check below must still exit 0.
 - Keep the edit to `scripts/tick.sh` to the regions named in Deliverables 1 to 3. Other cards in this batch also edit `scripts/tick.sh`, `docs/tick-loop.md` and `skills/autometta-run-design/SKILL.md`.
-- Card 331, queued before this one, may bring an operator-approved change to two fixtures in `scripts/stacked-start-contract-smoke.sh`. Run that Check as it stands on your base; do not change anything for it.
+- `scripts/stacked-start-contract-smoke.sh` was amended on 19 December 2026 for card 331 (card 206, Amendment) and is green with or without that card. Run that Check as it stands on your base; do not change anything for it.
 
 ## Checks
 

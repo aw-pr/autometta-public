@@ -19,8 +19,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 implements a bounded change to the tick's verifier dispatch and landing path. Opus 5.5, in the other family, judges the frozen smoke, the rehearsal set and the diff against the stated rules. Both use subscription routes.
-- **Open decisions:** 1. How should card 206's frozen `scripts/stacked-start-contract-smoke.sh` change? Two of its fixture edits change the head's run worktree after the stacked cut, while the head's verifier runs, and then require the head to land. The first is in `s5_overlap_flow` (lines 611 to 612), used by cases `s5-overlap`, `s7` and `guards`. The second is in `case_s5_rebased` (line 886). Under this card those four cases go red at `setup: the head verdict was not consumed`. A proved partial fix: replace each `edit_line "$(work_of 02-head)/FILE" N 'TEXT'` with `move_dev FILE N 'TEXT'`, so the base moves on the same files and lines. That changes three lines and no expectation, and moves the digest from `sha256:d4b39b772a8aa62468d1ef744a92926a2c8e1498960c18d81bc7023c58240020` to `sha256:ea3969accbdcb111e1f4d45edb2d70f1c50ff6e630d0f6d849223cc941d58fe0`. With that change `s5-overlap`, `s7` and `guards` pass on the base and on the stand-in. `s5-rebased` cannot pass by this route. It fails at `stacked.result is 'landed-as-cut', want rebased` on both, because `stacked_replay` sets `rebased` only when the head's verified commit differs from the cut tree, and moving the base does not change that commit. Under this card an ordinary head's verified tree always equals its cut, so `rebased` is reachable only for a head verified without a record. The operator decides how `s5-rebased` is kept: an expectation change, a fixture that reaches `rebased` some other way, or dropping the case.
-- **Cold read:** GPT-6.1 Sol, 19 December 2026, pool-e.review, read-only without execution. Resolved the HEAD-only detail, the unavailable-comparison rule, the failure-count integration with card 329, the index fingerprint and the rows left to the verifier; the card 206 amendment stays open.
+- **Open decisions:** none
+- **Cold read:** GPT-6.1 Sol, 19 December 2026, pool-e.review, read-only without execution. Resolved the HEAD-only detail, the unavailable-comparison rule, the failure-count integration with card 329, the index fingerprint and the rows left to the verifier; card 206's two fixtures were re-pinned on 19 December (see that card's Amendment).
 - **Path claims:** scripts/tick.sh, docs/tick-loop.md, docs/dispatch-contract.md, scripts/verifier-leaves-the-tree-unchanged-contract-smoke.sh
 
 ## Surfacing concern
@@ -99,7 +99,7 @@ The verifier checks each criterion except those declared in `Operator criteria`.
    - The paragraph of `docs/tick-loop.md` that begins `**Automatic retry.**` names `verifier_changed_tree` in backticks.
 
    On the base it fails: nine changed-tree cases report the stage `completed` or `verifier_failed`, not `stalled`, and the docs case reports that the retry paragraph does not name the marker.
-2. Regression. Seat: verifier, on the host. Every `green` Check above exits 0 on the candidate, run one at a time. Also run `bash scripts/stacked-start-contract-smoke.sh`, as amended under Open decision 1, and `bash scripts/fix-loop-contract-smoke.sh`. Each takes four to seven minutes, which is why neither is a Check, and each must exit 0. `scripts/landing-dispatch-smoke.sh` already fails on the base (`missing log line: worker 02-next`). It is not a criterion, and an unchanged failure there is not a candidate defect.
+2. Regression. Seat: verifier, on the host. Every `green` Check above exits 0 on the candidate, run one at a time. Also run `bash scripts/stacked-start-contract-smoke.sh`, as amended on 19 December 2026 (card 206, Amendment), and `bash scripts/fix-loop-contract-smoke.sh`. Each takes four to seven minutes, which is why neither is a Check, and each must exit 0. `scripts/landing-dispatch-smoke.sh` already fails on the base (`missing log line: worker 02-next`). It is not a criterion, and an unchanged failure there is not a candidate defect.
 3. Diff review against Deliverables and Constraints. Seat: verifier. Command: `git diff <dispatch base> HEAD` over the Path claims. Confirm each of the following:
    - The record is taken in the tick at the dispatch site, before `spawn_verifier_for_stage`, and skipped for a stage with a `reassessment` record.
    - A re-dispatch with a matching key compares before dispatching, and only a changed key writes a new record.
@@ -142,12 +142,12 @@ The verifier checks each criterion except those declared in `Operator criteria`.
 
   The stand-in is not committed and is not handed to the worker.
 - **Residual risk:** The panel is covered through the shared dispatch site, not by a panel-specific frozen case. A contract checker or verifier tool that writes non-ignored files into the run worktree will now stop the stage. That is intended, but it may surface latent tool byproducts. The escalation scan writes its own "entered stalled" file beside the named `verifier-changed-tree` one. A changed tree on a stage with no record lands as today. That is by design for stages in flight at upgrade, and the diff review checks it.
-- **Preparation receipt:** Harness card. These ran in the author lane: seat check, claims closure, base red, negative-case cross-check against stand-in mutants and regression rehearsal against the stand-in. Strict lint fails only on Open decision 1. Card-test at `95a21c74` passed every Check on host and sandbox and failed only that lint row; it was not rerun for the cold-read revision. Rehearsal results on the stand-in:
+- **Preparation receipt:** Harness card. These ran in the author lane: seat check, claims closure, base red, negative-case cross-check against stand-in mutants and regression rehearsal against the stand-in. Strict lint passed once card 206's fixtures were re-pinned. Card-test at `95a21c74` passed every Check on host and sandbox and failed only that lint row; it was not rerun for the cold-read revision. Rehearsal results on the stand-in:
   - Every green Check exited 0.
   - `landing-rebase-smoke.sh` exited 0.
   - `fix-loop-contract-smoke.sh` exited 0.
   - `landing-dispatch-smoke.sh` exited 1, unchanged from the base.
-  - `stacked-start-contract-smoke.sh` exited 1 in `s5-rebased`, `s5-overlap`, `s7` and `guards` (Open decision 1). With the `move_dev` fixture, `s5-overlap`, `s7` and `guards` pass on the base and the stand-in, and `s5-rebased` fails on both at `stacked.result`.
+  - `stacked-start-contract-smoke.sh` as card 206 froze it exited 1 in `s5-rebased`, `s5-overlap`, `s7` and `guards`, because its fixtures changed the head's run tree under its verifier. As amended on 19 December it exits 0 in full on the base and on the stand-in.
 
   The parent records the cold read.
 
