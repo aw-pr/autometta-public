@@ -246,6 +246,8 @@ def _agent_event(repo, doc, finished):
     summary = f'{role.capitalize()} {"finished" if finished else "started"}: {result}'
     if finished and result == "unknown":
         summary += "; process exited without a fresh verdict; success is unconfirmed"
+    elif finished and role == "fixer":
+        summary = f"Fixer finished: claimed {result}; collection pending"
     emit(repo, f'{role}_{"finished" if finished else "started"}', episode, stage,
          summary=summary, result=result, evidence=evidence,
          card=doc.get("card_path"), agent_id=episode, outcome=doc.get("outcome"),
@@ -448,6 +450,17 @@ def main():
                  evidence=str(Path(repo) / "state/budget.json"))
         elif mode == "dispatch-pause":
             publish_dispatch_pause(repo, json.load(sys.stdin))
+        elif mode == "fixer-collected":
+            stage, round_number, started, claimed, collected, reason, evidence = args
+            round_number = int(round_number)
+            claimed = claimed if claimed in ("fixed", "dispute", "blocked") else None
+            summary = f"Fixer round {round_number} collected: {collected}; the fixer claimed {claimed or 'nothing'}"
+            if reason:
+                summary += f"; reason: {reason}"
+            emit(repo, "fixer_collected", [round_number, started], stage,
+                 round=round_number, claimed=claimed, collected=collected, reason=reason or None,
+                 evidence=evidence, summary=summary, wake_action=False,
+                 run_id=agent_run_id(repo, {}, stage))
     except Exception:
         pass
 

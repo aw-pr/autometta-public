@@ -21,7 +21,7 @@ another model-driven controller loop.
 - `state/logs/<stage-id>-worker.log`: worker process log.
 - `state/logs/<stage-id>-verifier.log`: verifier process log.
 - `state/logs/<stage-id>-fixer.log` records the current fixer dispatch. Collection copies it to `state/uat/<stage-id>/fix/<round>/fixer.log`.
-- `state/fixers/<stage-id>.json` records the fixer's result. The registry role is `fixer` and the lifecycle notices are `fixer_started` and `fixer_finished`.
+- `state/fixers/<stage-id>.json` records the fixer's result. The registry role is `fixer` and the lifecycle notices are `fixer_started`, `fixer_finished` (the fixer's claim) and `fixer_collected` (the collection outcome, refusal reason and round directory). A refused regular, non-symlink envelope is copied to `state/uat/<stage-id>/fix/<round>/rejected-envelope.json`.
 - `state/verifiers/<stage-id>.json`: structured verifier result.
 - `state/uat/<stage-id>/attempts.jsonl` records the ordered events for a stage across requeues.
 - `state/active-agents/<pid>.json`: per-agent liveness registry, one file
@@ -94,7 +94,7 @@ zero. Fixer rounds have their own count.
 | `verdict` | `tick.sh` when it consumes the verifier artefact. Keyed by the report's SHA-256. |
 | `requeued` | `requeue-stage.sh` after the state reset. Keyed by UTC time and script PID. |
 | `reassessed` | `phat-controller reassess` after arming the stage. Keyed by the decision file's SHA-256. |
-| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. `candidate` is null for a dispute, a blocked round or a round with no valid envelope. |
+| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. `candidate` is null for a dispute, a blocked round or a round with no valid envelope. `reason` records the refusal reason if any and `envelope` the relative path of a retained rejected envelope, each null when absent. |
 | `landed` | `tick.sh` after the PASS commit is available, before integration. Keyed by commit SHA. |
 
 Readers skip lines that do not parse. Event summaries skip event types they

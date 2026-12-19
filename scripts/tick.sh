@@ -4829,7 +4829,7 @@ fix_loop_drive() {
     opened="$(jq -er '.fix_loop.opened_at' <<<"$row")" || return 1
     python3 -B "$claim" tick-release "$repo" "$stage" || return 1
     fix_loop_event "$repo" "$stage" "$opened" fix_collected \
-      "$(jq -c '{round:.fixer_round} + (.fix_loop.collection | {outcome,candidate})' <<<"$row")" ":$round"
+      "$(jq -c '{round:.fixer_round} + (.fix_loop.collection | {outcome,candidate,reason,envelope})' <<<"$row")" ":$round"
   fi
   spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 1
   if [[ -n "$outcome" ]]; then

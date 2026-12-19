@@ -331,7 +331,9 @@
                 "properties": {
                   "outcome": {"enum": ["fixed", "refused", "dispute", "blocked", "none"]},
                   "candidate": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$"},
-                  "timed_out": {"type": "boolean"}
+                  "timed_out": {"type": "boolean"},
+                  "reason": {"type": ["string", "null"]},
+                  "envelope": {"type": ["string", "null"]}
                 }
               }
             }

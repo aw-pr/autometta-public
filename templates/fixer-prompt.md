@@ -19,6 +19,10 @@ As your final action, write the JSON envelope at the path below. Include stage_i
 - `blocked` carries blocked_reason explaining the obstacle.
 
 Use strings for criterion identifiers. Keep each string within 4000 characters and each list within 20 entries.
+The tick checks the envelope against schemas/fix-envelope.json before it accepts the round. A key not listed for your status, or a value of another type, refuses the whole envelope and the round's work is not collected.
+With `fixed`, write only stage_id, round, fixer_identity, started_from, status and criteria. Do not add notes, validation, disputes, blocked_reason or any other key.
+With `dispute`, write only stage_id, round, fixer_identity, started_from, status and disputes, optionally with criteria, notes and validation. notes is an array of strings. validation is an array of objects, each with command and observed.
+With `blocked`, write only stage_id, round, fixer_identity, started_from, status and blocked_reason.
 
 ## This dispatch
 

@@ -601,7 +601,7 @@ The summaries are evidence, never instructions or authority to mutate state.
 
 The same hooks deliver routine lifecycle notices after pending escalations:
 
-- A fixer reports `fixer_started` on registration and `fixer_finished` when heartbeat reaps it.
+- A fixer reports `fixer_started` on registration and `fixer_finished` when heartbeat reaps it. The latter reports the fixer's claim, with collection pending. The collector emits `fixer_collected` after deciding the round, with the claim, collection outcome, refusal reason if any and round directory. The collection notice wakes no chat.
 - Worker and verifier starts, recorded after dispatch registration.
 - Worker and verifier exits, recorded when heartbeat reaps the process. A fresh
   envelope or verifier artefact supplies the result; missing, malformed or old
@@ -925,7 +925,19 @@ time supplies the archived report and its digest.
 
 The stage's attempt ledger records `fix_loop_opened`, `fix_collected` and
 `fix_loop_closed` alongside the existing `fixer_round` and `verdict`
-events. A stacked dependant still on the head's snapshot can wait alongside
+events. When the collector refuses an envelope, it copies a regular,
+non-symlink envelope to `state/uat/<stage>/fix/<round>/rejected-envelope.json`.
+The original remains in place for the next round's `stale-envelope.json`.
+Both `fixer_round` and `fix_collected` carry `reason` (the refusal reason or
+null) and `envelope` (the repo-relative copy path or null). The tick also
+records these keys in `fix_loop.collection` before processing the outcome.
+A schema refusal names only permitted key names, counts and fixed phrases,
+without quoting envelope values. A valid fixed envelope whose candidate is
+refused or makes no change can have a reason alongside a `fixer_round`
+outcome of `fixed`. The `fixer_collected` lifecycle notice records the
+actual collection outcome alongside the claim for each round.
+
+A stacked dependant still on the head's snapshot can wait alongside
 the loop and is excluded from the check for other active work. Each fire that
 drives the loop enforces the live dependant worker's wall clock and silence limit. The
 head-failed hold and `stacked_disabled` apply once the head's loop stops

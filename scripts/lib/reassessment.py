@@ -551,8 +551,64 @@ def verifier_context(work, stage):
             + referee + decision["diagnosis"] + "\n" + (json.dumps(proof) + "\n" if proof else "") + (archive / "evidence.md").read_text() + "\n")
 
 
+def fix_schema_reason(data, schema, property_valid):
+    generic = "envelope does not match schemas/fix-envelope.json"
+    if not isinstance(data, dict):
+        return generic
+
+    properties = schema["properties"]
+    unknown = data.keys() - properties.keys()
+    clauses = []
+    if unknown:
+        names = sorted(key for key in unknown if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", key))
+        other = len(unknown) - len(names)
+        if other:
+            names.append("1 other key" if other == 1 else f"{other} other keys")
+        clauses.append("unexpected keys: " + ", ".join(names))
+
+    status = data.get("status")
+    branch = next((branch for branch in schema["oneOf"]
+                   if branch["properties"]["status"]["const"] == status), None)
+    forbidden = set()
+    required = set(schema["required"])
+    if branch is None:
+        clauses.append("status: expected fixed, dispute or blocked")
+    else:
+        forbidden = {key for key, rule in branch["properties"].items() if rule is False}
+        rejected = sorted(forbidden & data.keys())
+        if rejected:
+            clauses.append(f"not accepted with status {status}: " + ", ".join(rejected))
+        required.update(branch["required"])
+    missing = sorted(required - data.keys())
+    if missing:
+        clauses.append("missing keys: " + ", ".join(missing))
+
+    accepted = sorted((data.keys() & properties.keys()) - forbidden)
+    for key in accepted:
+        rule = properties[key]
+        if "$ref" in rule:
+            rule = schema["$defs"][rule["$ref"].rsplit("/", 1)[-1]]
+        expected = rule["type"]
+        value = data[key]
+        if expected == "integer":
+            matches = type(value) is int or (type(value) is float and value.is_integer())
+        else:
+            matches = isinstance(value, {"array": list, "string": str, "object": dict}[expected])
+        if not matches:
+            clauses.append(f"{key}: expected {expected}")
+    if clauses:
+        return "; ".join(clauses)
+
+    for key in accepted:
+        property_schema = {"$schema": schema["$schema"], "$defs": schema["$defs"], **properties[key]}
+        if not property_valid(data[key], property_schema):
+            return f"{key}: does not match schemas/fix-envelope.json"
+    return generic
+
+
 def validate_fix_schema(data):
-    schema = Path(__file__).resolve().parents[2] / "schemas/fix-envelope.json"
+    path = Path(__file__).resolve().parents[2] / "schemas/fix-envelope.json"
+    schema = contents(path)
     try:
         from jsonschema import Draft202012Validator
     except ImportError:
@@ -560,20 +616,38 @@ def validate_fix_schema(data):
         cli = shutil.which("jsonschema")
         if not cli:
             sys.exit("fix-collect requires the Python jsonschema package or its CLI")
-        result = subprocess.run([cli, str(schema)], input=json.dumps(data), text=True, capture_output=True)
-        if result.returncode not in (0, 1):
-            sys.exit(result.stderr.strip() or "could not run jsonschema")
-        require(result.returncode == 0, result.stderr.strip())
+        def cli_valid(value, schema_path):
+            result = subprocess.run([cli, str(schema_path)], input=json.dumps(value),
+                                    text=True, capture_output=True)
+            if result.returncode not in (0, 1):
+                sys.exit("could not run jsonschema")
+            return result.returncode == 0
+
+        def property_valid(value, rule):
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as temporary:
+                json.dump(rule, temporary)
+                temporary.flush()
+                return cli_valid(value, temporary.name)
+
+        if not cli_valid(data, path):
+            raise ValueError(fix_schema_reason(data, schema, property_valid))
         return
-    error = next(Draft202012Validator(contents(schema)).iter_errors(data), None)
-    if error is not None:
-        raise ValueError(error.message)
+    if not Draft202012Validator(schema).is_valid(data):
+        raise ValueError(fix_schema_reason(data, schema,
+                                           lambda value, rule: Draft202012Validator(rule).is_valid(value)))
 
 
 def inspect_fix_envelope(path, expected, plan, started):
     data = None
     try:
-        data = contents(path)
+        try:
+            data = contents(path)
+        except FileNotFoundError:
+            raise ValueError("no fix envelope was written") from None
+        except UnicodeDecodeError:
+            raise ValueError("fix envelope is not readable JSON") from None
+        except OSError:
+            raise ValueError("could not read fix envelope") from None
         validate_fix_schema(data)
         require(data["stage_id"] == plan["episode"]["stage"] and data["round"] == expected and
                 data["started_from"] == plan["episode"]["preserved"], "fix envelope belongs to another dispatch")

@@ -1130,14 +1130,17 @@ pc_record_fixed_round() {
 pc_record_fixer_collection() {
   local code="$1" repo="$2" stage="$3" round="$4" started="$5" identity="$6"
   local status="$7" result="$8" candidate="$9" accepted=false payload
+  local reason="${10}" envelope="${11}"
   case "$status" in dispute|blocked|missing) candidate="" ;; esac
   case "$status" in fixed|dispute|blocked) ;; *) status=none ;; esac
   [[ "$code" != 0 ]] || accepted=true
   payload="$(jq -nc --argjson round "$round" --arg fixer "$identity" --arg started "$started" \
-    --arg outcome "$status" --arg result "$result" --arg candidate "$candidate" --argjson accepted "$accepted" '
+    --arg outcome "$status" --arg result "$result" --arg candidate "$candidate" --argjson accepted "$accepted" \
+    --arg reason "$reason" --arg envelope "$envelope" '
     {event:"fixer_round", key:"fixer_round:\($round):\($started)", round:$round, fixer:$fixer,
      started_at:$started, outcome:$outcome, result:$result, accepted:$accepted,
-     candidate:(if $candidate == "" then null else $candidate end)}')" &&
+     candidate:(if $candidate == "" then null else $candidate end),
+     reason:($reason | select(length > 0) // null), envelope:($envelope | select(length > 0) // null)}')" &&
     python3 -B "$script_dir/lib/attempt_ledger.py" append "$repo" "$stage" "$payload"
 }
 
@@ -1171,14 +1174,27 @@ pc_fix_collect_locked() (
   trap 'rm -rf "$scratch"' EXIT
 
   local start_epoch status result journal log_path wall tokens
+  local fix_envelope="$repo/state/fixers/$stage.json" claimed="" reason="" rejected=""
   start_epoch="$(stage_started_epoch "$started")" || return 3
   if [[ "$timed_out" == true ]]; then
     printf '%s\n' '{"status":"missing","reason":"fixer wall-clock expired"}' >"$scratch/envelope" || return 1
   else
-    python3 "$helper" fix-envelope "$repo/state/fixers/$stage.json" "$round" "$start_epoch" \
+    python3 "$helper" fix-envelope "$fix_envelope" "$round" "$start_epoch" \
       <<<"$plan" >"$scratch/envelope" || return 1
   fi
   status="$(jq -er .status "$scratch/envelope")" || return 1
+  if [[ -f "$fix_envelope" ]]; then
+    claimed="$(jq -rs 'if length == 1 then .[0] | objects | .status | select(IN("fixed","dispute","blocked")) else empty end' \
+      "$fix_envelope" 2>/dev/null || true)"
+  fi
+  if [[ "$status" == refused || "$status" == missing ]]; then
+    reason="$(jq -r .reason "$scratch/envelope")" || return 1
+    if [[ -f "$fix_envelope" && ! -L "$fix_envelope" ]]; then
+      cp "$fix_envelope" "$scratch/rejected-envelope.json" &&
+        mv -f "$scratch/rejected-envelope.json" "$repo/$dest/rejected-envelope.json" || return 1
+      rejected="$dest/rejected-envelope.json"
+    fi
+  fi
   case "$status" in
     fixed) result=pass ;;
     dispute) result=partial ;;
@@ -1196,7 +1212,7 @@ pc_fix_collect_locked() (
   budget_account_tokens_from_dispatch "$repo" "$log_path" fixer "$work" "$start_epoch" "$family" || return 1
   costlog_append "$repo" "$stage" fixer "$identity" "$log_path" "$wall" "$result" "$work" "$start_epoch" || return 1
   local candidate="" collection_code=""
-  trap 'rc=$?; pc_record_fixer_collection "${collection_code:-$rc}" "$repo" "$stage" "$round" "$started" "$identity" "$status" "$result" "$candidate" ||
+  trap 'rc=$?; pc_record_fixer_collection "${collection_code:-$rc}" "$repo" "$stage" "$round" "$started" "$identity" "$status" "$result" "$candidate" "$reason" "$rejected" ||
     log "attempt ledger: could not record fixer round $round for $stage" || true
     rm -rf "$scratch"; exit "$rc"' EXIT
   tokens="$(tail -n 1 "$repo/state/cost-log.jsonl" | jq -r '.total_tokens // 0')" || return 1
@@ -1240,7 +1256,7 @@ pc_fix_collect_locked() (
             printf -v note 'autometta phat-controller reassess %q %q %q' "$repo" "$stage" "$repo/$dest/decision.json"
           fi
         fi ;;
-      refused) note="$(jq -r .reason "$scratch/envelope")" ;;
+      refused) note="$reason" ;;
       dispute|blocked)
         outcome=held; reference=held; collected="$status"
         note="$(jq -r '.blocked_reason // (.disputes[] | "Criterion " + .criterion + ": " + .claim + " (" + .evidence + ")")' "$scratch/envelope")" ;;
@@ -1253,20 +1269,31 @@ pc_fix_collect_locked() (
   fi
   if [[ "$status" == missing ]]; then
     outcome=failed; code=1; collected=none
-    note="no valid fixer envelope ($(jq -r .reason "$scratch/envelope")); inspect $log_path"
+    note="no valid fixer envelope ($reason); inspect $log_path"
+  elif [[ "$status" == refused ]]; then
+    note="$reason"
+  elif [[ "$collected" == refused ]]; then
+    reason="$(printf '%s' "$note" | redact_stage_paths "$repo" "$stage" |
+      jq -Rrs 'gsub("\\s+"; " ") | gsub("^ | $"; "") | .[:240]')" || return 1
+    reason="${reason:-fixer candidate was refused}"
+    note="$reason"
   fi
   if [[ "${pc_tick_repair:-false}" == true ]]; then
     [[ "$timed_out" != true ]] || collected=none
     state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |= (
       .fixer_pid = null
       | .fix_loop.collection = {outcome:$outcome, candidate:($candidate | select(length > 0) // null),
-          timed_out:(.fix_loop.fixer_timed_out // false)}
+          timed_out:(.fix_loop.fixer_timed_out // false), reason:($reason | select(length > 0) // null),
+          envelope:($envelope | select(length > 0) // null)}
       | del(.fix_loop.fixer_timed_out))' \
-      --arg id "$stage" --arg outcome "$collected" --arg candidate "$candidate" || return 1
+      --arg id "$stage" --arg outcome "$collected" --arg candidate "$candidate" \
+      --arg reason "$reason" --arg envelope "$rejected" || return 1
     collection_code="$code"
+    python3 "$script_dir/lib/lifecycle_events.py" fixer-collected "$repo" "$stage" "$round" "$started" "$claimed" "$collected" "$reason" "$repo/$dest" || true
     return 0
   fi
   state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fixer_pid = null' --arg id "$stage" || return 1
+  python3 "$script_dir/lib/lifecycle_events.py" fixer-collected "$repo" "$stage" "$round" "$started" "$claimed" "$collected" "$reason" "$repo/$dest" || true
   pc_journal_outcome "$repo" "$journal" "$outcome" "$note" || return 1
   printf '%s\n' "$note"
   return "$code"
