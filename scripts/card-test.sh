@@ -35,6 +35,7 @@ env = {k: v for k, v in os.environ.items()
 env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
 codex = os.environ.get("AUTOMETTA_CODEX_BIN", "codex")
 OUTPUT_TAIL_BYTES = 1000
+TMUX_SOCKET_CAUSE = "no tmux socket in the Codex sandbox"
 
 
 def git(directory, *argv, git_env=env):
@@ -91,39 +92,65 @@ class SandboxUnavailable(Exception):
 
 
 @contextmanager
+def replay_phase(phase, executable):
+    try:
+        yield
+    except (ReplayError, OSError) as exc:
+        # Keep the exception type and text intact for the existing WARN paths.
+        if not hasattr(exc, "replay_phase"):
+            exc.replay_phase = (phase, executable)
+        raise
+
+
+@contextmanager
 def short_tmpdir(protected):
     error = "no short temporary directory outside the repository and controller homes"
-    if any(Path("/tmp").resolve().is_relative_to(path) for path in protected):
-        raise ReplayError(error)
-    try:
-        directory = tempfile.mkdtemp(prefix="ac-", dir="/tmp")
-    except OSError as exc:
-        raise ReplayError(error) from exc
-    try:
-        if any(Path(directory).resolve().is_relative_to(path) for path in protected):
+    with replay_phase("clone", "card-test"):
+        if any(Path("/tmp").resolve().is_relative_to(path) for path in protected):
             raise ReplayError(error)
+        try:
+            directory = tempfile.mkdtemp(prefix="ac-", dir="/tmp")
+        except OSError as exc:
+            raise ReplayError(error) from exc
+    try:
+        with replay_phase("clone", "card-test"):
+            if any(Path(directory).resolve().is_relative_to(path) for path in protected):
+                raise ReplayError(error)
         yield directory
     finally:
-        shutil.rmtree(directory)
+        with replay_phase("teardown", "card-test"):
+            shutil.rmtree(directory)
+
+
+@contextmanager
+def checkout_tmpdir(tmp_root):
+    with replay_phase("clone", "card-test"):
+        temporary = tempfile.TemporaryDirectory(prefix="autometta-card-test-", dir=tmp_root)
+    try:
+        yield temporary.name
+    finally:
+        with replay_phase("teardown", "card-test"):
+            temporary.cleanup()
 
 
 @contextmanager
 def checkout():
     # A caller may keep TMPDIR inside the subscriber or its controller home.
-    protected = [repo] + [Path(os.environ[k]).resolve() for k in ("AUTOMETTA_HOME", "PHAT_CONTROLLER_HOME")
-                         if os.environ.get(k)]
-    tmp_root = Path(tempfile.gettempdir()).resolve()
-    if any(tmp_root.is_relative_to(path) for path in protected):
-        tmp_root = Path("/tmp").resolve()
-    with short_tmpdir(protected) as tmpdir, \
-            tempfile.TemporaryDirectory(prefix="autometta-card-test-", dir=tmp_root) as tmp:
-        work = Path(tmp).resolve()
-        clone = work / "repo"
-        home = work / "home"
-        controller = home / "controller"
-        controller.mkdir(parents=True)
-        quota = home / "quota"
-        quota.mkdir()
+    with replay_phase("clone", "card-test"):
+        protected = [repo] + [Path(os.environ[k]).resolve() for k in ("AUTOMETTA_HOME", "PHAT_CONTROLLER_HOME")
+                             if os.environ.get(k)]
+        tmp_root = Path(tempfile.gettempdir()).resolve()
+        if any(tmp_root.is_relative_to(path) for path in protected):
+            tmp_root = Path("/tmp").resolve()
+    with short_tmpdir(protected) as tmpdir, checkout_tmpdir(tmp_root) as tmp:
+        with replay_phase("clone", "card-test"):
+            work = Path(tmp).resolve()
+            clone = work / "repo"
+            home = work / "home"
+            controller = home / "controller"
+            controller.mkdir(parents=True)
+            quota = home / "quota"
+            quota.mkdir()
         local_env = dict(env, HOME=str(home), AUTOMETTA_HOME=str(controller),
                          AI_QUOTA_DIR=str(quota), AUTOMETTA_CODEX_LIVE_READ="0",
                          AUTOMETTA_CLAUDE_LIVE_READ="0",
@@ -137,9 +164,10 @@ def checkout():
             (clone, ["checkout", "--quiet", "--detach", base]),
             (clone, ["remote", "remove", "origin"]),
         ):
-            proc = git(where, *argv, git_env=local_env)
-            if proc.returncode:
-                raise ReplayError(proc.stderr.decode(errors="replace").strip() or "clone setup failed")
+            with replay_phase("clone", "git"):
+                proc = git(where, *argv, git_env=local_env)
+                if proc.returncode:
+                    raise ReplayError(proc.stderr.decode(errors="replace").strip() or "clone setup failed")
         yield clone, local_env
 
 
@@ -148,7 +176,7 @@ def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
     rc, mode, _ = run(
         ["bash", "-c", 'source "$1" && worktree_dependency_mode "$2"',
          "card-test", str(helper), relative],
-        clone, local_env, capture=True, deadline=deadline)
+        clone, local_env, capture=True, deadline=deadline, phase="dependencies")
     if rc:
         raise ReplayError(mode or "could not read worktree dependency mode")
     destination = clone / "node_modules"
@@ -165,7 +193,7 @@ source "$1" || exit $?
 source_dir=$(worktree_dependency_source "$2") || exit $?
 provision_worktree_dependencies "$source_dir" "$3"
 ''', "card-test", str(helper), str(repo), str(clone)],
-            clone, local_env, capture=True, deadline=deadline)
+            clone, local_env, capture=True, deadline=deadline, phase="dependencies")
         if rc:
             raise ReplayError(detail or "could not provision worktree dependencies")
     except (ReplayError, OSError) as exc:
@@ -174,37 +202,46 @@ provision_worktree_dependencies "$source_dir" "$3"
         raise ImplicitDependenciesUnavailable(f"could not copy implicit worktree dependencies: {exc}") from exc
 
 
-def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None):
-    with tempfile.TemporaryFile() as log:
-        timeout = args.timeout if deadline is None else deadline - time.monotonic()
-        if timeout <= 0:
-            raise ReplayError(f"timed out after {args.timeout} seconds")
-        proc = subprocess.Popen(argv, cwd=clone, env=local_env, stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None, phase=None):
+    executable = argv[0]
+    with replay_phase(phase or "launch", executable):
+        log = tempfile.TemporaryFile()
+    with replay_phase(phase or "teardown", executable), log:
+        with replay_phase(phase or "wait", executable):
+            timeout = args.timeout if deadline is None else deadline - time.monotonic()
+            if timeout <= 0:
+                raise ReplayError(f"timed out after {args.timeout} seconds")
+        with replay_phase(phase or "launch", executable):
+            proc = subprocess.Popen(argv, cwd=clone, env=local_env, stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            rc = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            raise ReplayError(f"timed out after {args.timeout} seconds")
+            with replay_phase(phase or "wait", executable):
+                try:
+                    rc = proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    raise ReplayError(f"timed out after {args.timeout} seconds")
         finally:
             # The foreground process may leave a sleeping descendant behind.
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
-        if start_marker:
-            log.seek(0)
-            if not any(line == start_marker for line in iter(lambda: log.readline(65536), b"")):
+            with replay_phase(phase or "teardown", executable):
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+        with replay_phase(phase or "wait", executable):
+            if start_marker:
                 log.seek(0)
-                raise SandboxUnavailable(log.read(OUTPUT_TAIL_BYTES).decode(errors="replace").strip()
-                                         or f"sandbox exited {rc} before command start")
-        end = log.seek(0, os.SEEK_END)
-        log.seek(0 if capture else max(0, end - OUTPUT_TAIL_BYTES))
-        output = log.read()
-        witness = None
-        if start_marker and end <= OUTPUT_TAIL_BYTES and output.startswith(start_marker):
-            witness = output.removeprefix(start_marker)
-        return rc, output.decode(errors="replace").strip(), witness
+                if not any(line == start_marker for line in iter(lambda: log.readline(65536), b"")):
+                    log.seek(0)
+                    raise SandboxUnavailable(log.read(OUTPUT_TAIL_BYTES).decode(errors="replace").strip()
+                                             or f"sandbox exited {rc} before command start")
+            end = log.seek(0, os.SEEK_END)
+            log.seek(0 if capture else max(0, end - OUTPUT_TAIL_BYTES))
+            output = log.read()
+            witness = None
+            if start_marker and end <= OUTPUT_TAIL_BYTES and output.startswith(start_marker):
+                witness = output.removeprefix(start_marker)
+            return rc, output.decode(errors="replace").strip(), witness
 
 
 def tool_result(check, argv, *, lint=False):
@@ -266,11 +303,23 @@ exec bash -c "$4"
     return argv, (executable, marker)
 
 
+def matches_tmux_refusal(witness):
+    if witness is None:
+        return False
+    try:
+        line = witness.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return re.fullmatch(r"error (?:creating|connecting to) /[^\x00\r\n]* \(Operation not permitted\)\n?", line) is not None
+
+
 def matches_gap(cause, command, witness):
     if not cause or witness is None:
         return False
+    if cause == TMUX_SOCKET_CAUSE and matches_tmux_refusal(witness):
+        return True
     if command.strip() == 'test -z "$SEAT"':
-        return witness == b"" and cause in ("no tmux socket in the Codex sandbox", "no PyPI access")
+        return witness == b"" and cause in (TMUX_SOCKET_CAUSE, "no PyPI access")
 
     ps_denial = "/bin/ps: Operation not permitted"
     ps_cause = (ps_denial in cause or ("/bin/ps" in cause and "denies" in cause)
@@ -301,20 +350,27 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
     try:
         with checkout() as (clone, local_env):
             deadline = time.monotonic() + args.timeout
-            prepare_dependencies(clone, local_env, deadline, allow_implicit=test_file is None)
+            with replay_phase("dependencies", "bash"):
+                prepare_dependencies(clone, local_env, deadline, allow_implicit=test_file is None)
             absence = None
             if test_file is not None:
-                path = (clone / test_file).resolve()
-                if Path(test_file).is_absolute() or not path.is_relative_to(clone) or not path.is_file():
+                with replay_phase("clone", "card-test"):
+                    path = (clone / test_file).resolve()
+                    invalid_path = Path(test_file).is_absolute() or not path.is_relative_to(clone) or not path.is_file()
+                if invalid_path:
                     raise ReplayError(f"invalid frozen test path: {test_file}")
                 if path.suffix == ".sh":
-                    syntax, detail, _ = run(["bash", "-n", str(path)], clone, local_env, deadline=deadline)
-                    if syntax:
-                        raise ReplayError(f"invalid frozen shell test: {detail}")
+                    with replay_phase("syntax check", "bash"):
+                        syntax, detail, _ = run(["bash", "-n", str(path)], clone, local_env,
+                                                deadline=deadline, phase="syntax check")
+                        if syntax:
+                            raise ReplayError(f"invalid frozen shell test: {detail}")
                     argv = ["bash", str(path)]
                 elif path.suffix == ".py":
                     try:
-                        compile(path.read_bytes(), str(path), "exec")
+                        with replay_phase("launch", "python3"):
+                            source = path.read_bytes()
+                        compile(source, str(path), "exec")
                     except (SyntaxError, ValueError) as exc:
                         raise ReplayError(f"invalid frozen Python test: {exc}") from exc
                     argv = ["python3", str(path)]
@@ -326,14 +382,18 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
                            "its red proof rests on the card's red Checks")
                     return
             else:
-                syntax, detail, _ = run(["bash", "-n", "-c", command], clone, local_env, deadline=deadline)
-                if syntax:
-                    raise ReplayError(f"invalid shell command: {detail}")
-                argv, absence = check_command(command, gap_cause)
+                with replay_phase("syntax check", "bash"):
+                    syntax, detail, _ = run(["bash", "-n", "-c", command], clone, local_env,
+                                            deadline=deadline, phase="syntax check")
+                    if syntax:
+                        raise ReplayError(f"invalid shell command: {detail}")
+                with replay_phase("launch", codex if sandbox else "bash"):
+                    argv, absence = check_command(command, gap_cause)
             if sandbox:
                 # A launcher refusal and a failing assertion can have the same
                 # exit code. Only the child inside the seat can attest it ran.
-                marker = "card-test-started-" + os.urandom(16).hex()
+                with replay_phase("launch", codex):
+                    marker = "card-test-started-" + os.urandom(16).hex()
                 wrapper = 'echo "$1"; shift; exec "$@"'
                 seat = [codex, "sandbox", "-P", ":workspace", "-C", str(clone), "--",
                         "bash", "-c", wrapper, "card-test", marker, *argv]
@@ -344,6 +404,7 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
                     raise SandboxUnavailable(str(exc))
             else:
                 rc, detail, witness = run(argv, clone, local_env, deadline=deadline)
+        runner = codex if sandbox else argv[0]
         if rc == 127 and absence:
             executable, marker = absence
             if marker in detail.splitlines():
@@ -351,11 +412,14 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
                        f"(exit 127, declared seat gap: {gap_cause})")
                 return
         if rc in (126, 127) or rc < 0:
-            raise ReplayError(f"could not complete command (exit {rc}): {detail}")
+            with replay_phase("wait", runner):
+                raise ReplayError(f"could not complete command (exit {rc}): {detail}")
         matched = (rc == 0) == (colour == "green")
         reason = f"expected {colour}, exit {rc}"
         if not matched and detail:
             reason += f": {detail}"
+        if sandbox and not matched and rc == 1 and matches_tmux_refusal(witness):
+            reason += " (sandbox red is the tmux socket refusal, not the assertion)"
         if matched:
             record("PASS", check, reason)
         elif sandbox and colour == "green" and host_pass and rc == 1 and matches_gap(gap_cause, command, witness):
@@ -365,7 +429,11 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
     except ImplicitDependenciesUnavailable as exc:
         record("WARN", check, str(exc))
     except (ReplayError, OSError) as exc:
-        record("FAIL", check, str(exc))
+        reason = str(exc)
+        if hasattr(exc, "replay_phase"):
+            phase, executable = exc.replay_phase
+            reason = f"{phase} phase, executable {executable}: {reason}"
+        record("FAIL", check, reason)
 
 
 def codex_seat(plan):
