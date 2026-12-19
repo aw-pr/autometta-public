@@ -213,6 +213,10 @@ has_verifier() { printf '([.stages[] | select(.id == "%s")][0].verifier_pid // n
 started() { grep -Fxq -- "$1" "$marks/worker-starts"; }
 starts_of() { grep -Fxc -- "$1" "$marks/$2-starts" || true; }
 logged() { grep -Eq -- "$1" "$scratch/$name.tick.log"; }
+# Lines naming a held card and the pipeline tail in progress it waits for.
+held_lines() {
+  grep -E -- "pipeline tail $2([^0-9a-z-]|\$)" "$scratch/$name.tick.log" | grep -Ec -- "(^|[^0-9a-z-])$1([^0-9a-z-]|\$)" || true
+}
 
 stop_pid() {
   local i
@@ -471,6 +475,8 @@ case_guard_consumed_head() {
   dispatch_pending_stage_if_available "$repo" "$state" "" >>"$scratch/$name.tick.log" 2>&1 || true
   no_start 03-c "criterion 5"
   [[ "$(top .current_stage)" == 02-b ]] || die "criterion 5: current_stage moved to '$(top .current_stage)' off the tail 02-b"
+  [[ "$(held_lines 03-c 02-b)" == 1 ]] \
+    || die "criterion 5: want one line naming 03-c held behind pipeline tail 02-b, found $(held_lines 03-c 02-b)"
   peak
   assert_peak
 }
@@ -493,6 +499,8 @@ case_guard_after_fault() {
   tick
   no_start 03-c "criterion 5 (after a fault)"
   [[ "$(top .current_stage)" != 03-c ]] || die "criterion 5 (after a fault): current_stage moved to 03-c"
+  [[ "$(held_lines 03-c 02-b)" == 2 ]] \
+    || die "criterion 5 (after a fault): want one line per held fire naming 03-c behind pipeline tail 02-b (2 fires), found $(held_lines 03-c 02-b)"
   assert_peak
 }
 
@@ -515,6 +523,70 @@ case_guard_pending_tail() {
     || die "criterion 5 (precision): a rewound tail was not dispatched again ($(st 02-b .status))"
   [[ -z "$(top .pipeline_pair)" ]] || die "criterion 5 (precision): the pair record outlived the tail's fresh dispatch"
   [[ "$(top .current_stage)" == 02-b ]] || die "criterion 5 (precision): current_stage is '$(top .current_stage)'"
+  ! grep -Eq 'pipeline tail 02-b' "$scratch/$name.tick.log" \
+    || die "criterion 5 (precision): a held-dispatch line was logged although no tail was in progress"
+}
+
+# ---- Criterion 4: a chained tail that changed its own head's file stops ----
+case_chain_head_overlap() {
+  chain_repo c4-head-overlap
+  plan 03-c c.txt 1 'c change' b.txt 5 'c also edits b'
+  a_verifying
+  pair_ab
+  b_verifying_after_a_landed
+  tick
+  assert_chained 02-b 03-c "criterion 4 (head overlap)"
+  finish_worker 03-c
+  verdict 02-b PASS
+  tick_until "the 02-b verdict was not consumed" "$(status_is 02-b completed)"
+  [[ "$(st 02-b .integration.state)" == merged ]] || die "setup: 02-b did not land"
+  tick
+  tick
+  [[ "$(st 03-c .status)" == stalled ]] \
+    || die "criterion 4: 03-c, which changed b.txt that its head 02-b changed, was not stopped ($(st 03-c .status))"
+  grep -Fq 'pipeline-actual-diff-overlap' <<<"$(st 03-c .stall_marker)" && grep -Fq 'b.txt' <<<"$(st 03-c .stall_marker)" \
+    || die "criterion 4: the stop does not name the overlap on b.txt ($(st 03-c .stall_marker))"
+  [[ "$(starts_of 03-c verifier)" == 0 ]] || die "criterion 4: 03-c reached its verifier over a real overlap"
+  ! landed_at 03-c >/dev/null || die "criterion 4: 03-c reached dev over a real overlap"
+}
+
+# ---- Criterion 4: an uncomputable comparison holds the tail ----------------
+# The rebased head's recorded landed run tip names a commit the repository
+# does not hold, so its landed diff cannot be computed.
+case_chain_head_uncomputable() {
+  chain_repo c4-uncomputable
+  a_verifying
+  pair_ab
+  b_verifying_after_a_landed
+  tick
+  assert_chained 02-b 03-c "criterion 4 (uncomputable)"
+  verdict 02-b PASS
+  tick_until "the 02-b verdict was not consumed" "$(status_is 02-b completed)"
+  [[ "$(st 02-b .integration.state)" == merged ]] || die "setup: 02-b did not land"
+  [[ "$(st 03-c .status)" == in_progress ]] || die "setup: 03-c left in_progress before its worker returned"
+  state_apply_json "$state" '(.stages[] | select(.id == "02-b")).integration.head = "0123456789abcdef0123456789abcdef01234567"'
+  ! git -C "$repo" cat-file -e '0123456789abcdef0123456789abcdef01234567^{commit}' 2>/dev/null \
+    || die "setup: the unreadable commit exists"
+  finish_worker 03-c
+  tick
+  tick
+  [[ "$(st 03-c .status)" == stalled ]] \
+    || die "criterion 4: 03-c was not held when its head's landed diff could not be computed ($(st 03-c .status))"
+  [[ "$(st 03-c .stall_marker)" == pipeline-rebase-input-missing* ]] \
+    || die "criterion 4: the hold is not marked pipeline-rebase-input-missing ($(st 03-c .stall_marker))"
+  [[ "$(starts_of 03-c verifier)" == 0 ]] || die "criterion 4: 03-c reached its verifier on an uncomputable comparison"
+  ! landed_at 03-c >/dev/null || die "criterion 4: 03-c reached dev on an uncomputable comparison"
+}
+
+# ---- Deliverables 6 and 8: the written rule ---------------------------------
+case_docs_and_skill() {
+  local file text
+  for file in docs/dependency-graph.md skills/autometta-run-design/SKILL.md; do
+    text="$(tr -s '[:space:]' ' ' <"$root/$file" | tr -d '*`')"
+    ! grep -Fqi 'a tail does not head the next pair' <<<"$text" || die "${file} still says a tail does not head the next pair"
+    grep -Fq 'A claims-only tail whose order link is gone and whose verifier is live may head the next pair. Ready siblings never chain.' <<<"$text" \
+      || die "${file} lacks the chain rule"
+  done
 }
 
 # ---- Criterion 6: every tail gate holds the next card ----------------------
@@ -590,7 +662,8 @@ case_no_root_chain() {
 }
 
 all_cases=(chain-after-rebase chain-after-release link-standing rolling-four grandparent-file
-  guard-consumed-head guard-after-fault guard-pending-tail gates-hold no-sibling-chain no-root-chain)
+  chain-head-overlap chain-head-uncomputable guard-consumed-head guard-after-fault guard-pending-tail
+  gates-hold no-sibling-chain no-root-chain docs-and-skill)
 selected=()
 for name in "${all_cases[@]}"; do
   if [[ -z "$only" || "$name" == "$only" ]]; then selected+=("$name"); fi
