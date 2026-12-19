@@ -269,14 +269,15 @@ PY
 }
 
 # A stage that is in flight is the current stage or is in flight beside it;
-# a stacked dependant is never left in_progress beside some other stage.
+# a stacked dependant is never left in_progress beside some other stage. While
+# its head's fix loop is open the tick drives only that loop.
 fire_invariants() {
   local pair h t cur
   cur="$(top .current_stage)"
   for pair in "${pairs[@]}"; do
     h="${pair%% *}"
     t="${pair##* }"
-    if [[ "$(st "$t" .status)" == in_progress && "$cur" != "$h" && "$cur" != "$t" ]]; then
+    if [[ "$(st "$t" .status)" == in_progress && "$cur" != "$h" && "$cur" != "$t" && "$(st "$h" .fix_loop.state)" != open ]]; then
       note_violation "$t is in_progress while current_stage is ${cur:-null}"
     fi
   done
@@ -452,9 +453,10 @@ tail_plan() { plan 03-tail tail.txt 1 'tail change' tail-new.txt new 'tail new f
 # case that queues more stages later names their cards in more_cards, so
 # that every dispatched card is committed on the base.
 more_cards=""
+head_card_extra=""
 stacked_pair() {
   new_repo "$1"
-  card 02-head Codex '- **Dispatch:** serial'
+  card 02-head Codex '- **Dispatch:** serial' ${head_card_extra:+"$head_card_extra"}
   card 03-tail Claude "${2:-$stacked_line}" '- **Depends on:** 02-head'
   if [[ "$more_cards" == *second-pair* ]]; then
     card 04-head2 Codex '- **Dispatch:** serial'
@@ -603,13 +605,13 @@ s6_flow() {
   held_after_head_failed
 }
 
-# After the cut H's worktree changes two files T also changed; H lands.
+# After the cut the base moves on two files T also changed; H lands.
 s5_overlap_flow() {
   stacked_pair "$1"
   plan 03-tail tail.txt 1 'tail change' other.txt 9 'other by the tail' tail-new.txt new 'tail new file'
   started
-  edit_line "$(work_of 02-head)/tail.txt" 5 'tail by the head after the cut'
-  edit_line "$(work_of 02-head)/other.txt" 1 'other by the head after the cut'
+  move_dev tail.txt 5 'tail by the head after the cut'
+  move_dev other.txt 1 'other by the head after the cut'
   finish_worker 03-tail
   verdict 02-head PASS
   fire_until "the head verdict was not consumed" status_is 02-head completed
@@ -880,12 +882,41 @@ case_s4() {
   validate "both landed"
 }
 
+# H's verifier fails one criterion as an implementation defect; the tick's
+# fix loop sends H a fixer, which changes H's tree after the cut, and the
+# fresh verifier passes.
+head_fixed_after_the_cut() {
+  mkdir -p "$scratch/bin-$name"
+  cat >"$scratch/bin-$name/op-fetch" <<'STUB'
+#!/usr/bin/env bash
+dir="" previous=""
+for a in "$@"; do [[ "$previous" == "-C" ]] && dir="$a"; previous="$a"; done
+awk 'NR == 3 { $0 = "other changed by H after the cut" } { print }' "$dir/other.txt" >"$dir/other.txt.next"
+mv "$dir/other.txt.next" "$dir/other.txt"
+jq -n --argjson r "$AUTOMETTA_FIX_ROUND" --arg c "$AUTOMETTA_FIX_START" \
+  '{stage_id:"02-head",round:$r,fixer_identity:"Codex Fixture <codex-fixture@local>",started_from:$c,status:"fixed",
+    criteria:[{criterion:"1",red:{command:"cat other.txt",observed:"wrong"},defect_class:"fixture",swept:[],
+      sweep_note:"one member",green:{command:"cat other.txt",observed:"right"}}]}' >"$FIXTURE_REPO/state/fixers/02-head.json"
+STUB
+  chmod +x "$scratch/bin-$name/op-fetch"
+  export PATH="$scratch/bin-$name:$PATH" FIXTURE_REPO="$repo"
+  mkdir -p "$repo/state/fixers"
+  jq -n '{stage_id:"02-head",overall:"FAIL",headline:"fixture 02-head",criteria:[{id:1,name:"criterion 1",verdict:"FAIL",
+    evidence:"fixture finding",failure_class:"implementation",defect_class:"fixture defect",breaks:"criterion 1"}]}' \
+    >"$repo/state/verifiers/02-head.json"
+  stop_pid "$(st 02-head .verifier_pid)"
+  fire_until "the head's fixer round was not collected" eval '[[ -n "$(st 02-head .reassessment.candidate)" ]]'
+  fire_until "the head's fresh verifier was not started after its fixer" eval '(( $(verifier_starts 02-head) == 2 ))'
+  jq -n '{stage_id:"02-head",overall:"PASS",headline:"fixture 02-head",criteria:[]}' >"$repo/state/verifiers/02-head.json"
+  stop_pid "$(st 02-head .verifier_pid)"
+}
+
 case_s5_rebased() {
+  head_card_extra='- **Loop allowance:** 1000000'
   stacked_pair s5-rebased
   started
-  edit_line "$(work_of 02-head)/other.txt" 3 'other changed by H after the cut'
   finish_worker 03-tail
-  verdict 02-head PASS
+  head_fixed_after_the_cut
   fire_until "the head verdict was not consumed" status_is 02-head completed
   [[ "$(st 02-head .integration.state)" == merged ]] && on_dev other.txt 'other changed by H after the cut' \
     || fail "setup: H did not land with its final content"
