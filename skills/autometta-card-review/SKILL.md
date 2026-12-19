@@ -16,7 +16,9 @@ description: >-
 For requests to card up several changes, use `autometta-run-design` section 1
 first. Use subagents for independent drafts where practical, then apply this
 review to each card. If you are already a delegated author, stay within your
-assigned worktree and return findings to the parent without delegating again.
+assigned lane worktree beside the repo, never in a session scratch or
+temporary folder, and return findings to the parent without delegating again.
+Commit each card and its test as soon as each is written.
 
 Across this repo's history, more than half of the failed attempts with a
 known cause traced to the card, not the worker. In order: a criterion the
@@ -278,19 +280,40 @@ by running the installed checker or gate on the base.
 Hand the card, and nothing else, to a fresh session in the other model
 family, read-only: "List every question you would have to ask before
 starting, every criterion you could not produce evidence for from your
-seat, and any contradiction between the card, its test and the repo." From
-a Claude seat, use the manual dispatch pattern in `CLAUDE.md` with a
-read-only sandbox:
+seat, and any contradiction between the card, its test and the repo. Your
+seat is read-only. Failure to write temporary, build or cache files, to bind
+a port or to find the card on the base branch reflects the limits of your
+seat. These are not card defects. Report them separately under SEAT.
+Reserve BLOCKERS for issues that would stop a dispatched verifier with the
+card's declared flags."
+
+From a Claude seat, use the manual dispatch pattern in `CLAUDE.md` with a
+read-only sandbox. Collect one array element per nonempty resolver line,
+since a reference can contain spaces:
 
     source op-refs.sh
-    auth_pairs="$(REPO_ROOT="$PWD" scripts/auth-route.sh codex)"
-    op-fetch $auth_pairs -- codex exec -C "$PWD" --sandbox read-only \
-      -m gpt-6.1-sol -c model_reasoning_effort=medium \
-      "$(cat cold-read-prompt.txt)" </dev/null
+    resolved_pairs="$(REPO_ROOT="$PWD" scripts/auth-route.sh codex)" && {
+      auth_pairs=()
+      while IFS= read -r pair; do
+        if [ -n "$pair" ]; then auth_pairs+=("$pair"); fi
+      done <<< "$resolved_pairs"
+      op-fetch "${auth_pairs[@]}" -- codex exec -C "$PWD" --sandbox read-only \
+        -m gpt-6.1-sol -c model_reasoning_effort=medium \
+        "$(cat cold-read-prompt.txt)" </dev/null
+    }
 
-(add `--pass CODEX_HOME` when codex is in api mode). From a Codex seat,
-`op-fetch $auth_pairs -- claude -p "$prompt" </dev/null`. Several cards
-can share one cold read. Reuse an existing review for unchanged scope; a
+(add `--pass CODEX_HOME` when codex is in api mode). From a Codex seat:
+
+    source op-refs.sh
+    resolved_pairs="$(REPO_ROOT="$PWD" scripts/auth-route.sh claude)" && {
+      auth_pairs=()
+      while IFS= read -r pair; do
+        if [ -n "$pair" ]; then auth_pairs+=("$pair"); fi
+      done <<< "$resolved_pairs"
+      op-fetch "${auth_pairs[@]}" -- claude -p "$prompt" </dev/null
+    }
+
+Several cards can share one cold read. Reuse an existing review for unchanged scope; a
 follow-up should address only unresolved findings. Fold each material item into
 the card or assign it explicitly as evidence work for a bounded attempt. A same-family subagent reads the way the author reads; if one is
 all you can use, say so in the card's Surfacing concern.

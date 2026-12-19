@@ -35,12 +35,14 @@ any request for serial preparation.
    Give each author a distinct worktree at the same committed base. Preview
    `bash "$autometta_root/scripts/card-lanes.sh" REPO PARENT BATCH LANE...`
    using the root from `autometta --version` and an existing parent directory
-   outside the checkouts. Insert `--create` before REPO to create the lanes.
-   Check the returned base and paths. Uncommitted edits stay in the original
-   checkout.
+   outside the checkouts. Keep each lane worktree beside the repo, never in
+   session scratch or a temporary folder. Insert `--create` before REPO to
+   create the lanes. Check the returned base and paths. Uncommitted edits
+   stay in the original checkout.
 3. Assign each author the outcome, constraints, judging seat, owned card and
    test paths, and spend allowance. Use `autometta-card-review` and
    `autometta-oracle` for the draft, focused test, red proof and strict lint.
+   Commit each card and its test as soon as each is written.
    Return commits, checks, gaps and preparation usage. Drafting gives no
    authority to implement, amend existing frozen tests, queue or dispatch.
 4. While authors draft, the parent runs the common baseline once. Review
@@ -137,6 +139,12 @@ queue time).
 Queue order alone gives no ordering guarantee, so declare `Depends on` when
 one card must follow another.
 Cleanup and migration cards that need a quiet tree gate on `queue-empty`.
+
+When a card's `## Checks` run an earlier batch card's contract before that
+card lands, write the row as `red/green after STAGE-ID:` and name that card
+under `Depends on`. Strict lint refuses a qualified row whose stage is
+missing from `Depends on`. In a serial batch, each card names every earlier
+card whose contract its qualified Checks run.
 
 ## 4. The parallelism plan
 

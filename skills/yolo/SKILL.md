@@ -208,6 +208,9 @@ without spending an implementation attempt.
 - **Prefer what git can undo.** A re-brief, a preserved branch and a requeue
   are all revertible. Whatever changes what was asked for, or whether it was
   met, is not yours.
+- **Keep restored trees separate.** Put a restored source or executable
+  snapshot outside the subscriber checkout, every run worktree and `state/`,
+  which run worktrees link to. Record its location in the run log.
 - **Park and move on.** Parking leaves the stage as it stands, preserves its
   work, and writes the decision the operator must make with your
   recommendation. A parked stage costs the morning one answer; a wrong repair
@@ -232,6 +235,13 @@ without spending an implementation attempt.
 | Other quota hold, usage limit, network deferral | Wait. It is not a failure and not an attempt. |
 | Awaiting integration | `merge-awaiting` when clean. Any overlap or conflict: park. |
 | Evidence does not settle it | Park. |
+
+For a parked card defect, while the stage's fix loop is open, record the
+proposed amendment in the run log or proposals ledger and leave the card
+alone. Appending `propose-amendment` changes the card and the tick refuses
+the round's reassessment. Append it once the loop is closed. If the loop is
+still open at hand-back, report the pending proposal and deferral to the
+operator and leave the card untouched.
 
 A referee ruling of `amend`, including one with `meaning_changed: true`,
 follows the harness's amendment route. The stage lands through the usual
