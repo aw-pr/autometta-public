@@ -1138,6 +1138,18 @@ PY
   rm -f "$cur_json" "$tmp_json"
 }
 
+# A zero count starts a new run of consecutive failures. Clear old marks
+# lazily so every existing budget reset keeps its current behaviour.
+stage_record_failure() {
+  local repo="$1" yaml="$2" stage="$3" clear_marks
+  clear_marks="$(jq -r '(.consecutive_failures // 0) == 0' "$(budget_file "$repo")")" || return 1
+  state_apply_json "$yaml" '
+    (if $clear then del(.stages[].failure_counted) else . end)
+    | (.stages[] | select(.id == $id)).failure_counted = true' \
+    --arg id "$stage" --argjson clear "$clear_marks" || return 1
+  budget_record_failure "$repo"
+}
+
 verifier_attempt_cap_for_stage() {
   state_json "$1" | jq -er --arg id "$2" '
     [.stages[] | select(.id == $id)]
@@ -1433,7 +1445,7 @@ reap_worker_handoff() {
     preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
       "worker_envelope_missing_after_exit" "stalled" || true
     pipeline_after_member_failure "$state_yaml" "$current_stage"
-    budget_record_failure "$repo_root"
+    stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
     log "stage ${current_stage} stalled: worker exited but wrote no dispatch envelope (worker_envelope_missing_after_exit)"
     return 0
   fi
@@ -1465,7 +1477,7 @@ reap_worker_handoff() {
     preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
       "worker_envelope_invalid" "stalled" || true
     pipeline_after_member_failure "$state_yaml" "$current_stage"
-    budget_record_failure "$repo_root"
+    stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
     log "stage ${current_stage} stalled: dispatch envelope failed schema validation (worker_envelope_invalid); moved to ${invalid_path}"
     return 0
   fi
@@ -1491,7 +1503,7 @@ reap_worker_handoff() {
        | if .current_stage == $id then .current_stage = null else . end' \
       --arg id "$current_stage" --arg notes "$env_notes_val"
     pipeline_after_member_failure "$state_yaml" "$current_stage"
-    budget_record_failure "$repo_root"
+    stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
     log "stage ${current_stage} failed: worker envelope status=fail; notes: ${env_notes_val}"
     return 0
   fi
@@ -4567,7 +4579,7 @@ fix_loop_close() {
   python3 -B "$script_dir/lib/repair_activity.py" tick-release "$repo" "$stage" ||
     log "fix loop: could not release the tick's claim on $stage" || true
   if [[ "$reason" != passed ]]; then
-    budget_record_failure "$repo" || return 1
+    stage_record_failure "$repo" "$yaml" "$stage" || return 1
   fi
   fix_loop_event "$repo" "$stage" "$opened" fix_loop_closed \
     "$(jq -nc --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" \
@@ -4739,7 +4751,7 @@ supervise_worker_clock() {
     preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
       "worker silent for ${silence_seconds}s (limit ${silence_limit}s)" "stalled" || true
     pipeline_after_member_failure "$state_yaml" "$current_stage"
-    budget_record_failure "$repo_root"
+    stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
     log "stage ${current_stage} stalled: worker ${worker_pid} silent for ${silence_seconds}s, no log or transcript write (limit ${silence_limit}s)"
     worker_clock_stalled=true
     return 0
@@ -4772,7 +4784,7 @@ supervise_worker_clock() {
         preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
           "wall-clock stall after ${elapsed}s (budget ${budget_seconds}s + 50% grace)" "stalled" || true
         pipeline_after_member_failure "$state_yaml" "$current_stage"
-        budget_record_failure "$repo_root"
+        stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
         if (( paused_elapsed > 0 )); then
           log "stage ${current_stage} stalled after ${elapsed}s active (${wall_elapsed}s wall, ${paused_elapsed}s paused; budget ${budget_seconds}s + 50% grace), marked stalled"
         else
@@ -4915,7 +4927,18 @@ _process_verifier_artefact() {
           '(.stages[] | select(.id == $id)).status = "verifier_failed"
            | if .current_stage == $id then .current_stage = null else . end' \
           --arg id "$stage_id" || return 1
-        budget_record_failure "$repo_root" || return 1
+        local reassessment_archive
+        reassessment_archive="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" '
+          .stages[] | select(.id == $id and .failure_counted == true)
+          | .reassessment | select(type == "object" and (has("fixer_round") | not))
+          | .archive // empty')" || return 1
+        if [[ -n "$reassessment_archive" ]] &&
+          jq -e '(.consecutive_failures // 0) > 0' "$(budget_file "$repo_root")" >/dev/null &&
+          jq -e '.route | IN("evidence", "oracle")' "$repo_root/$reassessment_archive/decision.json" >/dev/null 2>&1; then
+          log "stage ${stage_id} failed reassessment was already counted"
+        else
+          stage_record_failure "$repo_root" "$state_yaml" "$stage_id" || return 1
+        fi
         ;;
       0) ;;
       *) return 1 ;;
@@ -4972,7 +4995,7 @@ _process_verifier_artefact() {
       '(.stages[] | select(.id == $id)).status = "stalled"
        | (.stages[] | select(.id == $id)).stall_marker = "pipeline-tail-run-worktree-missing"
        | .current_stage = null' --arg id "$stage_id"
-    budget_record_failure "$repo_root"
+    stage_record_failure "$repo_root" "$state_yaml" "$stage_id"
     log "stage ${stage_id} PASS but its run worktree ${work_dir} is missing and it carries an order link; stalled, nothing committed in ${repo_root}"
     return 0
   fi
@@ -5138,7 +5161,7 @@ _process_verifier_artefact() {
     state_apply_json "$state_yaml" \
       '(.stages[] | select(.id == $id)).status = "verifier_failed" | .current_stage = null' \
       --arg id "$stage_id" || return 1
-    budget_record_failure "$repo_root"
+    stage_record_failure "$repo_root" "$state_yaml" "$stage_id"
     return 0
   fi
 
@@ -5734,7 +5757,7 @@ dispatch_pending_stage_if_available() {
         '(.stages[] | select(.id == $id)).status = "stalled" | (.stages[] | select(.id == $id)).stall_marker = "run_worktree_failed"' \
         --arg id "$next_stage"
       pipeline_release_tails "$state_yaml" "$next_stage"
-      budget_record_failure "$repo_root"
+      stage_record_failure "$repo_root" "$state_yaml" "$next_stage"
     else
       dispatch_base_tip="$(git -C "$work_dir" rev-parse HEAD 2>/dev/null || true)"
       if [[ -z "$dispatch_base_tip" ]]; then
@@ -5743,7 +5766,7 @@ dispatch_pending_stage_if_available() {
           '(.stages[] | select(.id == $id)).status = "stalled" | (.stages[] | select(.id == $id)).stall_marker = "dispatch_base_tip_unresolved"' \
           --arg id "$next_stage"
         pipeline_release_tails "$state_yaml" "$next_stage"
-        budget_record_failure "$repo_root"
+        stage_record_failure "$repo_root" "$state_yaml" "$next_stage"
         return 0
       fi
       now_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -6461,7 +6484,7 @@ _process_repo_locked() {
         '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
         --arg id "$current_stage"
       pipeline_after_member_failure "$state_yaml" "$current_stage"
-      budget_record_failure "$repo_root"
+      stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
       log "stage ${current_stage} stalled: ${api_error_count} api errors and no tool call in ${api_error_window_min} min"
       budget_increment_tick "$repo_root" work
       commit_state_branch "$repo_root"
@@ -6623,7 +6646,7 @@ _process_repo_locked() {
             '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
             --arg id "$current_stage"
           pipeline_after_member_failure "$state_yaml" "$current_stage"
-          budget_record_failure "$repo_root"
+          stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
           log "verifier for stage ${current_stage} stalled: verifier ${verifier_pid} silent for ${verifier_silence_seconds}s, no log or transcript write (limit ${verifier_silence_limit}s)"
           budget_increment_tick "$repo_root" work
           commit_state_branch "$repo_root"
@@ -6656,7 +6679,7 @@ _process_repo_locked() {
               '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
               --arg id "$current_stage"
             pipeline_after_member_failure "$state_yaml" "$current_stage"
-            budget_record_failure "$repo_root"
+            stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
             if (( verifier_paused_elapsed > 0 )); then
               log "verifier for stage ${current_stage} stalled after ${verifier_elapsed}s active (${verifier_paused_elapsed}s paused; budget ${verifier_budget_seconds}s + 50% grace), marked stalled"
             else
@@ -6776,7 +6799,7 @@ _process_repo_locked() {
         preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" \
           "$verifier_stall_reason" "stalled" || true
         pipeline_after_member_failure "$state_yaml" "$current_stage"
-        budget_record_failure "$repo_root"
+        stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
         budget_increment_tick "$repo_root" work
         commit_state_branch "$repo_root"
         return 0
@@ -6892,7 +6915,7 @@ _process_repo_locked() {
         --arg id "$current_stage"
       pipeline_release_tails "$state_yaml" "$current_stage"
       stacked_after_head_resolution "$state_yaml" "$current_stage"
-      budget_record_failure "$repo_root"
+      stage_record_failure "$repo_root" "$state_yaml" "$current_stage"
     fi
     budget_increment_tick "$repo_root" "$tick_kind"
     commit_state_branch "$repo_root"
