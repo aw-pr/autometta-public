@@ -81,7 +81,7 @@ envelope() {
 # Case a: the refusal reason for each fixture under each validator route,
 # including an envelope that was never written.
 case_a_reason() {
-  local dir="$scratch/a" route name extra want got status started plan
+  local dir="$scratch/a" route name extra want got status started plan allowed='^[A-Za-z0-9_ ,:;./()-]+$'
   mkdir -p "$dir"
   [[ -n "$package_python" ]] || die "(a) no python with the jsonschema package for the package route"
   command -v jsonschema >/dev/null 2>&1 || die "(a) no jsonschema CLI for the fallback route"
@@ -93,7 +93,12 @@ case_a_reason() {
     'notes-string|{"notes":"LEAKSENTINEL-note"}|refused|not accepted with status fixed: notes'
     'notes-array|{"notes":["LEAKSENTINEL-note"]}|refused|not accepted with status fixed: notes'
     'dispute-notes-string|{"status":"dispute","criteria":null,"disputes":[{"criterion":"1","claim":"LEAKSENTINEL-claim","evidence":"LEAKSENTINEL-ev"}],"notes":"LEAKSENTINEL-note"}|missing|notes: expected array'
-    'nested|{"criteria":[{"criterion":"1","red":{"command":"LEAKSENTINEL-c","observed":"LEAKSENTINEL-o"},"defect_class":"LEAKSENTINEL-d","swept":[],"sweep_note":"LEAKSENTINEL-s","green":{"command":"LEAKSENTINEL-c","observed":"LEAKSENTINEL-o"},"why":"LEAKSENTINEL-why"}]}|refused|criteria'
+    'nested|{"criteria":[{"criterion":"1","red":{"command":"LEAKSENTINEL-c","observed":"LEAKSENTINEL-o"},"defect_class":"LEAKSENTINEL-d","swept":[],"sweep_note":"LEAKSENTINEL-s","green":{"command":"LEAKSENTINEL-c","observed":"LEAKSENTINEL-o"},"why":"LEAKSENTINEL-why"}]}|refused|criteria: does not match schemas/fix-envelope.json'
+    'unsafe-keys|{"result":"LEAKSENTINEL-result","LEAKSENTINEL\"{key}":"LEAKSENTINEL-value","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":1,"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":2,"x.y-z_1":3}|refused|unexpected keys: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, result, x.y-z_1, 2 other keys'
+    'unsafe-key-only|{"LEAKSENTINEL\"{key}":"LEAKSENTINEL-value"}|refused|unexpected keys: 1 other key'
+    'two-clauses|{"result":"LEAKSENTINEL-result","notes":"LEAKSENTINEL-note"}|refused|unexpected keys: result; not accepted with status fixed: notes'
+    'missing-common|{"fixer_identity":null}|refused|missing keys: fixer_identity'
+    'round-type|{"round":"LEAKSENTINEL-round"}|refused|round: expected integer'
     'missing-file|{}|missing|no fix envelope was written'
     'valid|{}|fixed|'
   )
@@ -117,12 +122,9 @@ case_a_reason() {
       reason="$(jq -r '.reason // ""' <<<"$got")"
       [[ -n "$reason" ]] || die "(a $route $name) the refusal has no reason"
       [[ "$reason" != *"$sentinel"* ]] || die "(a $route $name) the reason quotes an envelope value"
-      [[ "$reason" =~ ^[A-Za-z0-9_\ ,:./()-]+$ ]] || die "(a $route $name) the reason holds characters beyond names and fixed phrases: $reason"
-      if [[ "$name" == nested ]]; then
-        [[ "$reason" == *criteria* ]] || die "(a $route $name) the reason does not name the top-level key criteria: $reason"
-      else
-        [[ "$reason" == "$want" ]] || die "(a $route $name) the reason is '$reason', not '$want'"
-      fi
+      [[ "$reason" =~ $allowed ]] || die "(a $route $name) the reason holds characters beyond names and fixed phrases: $reason"
+      [[ "$reason" != *'{key}'* ]] || die "(a $route $name) the reason quotes an unsafe key name: $reason"
+      [[ "$reason" == "$want" ]] || die "(a $route $name) the reason is '$reason', not '$want'"
     done
   done
 }
