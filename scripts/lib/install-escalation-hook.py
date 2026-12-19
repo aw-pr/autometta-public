@@ -73,6 +73,46 @@ def expected_settings(current, script, family):
     return result
 
 
+def managed_entries(groups):
+    for group in groups:
+        for item in group.get("hooks", []):
+            if not is_managed(item):
+                continue
+            command = item["command"]
+            if MARKER in command:
+                label = "escalation reader"
+            else:
+                suffix = command.partition(WAKE_MARKER)[2].lstrip("'\"")
+                words = suffix.split() if suffix[:1].isspace() else []
+                verb = words[0].strip("'\"") if words else ""
+                label = f"wake {verb}" if verb in ("hook", "wait") else "wake command"
+            yield label, group
+
+
+def report_differences(current, expected):
+    current_hooks = current.get("hooks", {})
+    expected_hooks = expected["hooks"]
+    for event in sorted(current_hooks.keys() | expected_hooks.keys()):
+        wanted = dict(managed_entries(expected_hooks.get(event, [])))
+        seen = set()
+        differences = []
+        actual_order = []
+        for label, group in managed_entries(current_hooks.get(event, [])):
+            if label not in wanted or label in seen:
+                differences.append(f"unexpected: {event} {label}")
+            elif group != wanted[label]:
+                differences.append(f"changed: {event} {label}")
+            seen.add(label)
+            actual_order.append(label)
+        for label in wanted:
+            if label not in seen:
+                differences.append(f"missing: {event} {label}")
+        if not differences and actual_order != list(wanted):
+            differences.append(f"reordered: {event}")
+        for difference in differences:
+            print(f"  {difference}")
+
+
 def install(path, script, family, check):
     current = json.loads(path.read_text()) if path.exists() else {}
     expected = expected_settings(current, script, family)
@@ -81,6 +121,7 @@ def install(path, script, family, check):
         return True
     if check:
         print(f"missing or stale: {family} escalation hooks in {path}")
+        report_differences(current, expected)
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".escalation-hooks-")

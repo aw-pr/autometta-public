@@ -291,8 +291,9 @@ ticker_cmd="cd $autometta_root_q && scripts/repo-ticker.sh $repo_path_q"
 # reaching a session over ssh or from a phone wants the live page first, not a
 # table they then have to navigate away from.
 tui_cmd="cd $autometta_root_q && scripts/tui.sh $repo_path_q"
-# Window 0 of the autometta-autometta session is the repo-scoped fleet page
-# (TOTALS and ESCALATIONS for this one repo, no REPOS table -- card 66). The
+# Window 0 of the autometta-autometta session is tui. The repo window is the
+# repo-scoped fleet page (TOTALS and ESCALATIONS for this one repo, no REPOS
+# table -- card 66). The
 # fleet-wide page (every subscriber) survives as a deliberately reached
 # window, never the landing view: "I rarely if ever will want a fleet view"
 # (operator feedback, 2026-08-25).

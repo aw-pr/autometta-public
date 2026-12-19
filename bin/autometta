@@ -48,6 +48,8 @@ Usage:
   autometta tick --reset-halt <repo-path>      # one enabled repo, keeps the spend latch
   autometta tick --reset-halt [--reset-tokens] # all enabled repos, optional token reset
   autometta wake <enable|disable|status|acknowledge|renew> [options]  (enable accepts --lease-until UTC)
+  autometta wake release <claude|codex> --session ID
+  autometta wake limits [--set NAME=VALUE ...|--clear]
   autometta phat-controller <verb> [args]   # picture | preserve |
                                             # rebrief | propose-amendment |
                                             # requeue | repair-activity | recovery-plan | recovery-report | fix | fix-collect | referee | referee-flags | reassess | resume-to-verifier |

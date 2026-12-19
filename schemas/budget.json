@@ -36,6 +36,16 @@
       "minimum": 0,
       "description": "Tokens consumed so far. Updated by tick.sh after each dispatched process returns and reports usage."
     },
+    "dispatch_charges": {
+      "type": "object",
+      "description": "Recorded charges keyed by dispatch ID.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "total_tokens": { "type": ["integer", "null"], "minimum": 0 }
+        }
+      }
+    },
     "clock_tick_cap": {
       "type": "integer",
       "minimum": 1,
@@ -158,6 +168,19 @@
     "paused_reason": {
       "type": ["string", "null"],
       "description": "The provider refusal line that caused the pause, recorded verbatim for the dashboard and the operator. Null when not paused."
+    },
+    "pause_windows": {
+      "type": "array",
+      "description": "Recorded provider pause intervals, in epoch seconds.",
+      "items": {
+        "type": "object",
+        "required": ["started_at", "until", "reason"],
+        "properties": {
+          "started_at": { "type": "integer", "minimum": 0 },
+          "until": { "type": "integer", "minimum": 0 },
+          "reason": { "type": "string" }
+        }
+      }
     },
     "window_started_at": {
       "type": ["string", "null"],

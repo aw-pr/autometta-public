@@ -34,6 +34,12 @@ def instant(value):
     return None
 
 
+def utc_second(at):
+    if at is None:
+        return "unknown"
+    return at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 def utc_argument(value):
     at = instant(value)
     if at is None or at.utcoffset() != timedelta(0):
@@ -190,6 +196,7 @@ def claude_usage(source, seen):
 
 def codex_usage(source, since, until, covered):
     baseline = None
+    previous_at = None
     if source.started is not None and since <= source.started <= until:
         baseline = ZERO
     samples = sorted(source.observations, key=lambda item: item[0])
@@ -197,8 +204,9 @@ def codex_usage(source, since, until, covered):
     for at, model, balance in samples:
         if at < since:
             baseline = balance
+            previous_at = at
         else:
-            in_interval.append((model, balance))
+            in_interval.append((at, model, balance))
     if not in_interval:
         source.problem("no usable Codex cumulative sample in the interval")
     if baseline is None:
@@ -210,9 +218,9 @@ def codex_usage(source, since, until, covered):
     # Separate files can contain the same session prefix. Only attribute the
     # extension of a balance already attributed to an earlier source.
     prior_coverage = covered.get(source.session_id, ZERO)
-    for model, balance in in_interval:
+    for at, model, balance in in_interval:
         if any(new < old for new, old in zip(balance, previous)):
-            source.problem("Codex cumulative usage went backwards")
+            source.problem(f"Codex cumulative usage went backwards between {utc_second(previous_at)} and {utc_second(at)}")
             return
         if (any(end > seen for end, seen in zip(balance, prior_coverage))
                 and any(end < seen for end, seen in zip(balance, prior_coverage))):
@@ -222,6 +230,7 @@ def codex_usage(source, since, until, covered):
                       for end, old, seen in zip(balance, previous, prior_coverage))
         yield Observation(model, delta)
         previous = balance
+        previous_at = at
         if source.session_id:
             covered[source.session_id] = tuple(max(end, seen)
                                                for end, seen in zip(balance, prior_coverage))

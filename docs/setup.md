@@ -11,7 +11,7 @@ Required commands:
 - `claude`
 - `python3`
 - `yq` (required: `scripts/tick.sh` uses it for atomic YAML writes)
-- `agent-whoami` (an external helper from `mcp-hub/scripts`, the operator's tooling repo, which is not published; `tick.sh` attributes state-branch commits with it, so a public clone needs its own `agent-whoami` on `PATH` that prints a `Name <slug@local>` identity, including for `--model <id>`)
+- `agent-whoami` (an external helper from `mcp-hub/scripts`, the operator's tooling repo, which is not published). `scripts/spawn-verifier-panel.sh` and `scripts/facts-backfill.sh` use it to resolve agent identities, and `scripts/check-deps.sh` requires it. A public clone needs its own `agent-whoami` on `PATH` that prints a `Name <slug@local>` identity, including for `--model <id>`.
 - `op-fetch` (an external credential/environment wrapper) and `op` (the 1Password CLI; every dispatch is wrapped by `op-fetch`, see section 7)
 
 Optional: `tmux`, for the `autometta attach` viewer, and `brew`, which only the Homebrew-local installer needs (running from the checkout is the alternative). `autometta check-deps` fails closed on any required command, warns when `tmux` is missing and does not probe `brew`.

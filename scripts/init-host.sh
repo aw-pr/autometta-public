@@ -62,7 +62,8 @@ printf 'PASS log dir %s\n' "$log_dir"
 # scripts/drain.sh for the deliberate overnight case.
 default_token_cap="${AUTOMETTA_HOST_TOKEN_CAP:-100000000}"
 host_token_cap="$default_token_cap"
-if [[ -t 0 && -z "${AUTOMETTA_HOST_TOKEN_CAP:-}" ]]; then
+if [[ -t 0 && -z "${AUTOMETTA_HOST_TOKEN_CAP:-}" ]] &&
+   { [[ ! -f "$config_file" ]] || ! grep -Eq '^token_cap_total:' "$config_file"; }; then
   printf 'Daily token cap per repo [%s]: ' "$default_token_cap" >&2
   read -r answer || answer=""
   if [[ -n "$answer" ]]; then
