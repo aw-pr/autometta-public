@@ -274,6 +274,11 @@
             }
           },
           "referee_tokens": {"type": "integer", "minimum": 0},
+          "referee_exit": {
+            "type": "object", "additionalProperties": false,
+            "required": ["round", "reason"],
+            "properties": {"round": {"type": "integer", "minimum": 1}, "reason": {"type": "string"}}
+          },
           "fixer_step_up": {
             "type": "object", "additionalProperties": false, "required": ["from", "to", "round"],
             "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "round": {"type": "integer", "minimum": 1}}

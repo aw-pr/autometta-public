@@ -833,6 +833,22 @@ log_written_seconds_after_start() {
   printf '%s\n' "$((log_epoch - started_epoch))"
 }
 
+dispatch_configuration_fault_line() {
+  local log_path="$1" limit="${2:-200}"
+  # `failed to resolve` and `op exit N` are op-fetch's two shapes for a
+  # credential lookup that never reached 1Password. On 2026-09-03 a dead
+  # resolver produced `op-fetch: error: failed to resolve
+  # CLAUDE_CODE_OAUTH_TOKEN (op exit 1)` twice, and because neither shape was
+  # listed here each launch was charged to the failure cap as a worker stall
+  # rather than halting once with the real reason.
+  local matched
+  matched="$(grep -Eim1 \
+    "unknown (option|argument)|unrecognized (option|argument)|unexpected argument|invalid (option|argument)|^usage:|command not found|no such file or directory|not logged in|auth-route resolver failed|op-fetch not on path|requires .*auth_mode|failed to resolve|op exit [0-9]+" \
+    "$log_path")" || return 1
+  printf '%s' "$matched" | tr -d '\r' | cut -c1-"$limit"
+  return 0
+}
+
 # A dead dispatch with no completion artefact is a configuration fault only
 # when the remaining evidence agrees: it ended almost immediately, produced a
 # tiny log, and that log contains a CLI usage, executable, or auth-route error.
@@ -855,17 +871,7 @@ is_instant_dispatch_configuration_fault() {
   elapsed="$(log_written_seconds_after_start "$log_path" "$started_at")" || return 1
   (( elapsed >= 0 && elapsed <= 2 )) || return 1
 
-  # `failed to resolve` and `op exit N` are op-fetch's two shapes for a
-  # credential lookup that never reached 1Password. On 2026-09-03 a dead
-  # resolver produced `op-fetch: error: failed to resolve
-  # CLAUDE_CODE_OAUTH_TOKEN (op exit 1)` twice, and because neither shape was
-  # listed here each launch was charged to the failure cap as a worker stall
-  # rather than halting once with the real reason.
-  local matched
-  matched="$(grep -Eim1 \
-    "unknown (option|argument)|unrecognized (option|argument)|unexpected argument|invalid (option|argument)|^usage:|command not found|no such file or directory|not logged in|auth-route resolver failed|op-fetch not on path|requires .*auth_mode|failed to resolve|op exit [0-9]+" \
-    "$log_path")" || return 1
-  INSTANT_DISPATCH_FAULT_REASON="$(printf '%s' "$matched" | tr -d '\r' | cut -c1-200)"
+  INSTANT_DISPATCH_FAULT_REASON="$(dispatch_configuration_fault_line "$log_path")" || return 1
   return 0
 }
 

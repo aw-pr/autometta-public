@@ -902,6 +902,22 @@ referee with trigger `class`. Successful dispatch opens the loop. A dispatch
 refusal takes the ordinary failure path. A chat cannot call the referee while
 the loop is open.
 
+When collection finds no ruling, the stage records `referee_exit` with the
+round number and the same reason as the collector result and attempt ledger.
+For a log of 1 to 512 bytes, irrespective of its write time, the collector
+checks the existing dispatch-fault shapes. A match adds a fixed label to
+the missing-ruling reason. Credential failures use `credential lookup failed
+for NAME (op exit N)`, `credential lookup failed (op exit N)` or `credential
+lookup failed`, in that order. The name must be an uppercase environment
+variable name and the exit code must have one to three digits. The remaining
+labels, in order of precedence, are `CLI not logged in`, `auth route resolver
+failed`, `op-fetch not on PATH`, `auth mode mismatch`, `command not found`,
+`file not found` and `CLI usage error`. The raw matched log line is never recorded
+outside the referee log. An absent, longer or unrecognised log leaves the
+bare missing-ruling reason. Requeue keeps `referee_exit`. The next missing
+ruling overwrites it, and collection of a present ruling removes it even
+if that ruling is refused.
+
 On macOS, the controller starts a bounded exit observer after recording the
 fixer or referee PID in stage state. If the process has already exited, the
 observer can still request a scan. It checks the role, stage, PID and current

@@ -885,6 +885,40 @@ pc_referee_dispatch() (
     '{status:"dispatched",stage_id:$id,round:$round,pid:$pid,log:("state/logs/" + $id + "-referee.log"),ruling:$ruling}'
 )
 
+pc_referee_fault_label() {
+  python3 -c '
+import re
+import sys
+
+line = sys.stdin.buffer.read().decode("ascii", errors="replace")
+resolved = re.search(
+    r"(?i:failed to resolve) ([A-Z][A-Z0-9_]{0,63}) \((?i:op exit) ([0-9]{1,3})\)",
+    line, re.ASCII,
+)
+exit_code = re.search(r"op exit ([0-9]{1,3})(?![0-9])", line, re.IGNORECASE | re.ASCII)
+if resolved:
+    print(f"credential lookup failed for {resolved[1]} (op exit {resolved[2]})")
+elif exit_code:
+    print(f"credential lookup failed (op exit {exit_code[1]})")
+else:
+    labels = (
+        (r"failed to resolve|op exit", "credential lookup failed"),
+        (r"not logged in", "CLI not logged in"),
+        (r"auth-route resolver failed", "auth route resolver failed"),
+        (r"op-fetch not on path", "op-fetch not on PATH"),
+        (r"requires.*auth_mode", "auth mode mismatch"),
+        (r"command not found", "command not found"),
+        (r"no such file or directory", "file not found"),
+    )
+    for pattern, label in labels:
+        if re.search(pattern, line, re.IGNORECASE | re.ASCII):
+            print(label)
+            break
+    else:
+        print("CLI usage error")
+'
+}
+
 pc_referee_collect() (
   local repo="$1" stage="$2" row="$3" card="$4" work="$5" yaml="$1/state/state.yaml"
   local round started identity trigger candidate dest ruling log_path epoch wall family tokens dispatch
@@ -902,12 +936,22 @@ pc_referee_collect() (
   wall=$(( $(date +%s) - epoch ))
   family="$(agent_family_for_identity "$identity")"
 
-  local result="" reason="" status=refused plan fixer step hooks config_index diagnostics
+  local result="" reason="" status=refused plan fixer step hooks config_index diagnostics referee_exit=null
   diagnostics="$(mktemp -d)" || return 1
   trap 'rm -rf "$diagnostics"' EXIT
   if [[ ! -e "$repo/$ruling" && ! -L "$repo/$ruling" ]]; then
     status=failed
     reason="referee exited without $ruling"
+    local log_size matched label
+    # Inspect the whole bounded line so truncation cannot shorten an exit code.
+    if [[ -f "$log_path" ]] &&
+       log_size="$(wc -c < "$log_path" 2>/dev/null | tr -d '[:space:]')" &&
+       [[ "$log_size" =~ ^[0-9]+$ ]] && (( log_size > 0 && log_size <= 512 )) &&
+       matched="$(LC_ALL=C dispatch_configuration_fault_line "$log_path" 512)" &&
+       label="$(printf '%s' "$matched" | pc_referee_fault_label)"; then
+      reason="$reason: $label"
+    fi
+    referee_exit="$(jq -nc --argjson round "$round" --arg reason "$reason" '{round:$round,reason:$reason}')" || return 1
   elif ! reassessment_tree_matches "$repo" "$stage" "$candidate"; then
     reason="run worktree differs from the referee's preserved commit"
   else
@@ -949,8 +993,10 @@ pc_referee_collect() (
   tokens="$(tail -n 1 "$repo/state/cost-log.jsonl" | jq -er '.total_tokens // 0')" || return 1
   pc_referee_event "$repo" "$stage" referee_ruling "$(jq -c --arg trigger "$trigger" 'del(.proposal,.step_up) + {trigger:$trigger}' <<<"$result")" >&2 || return 1
   state_apply_json "$yaml" '(.stages[]|select(.id == $id)) |= (
-    .referee_pid = null | .referee_tokens = $tokens | if $step != null then .fixer_step_up = $step else . end)' \
-    --arg id "$stage" --argjson tokens "$tokens" --argjson step "$(jq -c '.step_up // null' <<<"$result")" || return 1
+    .referee_pid = null | .referee_tokens = $tokens | if $step != null then .fixer_step_up = $step else . end |
+    if $referee_exit != null then .referee_exit = $referee_exit else del(.referee_exit) end)' \
+    --arg id "$stage" --argjson tokens "$tokens" --argjson step "$(jq -c '.step_up // null' <<<"$result")" \
+    --argjson referee_exit "$referee_exit" || return 1
   jq -c 'del(.proposal,.step_up)' <<<"$result"
   case "$(jq -r '.status + "/" + .next' <<<"$result")" in
     failed/*) return 1 ;;
