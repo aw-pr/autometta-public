@@ -66,9 +66,9 @@ printf 'echo existing\n' >"$repo/src/existing.sh"
 printf '# Agents\n' >"$repo/AGENTS.md"
 marker_begin="AUTOMETTA-CONTRACT-""BEGIN"
 marker_end="AUTOMETTA-CONTRACT-""END"
-# mkcard <id> <authored> <worker> <verifier> [<fixer>]
+# mkcard <id> <authored> <worker> <verifier> [<fixer> [<referee>]]; an empty authored omits the line
 mkcard() {
-  local id="$1" authored="$2" worker="$3" verifier="$4" fixer="${5:-}" fixture_digest
+  local id="$1" authored="$2" worker="$3" verifier="$4" fixer="${5:-}" referee="${6:-}" fixture_digest
   {
     printf '#!/usr/bin/env bash\n# %s card=stage-cards/%s.md\n' "$marker_begin" "$id"
     printf 'test "$(bash src/a.sh)" = hello\n# %s\n' "$marker_end"
@@ -76,10 +76,11 @@ mkcard() {
   fixture_digest="$("$root/scripts/check-contract-test-gate.sh" print "$repo/tests/$id-smoke.sh")"
   {
     printf '# Stage card %s: fixture\n\n## Metadata\n\n' "$id"
-    printf -- '- **Authored:** %s\n' "$authored"
+    [[ -z "$authored" ]] || printf -- '- **Authored:** %s\n' "$authored"
     printf -- '- **Orchestrator:** Claude Fable 5.1 <claude-fable-5-1@local>\n'
     printf -- '- **Worker:** %s\n- **Verifier:** %s\n' "$worker" "$verifier"
     [[ -z "$fixer" ]] || printf -- '- **Fixer:** %s\n' "$fixer"
+    [[ -z "$referee" ]] || printf -- '- **Referee:** %s\n' "$referee"
     printf -- '- **Base branch:** dev\n- **Run branch:** autometta/%s\n' "$id"
     printf -- '- **Path claims:** src/a.sh, docs/a.md\n- **Pairing rationale:** cross-family fixture.\n- **Open decisions:** none\n'
     printf '\n## Surfacing concern\n\nFixture.\n\n## Objective\n\nMake `src/a.sh` print a greeting.\n\n'
@@ -167,8 +168,34 @@ case_lint_grandfathers_dated_cards() {
   [[ "$(fable_notes)" == 1 ]] || { echo "FAIL: 339-fable-default-5-2: lint-grandfathers-dated-cards: a card authored on 2026-12-18 is not noted: $lint_out" >&2; return 1; }
 }
 
+case_lint_notes_referee_pin() {
+  mkcard r-referee 2026-12-18 "$CODEX" "$OPUS" "" "$F51"
+  lint_card r-referee
+  [[ "$(fable_notes)" == 1 ]] || { echo "FAIL: 339-fable-default-5-2: lint-notes-referee-pin: a 5.1 Referee carries $(fable_notes) fable-version notes: $lint_out" >&2; return 1; }
+  printf '%s\n' "$lint_out" | grep -F 'fable-version' | grep -q 'Referee' \
+    || { echo "FAIL: 339-fable-default-5-2: lint-notes-referee-pin: the note does not name the Referee: $lint_out" >&2; return 1; }
+}
+
+case_lint_notes_undated_card() {
+  mkcard u-missing "" "$CODEX" "$F51"
+  lint_card u-missing
+  [[ "$(fable_notes)" == 1 ]] || { echo "FAIL: 339-fable-default-5-2: lint-notes-undated-card: a card with no Authored line carries $(fable_notes) notes: $lint_out" >&2; return 1; }
+  mkcard u-malformed "soon" "$CODEX" "$F51"
+  lint_card u-malformed
+  [[ "$(fable_notes)" == 1 ]] || { echo "FAIL: 339-fable-default-5-2: lint-notes-undated-card: a card with a malformed Authored line carries $(fable_notes) notes: $lint_out" >&2; return 1; }
+}
+
+case_lint_worker_fixer_duplicate_once() {
+  mkcard d-same 2026-12-18 "$F51" "$SOL61" "$F51"
+  lint_card d-same
+  [[ "$(fable_notes)" == 1 ]] || { echo "FAIL: 339-fable-default-5-2: lint-worker-fixer-duplicate-once: a Fixer equal to the Worker carries $(fable_notes) notes: $lint_out" >&2; return 1; }
+  printf '%s\n' "$lint_out" | grep -F 'fable-version' | grep -q 'Worker' \
+    || { echo "FAIL: 339-fable-default-5-2: lint-worker-fixer-duplicate-once: the one note is not for the Worker: $lint_out" >&2; return 1; }
+}
+
 cases=(default_is_5_2 explicit_pins_unchanged other_tiers_unchanged slug_never_reads_default
-  lint_notes_older_pin lint_note_never_fails lint_silent_when_current lint_grandfathers_dated_cards)
+  lint_notes_older_pin lint_note_never_fails lint_silent_when_current lint_grandfathers_dated_cards
+  lint_notes_referee_pin lint_notes_undated_card lint_worker_fixer_duplicate_once)
 ran=0
 for name in "${cases[@]}"; do
   [[ -z "$case_filter" || "$case_filter" == "$name" ]] || continue

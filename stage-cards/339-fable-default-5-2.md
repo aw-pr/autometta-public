@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes a one-line default change and a small advisory lint rule. Opus 5.5 checks from the other family that nothing else moved. Both use subscription routes.
 - **Open decisions:** 1. `scripts/tier-checks-contract-smoke.sh`, case `model-defaults` (`case_model_defaults`, lines 139 and 141) pins `AUTOMETTA_MODEL_FABLE` and the unversioned `Claude Fable` to `claude-fable-5-1`, so a correct change turns that frozen smoke red. The operator decides whether to amend those two literals to `claude-fable-5-2`, and the amendment lands before this card is queued. Set this line to `none` once decided.
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 19 December 2026, pool-a.review, read-only without execution. Added frozen cases for an older Referee pin, a card with no parseable date and the Worker and Fixer duplicate; the card 205 amendment stays open.
 - **Path claims:** scripts/models.sh, scripts/card-lint.sh, scripts/fable-default-contract-smoke.sh
 
 ## Surfacing concern
@@ -62,18 +62,19 @@ An unversioned Fable seat resolves to `claude-fable-5-2`. An explicit older Fabl
 
 ## Acceptance criteria
 
-1. Both seats run the red Check. It exits 0 on the candidate with eight PASS lines: the unversioned default and `claude-fable-5-2`; explicit `claude-fable-5-1`, `claude-fable-5` and `claude-fable-5-2` slugs unchanged; the other tiers unchanged; a slug never reading the default; the note on an older Worker, Verifier and Fixer pin; the note never failing a card under `--strict`; no note on a 5.2 pin, a non-Fable card or an Orchestrator line; no note on a card authored before 2026-12-18.
+1. Both seats run the red Check. It exits 0 on the candidate with eleven PASS lines: the unversioned default and `claude-fable-5-2`; explicit `claude-fable-5-1`, `claude-fable-5` and `claude-fable-5-2` slugs unchanged; the other tiers unchanged; a slug never reading the default; the note on an older Worker, Verifier and Fixer pin; the note on an older Referee pin; the note on a card with no Authored line and on one with a malformed Authored line; one note, for the Worker, when the Fixer line equals the Worker line; the note never failing a card under `--strict`; no note on a 5.2 pin, a non-Fable card or an Orchestrator line; no note on a card authored before 2026-12-18.
 2. Both seats run every green Check and each exits 0, as it does on the base.
 3. The independent verifier runs `git diff <dispatch-base-sha> --stat` with the recorded SHA and confirms only the three Path claims changed. The verifier runs `bash scripts/tier-checks-contract-smoke.sh` and records its result without treating the `model-defaults` failure as a defect of this card while Open decisions 1 stands.
-4. The verifier greps every script for `AUTOMETTA_MODEL_FABLE` and `claude-fable-5-1` and confirms no other reader of the default, and no other pin of 5.1 outside the existing smokes, changed behaviour.
+4. The frozen cases are the frozen coverage, not the whole contract. A Deliverables or Constraints row that the candidate violates fails the stage when the verifier shows it with a reproducing command.
+5. The verifier greps every script for `AUTOMETTA_MODEL_FABLE` and `claude-fable-5-1` and confirms no other reader of the default, and no other pin of 5.1 outside the existing smokes, changed behaviour.
 
 ## Contract test
 
 - **Test file:** `scripts/fable-default-contract-smoke.sh`
-- **Assertions digest:** `sha256:1fe407836605c8bf7cf0a81aa6295f84ee46c5c47e93416d265fbdd25822ca18`
-- **Oracle proof:** At `69c2a725` the smoke exits 1: `default-is-5-2` fails at `got [claude-fable-5-1] want [claude-fable-5-2]`, `lint-notes-older-pin` fails with zero `fable-version` notes, and `lint-grandfathers-dated-cards` fails because the 2026-12-18 card is not noted. The four cases that guard what must not move pass on the base. A scratch stand-in (one line in `models.sh`, one note block in `card-lint.sh`) passes all eight. Eight mutants each failed their own case: a 5.1 slug routed to the default, Opus moved, the tier word read before the slug, the Worker line skipped, the note raised as an error, the note matching 5.2, no date gate, and the Orchestrator line noted.
+- **Assertions digest:** `sha256:76306dcd42333aaf8705e59aa2b3417c455f9f9cc8683144205fd4768c30102d`
+- **Oracle proof:** At `69c2a725` the smoke has eleven cases and exits 1 with six red: `default-is-5-2` fails at `got [claude-fable-5-1] want [claude-fable-5-2]`, and `lint-notes-older-pin`, `lint-grandfathers-dated-cards`, `lint-notes-referee-pin`, `lint-notes-undated-card` and `lint-worker-fixer-duplicate-once` each find zero `fable-version` notes. The five cases that guard what must not move pass on the base. A scratch stand-in (one line in `models.sh`, one note block in `card-lint.sh`) passes all eleven. Eleven mutants each failed their own case: a 5.1 slug routed to the default, Opus moved, the tier word read before the slug, the Worker line skipped, the note raised as an error, the note matching 5.2, no date gate, the Orchestrator line noted, the Referee line skipped, undated and malformed dates not noted (two mutants, one per form) and the Worker and Fixer duplicate noted twice.
 - **Residual risk:** The queued-work guarantee is proved for slugged identities through `claude_model_for_identity` only; the live `state/state.yaml` is not read. The smoke does not exercise `tick.sh` or the spawn scripts, which call the same function.
-- **Preparation receipt:** Harness class. Claims checked; the stand-in is not committed. Regression rehearsal against the stand-in: card-lint, claude-model-routing, model-window, quota-follow-ups, quota-pause-clears-early, advisor-order and model-rates exit 0 as on the base; tier-checks exits 1 (Open decisions 1).
+- **Preparation receipt:** Harness class. Claims checked; the stand-in is not committed. The cold read is recorded above. Regression rehearsal against the stand-in: card-lint, claude-model-routing, model-window, quota-follow-ups, quota-pause-clears-early, advisor-order and model-rates exit 0 as on the base; tier-checks exits 1 (Open decisions 1).
 
 ## Budget
 
