@@ -75,6 +75,7 @@ worker_id='GPT-6.2 Sol <gpt-6-2-sol@local>'
 verifier_id='Claude Opus 5.5 <claude-opus-5-5@local>'
 orchestrator_id='Fixture Orchestrator <fixture-orchestrator@local>'
 sentinel='VTREE-CONTENT-SENTINEL-6b1f'
+head_at_dispatch=""
 
 # The verifier process is a sleep the test stops; the tick's own dispatch
 # site (everything up to this call) is the real one.
@@ -198,12 +199,14 @@ to_verifier() {
   tick_until "the verifier of $id was not dispatched" "$(has_verifier "$id")"
 }
 
-# Everything a person would see of the run worktree: HEAD, status, and the
-# bytes and mode of every file outside .git and state.
+# Everything a person would see of the run worktree: HEAD, status, the
+# index entries with their flags, and the bytes and mode of every file outside
+# .git and state. Raw index bytes (the stat cache) are not compared.
 fingerprint() {
   local dir="$1" f
   git -C "$dir" rev-parse HEAD
   git -C "$dir" status --porcelain=v1 --untracked-files=all --ignored
+  git -C "$dir" ls-files --stage -v
   ( cd "$dir" && find . -path ./.git -prune -o -path ./state -prune -o -type f -print | LC_ALL=C sort ) |
     while IFS= read -r f; do
       printf '%s %s %s\n' "$f" "$(stat -f %p "$dir/$f" 2>/dev/null || stat -c %a "$dir/$f")" "$(shasum -a 256 <"$dir/$f" | cut -d' ' -f1)"
@@ -211,7 +214,15 @@ fingerprint() {
 }
 
 objects() { find "$1/.git/objects" -type f | wc -l | tr -d ' '; }
-escalations_text() { find "$AUTOMETTA_ESCALATIONS" -type f -name '*.md' -exec cat {} + 2>/dev/null || true; }
+# The escalations written for this case's subscriber only; the folder is
+# shared by every case in one run.
+escalations_text() {
+  local f
+  while IFS= read -r f; do
+    grep -Fxq "repo: \"$repo\"" "$f" && cat "$f"
+  done < <(find "$AUTOMETTA_ESCALATIONS" -type f -name '*.md' 2>/dev/null)
+  return 0
+}
 
 # The refusal every changed-tree case expects. $1 stage, $2 newline-separated
 # path names the escalation must name, $3 the run tip expected after refusal.
@@ -242,6 +253,9 @@ expect_refused() {
     grep -Fq -- "$path" <<<"$esc" || fail "$name: no escalation names the differing path $path"
   done <<<"$names"
   ! grep -Fq -- "$sentinel" <<<"$esc" || fail "$name: an escalation carries file content"
+  for path in "$head_at_dispatch" "$tip"; do
+    [[ -z "$path" ]] || ! grep -Fq -- "$path" <<<"$esc" || fail "$name: an escalation carries a commit id ($path)"
+  done
 }
 
 # Shared shape of every changed-tree case: $2 is a function that plays the
@@ -251,6 +265,7 @@ changed_case() {
   new_repo "$name"
   to_verifier "$id"
   work="$(work_dir_of "$id")"
+  head_at_dispatch="$(git -C "$work" rev-parse HEAD)"
   "$edit" "$work"
   dev_before="$(git -C "$repo" rev-parse dev)"
   failures_before="$(failures)"
@@ -333,6 +348,44 @@ case_changed_deleted() { changed_case 01-deleted edit_deleted PASS 'bravo-gone.t
 case_changed_untracked() { changed_case 01-untracked edit_untracked PASS 'delta-new.txt'; }
 case_changed_mode() { changed_case 01-mode edit_mode PASS 'charlie-mode.txt'; }
 case_changed_committed() { changed_case 01-committed edit_committed PASS 'alpha-kept.txt'; }
+edit_empty_commit() { git -C "$1" commit -q --allow-empty -m 'verifier empty commit'; }
+# Only HEAD moved: the escalation names the single entry HEAD and no path.
+case_changed_head_only() {
+  local esc f
+  changed_case 01-headonly edit_empty_commit PASS 'HEAD'
+  esc="$(escalations_text)"
+  grep -Fxq 'HEAD' <<<"$esc" || fail "$name: no escalation carries the entry HEAD on a line of its own"
+  for f in work.txt alpha-kept.txt bravo-gone.txt charlie-mode.txt .gitignore memory/README.md stage-cards/01-headonly.md; do
+    ! grep -Fxq -- "$f" <<<"$esc" || fail "$name: an escalation names the path $f although only HEAD moved"
+  done
+}
+
+# The fresh listing cannot be computed at consume time: the verifier leaves a
+# file git cannot read, so staging the run tree fails. The stage is refused
+# and the escalation says the comparison was unavailable.
+case_changed_unlistable() {
+  local id=01-unlistable work dev_before failures_before tip esc
+  new_repo "$name"
+  to_verifier "$id"
+  work="$(work_dir_of "$id")"
+  printf '%s\n' "$sentinel" >"$work/echo-unreadable.txt"
+  chmod 000 "$work/echo-unreadable.txt"
+  dev_before="$(git -C "$repo" rev-parse dev)"
+  failures_before="$(failures)"
+  tip="$(git -C "$work" rev-parse HEAD)"
+  verdict "$id" PASS
+  tick_until "the verdict of $id was not consumed" "$(settled "$id")"
+  tick
+  [[ "$(st "$id" .status)" == stalled && "$(st "$id" .stall_marker)" == verifier_changed_tree ]] \
+    || fail "$name: a tree that could not be listed is '$(st "$id" .status)/$(st "$id" .stall_marker)', not stalled/verifier_changed_tree"
+  [[ "$(git -C "$repo" rev-parse dev)" == "$dev_before" ]] || fail "$name: dev moved although the comparison was unavailable"
+  [[ "$(git -C "$work" rev-parse HEAD)" == "$tip" ]] || fail "$name: the run branch moved"
+  [[ -f "$work/echo-unreadable.txt" && ! -r "$work/echo-unreadable.txt" ]] || fail "$name: the unreadable file was removed or its mode changed"
+  [[ "$(failures)" == "$((failures_before + 1))" ]] || fail "$name: consecutive_failures went from $failures_before to $(failures), want exactly one more"
+  esc="$(escalations_text)"
+  grep -Fq 'comparison unavailable' <<<"$esc" || fail "$name: no escalation says 'comparison unavailable'"
+  ! grep -Fq -- "$sentinel" <<<"$esc" || fail "$name: an escalation carries file content"
+}
 case_changed_fail_verdict() {
   changed_case 01-failverdict edit_two FAIL "alpha-kept.txt
 delta-new.txt"
@@ -462,9 +515,12 @@ case_fingerprint_control() {
   printf 'x\n' >"$dir/g.txt"
   d="$(fingerprint "$dir")"
   [[ "$a" != "$d" ]] || fail "$name: fingerprint missed a new file"
+  rm "$dir/g.txt"
+  git -C "$dir" update-index --assume-unchanged f.txt
+  [[ "$(fingerprint "$dir")" != "$a" ]] || fail "$name: fingerprint missed an index flag change"
 }
 
-all_cases=(changed-modified changed-deleted changed-untracked changed-mode changed-committed changed-fail-verdict
+all_cases=(changed-modified changed-deleted changed-untracked changed-mode changed-committed changed-head-only changed-unlistable changed-fail-verdict
   changed-redispatch compat-no-record controls-land controls-unchanged cost-no-objects reassessed-guard-kept fingerprint-control)
 selected=()
 for name in "${all_cases[@]}"; do
