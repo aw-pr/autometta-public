@@ -75,8 +75,8 @@ import re
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from attempt_ledger import cost_rows
-from reassessment import failure_details, field
+from attempt_ledger import cost_rows, read
+from reassessment import RECOVERY_ATTEMPTS_DEFAULT, failure_details, field
 
 
 def attempt_fact(repo, stage, row):
@@ -89,13 +89,38 @@ def attempt_fact(repo, stage, row):
                           ("stage-cards", "docs/stages", "examples/self-host"))
             card = next(path for path in candidates if path.exists())
         metadata = card.read_text(encoding="utf-8")
-        attempt = field(metadata, "Recovery attempt")
-        limit = field(metadata, "Recovery attempts")
-        if not all(re.fullmatch(r"[1-9][0-9]{0,5}", number) for number in (attempt, limit)):
-            return "unavailable"
     except (OSError, StopIteration, TypeError, ValueError):
         return "unavailable"
-    return f"{attempt} of {limit}, {max(0, int(limit) - int(attempt))} left"
+
+    values = []
+    for name in ("Recovery attempt", "Recovery attempts"):
+        try:
+            value = field(metadata, name)
+        except ValueError:
+            return f"malformed {name}"
+        if value and not re.fullmatch(r"[1-9][0-9]{0,5}", value):
+            return f"malformed {name}"
+        values.append(value)
+
+    attempt, limit = values
+    defaults = []
+    if not attempt:
+        defaults.append("attempt")
+    if not limit:
+        defaults.append("limit")
+    attempt = int(attempt or 1)
+    limit = int(limit or RECOVERY_ATTEMPTS_DEFAULT)
+    fact = f"{attempt} of {limit}, {max(0, limit - attempt)} left"
+    if defaults:
+        fact += f" (default {' and '.join(defaults)})"
+
+    try:
+        starts = sum(row.get("event") == "worker_started" for row in read(repo, stage))
+    except (OSError, ValueError, RecursionError):
+        return fact
+    if starts and starts != attempt:
+        fact += f"\nWorker starts: {starts} recorded, card says attempt {attempt}"
+    return fact
 
 
 def pin_fact(row):
