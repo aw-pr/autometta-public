@@ -14,7 +14,7 @@
 # from an oracle FAIL to the escalation.
 #
 # Usage: referee-missing-ruling-reason-contract-smoke.sh [case]
-#   case: one case name, or its letter (a, b, c, d, e, f).
+#   case: one case name, or its letter (a to h).
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -44,10 +44,15 @@ mkdir -p "$AUTOMETTA_HOME/tick-requests" "$AUTOMETTA_ESCALATIONS" "$HOME" "$TMPD
 chmod 0700 "$AUTOMETTA_HOME/tick-requests"
 # The stub launch writes the case's log text and exits 1 with no ruling, as
 # op-fetch does when it cannot resolve a credential. With no text it prints
-# a token line and exits 0, as a referee that ran and wrote nothing.
+# a token line and exits 0, as a referee that ran, after copying the ruling
+# the case prepared, if any, into the round directory.
 cat >"$scratch/bin/op-fetch" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$$" >>"$REF_PIDS"
+if [[ -n "${RULING_SRC:-}" && -f "$RULING_SRC" ]]; then
+  mkdir -p "$(dirname "$RULING_DST")"
+  cp "$RULING_SRC" "$RULING_DST"
+fi
 if [[ -n "${STUB_LOG_TEXT:-}" ]]; then
   cat "$STUB_LOG_TEXT" >&2
   exit 1
@@ -121,7 +126,7 @@ fixture() {
     clock_tick_cap:100,clock_ticks_used:2,wall_clock_cap_seconds:6000,wall_clock_elapsed_seconds:2,
     consecutive_failures:1,consecutive_failure_cap:5,halted:false}' >"$repo/state/budget.json"
   gates_before="$(gates)"
-  unset STUB_LOG_TEXT
+  unset STUB_LOG_TEXT RULING_SRC RULING_DST
 }
 gates() { jq -c '[.token_cap_total, .clock_tick_cap, .wall_clock_cap_seconds, .consecutive_failure_cap, .consecutive_failures, .halted]' "$repo/state/budget.json"; }
 field() { yq -r ".stages[] | select(.id == \"$stage\") | $1" "$yaml"; }
@@ -244,6 +249,63 @@ case_e_late() {
   recorded "(e)" "$bare: credential lookup failed for CLAUDE_CODE_OAUTH_TOKEN (op exit 1)"
 }
 
+# Case g: every row of the label table, through the collector, with the exact
+# label. A malformed credential line gets the generic label, the phrases match
+# in any case, and a line that fits two rows takes the earlier one.
+case_g_labels() {
+  local entry row text want n=0
+  local -a rows=(
+    'resolve|op-fetch: error: failed to resolve OPENAI_API_KEY (op exit 2)|credential lookup failed for OPENAI_API_KEY (op exit 2)'
+    'resolve-upper|OP-FETCH: ERROR: FAILED TO RESOLVE OPENAI_API_KEY (OP EXIT 2)|credential lookup failed for OPENAI_API_KEY (op exit 2)'
+    'op-exit|[ERROR] 2026/12/18 07:17:01 op exit 6 reading LeakVault|credential lookup failed (op exit 6)'
+    'resolve-lower-name|op-fetch: error: failed to resolve leak_name (op exit 1)|credential lookup failed (op exit 1)'
+    'resolve-reference|op-fetch: error: failed to resolve op://LeakVault/LeakItem/credential: no such file or directory|credential lookup failed'
+    'resolve-long-code|op-fetch: error: failed to resolve OPENAI_API_KEY (op exit 1234)|credential lookup failed'
+    'resolve-bare|op-fetch: error: failed to resolve|credential lookup failed'
+    'login|Error: Not Logged In. Run claude to sign in|CLI not logged in'
+    'resolver|autometta: auth-route resolver failed for claude|auth route resolver failed'
+    'no-op-fetch|autometta: op-fetch not on PATH|op-fetch not on PATH'
+    'auth-mode|codex api mode requires auth_mode apikey in LeakHome|auth mode mismatch'
+    'not-found|bash: leakcli: command not found|command not found'
+    'no-file|bash: /opt/LeakDir/claude: No such file or directory|file not found'
+    'usage|error: unknown option --leak-flag|CLI usage error'
+    'two-rows|bash: leakcli: command not found; not logged in|CLI not logged in'
+  )
+  for entry in "${rows[@]}"; do
+    IFS='|' read -r row text want <<<"$entry"
+    case_name="g-labels-$row"
+    mkdir -p "$scratch/$case_name"
+    fixture
+    exit_without_ruling "$text"$'\n'
+    unchanged "(g $row)"
+    recorded "(g $row)" "$bare: $want"
+    n=$((n + 1))
+  done
+  (( n == 15 )) || die "(g) $n label rows ran, not 15"
+}
+
+# Case h: a later collection that finds a ruling removes the earlier exit, so
+# the stage never shows a stale exit beside a ruling.
+case_h_ruled() {
+  local rc=0 identity sha
+  fixture
+  exit_without_ruling $'op-fetch: error: failed to resolve CLAUDE_CODE_OAUTH_TOKEN (op exit 1)\n'
+  unchanged "(h round 1)"
+  recorded "(h round 1)" "$bare: credential lookup failed for CLAUDE_CODE_OAUTH_TOKEN (op exit 1)"
+  identity="$(field .referee_identity)"
+  sha="$(shasum -a 256 <"$repo/state/verifiers/$stage.json" | awk '{print $1}')"
+  jq -n --arg id "$stage" --arg who "$identity" --arg c "$wip" --arg v "$sha" \
+    '{stage_id:$id,round:2,referee_identity:$who,candidate:$c,verdict_sha256:$v,kind:"park",criteria:["1"],reason:"REASON-park",
+      park:{decision:"DECISION-hold",recommended:"RECOMMENDED-yes"}}' >"$scratch/$case_name/ruling.json"
+  unset STUB_LOG_TEXT
+  export RULING_SRC="$scratch/$case_name/ruling.json" RULING_DST="$repo/state/uat/$stage/referee/2/ruling.json"
+  exit_without_ruling ""
+  [[ "$collected_rc" == 3 ]] || die "(h) the round 2 park ruling exited $collected_rc, not 3: $(result)"
+  result | jq -e '.status == "ruled" and .kind == "park" and .round == 2' >/dev/null 2>&1 || die "(h) round 2 was not ruled: $(result)"
+  [[ "$(field .referee_round)" == 2 ]] || die "(h) referee_round is $(field .referee_round), not 2"
+  [[ "$(field 'has("referee_exit")')" == false ]] || die "(h) the stage keeps a stale referee_exit beside a ruling: $(yq -o=json -I=0 ".stages[] | select(.id == \"$stage\") | .referee_exit" "$yaml")"
+}
+
 # Case f: the tick's own fire hands an oracle FAIL to the referee, whose
 # launch fails on a line carrying a secret-store reference. The loop stops,
 # the repo escalates, and no surface but the raw log carries the reference.
@@ -283,7 +345,7 @@ case_f_tick() {
   ! grep -qF -- "op://" "$scratch/$case_name/tick.log" || die "(f) the tick log quotes the secret-store reference"
 }
 
-all_cases=(a-resolve b-redact c-unrecognised d-long e-late f-tick)
+all_cases=(a-resolve b-redact c-unrecognised d-long e-late f-tick g-labels h-ruled)
 selected=()
 for name in "${all_cases[@]}"; do
   if [[ -z "$only" || "$name" == "$only" || "${name%%-*}" == "$only" ]]; then selected+=("$name"); fi
@@ -306,7 +368,7 @@ complete=false
 # AUTOMETTA-CONTRACT-END
 
 if [[ "$complete" == true ]]; then
-  printf 'PASS: 328-referee-missing-ruling-reason: a referee that exits without a ruling leaves one redacted reason (6 cases)\n'
+  printf 'PASS: 328-referee-missing-ruling-reason: a referee that exits without a ruling leaves one redacted reason (8 cases)\n'
 else
   printf 'PASS (partial: %s): 328-referee-missing-ruling-reason\n' "${selected[*]}"
 fi
