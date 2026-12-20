@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Astra 6.3 changes the shared reassessment context. Opus 5.5 independently checks the correction binding and scope against the dispatch diff.
 - **Open decisions:** none
-- **Cold read:** Pending parent review before admission.
+- **Cold read:** Claude Opus 5.5, 20 December 2026, read-only. Clarified older archives, why only corrections qualify and how a conflict is handled under existing authority.
 - **Scope:** scripts/lib/reassessment.py, scripts/corrected-contract-base-contract-smoke.sh
 
 ## Surfacing concern
@@ -40,7 +40,7 @@ Give the independent verifier a comparison point for exactly the authorised repl
 
 ## Deliverables
 
-1. In `verifier_context`, use the current, validated reassessment archive. Only an admitted oracle decision with referee kind `correct` qualifies. Bind the stage, dispatch base and candidate to the archived episode and decision, the candidate to worktree HEAD, and the exact relative Test file and new digest to the archived card and correction commit. The worktree test must still match that committed file, including content outside the frozen block. Suppress the notice on a mismatch. Keep existing handoff refusals fatal.
+1. In `verifier_context`, use the current, validated reassessment archive. Only an admitted oracle decision with referee kind `correct` qualifies. Bind the stage, dispatch base and candidate to the archived episode and decision, the candidate to worktree HEAD, and the exact relative Test file and new digest to the archived card and correction commit. The worktree test must still match that committed file, including content outside the frozen block. Suppress the notice on a mismatch. Keep existing handoff refusals fatal. An otherwise valid older archive without the new comparison inputs simply omits the notice. Use this shared context because both verifier routes consume it. The dispatch base and controller decision remain unchanged.
 2. Include these two lines in the independent reassessment instructions for a matching correction. Substitute full commit IDs, the literal relative path and the complete `sha256:` digest.
 
 ```text
@@ -60,6 +60,8 @@ Review the full scope against <dispatch base>. Report the authorised correction 
 
 ## Acceptance criteria
 
+A correction restores the intended test. A tightening adds a requirement and gets no such comparison baseline. A genuine contradiction in the card is a card defect. Cite the conflicting criterion under the existing failure policy and withhold PASS. This card creates no reassessment route or retry authority.
+
 Both seats run `bash scripts/corrected-contract-base-contract-smoke.sh` from the checkout root. The verifier judges all three criteria independently.
 
 1. **Bound correction.** After the real controller arms `correct`, the executed verifier receipt includes exactly one baseline line for the correction SHA, `check.sh` and its new digest, plus the scope and conflict instruction in Deliverables. The original diff includes both `output` and `check.sh`. Base red.
@@ -72,7 +74,7 @@ Both seats run `bash scripts/corrected-contract-base-contract-smoke.sh` from the
 - **Assertions digest:** `sha256:01d1a87b5c014dddbacb6de5040368f31fb4c2a3fce68082af6c8393e28dadcb`
 - **Oracle proof:** At `2d83f47e`, `bash scripts/corrected-contract-base-contract-smoke.sh` exits 1 at `correct: missing exact test baseline or frozen-criteria guidance`. The assertion is deferred until all controls run. Both real reassessments print the matching referee ruling, digest pair, evidence, full diff command and combined PASS. The dirty test still prints its matching actual digest. The stale row and later HEAD reach checker PASS and the changed dispatch row retains the supplied checker base. The sibling failure names `other-smoke.sh` and the altered decision gives `reassessment handoff has changed`. The separate referee Check passes its selected case. An in-memory stand-in adding the two lines only to the matching correction passed the full smoke, including all negative controls. No implementation is included.
 - **Residual risk:** The smoke loads the local fixture from Git object `2d83f47e` and exercises the shared verifier context. It cannot measure a model's judgement. Review the Python diff for binding to the archived path and decision across arbitrary subscriber names and absence of any conflicting instructions.
-- **Preparation receipt:** Harness card. Author checked claims, lessons, base red, negative cases and focused regression. Parent owns the independent cold read, combined replay and usage receipt before admission.
+- **Preparation receipt:** Harness card. Author checked claims, lessons, base red, negative cases and focused regression. See the batch evidence for reviews, replay and usage.
 
 ## Out of scope
 
