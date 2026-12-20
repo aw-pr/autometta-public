@@ -12,7 +12,7 @@
 - **Proposal:** P-20261220-5f4c
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 346-environment-reverify
+- **Depends on:** 345-corrected-contract-base
 - **Worker effort:** high
 - **Verifier effort:** high
 - **Verifier panel:** false
@@ -20,8 +20,9 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Astra 6.3 changes the tick. Opus 5.5 independently checks collection evidence, retry boundaries and escalation.
+- **Scope:** scripts/tick.sh, schemas/state.yaml.json, schemas/attempt-ledger.json, docs/tick-loop.md, skills/autometta-escalations/SKILL.md
 - **Open decisions:** none
-- **Cold read:** Parent to record before admission.
+- **Cold read:** Claude Opus 5.5, 20 December 2026, read-only. Checked compatibility with the single retry. Clarified state lifetime and listed the five implementation paths. Removed the unrelated dependency on held card 346.
 
 ## Surfacing concern
 
@@ -38,7 +39,7 @@ Allow the usual bounded retry after one refusal. On the second consecutive refus
 
 ## Deliverables
 
-1. In `scripts/tick.sh`, count distinct consecutive fixer rounds collected with `fix_loop.collection.outcome == "refused"` in one stage's open loop. Use the tick's collection result regardless of the fixer's claim, reason or presence of a candidate. A second fire seeing the same round counts once. Keep the first refusal across fires and dispatch holds. Any intervening non-refused collection breaks the sequence. A fresh loop starts clear even when stage round numbers and history continue. Accept older state without new fields.
+1. In `scripts/tick.sh`, count distinct consecutive fixer rounds collected with `fix_loop.collection.outcome == "refused"` in one stage's open loop. Use the tick's collection result regardless of the fixer's claim, reason or presence of a candidate. A second fire seeing the same round counts once. Keep the first refusal across fires and dispatch holds. Any intervening non-refused collection breaks the sequence. A fresh loop starts clear even when stage round numbers and history continue. Accept older state without new fields. Any new counter belongs to the current `fix_loop` only. Keep the five-argument `fix_loop_open` call valid.
 2. At collection, after existing collection stop checks, close the second consecutive refusal as `repeated-refusals` through the ordinary unsuccessful between-verdicts path. Keep existing precedence including allowance and rounds spent. No referee for this new reason. Leave the stage `verifier_failed`, count one failure, emit one `fix_loop_closed` and let the normal scan raise one escalation. No further automatic repair or verification for this episode. Preserve each available commit under `refs/autometta/fixes/<stage>/refused-<round>` and each round's candidate and safe reason in `fix_collected` where available. Keep existing rejected envelopes and logs.
 3. Admit the new close reason in `schemas/state.yaml.json` and `schemas/attempt-ledger.json`. Type any new loop state without relaxing other validation.
 4. Update the stop list and retry paragraph in `docs/tick-loop.md` and the closed-loop guidance in `skills/autometta-escalations/SKILL.md`. Name the reason, reset boundary and how to inspect both rounds before retrying.
@@ -66,7 +67,7 @@ Worker and independent host verifier run both Checks from the checkout root. The
 - **Assertions digest:** `sha256:8311ea0348f1fae1e79bf3469f2eb08120ca5d83ddc1ff20c1c25083d1c3658f`
 - **Oracle proof:** At `2d83f47e`, `bash scripts/repeated-fixer-refusals-contract-smoke.sh` passes `reset` (four collections and completion), `reopen` (two openings and completion) and `allowance` (two refusals and an allowance close), then exits 1 in `pair` with `two refused rounds retained but loop is open, reason none` after both per-round refs match the ledger and output and both reasons are populated. A disposable stand-in with a loop-local previous round and both schema enums passed `pair`, including two subsequent fires. The green Check passes at `b-collect`.
 - **Residual risk:** The test loads the pinned stage 201 fixture from Git history at `2d83f47e`. It uses stub agents, replaces loop state through real admission helper `fix_loop_open` for the reset probe and lowers allowance after the retry starts. Replay, absent candidate, holds, other caps and documentation are diff checks.
-- **Preparation receipt:** Harness card. Author lesson P-20261219-700d checked. No sibling checkout is needed. Parent owns usage, cold read, combined baseline and seat checks.
+- **Preparation receipt:** Harness card. Author lesson P-20261219-700d checked. No sibling checkout is needed. See the batch evidence for usage, reviews, baseline and seat checks.
 
 ## Out of scope
 
