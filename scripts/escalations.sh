@@ -76,7 +76,7 @@ import sys
 
 sys.path.insert(0, sys.argv[1])
 from attempt_ledger import cost_rows, read
-from reassessment import RECOVERY_ATTEMPTS_DEFAULT, failure_details, field
+from reassessment import RECOVERY_ATTEMPTS_DEFAULT, failure_details, field, fixer_rounds_used
 
 
 def attempt_fact(repo, stage, row):
@@ -185,7 +185,12 @@ with os.fdopen(3) as state:
         row = json.load(state)
     except (ValueError, RecursionError):
         row = None
+rounds = fixer_rounds_used(row or {})
+if rounds:
+    print("Worker recovery attempts (card only)")
 print(f"Attempt: {attempt_fact(repo, stage, row or {})}")
+if rounds:
+    print(f"Fixer rounds used: {rounds}")
 print(f"Pinned: {pin_fact(row)}")
 print(f"Spent: {spend_fact(repo, stage)}")
 print(f"Failed criteria:{criteria_fact(verifier)}")

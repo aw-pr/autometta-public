@@ -106,6 +106,11 @@ def recovery_ceiling(card):
     return number(card, "Recovery attempts", RECOVERY_ATTEMPTS_DEFAULT)
 
 
+def fixer_rounds_used(row):
+    rounds = row.get("fixer_round")
+    return rounds if type(rounds) is int and rounds > 0 else 0
+
+
 def loop_field(card, name):
     values = re.findall(r"^- \*\*" + re.escape(name) + r":\*\*[ \t]*(.*)$", card, re.M)
     require(len(values) <= 1, "duplicate " + name)
@@ -719,11 +724,16 @@ def main():
             review = " ".join(review_parts)
         if not binding["report_sha256"]:
             review += " " + searched
+        card_text = card.read_text()
+        worker_attempt = number(card_text, "Recovery attempt", 1)
+        worker_cap = recovery_ceiling(card_text)
         print(json.dumps(dict(
             review=review, repair_activity=current_view(repo, row), episode=binding, route="park", candidate=candidate, diagnosis="", evidence="", dispatch_before=None,
             verifier_cap=int(cap), verifier_attempts_left=attempts_left,
-            implementation_attempt=number(card.read_text(), "Recovery attempt", 1),
-            implementation_cap=recovery_ceiling(card.read_text()),
+            implementation_attempt=worker_attempt, implementation_cap=worker_cap,
+            worker_attempt=worker_attempt, worker_attempt_cap=worker_cap,
+            worker_attempts_left=max(0, worker_cap - worker_attempt),
+            fixer_rounds_used=fixer_rounds_used(row),
             verifier_report=verdict_path, verdict=verdict_path,
             **({"not_judged_criteria": not_judged} if not_judged else {}),
             failed_criteria=[dict(id=c.get("id"), name=c.get("name"), verdict=c.get("verdict"),

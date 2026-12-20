@@ -541,7 +541,7 @@ is its `halt_reason` and `halted_at`. The gitignored
 reported again, including after acknowledgement. The scan leaves queue and
 budget state untouched, and a failed escalation write never fails the tick.
 
-Stage escalation files record four facts under the summary:
+Stage escalation files report the following facts under the summary.
 
 - `Attempt:` gives the recovery attempt, limit and attempts left from the stage
   card. Missing or empty metadata defaults to attempt 1 and a limit of 10,
@@ -551,12 +551,27 @@ Stage escalation files record four facts under the summary:
   When at least one worker start is recorded in the attempt ledger and the
   count differs from the displayed attempt, a `Worker starts:` line immediately
   follows, showing both figures.
+- When the stage row records a positive `fixer_round`, the heading
+  `Worker recovery attempts (card only)` precedes `Attempt:`. The line
+  `Fixer rounds used: N` follows the attempt and any worker start discrepancy,
+  even if the card is unreadable and the attempt is `unavailable`. Without
+  recorded rounds, or if the whole facts scan fails, both additions are omitted.
 - `Pinned:` gives the branch and commit recorded for the current attempt in `state/state.yaml`.
 - `Spent:` totals tokens across the stage's roles and attempts in `state/cost-log.jsonl` and marks a partial total as `at least`.
 - `Failed criteria:` lists failed and unjudged criteria from the verifier artefact.
 
 Unreadable facts are marked `unavailable`, with no zero substituted for missing
 data.
+
+`recovery-plan` reports four top-level integers. `worker_attempt` and
+`worker_attempt_cap` mirror `implementation_attempt` and `implementation_cap`
+from the card. `worker_attempts_left` is the cap minus the attempt, floored at
+zero. Worker starts, verifier attempts and fixer rounds do not change this
+balance. `fixer_rounds_used` defaults to zero and uses the same stage count
+as the escalation. It is cumulative across requeues while the stage row
+retains `fixer_round`, even without a `fix_loop` record. The card balance
+alone does not authorise a retry. Count every fixer round when applying
+the recovery policy.
 
 Use `scripts/escalations.sh list` to list pending ids oldest first,
 `scripts/escalations.sh show <id>` to read one,
