@@ -462,12 +462,12 @@ repair_worktree_available() {
 
 # A terminal stall marker records a fault that another attempt cannot clear:
 # a content refusal, a configuration fault, a run worktree or dispatch base
-# that would not resolve, or a card that went missing. Retrying it spends an
-# attempt to reach the same stall, so neither automatic retry nor bulk repair
-# selects it. The stored value is matched exactly, without trimming.
+# that would not resolve, a card that went missing, or a verifier's tree edits.
+# Retrying could repeat the fault or discard evidence, so neither automatic
+# retry nor bulk repair selects it. The stored value is matched exactly.
 is_terminal_stall_marker() {
   case "$1" in
-    dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing|verifier_content_refusal) return 0 ;;
+    dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing|verifier_content_refusal|verifier_changed_tree) return 0 ;;
   esac
   return 1
 }
@@ -2637,6 +2637,97 @@ stacked_worktree_tree() (
   # link when the index tracks paths below it. Match the same paths by glob.
   git -C "$work_dir" add -A -- . ':(glob,exclude)[s]tate' ':(glob,exclude)[s]tate/**' || return 1
   git -C "$work_dir" write-tree
+)
+
+# Keep both the index and newly hashed objects temporary. Git quotes unusual
+# path names in the listing so even a name containing a newline occupies one line.
+verifier_tree_listing() (
+  local work="$1" objects scratch head tree
+  head="$(git -C "$work" rev-parse HEAD)" || return 1
+  printf '%s\n' "$head"
+  objects="$(git -C "$work" rev-parse --path-format=absolute --git-path objects)" || return 1
+  scratch="$(mktemp -d)" || return 1
+  trap 'rm -rf "$scratch"' EXIT
+  export GIT_OBJECT_DIRECTORY="$scratch" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+  tree="$(stacked_worktree_tree "$work")" || return 1
+  git -C "$work" -c core.quotePath=true ls-tree -r --full-tree "$tree" |
+    awk -F '\t' '$2 !~ /^"?state(\/|$)/'
+)
+
+# A matching record outlives a verifier crash, but a new worker attempt or
+# tick-owned rebase changes the key. Status 1 means the stage was stopped;
+# status 2 means the guard could not finish and no dispatch may proceed.
+# Status 3 means consumption has a matching record (or a deferred verdict
+# still needs to establish whether it matches). Keep that worktree intact
+# if a paused verdict cannot be settled yet.
+guard_verifier_tree() (
+  local repo="$1" yaml="$2" stage="$3" phase="$4" work row key record saved_key="" tmp listing detail
+  work="$(worktree_path_for_stage "$repo" "$stage")" || return 2
+  [[ -d "$work" ]] || return 0
+  row="$(fix_loop_row "$yaml" "$stage")" || return 2
+  jq -e '.reassessment == null' <<<"$row" >/dev/null || return 0
+  key="$(jq -c '[.started_at,.dispatch_base_tip,.pair_rebased_onto,.stacked.rebased_onto]' <<<"$row")" || return 2
+  if ! record="$(git -C "$work" rev-parse --path-format=absolute --git-path autometta-verifier-tree 2>/dev/null)"; then
+    log "stage ${stage}: cannot locate verifier tree record"
+    return 2
+  fi
+  if [[ -e "$record" ]] && ! IFS= read -r saved_key 2>/dev/null < "$record"; then
+    [[ "$phase" != deferred ]] || return 3
+    if [[ "$phase" == dispatch ]]; then
+      log "dispatch deferred: cannot read verifier tree record for ${stage}"
+      return 2
+    fi
+    detail="comparison unavailable"
+  elif [[ "$phase" == deferred ]]; then
+    [[ "$saved_key" != "$key" ]] || return 3
+    return 0
+  elif [[ "$saved_key" != "$key" ]]; then
+    if [[ "$phase" == consume ]]; then
+      log "stage ${stage}: no matching verifier tree record, skipping comparison"
+      return 0
+    fi
+    if tmp="$(mktemp "$record.XXXXXX" 2>/dev/null)"; then
+      trap 'rm -f "$tmp"' EXIT
+      if { printf '%s\n' "$key" && verifier_tree_listing "$work"; } >"$tmp" 2>/dev/null &&
+         mv "$tmp" "$record" 2>/dev/null; then
+        return 0
+      fi
+    fi
+    log "dispatch deferred: cannot write verifier tree record for ${stage}"
+    return 2
+  elif ! listing="$(verifier_tree_listing "$work" 2>/dev/null)" ||
+       ! detail="$(awk -F '\t' '
+         NR == FNR { if (FNR == 2) head = $0; if (FNR > 2) before[$2] = $1; next }
+         FNR == 1 { if ($0 != head) print "HEAD"; next }
+         { if (!($2 in before) || before[$2] != $1) print $2; delete before[$2] }
+         END { for (path in before) print path }
+       ' "$record" - <<<"$listing" 2>/dev/null)"; then
+    detail="comparison unavailable"
+    local recorded_head fresh_head
+    recorded_head="$(sed -n '2p' "$record" 2>/dev/null)" || recorded_head=""
+    fresh_head="${listing%%$'\n'*}"
+    if [[ -n "$recorded_head" && -n "$fresh_head" && "$recorded_head" != "$fresh_head" ]]; then
+      detail=$'HEAD\ncomparison unavailable'
+    fi
+  fi
+  if [[ -z "$detail" ]]; then
+    [[ "$phase" != consume ]] || return 3
+    return 0
+  fi
+  tmp="$(mktemp)" || return 2
+  trap 'rm -f "$tmp"' EXIT
+  printf '%s\n' "$detail" >"$tmp" || return 2
+  state_apply_json "$yaml" '
+    (.stages[] | select(.id == $id)) |= (.status = "stalled" | .stall_marker = "verifier_changed_tree")
+    | if .current_stage == $id then .current_stage = null else . end' --arg id "$stage" || return 2
+  stage_record_failure "$repo" "$yaml" "$stage" || return 2
+  if escalation_write "$repo" "$stage" verifier-changed-tree "Stage $stage: verifier changed the run tree" \
+       "$tmp" >/dev/null; then
+    log "stage ${stage} stalled: verifier_changed_tree"
+  else
+    log "stage ${stage} stalled: verifier_changed_tree (escalation write failed)"
+  fi
+  return 1
 )
 
 stacked_snapshot_worker() {
@@ -4929,6 +5020,14 @@ _process_verifier_artefact() {
   local artefact_abs="$repo_root/$artefact_rel"
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier landing" || return 1
 
+  local tree_guard_rc=0
+  guard_verifier_tree "$repo_root" "$state_yaml" "$stage_id" consume || tree_guard_rc=$?
+  case "$tree_guard_rc" in
+    0|3) ;;
+    1) return 0 ;;
+    *) return 1 ;;
+  esac
+
   local overall
   overall="$(jq -r '.overall // empty' "$artefact_abs" 2>/dev/null || true)"
   if [[ "$overall" != "PASS" && "$overall" != "FAIL" ]]; then
@@ -4938,8 +5037,16 @@ _process_verifier_artefact() {
 
   if [[ "$overall" == "FAIL" ]]; then
     local loop_rc=0
-    preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" || true
-    fix_loop_on_fail "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" "$manifest_path" "$paused" || loop_rc=$?
+    # A paused admission may defer settlement. A preservation commit now
+    # would move HEAD before the next comparison with the verifier's record.
+    if [[ "$paused" == true && "$tree_guard_rc" == 3 ]]; then
+      fix_loop_on_fail "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" "$manifest_path" "$paused" || loop_rc=$?
+      (( loop_rc != 75 )) || return 75
+      preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" || true
+    else
+      preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" || true
+      fix_loop_on_fail "$repo_root" "$state_yaml" "$stage_id" "$artefact_abs" "$manifest_path" "$paused" || loop_rc=$?
+    fi
     (( loop_rc != 75 )) || return 75
     if ! jq -e 'any(.criteria[]?; .verdict | IN("NOT JUDGED","OPERATOR"))
         and all(.criteria[]?; .verdict != "FAIL")' "$artefact_abs" >/dev/null 2>&1; then
@@ -5474,7 +5581,8 @@ consume_verifier_artefact() {
     costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
     # Reassessment guards can close a fix loop, so run them after release.
     if [[ "$defer_classification" == true ]]; then
-      if ! jq -e '(.reassessment // {}) != {}' <<<"$row" >/dev/null; then
+      if ! jq -e '(.reassessment // {}) != {}' <<<"$row" >/dev/null &&
+         guard_verifier_tree "$repo_root" "$state_yaml" "$stage_id" deferred; then
         preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "$repo_root/$artefact" || true
       fi
       return 0
@@ -6872,6 +6980,16 @@ _process_repo_locked() {
       fi
       if [[ "$verifier_dispatch_ready" != true ]]; then
         if [[ "$collecting_reassessment" == true ]]; then
+          budget_increment_tick "$repo_root" work
+        fi
+        commit_state_branch "$repo_root"
+        return 0
+      fi
+      local tree_guard_rc=0
+      guard_verifier_tree "$repo_root" "$state_yaml" "$current_stage" dispatch || tree_guard_rc=$?
+      if (( tree_guard_rc != 0 )); then
+        if (( tree_guard_rc == 1 )); then
+          pipeline_after_member_failure "$state_yaml" "$current_stage"
           budget_increment_tick "$repo_root" work
         fi
         commit_state_branch "$repo_root"
