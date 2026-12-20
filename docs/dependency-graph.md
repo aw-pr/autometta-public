@@ -250,7 +250,7 @@ turn:
   alternate, budget headroom covers two p95 dispatches, and the provider
   window, budget and network gates admit the tail.
 
-The pair is exactly two cards. A tail does not head the next pair.
+A claims-only tail whose order link is gone and whose verifier is live may head the next pair. Ready siblings never chain.
 
 Admission (`add-stage.sh`) reads a Dispatch line as any line beginning
 `- **Dispatch`, anywhere in the card, fenced blocks included. It checks the
@@ -307,7 +307,10 @@ A base moves in three places, and each honours the link:
 
 A tail whose link stands never lands with a file its head's landed diff
 changed, at any hunk. The head's landed diff runs from the head's own
-`dispatch_base_tip` to the run tip it landed. The tick's tail rebase runs
+`dispatch_base_tip` to the run tip it landed. If the head was itself rebased as
+a pipeline tail, the comparison starts at the common base of its landed run
+tip and the next tail's recorded dispatch base tip, excluding the inherited
+predecessor changes. The tick's tail rebase runs
 before the tail's verifier, so the verifier sees the head's change; a shared
 file there stalls the tail with `pipeline-actual-diff-overlap:<file>` and goes
 to an escalation. Whether the tail is rebased is read from the head's live

@@ -236,7 +236,7 @@ and the deprecated commit in the subscriber checkout.
   its own PASS.
 - A FAIL in an overlapped pair drops only that pair to `serial`, and the next
   eligible pair may overlap again (card 113).
-- A pair is two cards. A tail does not head the next pair.
+- A claims-only tail whose order link is gone and whose verifier is live may head the next pair. Ready siblings never chain.
 
 ### Stacked
 

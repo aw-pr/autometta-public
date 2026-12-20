@@ -143,6 +143,9 @@ The autonomous loop may overlap one adjacent tail worker behind a live head
 verifier. Both cards must declare non-empty, disjoint path claims, their worker
 dispatch targets must satisfy the repo's `pipeline.pair_on` rule, and budget
 headroom must cover two p95 dispatches. It never widens the pipeline to three.
+An independent claims-only tail whose order link is gone and whose verifier
+is live may head the next pair with the next adjacent independent card.
+Every new pair passes the same admission checks.
 
 Claims under `scripts/lib` keep a head serial. A `scripts/tick.sh` head may pair
 with a disjoint tail, including a docs-only or smoke-only card, but a tail

@@ -2090,9 +2090,11 @@ pipeline_try_dispatch_tail() {
   local tail_stage head_claims tail_claims head_failures tail_failures head_causes tail_causes
   local head_worker tail_worker head_family tail_family
   local base_branch graph_report='' graph_rc=0 head_graph_member tail_graph_member sibling_pair=false
+  local pair_tail head_link head_verifier_pid
 
   [[ -z "$(fix_loop_stage "$state_yaml")" ]] || return 1
-  [[ "$(state_json "$state_yaml" | jq -r '.pipeline_pair.tail // empty')" == "" ]] || return 1
+  pair_tail="$(state_json "$state_yaml" | jq -r '.pipeline_pair.tail // empty')" || return 1
+  [[ -z "$pair_tail" || "$pair_tail" == "$head_stage" ]] || return 1
   tail_stage="$(pipeline_adjacent_pending_stage "$state_yaml" "$head_stage")"
   [[ -n "$tail_stage" ]] || return 1
   [[ -z "$(stacked_active_dependant "$state_yaml")" ]] || return 1
@@ -2132,6 +2134,21 @@ pipeline_try_dispatch_tail() {
   if pipeline_stage_declares_serial "$repo_root" "$state_yaml" "$tail_stage" "$manifest_path"; then
     log "pipeline pair ${head_stage} + ${tail_stage} refused: tail ${tail_stage} declares serial dispatch"
     return 1
+  fi
+  if [[ -n "$pair_tail" ]]; then
+    head_link="$(state_json "$state_yaml" | jq -r --arg id "$head_stage" \
+      '[.stages[] | select(.id == $id)][0].lands_after // empty')" || return 1
+    if [[ -n "$head_link" ]]; then
+      log "pipeline pair ${head_stage} + ${tail_stage} refused: head ${head_stage} still lands after ${head_link}"
+      return 1
+    fi
+    if [[ "$sibling_pair" == "true" ]]; then
+      log "pipeline pair ${head_stage} + ${tail_stage} refused: ready siblings cannot chain"
+      return 1
+    fi
+    head_verifier_pid="$(state_json "$state_yaml" | jq -r --arg id "$head_stage" \
+      '[.stages[] | select(.id == $id)][0].verifier_pid // empty')" || return 1
+    [[ -n "$head_verifier_pid" ]] && kill -0 "$head_verifier_pid" 2>/dev/null || return 1
   fi
   operator_hold_dispatch_gate "$repo_root" "$tail_stage" || return 1
   pipeline_pairing_disabled_refresh "$state_yaml" || true
@@ -2264,6 +2281,7 @@ pipeline_try_dispatch_tail() {
     | (.stages[] | select(.id == $tail)).started_at = $now
     | (.stages[] | select(.id == $tail)).base_branch = $base
     | (.stages[] | select(.id == $tail)).dispatch_base_tip = $dispatch_base_tip
+    | del((.stages[] | select(.id == $tail)).pair_rebased_onto)
     | (.stages[] | select(.id == $tail)).reserve_exempt = $exempt
     | (.stages[] | select(.id == $tail)).lands_after = $head
     | .pipeline_pair = {head:$head, tail:$tail, base_tip:$tip,
@@ -2300,19 +2318,23 @@ pipeline_try_dispatch_tail() {
 
 # pipeline_order_link <state.yaml> <tail-stage>: one JSON object holding the
 # tail's link and what the state records about its head. `head` is empty when
-# the tail carries no link. The head's landed diff runs from its own dispatch
-# base tip (diff_from) to the run tip it landed (diff_to); landed_commit is the
-# commit that reached the base, which differs after a disjoint rebase.
+# the tail carries no link. The head's dispatch base and landed run tip are
+# diff_from and diff_to. A rebased head also needs the tail's dispatch base
+# to isolate its own changes. landed_commit is the commit that reached the
+# base, which differs after a disjoint rebase.
 pipeline_order_link() {
   local state_yaml="$1" stage_id="$2"
   state_json "$state_yaml" | jq -c --arg id "$stage_id" '
-    ([.stages[] | select(.id == $id)][0].lands_after // "") as $head
+    ([.stages[] | select(.id == $id)][0] // {}) as $t
+    | ($t.lands_after // "") as $head
     | ([.stages[] | select(.id == $head)][0] // {}) as $h
     | {head: $head,
        status: ($h.status // ""),
        integration: ($h.integration.state // ""),
        diff_from: ($h.dispatch_base_tip // ""),
        diff_to: ($h.integration.head // ""),
+       head_rebased_onto: ($h.pair_rebased_onto // ""),
+       tail_dispatch_base_tip: ($t.dispatch_base_tip // ""),
        landed_commit: ($h.integration.rebased_tip // $h.integration.head // ""),
        base_branch: ($h.integration.base_branch // "")}'
 }
@@ -2339,6 +2361,32 @@ pipeline_changed_paths() {
     return 1
   fi
   printf '%s\n' "$paths"
+}
+
+# A chained tail was cut after its grandparent landed and its head rebased.
+# Their common base excludes the inherited changes even if dev moved again
+# between the head's rebase and the tail's dispatch. Use the recorded run tip
+# before any landing-time rebase, rather than the current base branch.
+pipeline_head_changed_paths() {
+  local repo_root="$1" link="$2" from to tail_base
+  from="$(jq -r '.diff_from' <<<"$link")"
+  to="$(jq -r '.diff_to' <<<"$link")"
+  if [[ -n "$(jq -r '.head_rebased_onto // empty' <<<"$link")" ]]; then
+    tail_base="$(jq -r '.tail_dispatch_base_tip' <<<"$link")"
+    if [[ ! "$from" =~ ^[0-9a-f]{7,40}$ || ! "$to" =~ ^[0-9a-f]{7,40}$ || ! "$tail_base" =~ ^[0-9a-f]{7,40}$ ]]; then
+      printf 'a commit it needs is not recorded\n'
+      return 1
+    fi
+    if ! git -C "$repo_root" cat-file -e "${from}^{commit}" 2>/dev/null; then
+      printf 'commit %s cannot be read\n' "$from"
+      return 1
+    fi
+    if ! from="$(git -C "$repo_root" merge-base --all "$tail_base" "$to" 2>/dev/null)" || [[ ! "$from" =~ ^[0-9a-f]{7,40}$ ]]; then
+      printf 'the rebased head and tail dispatch base share no unique readable merge base\n'
+      return 1
+    fi
+  fi
+  pipeline_changed_paths "$repo_root" "$from" "$to"
 }
 
 # pipeline_run_branch_paths <repo-root> <base-branch> <run-branch>: the files a
@@ -2390,8 +2438,10 @@ pipeline_tail_landing_hold_reason() {
     printf 'head %s has not landed (integration %s)\n' "$head_stage" "${head_integration:-unrecorded}"
     return 0
   fi
-  if ! head_paths="$(pipeline_changed_paths "$repo_root" \
-         "$(jq -r '.diff_from' <<<"$link")" "$(jq -r '.diff_to' <<<"$link")")"; then
+  if ! head_paths="$(pipeline_head_changed_paths "$repo_root" "$link")"; then
+    if [[ -n "$(jq -r '.head_rebased_onto // empty' <<<"$link")" ]]; then
+      printf 'pipeline-rebase-input-missing: '
+    fi
     printf 'the landed diff of head %s cannot be computed (%s)\n' "$head_stage" "$head_paths"
     return 0
   fi
@@ -3073,10 +3123,10 @@ pipeline_prepare_tail_rebase() {
     return 1
   fi
 
-  # A linked tail is compared with its head's landed diff, which runs from the
-  # head's own dispatch base tip to the run tip it landed, both read from the
-  # head's row and nowhere else. A head that lacks either one holds the tail
-  # with the missing evidence named; it never falls back to the pair's base,
+  # A linked tail is compared with its head's landed diff. A rebased head
+  # contributes only its own changes, measured from the shared base at the
+  # next link. A head that lacks its dispatch base or landed run tip holds the
+  # tail with the missing evidence named; it never falls back to the pair's base,
   # which differs from the head's own base when a claims-only pair formed after
   # the base moved. Only a pair with no link, formed before links existed,
   # keeps the pair's base tip and the head's commit. An uncomputable comparison
@@ -3091,9 +3141,10 @@ pipeline_prepare_tail_rebase() {
       missing="head ${head_stage} records no dispatch_base_tip"
     elif [[ -z "$head_to" ]]; then
       missing="head ${head_stage} records no landed run tip (integration.head)"
+    elif ! head_paths="$(pipeline_head_changed_paths "$repo_root" "$link")"; then
+      missing="the landed diff of head ${head_stage} cannot be computed: ${head_paths}"
     fi
-  fi
-  if [[ -z "$missing" ]] && ! head_paths="$(pipeline_changed_paths "$repo_root" "$head_from" "$head_to")"; then
+  elif ! head_paths="$(pipeline_changed_paths "$repo_root" "$head_from" "$head_to")"; then
     missing="the landed diff of head ${head_stage} cannot be computed: ${head_paths}"
   fi
   if [[ -n "$missing" ]]; then
@@ -5829,6 +5880,14 @@ dispatch_pending_stage_if_available() {
   fi
 
   PENDING_STAGE_FOUND=true
+  local active_pair_tail
+  active_pair_tail="$(state_json "$state_yaml" | jq -r '
+    .pipeline_pair.tail as $tail
+    | .stages[] | select(.id == $tail and .status == "in_progress") | .id')" || return 1
+  if [[ -n "$active_pair_tail" ]]; then
+    log "dispatch held: ${next_stage} waits for pipeline tail ${active_pair_tail} in progress"
+    return 0
+  fi
   operator_hold_dispatch_gate "$repo_root" "$next_stage" || return 0
   if ! validate_stage_id "$next_stage"; then
     log "rejecting malformed pending stage id ${next_stage} in ${repo_root}"
@@ -5906,7 +5965,7 @@ dispatch_pending_stage_if_available() {
         '(.stages[] | select(.id == $id)) |= (
            .status = "in_progress" | .started_at = $now | .base_branch = $base
            | .dispatch_base_tip = $dispatch_base_tip | .reserve_exempt = $exempt
-           | del(.lands_after, .stacked, .stack_snapshot))
+           | del(.lands_after, .stacked, .stack_snapshot, .pair_rebased_onto))
          | (if (.pipeline_pair.tail // "") == $id then del(.pipeline_pair) else . end) | .current_stage = $id' \
         --arg id "$next_stage" --arg now "$now_iso" --arg base "$base_branch" --arg dispatch_base_tip "$dispatch_base_tip" \
         --argjson exempt "$next_stage_reserve_exempt"

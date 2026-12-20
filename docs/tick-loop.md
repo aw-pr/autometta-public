@@ -164,6 +164,16 @@ worktree is cut and again after; otherwise the worktree is removed and the
 tail stays pending. Every other pair check still applies, and the queue row
 records `dispatch: pipeline`.
 
+Claims-only pairs may roll into a chain. Once the tail's `lands_after` link
+has been dropped by rebase or head failure and its verifier is live, that
+tail can head a new pair with the next adjacent pending card. The new pair
+replaces the old pair record and all the usual admission checks apply.
+Neither card may belong to the dependency graph. At most two stages are in
+progress, with one worker and one verifier. The ordinary pending dispatch
+path holds a pending card while the recorded pipeline tail is in progress,
+logging the held card and tail; a tail rewound to pending can be dispatched
+again.
+
 Every pair lands head first, claims-only pairs included. The tail's row carries
 an order link, `lands_after`, from the moment the pair forms. While it stands,
 the tail is held when its head is pending, in progress, or completed without a
@@ -243,7 +253,11 @@ the head resolves.
 
 Landing is strict queue order. If N fails, dev has not moved and N+1 follows the
 ordinary fast-forward path. If N passes, the tick compares the actual changed
-file names in N's landed commit with N+1's tracked and untracked work. A
+file names in N's landed commit with N+1's tracked and untracked work. For a
+head that was rebased as a pipeline tail, the comparison uses the common base
+of its landed run tip and the next tail's recorded dispatch base tip. This
+excludes the inherited predecessor changes. Other heads use their own
+recorded dispatch base tip. An uncomputable comparison holds the tail. A
 file-disjoint tail has its uncommitted and untracked work saved privately (never
 on the shared stash list), any commits its worker made rebased onto the new base,
 and that work restored before its verifier runs. If the rebase or the restore
