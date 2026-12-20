@@ -538,8 +538,10 @@ case_t_opening_refused() {
      "$(failures)" == 1 && "$(escalations)" == 1 ]] || trace_fail "(t-opening-refused) referee refusal changed ordinary failure handling"
 }
 case_t_opening_reverify() {
-  verdicts E1 P; loop_fixture; fire
-  [[ "$(loop_phase)" == open && "$(captures)" == 1 ]] || trace_fail "(t-opening-reverify) no referee for opening environment FAIL"
+  # The ruling cites only the environmental finding. The other failed
+  # criterion keeps the complete verdict eligible for automatic reverify.
+  verdicts 'E1 I2' P; loop_fixture; fire
+  [[ "$(loop_phase)" == open && "$(captures)" == 1 ]] || trace_fail "(t-opening-reverify) no referee for opening mixed FAIL"
   local candidate
   candidate="$(field .referee_candidate)"
   jq -n --arg id "$stage" --arg who "$(field .referee_identity)" --arg c "$candidate" \
@@ -547,8 +549,8 @@ case_t_opening_reverify() {
     '{stage_id:$id,round:1,referee_identity:$who,candidate:$c,verdict_sha256:$digest,kind:"reverify",
       criteria:["1"],reason:"fixture evidence",evidence:"cat output shows implementation"}' >"$repo/state/uat/$stage/referee/1/ruling.json"
   drive 8
-  [[ "$(field .status)" == completed && "$(closed_reason)" == passed && "$(failures)" == 0 && "$(escalations)" == 0 ]] ||
-    trace_fail "(t-opening-reverify) referee reassessment did not land on PASS"
+  [[ "$(cat "$case_dir/verifier-calls")" == 2 && "$(field .status)" == completed && "$(closed_reason)" == passed && "$(failures)" == 0 && "$(escalations)" == 0 ]] ||
+    trace_fail "(t-opening-reverify) expected one fresh verifier and a landing for the mixed FAIL"
   jq -e --arg c "$candidate" '.candidate == $c and .route == "evidence"' "$repo/state/uat/$stage/referee/1/decision.json" >/dev/null
 }
 case_t_opening_unclassified() {
