@@ -1079,12 +1079,18 @@ with open(sys.argv[2]) as source:
 def lifecycle(doc, mask_fix_loops=False):
     def field(stage, key):
         value = stage.get(key)
+        if key == "fix_loop":
+            loop = value or {}
+            return loop.get("state"), loop.get("opened_at")
         if (mask_fix_loops and key == "status" and (stage.get("fix_loop") or {}).get("state") == "open"
                 and value in ("stalled", "verifier_failed", "failed")):
             return "in_progress"
         return value
 
-    return [{key: field(stage, key) for key in ("id", "status", "integration", "run_id")}
+    keys = ("id", "status", "integration", "run_id")
+    if mask_fix_loops:
+        keys += ("fix_loop",)
+    return [{key: field(stage, key) for key in keys}
             if isinstance(stage, dict) else stage for stage in doc.get("stages", [])]
 if lifecycle(before) != lifecycle(after):
     previous = {row.get("id"): row.get("status") for row in before.get("stages", []) if isinstance(row, dict)}

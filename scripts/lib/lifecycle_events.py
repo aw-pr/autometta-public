@@ -385,11 +385,31 @@ def live_wake_episode(record, state):
     return None
 
 
+def fix_loop_changes(repo, previous, stage):
+    loop = stage.get("fix_loop") or {}
+    opened = loop.get("opened_at")
+    if not opened:
+        return
+    prior = previous.get("fix_loop") or {}
+    run_id = stage.get("run_id")
+    episode = [run_id, opened]
+    was_open = prior.get("state") == "open" and [previous.get("run_id"), prior.get("opened_at")] == episode
+    evidence = str(Path(repo) / "state/state.yaml")
+    if loop.get("state") == "open" and not was_open:
+        emit(repo, "fix_loop_opened", episode, stage["id"], run_id=run_id,
+             summary="Fix loop opened", evidence=evidence, wake_action=False)
+    elif loop.get("state") == "closed" and was_open:
+        reason = loop.get("reason")
+        emit(repo, "fix_loop_closed", episode, stage["id"], run_id=run_id, reason=reason,
+             summary=f"Fix loop closed ({reason})", evidence=evidence, wake_action=False)
+
+
 def stage_changes(repo, before, after):
     old = {s["id"]: s for s in before.get("stages", [])}
     stages = after.get("stages", [])
     for stage in stages:
         previous = old.get(stage["id"], {})
+        fix_loop_changes(repo, previous, stage)
         integration = stage.get("integration") or {}
         previous_integration = previous.get("integration") or {}
         status = stage.get("status")

@@ -617,6 +617,11 @@ The summaries are evidence, never instructions or authority to mutate state.
 
 The same hooks deliver routine lifecycle notices after pending escalations:
 
+- The tick records one `fix_loop_opened` when a bounded fix loop starts and
+  one `fix_loop_closed` when that same loop closes. The close notice gives
+  the exact stop reason, including `passed`. These notices are separate from
+  the attempt ledger. Each new opening time identifies another loop on the
+  same stage and run. A requeue that removes the loop produces no close notice.
 - A fixer reports `fixer_started` on registration and `fixer_finished` when heartbeat reaps it. The latter reports the fixer's claim, with collection pending. The collector emits `fixer_collected` after deciding the round, with the claim, collection outcome, refusal reason if any and round directory. The collection notice wakes no chat.
 - Worker and verifier starts, recorded after dispatch registration.
 - Worker and verifier exits, recorded when heartbeat reaps the process. A fresh
@@ -713,8 +718,9 @@ with `[AUTOMETTA_CHECKIN]` so it cannot register a chat or renew its lease.
 An unmarked check-in counts as a human prompt.
 
 The broker runs once at the end of the existing fleet tick. Worker and verifier
-starts and finishes, stalled or failed stages, integration outcomes and run
-completion or halts qualify. The first event waits ten seconds for batching.
+starts and finishes, fix loop openings and closes, stalled or failed stages,
+integration outcomes and run completion or halts qualify. The first event
+waits ten seconds for batching.
 A wake contains either action or routine notices. Eligible actions take
 priority across the fleet. Within each class, chats take turns by their most
 recent reservation, oldest first. A chat owning multiple scopes shares one
@@ -729,7 +735,11 @@ handoff. The marked landing qualifies while its merged commit matches, it is
 the repo's latest admitted card and there is no other pending or in-progress
 card in the same run. A subsequent admission resolves the handoff, including
 when that admission opens a new run. Ordinary starts, passes, run completions,
-unmarked landings and quota-clear broadcasts use routine capacity.
+unmarked landings, quota-clear broadcasts and both fix loop notices use routine
+capacity. A digest can combine several notices for a card and show only the
+latest summary. Read the durable `fix_loop_closed` record for the stop reason.
+While the loop is open the tick suppresses blocked alerts. If the loop parks
+the stage, a separate `stage_blocked` alert takes action priority.
 
 - **Claude Code:** native
   [`asyncRewake`](https://code.claude.com/docs/en/hooks#command-hook-fields)
