@@ -568,6 +568,57 @@ def check_manual_fix(repo, stage, row, binding, archive):
     raise ValueError(f"pending referee amendment {relative}; resolve the guard and reassess this decision before fixing")
 
 
+def corrected_contract_notice(work, stage, row, archive, decision):
+    ref = decision["referee"]
+    if decision.get("route") != "oracle" or ref["kind"] != "correct":
+        return ""
+    binding = decision["episode"]
+    record = row["reassessment"]
+    candidate, base = record["candidate"], row["dispatch_base_tip"]
+    if (binding.get("stage") != stage or binding.get("dispatch_base") != base
+            or decision.get("candidate") != candidate
+            or not all(isinstance(rev, str) and re.fullmatch("[0-9a-f]{40}", rev)
+                       for rev in (base, candidate))):
+        return ""
+
+    # Only the comparison is optional. The caller has already checked the handoff.
+    try:
+        card = (archive / "card.md").read_bytes()
+        text = card.decode()
+        name = field(text, "Test file")
+        digest = field(text, "Assertions digest")
+        if (not name or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+                or digest != ref["new_digest"] or digest == ref["old_digest"]
+                or sha(card) != record.get("card_sha256")):
+            return ""
+        preserved = binding.get("preserved")
+        if git(work, "show", "-s", "--format=%H %P", "HEAD").decode().split() != [candidate, preserved]:
+            return ""
+        # The correction commits the revised card alongside its one replacement test.
+        paths = git(work, "diff", "--no-renames", "--name-only", "-z",
+                    preserved, candidate).decode().split("\0")[:-1]
+        if len(paths) != 2 or name not in paths:
+            return ""
+        card_path, = (path for path in paths if path != name)
+        if git(work, "cat-file", "blob", candidate + ":" + card_path) != card:
+            return ""
+        test = work.resolve() / name
+        if (not test.is_file() or test.resolve() != test
+                or test.read_bytes() != git(work, "cat-file", "blob", candidate + ":" + name)):
+            return ""
+        # Raw bytes catch filtered edits. Git also checks the executable bit.
+        git(work, "--literal-pathspecs", "diff", "--quiet", candidate, "--", name)
+        checker = Path(__file__).resolve().parents[1] / "check-contract-test-gate.sh"
+        if subprocess.check_output([checker, "print", test], text=True).strip() != digest:
+            return ""
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return ""
+    return (f"Corrected contract baseline: {candidate} for {name} only ({digest}).\n"
+            f"Review the full scope against {base}. Report the authorised correction separately. "
+            "Explicit frozen criteria still apply. If a frozen criterion conflicts with the correction, "
+            "report the conflict and withhold PASS.\n")
+
+
 def verifier_context(work, stage):
     # Legacy and ordinary dispatches have no archive and keep the existing prompt.
     if not (work / "state/uat" / stage / "reassessments").is_dir():
@@ -587,6 +638,7 @@ def verifier_context(work, stage):
                    f"Previous digest: {ref['old_digest']}. Current digest: {ref['new_digest']}.\n")
         if ref["kind"] == "amend":
             referee += f"Amended reading: {ref['reads_after']}\n"
+        referee += corrected_contract_notice(work, stage, row, archive, decision)
         referee += "FAIL the stage if this change removes anything the card's Objective asks for.\n"
     return (f"\n## Independent reassessment\nCandidate {record['candidate']}. "
             f"Review the implementation with git diff {row['dispatch_base_tip']} {record['candidate']}. "
