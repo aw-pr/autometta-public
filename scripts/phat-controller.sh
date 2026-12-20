@@ -1066,7 +1066,9 @@ pc_fix_locked() (
   card="$(stage_card_for_id "$repo" "$stage")" || return 3
   cap="$(verifier_attempt_cap_for_stage "$yaml" "$stage")" || return 3
   envelope="$(worker_envelope_path "$repo" "$stage")" || return 3
-  record="$(python3 "$script_dir/lib/reassessment.py" fixable "$repo" "$stage" "$card" "$envelope" "$cap")" || return 3
+  local mode=manual-fixable
+  [[ "${pc_tick_repair:-false}" != true ]] || mode=fixable
+  record="$(python3 "$script_dir/lib/reassessment.py" "$mode" "$repo" "$stage" "$card" "$envelope" "$cap")" || return 3
   local claim_helper="$script_dir/lib/repair_activity.py"
   python3 "$claim_helper" require-owner "$repo" "$stage" || return 3
   round="$(jq -er .round <<<"$record")"
@@ -1309,8 +1311,12 @@ pc_fix_collect_locked() (
       missing) reference=held ;;
     esac
     if [[ -n "$reference" && -n "$candidate" ]]; then
-      git -C "$repo" update-ref "refs/autometta/fixes/$stage/$reference-$round" "$candidate" "" || return 1
+      local pin="refs/autometta/fixes/$stage/$reference-$round"
+      git -C "$repo" update-ref "$pin" "$candidate" "" || return 1
       git -C "$work" reset --hard "$preserved" >/dev/null || return 1
+      if [[ "$outcome" == held && "${pc_tick_repair:-false}" != true ]]; then
+        note+=$'\n'"Partial work preserved at $pin"
+      fi
     fi
   fi
   if [[ "$status" == missing ]]; then

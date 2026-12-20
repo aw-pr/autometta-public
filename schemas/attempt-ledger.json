@@ -62,6 +62,15 @@
             "enum": ["passed", "rounds-spent", "allowance", "forecast", "no-progress", "class", "dispute",
                      "blocked", "no-envelope", "fix-refused", "fixer-timeout"]
           },
+          "reassessment_refused": {
+            "type": "object",
+            "required": ["decision", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "decision": {"type": "string", "pattern": "^state/uat/[0-9]{2,}[a-z]*-[a-z0-9-]+/referee/[1-9][0-9]*/decision\\.json$"},
+              "reason": {"type": "string", "minLength": 1, "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"}
+            }
+          },
           "forecast": {
             "type": "object",
             "required": ["remaining_tokens", "projected_tokens", "fixer_tokens", "verifier_tokens"],

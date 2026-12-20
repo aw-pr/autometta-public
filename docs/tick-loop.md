@@ -959,6 +959,29 @@ referee with trigger `class`. Successful dispatch opens the loop. A dispatch
 refusal takes the ordinary failure path. A chat cannot call the referee while
 the loop is open.
 
+When an applied `amend` calls for `reassess`, the tick tries the usual guarded
+reassessment. Exit 75 leaves it pending. A terminal refusal closes the loop
+with its original reason. The `fix_loop_closed` event adds
+`reassessment_refused.decision`, the repo-relative decision path, and
+`reassessment_refused.reason`, the single-line guard diagnostic with local
+paths redacted, or the exit status if the guard was silent. Older events
+and parked proposals have no such detail.
+
+Under the repo lock, a chat `fix` checks the current referee round even
+after the loop closes. An applied amendment for this verifier dispatch
+blocks a fixer until the validated reassessment archive for that episode
+contains the same decision. The check uses the decision and archive even
+if the attempt ledger is missing. Resolve the reported guard and run
+`autometta phat-controller reassess REPO STAGE DECISION` with the saved
+decision. Leave inconsistent evidence for operator review. A later verifier
+dispatch can proceed through the usual gates even if the candidate and
+FAIL are identical.
+
+For a `dispute` or `blocked` result, chat `fix-collect` exits 3 and prints
+the explanation. If it pinned partial work, it also prints the full
+`refs/autometta/fixes/<stage>/held-<round>` ref and restores the preserved
+checkout.
+
 When collection finds no ruling, the stage records `referee_exit` with the
 round number and the same reason as the collector result and attempt ledger.
 For a log of 1 to 512 bytes, irrespective of its write time, the collector

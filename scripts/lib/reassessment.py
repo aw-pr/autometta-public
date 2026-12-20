@@ -528,6 +528,46 @@ def checked_archive(repo, stage, record):
     return archive
 
 
+def check_manual_fix(repo, stage, row, binding, archive):
+    """An applied amendment takes precedence until its own reassessment is bound."""
+    from referee import flag_lines, plain_path, round_path
+
+    number = row.get("referee_round")
+    if number is None:
+        return
+    folder = round_path(repo, stage, number)
+    path = plain_path(folder, "decision.json")
+    relative = path.relative_to(repo)
+    try:
+        decision = contents(path)
+    except FileNotFoundError:
+        # A parked proposal has neither a decision nor an amendment flag.
+        for flag in map(json.loads, flag_lines(repo)):
+            require((flag["stage_id"], flag["round"], flag["kind"]) != (stage, number, "amend"),
+                    f"missing flagged decision {relative}; operator review required")
+        return
+
+    ref = decision["referee"]
+    require(ref["kind"] in ("amend", "correct", "tighten", "reverify")
+            and ref["round"] == number and ref["ruling"] == str(folder.relative_to(repo) / "ruling.json")
+            and "fixer_round" not in decision, f"invalid referee decision {relative}; operator review required")
+    if ref["kind"] != "amend":
+        return
+    prior = decision["episode"]
+    # Identical candidate and report bytes can recur on a fresh dispatch.
+    dispatch = ("run", "worker_started", "verifier_started", "verifier_attempts")
+    require(isinstance(prior, dict) and prior["stage"] == stage and all(key in prior for key in dispatch),
+            f"invalid episode in {relative}; operator review required")
+    if any(prior[key] != binding[key] for key in dispatch):
+        return
+    previous = row.get("reassessment")
+    if (previous and checked_archive(repo, stage, previous) == archive
+            and contents(archive / "decision.json") == decision):
+        return
+    require(prior == binding, f"failure evidence differs from {relative}; operator review required")
+    raise ValueError(f"pending referee amendment {relative}; resolve the guard and reassess this decision before fixing")
+
+
 def verifier_context(work, stage):
     # Legacy and ordinary dispatches have no archive and keep the existing prompt.
     if not (work / "state/uat" / stage / "reassessments").is_dir():
@@ -700,6 +740,9 @@ def main():
                 f"{stage} is still on its stacked snapshot")
     archive = receipt_path(repo, stage, row)
     binding, report, report_data = read_episode(repo, stage, row, archive)
+    if mode == "manual-fixable":
+        check_manual_fix(repo, stage, row, binding, archive)
+        mode = "fixable"
     live_report = repo / "state/verifiers" / (stage + ".json")
     searched = f"Searched {live_report.relative_to(repo)} and {archive.parent.relative_to(repo)}/*/verifier.json."
     candidate = binding["preserved"]

@@ -4301,6 +4301,10 @@ def redact(value):
 if mode == "fact":
     clean = {k: redact(v) if isinstance(v, str) else v for k, v in fact.items()}
     sys.stdout.write(text if clean == fact else json.dumps(clean, ensure_ascii=False, separators=(",", ":")))
+elif mode == "refusal":
+    # A guard can also report paths outside the checkout, such as a temporary snapshot.
+    clean = re.sub(r"(?<![\w./~])/(?!/)[^\s\x22\x27,;:)\]}>]+", "[path]", redact(text))
+    sys.stdout.write(" ".join(clean.split())[-512:].strip())
 else:
     sys.stdout.write(redact(text))
 ' "$repo" "$(worktree_path_for_stage "$repo" "$stage")" "$mode"
@@ -4674,6 +4678,8 @@ fix_loop_referee_handoff() {
     source "$script_dir/phat-controller.sh" --tick-repair-library
   fi
   row="$(fix_loop_row "$yaml" "$stage")" || { echo park; return; }
+  # Resume an interrupted close without trying the same terminal refusal again.
+  if jq -e '.fix_loop.reassessment_refused' <<<"$row" >/dev/null; then echo park; return; fi
   next="$(jq -r '.fix_loop.referee_next // empty' <<<"$row")"
   if [[ -z "$next" ]]; then
     result="$(pc_referee_locked "$repo" "$stage" "$trigger" "$repo/state/verifiers/$stage.json")" || rc=$?
@@ -4713,8 +4719,22 @@ fix_loop_referee_handoff() {
   python3 -B "$script_dir/lib/repair_activity.py" tick-claim "$repo" "$stage" >&2 || { echo open; return; }
   rc=0
   if [[ "$next" == reassess ]]; then
-    pc_reassessment_locked reassess "$repo" "$stage" "$path/decision.json" >&2 || rc=$?
+    local diagnostic decision="$path/decision.json"
+    diagnostic="$(pc_reassessment_locked reassess "$repo" "$stage" "$decision" 2>&1)" || rc=$?
+    [[ -z "$diagnostic" ]] || printf '%s\n' "$diagnostic" >&2
+    local refused=false
+    if (( rc != 0 && rc != 75 )) &&
+       jq -e --argjson row "$row" '.referee.kind == "amend" and .referee.round == $row.referee_round
+         and $row.referee_authority == "decide-and-flag"' "$decision" >/dev/null; then
+      reason="$(printf '%s' "$diagnostic" | redact_stage_paths "$repo" "$stage" refusal)" || reason=""
+      # Keep referee_next until close so the next fire can finish the transfer.
+      state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fix_loop.reassessment_refused =
+        {decision:$decision, reason:$reason}' --arg id "$stage" --arg decision "${decision#"$repo"/}" \
+        --arg reason "${reason:-reassessment exited $rc}" || log "could not record reassessment refusal for $stage"
+      refused=true
+    fi
     python3 -B "$script_dir/lib/repair_activity.py" tick-release "$repo" "$stage" >&2 || { echo park; return; }
+    if [[ "$refused" == true ]]; then echo park; return; fi
   else
     fix_loop_spawn_fixer "$repo" "$stage" "$path/brief.md" >&2 || rc=$?
   fi
@@ -4736,7 +4756,7 @@ fix_loop_close() {
   state_apply_json "$yaml" '
     (.stages[] | select(.id == $id)) |= (
       .fix_loop |= (.state = "closed" | .reason = $reason | .spend_tokens = $spent
-        | del(.collection, .fixer_timed_out, .failure_streaks)
+        | del(.collection, .fixer_timed_out, .failure_streaks, .referee_next, .reassessment_refused)
         | if $reason == "forecast" then . else del(.forecast) end)
       | if $reason == "passed" then . else .status = "verifier_failed" end)
     | if .current_stage == $id and $reason != "passed" then .current_stage = null else . end' \
@@ -4749,6 +4769,7 @@ fix_loop_close() {
   fix_loop_event "$repo" "$stage" "$opened" fix_loop_closed \
     "$(jq -c --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" \
       '{reason:$reason, rounds:$rounds, spend_tokens:$spend}
+        + (.fix_loop | {reassessment_refused} | map_values(values))
         + (if $reason == "forecast" then {forecast:.fix_loop.forecast} else {} end)' <<<"$row")"
   log "stage $stage closed its fix loop: $reason ($rounds rounds, $spent tokens)"
 }
