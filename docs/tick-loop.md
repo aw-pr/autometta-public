@@ -950,14 +950,25 @@ to start from the preserved commit if the bounds permit. The tick calls
 `rounds-spent`, which dispatches a referee (see Referee rulings in
 `docs/dispatch-contract.md`). While the referee runs, the loop stays open and
 nothing else is dispatched for the stage. A ruling whose next step is
-`reassess` arms the reassessment through the loop; one whose next step is
-`fix` starts the next fixer round with the referee's brief, within the loop's
+`reassess` normally arms reassessment automatically, subject to the
+`environment-reverify` stop below. A next step of `fix` starts the next
+fixer round with the referee's brief, within the loop's
 bounds. A `park` ruling, a refused ruling and a referee that writes no ruling
 stop the loop with the trigger as its reason. On an opening FAIL, if every failed criterion is classified and at
 least one is classed as oracle, card or environment, the tick dispatches the
 referee with trigger `class`. Successful dispatch opens the loop. A dispatch
 refusal takes the ordinary failure path. A chat cannot call the referee while
 the loop is open.
+
+At the `reverify` hand-off, the tick checks the loop allowance first, including
+when resuming a collected ruling. If the allowance remains, the tick reads the
+whole FAIL report bound to the decision, including criteria the ruling omitted.
+It ignores PASS rows. If at least one row remains and every remaining row is
+an environment FAIL, the loop closes as `environment-reverify` before claiming
+a repair or arming reassessment. Mixed failures, `NOT JUDGED` and `OPERATOR`
+rows keep their usual handling. The ruling still records `reverify` with next
+step `reassess`. The attending chat checks the prerequisite and records proof
+before requesting independent reassessment with the preserved decision.
 
 When an applied `amend` calls for `reassess`, the tick tries the usual guarded
 reassessment. Exit 75 leaves it pending. A terminal refusal closes the loop
@@ -1005,9 +1016,11 @@ registration, then uses the same coalesced scan request as enqueue for enabled
 subscribers. The tick still owns scheduled collection if observation or request
 delivery fails.
 
-When the tick collects a fixed result or a referee ruling that arms
-reassessment, it can start that stage's verifier in the same visit under the
-repo lock. The verifier goes through the usual attempt, spend, worktree and
+When collection of a fixed result or a referee ruling arms reassessment,
+the tick can start that stage's verifier in the same visit under the repo
+lock. An `environment-reverify` stop leaves the stage `verifier_failed` and
+starts no verifier on this or later visits without an explicit request.
+The verifier goes through the usual attempt, spend, worktree and
 reassessment checks. An operator hold, provider quota refusal, budget refusal
 at dispatch or failed network preflight leaves the reassessment armed for a
 later eligible visit and uses no verifier attempt. The collecting visit ends

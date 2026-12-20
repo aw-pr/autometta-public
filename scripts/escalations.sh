@@ -66,7 +66,7 @@ PY
     if [[ -n "$stage" ]]; then
       for alert in "${AUTOMETTA_ALERT_STAGE_STATUSES[@]}"; do
         [[ "$kind" == "$alert" ]] || continue
-        facts="$(python3 -B - "$escalations_script_dir/lib" "$repo" "$stage" "$verifier" \
+        facts="$(python3 -B - "$escalations_script_dir/lib" "$repo" "$stage" "$verifier" "$kind" \
           3<<<"$stage_row" <<'PY'
 import json
 import os
@@ -179,6 +179,31 @@ def criteria_fact(verifier):
     return "\n" + "\n".join(failures) if failures else " none"
 
 
+def environment_guidance(repo, stage, row):
+    loop = row.get("fix_loop") or {}
+    if (row.get("status") != "verifier_failed" or loop.get("state") != "closed"
+            or loop.get("reason") != "environment-reverify"):
+        return
+    from reassessment import contents, episode, receipt_path
+    from referee import plain_path, round_path
+
+    # A later verifier can fail on identical bytes with the old loop still closed.
+    try:
+        folder = round_path(repo, stage, row["referee_round"])
+        decision = contents(plain_path(folder, "decision.json"))
+        ref = decision["referee"]
+        relative = folder.relative_to(repo)
+        if (ref["kind"] != "reverify" or ref["round"] != row["referee_round"]
+                or ref["ruling"] != f"{relative}/ruling.json"
+                or decision["episode"] != episode(repo, stage, row, receipt_path(repo, stage, row))):
+            return
+    except (KeyError, OSError, TypeError, ValueError, RecursionError):
+        return
+    print(f"\nenvironment-reverify. Read the reason in {relative}/ruling.json "
+          f"and the evidence in {relative}/evidence.md.")
+    print(f"Confirm and record the prerequisite before requesting reassess with {relative}/decision.json.")
+
+
 repo, stage, verifier = Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
 with os.fdopen(3) as state:
     try:
@@ -194,6 +219,8 @@ if rounds:
 print(f"Pinned: {pin_fact(row)}")
 print(f"Spent: {spend_fact(repo, stage)}")
 print(f"Failed criteria:{criteria_fact(verifier)}")
+if sys.argv[5] == "verifier_failed":
+    environment_guidance(repo.resolve(), stage, row or {})
 PY
         )" || facts=$'Attempt: unavailable\nPinned: unavailable\nSpent: unavailable\nFailed criteria: unavailable'
         printf '\n%s\n' "$facts"

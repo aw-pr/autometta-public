@@ -142,6 +142,16 @@ and a successful full requeue end the claim automatically. A claim records
 activity only. The escalation stays open until its usual acknowledgement.
 If the plan is stale, read the new episode before acting on it.
 
+For an `environment-reverify` stop, check the reason in `ruling.json` and the
+observations in `evidence.md` under `state/uat/<stage>/referee/<round>/` named
+in the notice. Record proof separately that the prerequisite now holds, such
+as a successful interpreter check or a fresh load reading showing quieter
+conditions. Leave the case parked if you cannot confirm it. Follow the
+ownership procedure above and run
+`autometta phat-controller reassess REPO STAGE DECISION.json` with that
+round's unchanged `decision.json` to request independent verification of
+the same candidate. Keep the original ruling and evidence intact.
+
 | Diagnosis | Action within authority |
 | --- | --- |
 | Evidence handoff, verifier environment or verifier exit without a report | Fix the handoff or reproduce the environment fault. Choose `evidence` with the identical preserved commit. A timeout alone does not establish a transient fault. Keep both observations. |
@@ -177,7 +187,7 @@ named test. Beyond those fields and the Recovery log appendix, leave the card
 as dispatched, or as archived at the previous reassessment. Changes to
 `Budget`, acceptance criteria or other unrelated text cause refusal.
 
-For one of the three verifier-only routes, save the plan JSON and fill in
+When preparing a new decision for a verifier-only route, save the plan JSON and fill in
 `route`, `candidate` (full commit SHA), `diagnosis` and `evidence`. The last
 field names a UTF-8 file under `state/uat/STAGE/` in the subscriber. Give the
 independent verifier the failed criterion, reproduction commands and observed

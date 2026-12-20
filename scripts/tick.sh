@@ -4668,6 +4668,51 @@ fix_loop_spawn_fixer() {
   fi
 }
 
+# A ruling can cite a subset of the failures. Read the whole report bound
+# to the collected decision, including when a later fire resumes the hand-off.
+fix_loop_environment_reverify() {
+  local repo="$1" stage="$2" card
+  card="$(stage_card_for_id "$repo" "$stage")" || return 1
+  python3 -B - "$script_dir/lib" "$repo" "$stage" "$card" <<'PY'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from reassessment import (check_referee_decision, checked_archive, contents, git,
+                          read_episode, receipt_path, stage_state)
+from referee import plain_path, round_path
+
+repo, stage, card = Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve()
+try:
+    state, row = stage_state(repo, stage)
+    folder = round_path(repo, stage, row["referee_round"])
+    decision = contents(plain_path(folder, "decision.json"))
+    if decision["referee"]["kind"] != "reverify":
+        sys.exit(1)
+    binding, _, raw = read_episode(repo, stage, row, receipt_path(repo, stage, row))
+    if decision["episode"] != binding or decision["candidate"] != binding["preserved"]:
+        sys.exit(1)
+    previous = row.get("reassessment")
+    if previous:
+        previous_card = (checked_archive(repo, stage, previous) / "card.md").read_text()
+    else:
+        previous_card = git(repo, "show", row["dispatch_base_tip"] + ":" + str(card.relative_to(repo))).decode()
+    check_referee_decision(repo, stage, card, state, row, decision, previous_card, card.read_text())
+    report = json.loads(raw)
+    criteria = report["criteria"]
+    if report["stage_id"] != stage or report["overall"] != "FAIL" or not isinstance(criteria, list):
+        sys.exit(1)
+    failures = [c for c in criteria if c["verdict"] != "PASS"]
+    environment_only = failures and all(c["verdict"] == "FAIL" and c["failure_class"] == "environment"
+                                        for c in failures)
+    sys.exit(0 if environment_only else 1)
+except (KeyError, OSError, TypeError, ValueError, RecursionError, subprocess.CalledProcessError):
+    sys.exit(1)
+PY
+}
+
 # Opening classification and decisions inside an open loop share this
 # referee hand-off.
 fix_loop_referee_handoff() {
@@ -4699,6 +4744,9 @@ fix_loop_referee_handoff() {
   spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || { echo park; return; }
   if jq -e --argjson spent "$spent" '$spent >= .fix_loop.allowance_tokens' <<<"$row" >/dev/null; then
     echo allowance; return
+  fi
+  if [[ "$next" == reassess ]] && fix_loop_environment_reverify "$repo" "$stage"; then
+    echo environment-reverify; return
   fi
   path="$repo/state/uat/$stage/referee/$(jq -r .referee_round <<<"$row")"
   if [[ "$next" == fix ]]; then
@@ -4746,7 +4794,7 @@ fix_loop_referee_handoff() {
 fix_loop_close() {
   local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5" row opened rounds
   case "$reason" in
-    passed|allowance|forecast|rounds-spent|no-progress|class|dispute|blocked|no-envelope|fixer-timeout|fix-refused) ;;
+    passed|allowance|forecast|rounds-spent|no-progress|class|dispute|blocked|no-envelope|fixer-timeout|fix-refused|environment-reverify) ;;
     *) log "invalid fix loop stop reason for $stage: $reason"; return 1 ;;
   esac
   row="$(fix_loop_row "$yaml" "$stage")" || return 1
@@ -4799,8 +4847,7 @@ fix_loop_stop() {
       case "$handoff" in
         held) start_tick_kind=idle; return 0 ;;
         open) return 0 ;;
-        allowance) reason=allowance ;;
-        forecast) reason=forecast ;;
+        allowance|forecast|environment-reverify) reason="$handoff" ;;
       esac
       row="$(fix_loop_row "$yaml" "$stage")" || return 1
       spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 1

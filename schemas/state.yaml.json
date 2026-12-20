@@ -318,7 +318,7 @@
               "spend_tokens": {"type": "integer", "minimum": 0},
               "reason": {
                 "enum": [null, "passed", "rounds-spent", "allowance", "forecast", "no-progress", "class", "dispute",
-                         "blocked", "no-envelope", "fix-refused", "fixer-timeout"]
+                         "blocked", "no-envelope", "fix-refused", "fixer-timeout", "environment-reverify"]
               },
               "forecast": {
                 "type": "object",
