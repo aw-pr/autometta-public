@@ -13,10 +13,17 @@ source /dev/stdin <<<"$setup"
 check_round() (
   case_name="$1"
   verdicts I1 "$2"
-  fixture
+  if [[ "$case_name" == pass ]]; then
+    meta=$'- **Recovery attempts:** 10\n- **Fix rounds:** 1' fixture
+  else
+    fixture
+  fi
   fire
   fire
   [[ "$(loop_phase)" == open && "$(cat "$case_dir/fixer-calls")" == 1 ]] || die "no first fixer"
+  if [[ "$case_name" == pass && "$(field .fix_loop.rounds_limit)" != 1 ]]; then
+    die "fixture did not exhaust the one-round ceiling"
+  fi
   # The fixture's default launcher treats every role as a fixer. Let any
   # referee exit without a ruling so the original trigger stays observable.
   mkdir "$case_dir/referee-bin"
@@ -66,8 +73,11 @@ STUB
 )
 
 check_docs() {
-  grep -A6 '^[0-9][0-9]*\. `no-progress`' "$root/docs/tick-loop.md" |
-    grep -q '`fixed`' || die "no-progress entry omits the fixed exception"
+  awk '
+    /^[0-9]+[.] / { active = ($2 == "`no-progress`") }
+    active && /`fixed`/ { found=1 }
+    END { exit !found }
+  ' "$root/docs/tick-loop.md" || die "no-progress entry omits the fixed exception"
 }
 
 failed=0

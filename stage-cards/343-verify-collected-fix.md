@@ -21,6 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Astra 6.3 traces the interaction between the tick and the referee. Opus 5.5 independently checks that the new candidate receives a verdict and that the previous verdicts still count. Both seats use subscriptions.
 - **Open decisions:** none
+- **Cold read:** Claude Opus 5.5, 20 December 2026, read-only. Added final-round coverage, confined the documentation check to its own list item and clarified the scope of the exception.
 - **Scope:** scripts/tick.sh, docs/tick-loop.md, scripts/verify-collected-fix-contract-smoke.sh
 
 ## Surfacing concern
@@ -44,7 +45,7 @@ Give a collected repair the usual independent reassessment even when the verdict
 
 ## Constraints
 
-Only the prior streak at the instant of processing a collected `fixed` repair gets this exception. Preserve allowance, claim checks, reassessment validation, quota, operator hold and verifier admission. Keep failure counting, refused collections and all other outcomes unchanged. A failed reassessment still follows the existing refusal path. No extra rounds.
+Only the prior streak at the instant of processing a collected `fixed` repair gets this exception. Preserve allowance, claim checks, reassessment validation, quota, operator hold and verifier admission. Keep failure counting, refused collections and all other outcomes unchanged. A failed reassessment still follows the existing refusal path. A verifier that exits without a report keeps the existing stop priority and adds no verdict. A further no-progress hand-off goes through all existing referee gates. A new referee dispatch is only required in the eligible fixture. No extra rounds.
 
 ## Checks
 
@@ -53,15 +54,15 @@ Only the prior streak at the instant of processing a collected `fixed` repair ge
 
 ## Acceptance criteria
 
-1. Both seats run Check 1. In `pass` and `fail`, the single collected commit is the repair reassessed once. One fresh verifier judges it. A PASS lands the repaired output without a further referee. A fresh FAIL for that criterion produces one no-progress referee hand-off and the fixture stops without landing.
+1. Both seats run Check 1. In `pass` and `fail`, the single collected commit is the repair reassessed once. One fresh verifier judges it. In `pass` the fixture allows only one round. A PASS on that final round lands the repaired output without a further referee. A fresh FAIL for that criterion produces one no-progress referee hand-off and the fixture stops without landing.
 2. Both seats run Check 1, case `allowance`. When the recorded spend reaches the limit there is no reassessment and no new verifier. The recorded stop is `allowance`. Check 2 must still exit 0 on an ordinary three-verdict streak.
-3. The verifier runs Check 1, including `docs`, and `git diff <dispatch-base-sha> HEAD` with the recorded dispatch SHA. Require the literal `fixed` within six lines of the numbered `no-progress` entry, the explanation in Deliverable 2, and only the scoped paths. Check the exception is confined to processing an accepted repair, preserving all Constraints. Cite any violation with the relevant branch and a reproducer. Unrelated findings go in `additional_findings`.
+3. The verifier runs Check 1, including `docs`, and `git diff <dispatch-base-sha> HEAD` with the recorded dispatch SHA. Require the literal `fixed` inside the numbered `no-progress` entry, the explanation in Deliverable 2, and only the scoped paths. Check the exception is confined to processing an accepted repair, preserving all Constraints. Cite any violation with the relevant branch and a reproducer. Unrelated findings go in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/verify-collected-fix-contract-smoke.sh`
-- **Assertions digest:** `sha256:4fa5936c7c6a2178064a7e0775a7e9b32478d2a68c285a11af93b08143409793`
-- **Oracle proof:** On `2d83f47e`, Check 1 exits 1. Both verdict paths report a fixed candidate that did not reach reassessment, with close reason `no-progress`. The documentation omits the exception. The spent allowance control passes. The fixture starts a real tick and collects a changed commit before checking its identity.
+- **Assertions digest:** `sha256:c3efcde6917260aa55c92e65d517c97baab1f50e0c4e1cd31e8ffed2455a86a0`
+- **Oracle proof:** On `2d83f47e`, Check 1 exits 1. Both verdict paths report a fixed candidate that did not reach reassessment, with close reason `no-progress`. The documentation omits the exception. The spent allowance control passes. Preparation tightened the original draft digest `sha256:4fa5936c7c6a2178064a7e0775a7e9b32478d2a68c285a11af93b08143409793` before admission. The four cases passed against a disposable exception for fixed collections and the matching wording. The fixture starts a real tick and collects a changed commit before checking its identity.
 - **Residual risk:** To isolate the decision after collection, the test sets the streak to three immediately before collection. The existing three-verdict regression separately exercises how the streak is formed. The reference fixture comes from this repository's history at the planning revision and stubs the seats.
 - **Preparation receipt:** Harness card. Claims checked through the tick, reassessment and attempt-ledger consumers. Shared results and exclusions in `docs/reviews/2026-12-20-batch-341-347-baseline.md`. Only Check 2 is a mandatory pre-existing regression on this decision.
 
