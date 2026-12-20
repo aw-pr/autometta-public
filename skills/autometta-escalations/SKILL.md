@@ -39,9 +39,15 @@ what the loop leaves, in four forms:
 
 - **A stage that left the loop** (stop reasons such as `allowance`, `forecast`,
   `rounds-spent`, `no-progress`, `class`, `dispute`, `blocked`, `no-envelope`,
-  `fixer-timeout` or `fix-refused`): read the stage's attempt record,
+  `fixer-timeout`, `fix-refused` or `repeated-refusals`): read the stage's attempt record,
   `state/uat/<stage>/attempts.jsonl`, diagnose from it and work it under the
   recovery policy below, counting every fixer round the loop used.
+  For `repeated-refusals`, the tick refused two consecutive rounds in one
+  loop. A different collection outcome or a new loop resets the sequence.
+  Before retrying, compare both `fix_collected` reasons and candidates.
+  For each round, check `fixer.log` and any `rejected-envelope.json` under
+  `state/uat/<stage>/fix/<round>/`. If the round produced a commit, inspect
+  `refs/autometta/fixes/<stage>/refused-<round>` against the preserved work.
 - **A referee park**: the referee returned a `park` ruling, or an `amend`
   ruling met an effective `Amendment authority` of `park`. Read its ruling under
   `state/uat/<stage>/referee/`, give the operator one recommendation, and act

@@ -943,9 +943,22 @@ The other unsuccessful stop reasons are evaluated in this order:
    plus 30 minutes. The tick ends the process and collects outcome `none`.
 9. `fix-refused` when the repair operation refuses for a reason outside the
    dispatch gates, such as a dirty run worktree.
+10. `repeated-refusals` when the tick collects two consecutive fixer rounds
+    as `refused` in the same loop. The loop closes for diagnosis without a
+    referee or another automatic attempt.
 
-A candidate refused by collection uses the round and leaves the next one
-to start from the preserved commit if the bounds permit. The tick calls
+The first refusal uses a round. If the bounds permit, the next fixer starts
+from the preserved commit. The tick counts the collection outcome even if
+the fixer claimed success or left no commit. A dispatch hold keeps the first
+refusal, and collecting the same round again counts only once. Any other
+collection outcome or a new loop clears the sequence, even when stage round
+numbers continue. Before retrying after `repeated-refusals`, compare the
+reasons and candidates in both `fix_collected` entries in
+`state/uat/<stage>/attempts.jsonl`. Inspect each available commit at
+`refs/autometta/fixes/<stage>/refused-<round>` and the logs and rejected
+envelopes under `state/uat/<stage>/fix/<round>/`.
+
+The tick calls
 `fix_loop_referee_handoff` for `class`, `dispute`, `no-progress` and
 `rounds-spent`, which dispatches a referee (see Referee rulings in
 `docs/dispatch-contract.md`). While the referee runs, the loop stays open and

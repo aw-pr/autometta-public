@@ -4794,7 +4794,7 @@ fix_loop_referee_handoff() {
 fix_loop_close() {
   local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5" row opened rounds
   case "$reason" in
-    passed|allowance|forecast|rounds-spent|no-progress|class|dispute|blocked|no-envelope|fixer-timeout|fix-refused|environment-reverify) ;;
+    passed|allowance|forecast|rounds-spent|no-progress|class|dispute|blocked|no-envelope|fixer-timeout|fix-refused|repeated-refusals|environment-reverify) ;;
     *) log "invalid fix loop stop reason for $stage: $reason"; return 1 ;;
   esac
   row="$(fix_loop_row "$yaml" "$stage")" || return 1
@@ -4804,7 +4804,7 @@ fix_loop_close() {
   state_apply_json "$yaml" '
     (.stages[] | select(.id == $id)) |= (
       .fix_loop |= (.state = "closed" | .reason = $reason | .spend_tokens = $spent
-        | del(.collection, .fixer_timed_out, .failure_streaks, .referee_next, .reassessment_refused)
+        | del(.collection, .refused_round, .fixer_timed_out, .failure_streaks, .referee_next, .reassessment_refused)
         | if $reason == "forecast" then . else del(.forecast) end)
       | if $reason == "passed" then . else .status = "verifier_failed" end)
     | if .current_stage == $id and $reason != "passed" then .current_stage = null else . end' \
@@ -4834,6 +4834,8 @@ fix_loop_stop_reason() {
     elif $outcome == "class" or $outcome == "dispute" or $outcome == "blocked" then $outcome
     elif $outcome == "none" then
       if .fix_loop.collection.timed_out then "fixer-timeout" else "no-envelope" end
+    elif $outcome == "refused" and .fix_loop.refused_round != null and .fix_loop.refused_round < .fixer_round
+      then "repeated-refusals"
     else $outcome | select(. != "fixed" and . != "refused")
     end' <<<"$row"
 }
@@ -5089,6 +5091,13 @@ fix_loop_drive() {
     local check_rounds=true
     [[ "$outcome" != fixed ]] || check_rounds=false
     reason="$(fix_loop_stop_reason "$row" "$spent" "$check_rounds" "$outcome")" || return 1
+    # A referee hand-off can continue the loop. Remember the first refusal
+    # until a different outcome breaks the sequence, even across a hold.
+    if jq -e '(.fix_loop.collection.outcome == "refused") != (.fix_loop.refused_round != null)' <<<"$row" >/dev/null; then
+      state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |= (
+        if .fix_loop.collection.outcome == "refused" then .fix_loop.refused_round = .fixer_round
+        else del(.fix_loop.refused_round) end)' --arg id "$stage" || return 1
+    fi
     if [[ -n "$reason" ]]; then
       fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" "$reason" "$spent"
     elif [[ "$outcome" == fixed ]]; then
