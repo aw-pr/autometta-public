@@ -21,13 +21,13 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Astra 6.3 traces the fresh and resumed tick paths across collection, loop closure and escalation. Opus 5.5 independently checks that the new stop preserves the evidence binding and existing recovery gates.
-- **Open decisions:** none
-- **Cold read:** Parent owns the cross-family review before admission.
+- **Open decisions:** 1. Obtain explicit authority for an amendment to card 217 case `t-opening-reverify` before admission. 2. Confirm that the environment-only test uses every failed verdict row even when the ruling lists only a subset. The draft preserves automatic reassessment for mixed failures.
+- **Cold read:** Claude Opus 5.5, 20 December 2026, read-only. Confirmed the conflict with 217. Specified how the full verdict, prior stops and later attempts affect the guidance.
 - **Scope:** scripts/tick.sh, scripts/escalations.sh, schemas/state.yaml.json, schemas/attempt-ledger.json, docs/tick-loop.md, skills/autometta-escalations/SKILL.md
 
 ## Surfacing concern
 
-On emergence-lab 210 the referee asked for quieter conditions. The next verifier started 27 seconds later under heavy load and repeated the failure at a cost of 6.07M tokens. On contract-crawler 53 the missing interpreter still had to be provisioned. A valid evidence decision alone says nothing about whether conditions have changed.
+On emergence-lab 210 the referee asked for quieter conditions. The attempt ledger shows the next verifier starting nine seconds after collection of the ruling. Under heavy load it repeated the failure at a reported cost of 6.07M tokens. On contract-crawler 53 the missing interpreter still had to be provisioned. A valid evidence decision alone says nothing about whether conditions have changed.
 
 ## Objective
 
@@ -43,20 +43,20 @@ Keep the referee's reverify ruling. When only the environment failed, close the 
 
 1. `scripts/tick.sh` applies the rule below after collection and existing allowance checks, before taking a repair claim or arming reassessment. Cover both a fresh result and a resumed `fix_loop.referee_next`. Clear the pending next action on this stop. Close once through normal failure accounting with reason `environment-reverify` in state and the closure event.
 2. `schemas/state.yaml.json` and `schemas/attempt-ledger.json` add that reason to the respective closed sets.
-3. `scripts/escalations.sh` adds guidance to the existing pending verifier_failed notice for this stop. Include `environment-reverify`, instructions to confirm the prerequisite before reassess, and the three exact repo-relative paths under `state/uat/<stage>/referee/<round>/` for `ruling.json`, `evidence.md` and `decision.json`. Point to the reason and evidence there. Keep free text from the ruling out of the notice.
-4. `docs/tick-loop.md` qualifies the automatic and same-visit reassessment rules. `skills/autometta-escalations/SKILL.md` describes attendance for `environment-reverify`. Check the ruling and evidence, record proof that the prerequisite now holds (for example a working interpreter or quieter conditions), then use the existing ownership procedure and `autometta phat-controller reassess REPO STAGE DECISION.json` with the preserved decision. Leave unresolved cases parked.
+3. `scripts/escalations.sh` adds guidance to the existing pending verifier_failed notice for this stop. Include `environment-reverify`, instructions to confirm the prerequisite before reassess, and the three exact repo-relative paths under `state/uat/<stage>/referee/<round>/` for `ruling.json`, `evidence.md` and `decision.json`. Point to the reason and evidence there. Limit the guidance to the verifier episode that produced this stop. Later ordinary failures must not inherit it. Keep free text from the ruling out of the notice.
+4. `docs/tick-loop.md` qualifies the automatic and same-visit reassessment rules and lists the new stop at the reverify hand-off after the existing allowance check. `skills/autometta-escalations/SKILL.md` describes attendance for `environment-reverify`. Check the ruling and evidence, record proof that the prerequisite now holds (for example a working interpreter or quieter conditions), then use the existing ownership procedure and `autometta phat-controller reassess REPO STAGE DECISION.json` with the preserved decision. Leave unresolved cases parked.
 
 ### Decision rule
 
 | Input at the tick hand-off | Result |
 | --- | --- |
-| Valid reverify with next reassess, bound verifier FAIL report with at least one FAIL criterion and every FAIL classed environment | Park for attendance. Inspect the whole verdict, ignoring passing rows. |
+| Valid reverify with next reassess, bound verifier FAIL report with at least one FAIL criterion and every FAIL classed environment | Close for attendance using the new stop reason. Inspect the whole verdict, ignoring passing rows. Preserve the reverify ruling. |
 | Mixed FAIL classes, including an implementation failure omitted from the ruling's criteria, or no environment failure | Keep existing handling. |
-| Other ruling kinds, missing or invalid rulings, or prior stop gates | Keep existing handling and precedence. |
+| Other ruling kinds, missing or invalid rulings, a NOT JUDGED or OPERATOR row, or prior stop gates | Keep existing handling and precedence. |
 
 ## Constraints
 
-Preserve the candidate, failed report, ruling, reason, evidence and decision. The referee_ruling event still says reverify and reassess. Do not turn the ruling into park. Leave any earlier reassessment history intact. No automatic retry, provisioning, new command, quota change or bypass of existing ownership, integrity and attempt checks.
+Preserve the candidate, failed report, ruling, reason, evidence and decision. The referee_ruling event still says reverify and reassess. Do not turn the ruling into park. Leave any earlier reassessment history intact. No additional manual fixer veto. The pending-amendment guard from 344 stays confined to amendments. No automatic retry, provisioning, new command, quota change or bypass of existing ownership, integrity and attempt checks.
 
 ## Checks
 
@@ -75,11 +75,11 @@ Preserve the candidate, failed report, ruling, reason, evidence and decision. Th
 - **Assertions digest:** `sha256:894754f1743d202061ff5e1cd3308c7ec6def40f080c4bac7ea2b9831ef60bd2`
 - **Oracle proof:** Author host, isolated subscribers at `2d83f47e`. Check 1 exits 1 solely at "automatic verifier after environment-only reverify (2 calls including opening FAIL)". All three cases recorded referee_ruling reverify with next reassess, completed, closed passed and counted two verifier calls. Check 2 exits 0 (one selected case). A disposable stand-in for the tick stop and notice passed all three cases, including the guarded manual reassessment. The environment case closed environment-reverify with one verifier call. No implementation is included.
 - **Residual risk:** A stop that also invalidates the decision strands the candidate. The smoke exercises the real guarded verb after parking. It loads card 217's fixture by git show at the full planning SHA and stubs roles. Resume ordering, prior history, schema and guidance are diff checks.
-- **Preparation receipt:** Harness card. Author reviewed consumers, prior walls and the two Checks. Lesson P-20261219-700d applies. Neither Check needs sibling checkouts. Parent owns cold read, combined seat replay, usage and regression baseline.
+- **Preparation receipt:** Harness card. Author reviewed consumers, prior walls and the two Checks. Lesson P-20261219-700d applies. Neither Check needs sibling checkouts. Both replay seats matched the draft before the admission hold was recorded. See the shared preparation evidence.
 
 ## Out of scope
 
-No historical test edits. Card 217's `t-opening-reverify` explicitly requires automatic PASS for the same environment-only input. This conflicts with the requested policy. Flag for parent disposition before admission and leave that case immutable. Exclude all other checks enumerated in `docs/reviews/2026-12-20-batch-341-347-baseline.md` from this gate. The batch review covers wider regressions separately.
+No historical test edits. Card 217's `t-opening-reverify` explicitly requires automatic PASS for the same environment-only input. This conflicts with the requested policy. Keep 346 out of the queue until that conflict is resolved by the operator and card author. Workers must leave the old test alone. Exclude all other checks enumerated in `docs/reviews/2026-12-20-batch-341-347-baseline.md` from this gate. The batch review covers wider regressions separately.
 
 ## Budget
 
