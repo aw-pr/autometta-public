@@ -4761,7 +4761,7 @@ fix_loop_stop_reason() {
     if $spent >= .fix_loop.allowance_tokens then "allowance"
     elif $outcome == "not-judged" then "class"
     elif $rounds and (.fixer_round // 0) >= .fix_loop.rounds_limit then "rounds-spent"
-    elif any(.fix_loop.failure_streaks[]?; . >= 3) then "no-progress"
+    elif $outcome != "fixed" and any(.fix_loop.failure_streaks[]?; . >= 3) then "no-progress"
     elif $outcome == "class" or $outcome == "dispute" or $outcome == "blocked" then $outcome
     elif $outcome == "none" then
       if .fix_loop.collection.timed_out then "fixer-timeout" else "no-envelope" end

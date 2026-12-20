@@ -930,7 +930,10 @@ The other unsuccessful stop reasons are evaluated in this order:
 2. `rounds-spent` when the cumulative ceiling bars the next round. An
    accepted final round can still reach verification within the allowance.
 3. `no-progress` when the same criterion fails in three consecutive verdicts,
-   including the opening verdict.
+   including the opening verdict. When the tick collects a `fixed` round,
+   it lets the repair reach reassessment with the streak intact. The
+   `allowance` stop still takes precedence. If the same criterion fails
+   again, the usual stop order applies.
 4. `class` when a verdict includes a failed criterion outside implementation.
 5. `dispute` when the fixer disputes a criterion.
 6. `blocked` when the fixer reports a blocker.
