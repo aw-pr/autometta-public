@@ -186,7 +186,7 @@ elif case in ("claude", "codex"):
         check(any(a == "-c" and b == "model_reasoning_effort=medium"
                   for a, b in zip(argv, argv[1:])), "Codex effort argv")
         model = option("-m")
-    check(model == ("claude-opus-5-5" if case == "claude" else "gpt-6.1-sol"), "model")
+    check(model == ("claude-opus-5-6" if case == "claude" else "gpt-6.1-sol"), "model")
     prompts = [arg for arg in argv if any(t.strip() in arg for t in texts)]
     check(len(prompts) == 1 and all(prompts[0].count(t.strip()) == 1 for t in texts)
           and prompts[0].index("ALPHA") < prompts[0].index("BETA")

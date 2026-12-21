@@ -169,7 +169,7 @@ to change the implementation. Triage from the verifier JSON.
    contract) once, and runs only the regression specs near the changed
    path. Do not recapture visual evidence the previous verifier passed.
 3. **Downgrade the pairing.** The repair worker is a mid tier at medium
-   effort (Sonnet 5.5, or GPT-6.1 Sol), never the frontier tier the card
+   effort (Sonnet 5.6, or GPT-6.1 Sol), never the frontier tier the card
    needed for the build. The verifier is a mid tier at medium effort,
    scoped to the defect plus the cheap criteria: earlier PASS verdicts
    stand unless the diff against the `wip_commit` leaves the named files,

@@ -71,7 +71,7 @@ An unversioned Fable seat resolves to `claude-fable-5-2`. An explicit older Fabl
 ## Contract test
 
 - **Test file:** `scripts/fable-default-contract-smoke.sh`
-- **Assertions digest:** `sha256:76306dcd42333aaf8705e59aa2b3417c455f9f9cc8683144205fd4768c30102d`
+- **Assertions digest:** `sha256:4be0f3ad9f042abdb5d39268938c7f826166c832d98485e9cea01a2247f7019f`
 - **Oracle proof:** At `69c2a725` the smoke has eleven cases and exits 1 with six red: `default-is-5-2` fails at `got [claude-fable-5-1] want [claude-fable-5-2]`, and `lint-notes-older-pin`, `lint-grandfathers-dated-cards`, `lint-notes-referee-pin`, `lint-notes-undated-card` and `lint-worker-fixer-duplicate-once` each find zero `fable-version` notes. The five cases that guard what must not move pass on the base. A scratch stand-in (one line in `models.sh`, one note block in `card-lint.sh`) passes all eleven. Eleven mutants each failed their own case: a 5.1 slug routed to the default, Opus moved, the tier word read before the slug, the Worker line skipped, the note raised as an error, the note matching 5.2, no date gate, the Orchestrator line noted, the Referee line skipped, undated and malformed dates not noted (two mutants, one per form) and the Worker and Fixer duplicate noted twice.
 - **Residual risk:** The queued-work guarantee is proved for slugged identities through `claude_model_for_identity` only; the live `state/state.yaml` is not read. The smoke does not exercise `tick.sh` or the spawn scripts, which call the same function.
 - **Preparation receipt:** Harness class. Claims checked; the stand-in is not committed. The cold read is recorded above. Regression rehearsal against the stand-in: card-lint, claude-model-routing, model-window, quota-follow-ups, quota-pause-clears-early, advisor-order and model-rates exit 0 as on the base; tier-checks exits 1 (Open decisions 1).
@@ -90,3 +90,7 @@ Both seats run every Check from the checkout root. Colours describe the base. Re
 ## Family-specific notes
 
 The smoke uses disposable HOME and controller directories and a disposable Git fixture. No live service, network or provider access is needed.
+
+## Amendment, 21 December 2026
+
+The operator approved Claude Opus 5.6 and Sonnet 5.6 as the default models. Only the Opus and Sonnet values in `case_other_tiers_unchanged` moved from 5.5 to 5.6. Previous digest `sha256:76306dcd42333aaf8705e59aa2b3417c455f9f9cc8683144205fd4768c30102d`; new digest `sha256:4be0f3ad9f042abdb5d39268938c7f826166c832d98485e9cea01a2247f7019f`.

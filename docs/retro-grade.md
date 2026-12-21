@@ -28,7 +28,7 @@ Live submission goes through `op-fetch` with `OP_REF_ANTHROPIC_API_KEY`, then ru
 |---|---|---|---|
 | `--last N` | 20 | Yes | Number of completed stages to grade. Must be greater than zero. |
 | `--dry-run` | Off | Yes | Write the payload and exit, with no credentials. |
-| `--model ID` | `claude-sonnet-5-5` | No | Anthropic model for the batch messages. |
+| `--model ID` | `claude-sonnet-5-6` | No | Anthropic model for the batch messages. |
 | `--repo PATH` | The autometta root | No | The repository whose completed stages are graded. |
 | `--timeout-seconds N` | 90000 (25 hours) | No | Hard wall-clock cap for polling a live batch. |
 

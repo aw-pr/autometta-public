@@ -35,7 +35,7 @@ TEMPLATE = Path("templates/verifier-prompt.md")
 # suggests, and artefacts carried the Agent SDK's name until 2026-09-01.
 # Superseded artefacts keep the label they were written with.
 VERIFIER_IDENTITY = "Claude API SDK verifier <claude-api-sdk@local>"
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-6"
 MAX_TOKENS = 4096
 # Keep a broad fallback from consuming an unbounded portion of the verifier
 # context. This applies to source bytes before line numbering expands them.
@@ -194,8 +194,8 @@ def assert_advisor_ordering(request_model: str, advisor_model: str) -> None:
     if advisor_model.split("[", 1)[0] in rejected:
         raise AdvisorOrderingError(
             f"advisor pairing: request model '{request_model}' does not accept "
-            f"advisor '{advisor_model}'; pick a newer advisor such as claude-opus-5-5 "
-            f"or claude-fable-5-1."
+            f"advisor '{advisor_model}'; pick a newer advisor such as claude-opus-5-6 "
+            f"or claude-fable-5-2."
         )
 
 # Stable guidance appended to the cacheable block so the block exceeds the

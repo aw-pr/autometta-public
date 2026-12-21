@@ -129,13 +129,13 @@ case_panel_labels() {
     [[ -n "$slug" && "$slug" == "$(printf '%s' "$model" | tr '.' '-')" ]] \
       || { echo "panel label '$label' does not name the model it dispatches ($model)" >&2; return 1; }
   done
-  grep -E 'panel-0:' "$script" | grep -Eq 'Opus 5\.5|claude-opus-5-5' || { echo "the panel header still names an older Opus" >&2; return 1; }
+  grep -E 'panel-0:' "$script" | grep -Eq 'Opus 5\.6|claude-opus-5-6' || { echo "the panel header still names an older Opus" >&2; return 1; }
   if grep -Eq -- '--model claude-opus-5\)' "$script"; then echo "the panel header still names claude-opus-5" >&2; return 1; fi
 }
 case_model_defaults() {
   # shellcheck source=./models.sh
   source "$root/scripts/models.sh"
-  [[ "$AUTOMETTA_MODEL_OPUS" == claude-opus-5-5 && "$AUTOMETTA_MODEL_SONNET" == claude-sonnet-5-5 \
+  [[ "$AUTOMETTA_MODEL_OPUS" == claude-opus-5-6 && "$AUTOMETTA_MODEL_SONNET" == claude-sonnet-5-6 \
     && "$AUTOMETTA_MODEL_HAIKU" == claude-haiku-4-5-20251001 && "$AUTOMETTA_MODEL_FABLE" == claude-fable-5-1 \
     && "$AUTOMETTA_MODEL_CODEX" == gpt-6.1-sol ]] || { echo "a models.sh default moved off the registry values recorded on the card" >&2; return 1; }
   [[ "$(claude_model_for_identity 'Claude Fable')" == claude-fable-5-1 && "$(claude_model_for_identity 'Claude Fable 5.2 <claude-fable-5-2@local>')" == claude-fable-5-2 ]] \

@@ -26,8 +26,8 @@
 # the panellists. The tick charges that sum when it consumes the synthesis.
 #
 # Fixed panel composition for v1:
-#   panel-0: Claude Opus 5.5 via SDK (scripts/verify-sdk.py --model claude-opus-5-5)
-#   panel-1: Claude Sonnet 5.5 via SDK (scripts/verify-sdk.py --model claude-sonnet-5-5)
+#   panel-0: Claude Opus 5.6 via SDK (scripts/verify-sdk.py --model claude-opus-5-6)
+#   panel-1: Claude Sonnet 5.6 via SDK (scripts/verify-sdk.py --model claude-sonnet-5-6)
 #   panel-2: current GPT Sol via codex exec (models.sh default)
 #
 # Routes are the per-role verifier routes (auth-route.sh <family> --role

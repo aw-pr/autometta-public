@@ -5,8 +5,8 @@
 #
 # Sourced by spawn-worker.sh, spawn-verifier.sh, and spawn-verifier-panel.sh.
 
-AUTOMETTA_MODEL_OPUS="claude-opus-5-5"
-AUTOMETTA_MODEL_SONNET="claude-sonnet-5-5"
+AUTOMETTA_MODEL_OPUS="claude-opus-5-6"
+AUTOMETTA_MODEL_SONNET="claude-sonnet-5-6"
 AUTOMETTA_MODEL_HAIKU="claude-haiku-4-5-20251001"
 # Frontier tier a step above Opus. Opt-in per card only: no existing identity
 # resolves here, so a stage uses it only when its card names a *Fable* role.
@@ -61,8 +61,8 @@ agent_family_for_identity() {
 
 fixer_step_up_identity() {
   case "$1" in
-    Claude*Haiku*) printf '%s\n' 'Claude Sonnet 5.5 <claude-sonnet-5-5@local>' ;;
-    Claude*Sonnet*) printf '%s\n' 'Claude Opus 5.5 <claude-opus-5-5@local>' ;;
+    Claude*Haiku*) printf '%s\n' 'Claude Sonnet 5.6 <claude-sonnet-5-6@local>' ;;
+    Claude*Sonnet*) printf '%s\n' 'Claude Opus 5.6 <claude-opus-5-6@local>' ;;
     Claude*Opus*) printf '%s\n' 'Claude Fable 5.2 <claude-fable-5-2@local>' ;;
     GPT*Luna*|GPT*Terra*) printf '%s\n' 'GPT-6.2 Sol <gpt-6-2-sol@local>' ;;
     GPT*Sol*) printf '%s\n' "$AUTOMETTA_ASTRA_IDENTITY" ;;

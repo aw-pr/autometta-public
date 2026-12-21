@@ -173,7 +173,7 @@ def main(script, args):
     prompt, cards = snapshot_cards(repo, names)
 
     if author == "codex":
-        reviewer, model = "claude", "claude-opus-5-5"
+        reviewer, model = "claude", "claude-opus-5-6"
         cli = [reviewer, "-p", "--model", model, "--tools", "Read,Glob,Grep", "--strict-mcp-config"]
     else:
         reviewer, model = "codex", "gpt-6.1-sol"

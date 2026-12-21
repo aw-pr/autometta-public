@@ -37,11 +37,11 @@ case_explicit_pins_unchanged() {
 
 case_other_tiers_unchanged() {
   local models="$root/scripts/models.sh"
-  want other-tiers-unchanged "$(resolve "$models" 'Claude Opus')" claude-opus-5-5 || return 1
-  want other-tiers-unchanged "$(resolve "$models" 'Claude Sonnet')" claude-sonnet-5-5 || return 1
+  want other-tiers-unchanged "$(resolve "$models" 'Claude Opus')" claude-opus-5-6 || return 1
+  want other-tiers-unchanged "$(resolve "$models" 'Claude Sonnet')" claude-sonnet-5-6 || return 1
   want other-tiers-unchanged "$(resolve "$models" 'Claude Haiku')" claude-haiku-4-5-20251001 || return 1
   want other-tiers-unchanged "$(resolve "$models" 'someone')" sonnet || return 1
-  want other-tiers-unchanged "$("${isolated[@]}" bash -c '. "$1"; printf "%s %s" "$AUTOMETTA_MODEL_CODEX" "$AUTOMETTA_MODEL_OPUS"' _ "$models")" 'gpt-6.1-sol claude-opus-5-5'
+  want other-tiers-unchanged "$("${isolated[@]}" bash -c '. "$1"; printf "%s %s" "$AUTOMETTA_MODEL_CODEX" "$AUTOMETTA_MODEL_OPUS"' _ "$models")" 'gpt-6.1-sol claude-opus-5-6'
 }
 
 case_slug_never_reads_default() {
