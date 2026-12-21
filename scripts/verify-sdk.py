@@ -115,6 +115,8 @@ def identity_for_model(model: str) -> str:
         return f"Claude Fable 5.1 (SDK) <{model}@local>"
     if "fable-5" in model:
         return f"Claude Fable 5 (SDK) <{model}@local>"
+    if "opus-5-6" in model:
+        return f"Claude Opus 5.6 (SDK) <{model}@local>"
     if "opus-5-5" in model:
         return f"Claude Opus 5.5 (SDK) <{model}@local>"
     if "opus-5" in model:
@@ -125,6 +127,8 @@ def identity_for_model(model: str) -> str:
         return f"Claude Opus 4.7 (SDK) <{model}@local>"
     if "opus-4" in model:
         return f"Claude Opus 4 (SDK) <{model}@local>"
+    if "sonnet-5-6" in model:
+        return f"Claude Sonnet 5.6 (SDK) <{model}@local>"
     if "sonnet-5-5" in model:
         return f"Claude Sonnet 5.5 (SDK) <{model}@local>"
     if "sonnet-5" in model:
@@ -146,8 +150,13 @@ def identity_for_model(model: str) -> str:
 _CAPABILITY_RANK = {"haiku": 0, "sonnet": 1, "opus": 2, "fable": 3}
 _UNKNOWN_RANK = _CAPABILITY_RANK["sonnet"]
 # Rank alone is not enough: some request models refuse advisors that outrank
-# them. claude-sonnet-5-5 returns HTTP 400 on these advisor ids.
+# them. These request models return HTTP 400 on these advisor ids.
 _REJECTED_ADVISORS = {
+    "claude-opus-5-6": ("claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6"),
+    "claude-sonnet-5-6": (
+        "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
+        "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6",
+    ),
     "claude-sonnet-5-5": (
         "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
         "claude-sonnet-5", "claude-sonnet-4-6",
