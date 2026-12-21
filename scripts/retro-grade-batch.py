@@ -336,8 +336,10 @@ def result_status(result: Any) -> str:
     content = _get(_get(result, "message"), "content")
     if not isinstance(content, (list, tuple)) or not content:
         return "invalid"
-    text = _get(content[0], "text")
-    if _get(content[0], "type", "text") != "text" or not isinstance(text, str):
+    # Thinking blocks can come before the text.
+    text_block = next((block for block in content if _get(block, "type", "text") == "text"), None)
+    text = _get(text_block, "text")
+    if not isinstance(text, str):
         return "invalid"
     try:
         overall = extract_json(text).get("overall")

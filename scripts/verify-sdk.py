@@ -754,7 +754,10 @@ def run_sdk(
 
     if not response.content:
         raise ValueError("API returned no content")
-    text = response.content[0].text
+    # Thinking blocks can come before the text.
+    text = "".join(block.text for block in response.content if block.type == "text")
+    if not text:
+        raise ValueError(f"API returned no text (stop_reason={response.stop_reason})")
     data = _extract_json(text)
     return validate_envelope(data, validator)
 
