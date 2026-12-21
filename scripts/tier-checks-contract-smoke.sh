@@ -136,9 +136,9 @@ case_model_defaults() {
   # shellcheck source=./models.sh
   source "$root/scripts/models.sh"
   [[ "$AUTOMETTA_MODEL_OPUS" == claude-opus-5-6 && "$AUTOMETTA_MODEL_SONNET" == claude-sonnet-5-6 \
-    && "$AUTOMETTA_MODEL_HAIKU" == claude-haiku-4-5-20251001 && "$AUTOMETTA_MODEL_FABLE" == claude-fable-5-1 \
+    && "$AUTOMETTA_MODEL_HAIKU" == claude-haiku-4-5-20251001 && "$AUTOMETTA_MODEL_FABLE" == claude-fable-5-2 \
     && "$AUTOMETTA_MODEL_CODEX" == gpt-6.1-sol ]] || { echo "a models.sh default moved off the registry values recorded on the card" >&2; return 1; }
-  [[ "$(claude_model_for_identity 'Claude Fable')" == claude-fable-5-1 && "$(claude_model_for_identity 'Claude Fable 5.2 <claude-fable-5-2@local>')" == claude-fable-5-2 ]] \
+  [[ "$(claude_model_for_identity 'Claude Fable')" == claude-fable-5-2 && "$(claude_model_for_identity 'Claude Fable 5.2 <claude-fable-5-2@local>')" == claude-fable-5-2 ]] \
     || { echo "tier word and slug routing changed" >&2; return 1; }
   sed -n '1,12p' "$root/scripts/models.sh" | grep -Eq 'config/models\.json' \
     || { echo "the models.sh header does not name the registry's config/models.json" >&2; return 1; }
