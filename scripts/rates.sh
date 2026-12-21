@@ -75,9 +75,9 @@ rate_for_model() {
     claude-fable-5-2)                      printf '8.0 0.20 40.0\n' ;;
     claude-fable-5-1)                      printf '10.0 0.25 50.0\n' ;;
     claude-fable-5)                        printf '10.0 1.0 50.0\n' ;;
-    claude-opus-5-5)                       printf '4.0 0.2 20.0\n' ;;
+    claude-opus-5-6|claude-opus-5-5)       printf '4.0 0.2 20.0\n' ;;
     claude-opus-5|claude-opus-4-8|claude-opus-4-7) printf '5.0 0.5 25.0\n' ;;
-    claude-sonnet-5-5|claude-sonnet-5)     printf '2.0 0.2 10.0\n' ;;
+    claude-sonnet-5-6|claude-sonnet-5-5|claude-sonnet-5) printf '2.0 0.2 10.0\n' ;;
     claude-sonnet-4-6)                     printf '3.0 0.3 15.0\n' ;;
     claude-haiku-4-5|claude-haiku-4-5-20251001) printf '1.0 0.1 5.0\n' ;;
     gpt-6.3-astra|gpt-6.2-astra)           printf '8.0 0.4 40.0\n' ;;
@@ -97,8 +97,8 @@ rate_for_model() {
 # Short/long durations are 5m/1h for Claude and 30m/12h for OpenAI.
 write_rates_for_model() {
   case "$1" in
-    claude-opus-5-5)   printf '5.0 8.0\n' ;;
-    claude-sonnet-5-5) printf '2.5 4.0\n' ;;
+    claude-opus-5-6|claude-opus-5-5)     printf '5.0 8.0\n' ;;
+    claude-sonnet-5-6|claude-sonnet-5-5) printf '2.5 4.0\n' ;;
     claude-fable-5-2)  printf '10.0 16.0\n' ;;
     gpt-6.2-sol)       printf '2.5 5.0\n' ;;
     gpt-6.3-astra)     printf '10.0 20.0\n' ;;

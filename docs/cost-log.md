@@ -255,7 +255,7 @@ The helper takes reads as `cached_input_tokens`, all writes as
 
 The write-rate snapshot is **17 December 2026** and uses USD per million
 tokens, as do the standard model rates in `scripts/rates.sh`. Explicit write
-rates cover Claude Opus 5.5, Sonnet 5.5, Fable 5.2, GPT-6.2 Sol and GPT-6.3
+rates cover Claude Opus 5.6 and 5.5, Sonnet 5.6 and 5.5, Fable 5.2, GPT-6.2 Sol and GPT-6.3
 Astra. Write rates apply to exact model IDs, including where two IDs share
 the same standard rates. Pricing references are [OpenAI API pricing](https://developers.openai.com/api/docs/pricing)
 and [Claude API pricing](https://platform.claude.com/docs/en/about-claude/pricing).

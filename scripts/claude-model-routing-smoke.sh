@@ -21,6 +21,8 @@ check() {  # check <identity> <want>
   fi
 }
 
+check 'Claude Opus 5.6 <claude-opus-5-6@local>'  'claude-opus-5-6'
+check 'Claude Sonnet 5.6 <claude-sonnet-5-6@local>' 'claude-sonnet-5-6'
 check 'Claude Opus 5.5 <claude-opus-5-5@local>'  'claude-opus-5-5'
 check 'Claude Opus 5 <claude-opus-5@local>'      'claude-opus-5'
 check 'Claude Fable 5.2 <claude-fable-5-2@local>' 'claude-fable-5-2'
