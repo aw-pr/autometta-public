@@ -516,6 +516,19 @@ def lint_card(argument):
                     "unless an older release was requested. This pin is still honoured.",
                 ))
 
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", authored) or authored >= "2026-12-18":
+        for role in ("Worker", "Verifier", "Fixer", "Referee"):
+            identity = metadata_value(metadata, role) or ""
+            if role == "Fixer" and identity == worker_identity:
+                continue
+            if re.search(r"<claude-fable-5(?:-1)?@local>", identity):
+                notes.setdefault(argument, []).append((
+                    "fable-version",
+                    f"{role} pins {identity}. claude-fable-5-2 is the default for a new Fable role "
+                    "unless an older release was requested. Say why in the Pairing rationale. "
+                    "This pin is still honoured.",
+                ))
+
     # Advisory only: the frontier tier lands high-complexity and UI work in
     # fewer attempts, and costs most when it is in a role that does not need it.
     for role in ("Worker", "Verifier", "Fixer"):

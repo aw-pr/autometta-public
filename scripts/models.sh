@@ -8,9 +8,9 @@
 AUTOMETTA_MODEL_OPUS="claude-opus-5-6"
 AUTOMETTA_MODEL_SONNET="claude-sonnet-5-6"
 AUTOMETTA_MODEL_HAIKU="claude-haiku-4-5-20251001"
-# Frontier tier a step above Opus. Opt-in per card only: no existing identity
-# resolves here, so a stage uses it only when its card names a *Fable* role.
-AUTOMETTA_MODEL_FABLE="claude-fable-5-1"
+# Frontier tier a step above Opus. Opt-in per card only: this default serves
+# a Fable identity without a model slug.
+AUTOMETTA_MODEL_FABLE="claude-fable-5-2"
 # The fallback codex cloud model: what a codex identity dispatches to when it
 # names no model of its own. Cards that name Astra, Sol, Terra or Luna resolve
 # through codex_cloud_model_for_identity below and reach those weights directly,
