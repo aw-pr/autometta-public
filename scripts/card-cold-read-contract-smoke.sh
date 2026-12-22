@@ -44,6 +44,12 @@ texts = ["ALPHA $(touch unsafe) 'x'\n", "BETA * $HOME\n"]
 for card, content in zip(cards, texts):
     (repo/card).write_text(content)
 (repo/"other").write_text("NOT_PROMPT_INPUT")
+def commit():
+    sp.run(["git", "-C", repo, "add", "-A"], check=True)
+    sp.run(["git", "-C", repo, "-c", "user.name=Fixture", "-c", "user.email=test@invalid",
+            "commit", "-qm", "cards"], check=True)
+    return sp.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
+pinned = commit()
 ref = "op://Fake Vault/fixture/credential"
 refs = tmp/"refs"
 refs.write_text("OP_REF_CLAUDE_CODE_OAUTH_TOKEN='"+ref+"'\n")
@@ -144,8 +150,10 @@ elif case == "refuse":
     refuse("no cards", inputs=[])
     refuse("missing card", inputs=["missing"])
     (repo/"blank").touch()
+    commit()
     refuse("empty card", inputs=["blank"])
     (repo/"external").symlink_to(refs)
+    commit()
     refuse("escaping link", inputs=["external"])
     refuse("in-tree output", target=tmp/"tree/result")
     check(not (repo/"result").exists() and not (repo/"result.json").exists(), "in-tree write")
@@ -176,12 +184,13 @@ elif case in ("claude", "codex"):
     check(calls[0][1] == ([pair] if case == "claude" else []) + ["--", case, *argv], "route argv")
     def option(key):
         return argv[argv.index(key)+1] if key in argv and argv.index(key)+1 < len(argv) else None
+    check(Path(cwd) != repo and repo not in Path(cwd).parents and not Path(cwd).exists(), "snapshot")
     if case == "claude":
-        check(cwd == str(repo) and "-p" in argv and option("--tools") == "Read,Glob,Grep"
+        check("-p" in argv and option("--tools") == "Read,Glob,Grep"
               and "--strict-mcp-config" in argv and "--dangerously-skip-permissions" not in argv, "Claude tools")
         model = option("--model")
     else:
-        check(argv[0] == "exec" and option("-C") == str(repo) and option("--sandbox") == "read-only"
+        check(argv[0] == "exec" and option("-C") == cwd and option("--sandbox") == "read-only"
               and "--dangerously-bypass-approvals-and-sandbox" not in argv, "Codex sandbox")
         check(any(a == "-c" and b == "model_reasoning_effort=medium"
                   for a, b in zip(argv, argv[1:])), "Codex effort argv")
@@ -197,7 +206,7 @@ elif case in ("claude", "codex"):
     data = json.loads(receipt.read_text())
     def digest(raw):
         return hashlib.sha256(raw).hexdigest()
-    expected = dict(author=author, reviewer=case, model=model, route="subscription", repo=str(repo),
+    expected = dict(author=author, reviewer=case, model=model, route="subscription", repo=str(repo), commit=pinned,
                     reply=str(reply), sha256=digest(b"review findings\n"),
                     cards=[dict(path=c, sha256=digest(t.encode())) for c,t in zip(cards,texts)])
     check(data == expected, "receipt mismatch")
