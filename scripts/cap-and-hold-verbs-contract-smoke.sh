@@ -120,6 +120,19 @@ if run_case caps-narrow; then
   want "caps-narrow a cap below the counter is accepted" "$(rc_of "$cli" caps "$repo" --ticks 100 --failures 1)" 0
   want "caps-narrow lower stored" "$(caps_of "$repo")" "100 1"
   want "caps-narrow lowering changes nothing else" "$(rest_of "$repo")" "$before"
+  repo="$scratch/caps-warn"; seed "$repo"
+  tick_warning='warning: clock_tick_cap 120 is at or below clock_ticks_used 120; the repo will halt at the next tick'
+  failure_warning='warning: consecutive_failure_cap 1 is at or below consecutive_failures 1; the repo will halt at the next tick'
+  out="$("$cli" caps "$repo" --ticks 121 --failures 2 2>&1)" || fail "caps-narrow: caps just above their counters refused"
+  [[ "$out" != *warning* ]] || fail "caps-narrow: caps above their counters draw a warning"
+  out="$("$cli" caps "$repo" --ticks 120 2>&1)" || fail "caps-narrow: a tick cap at its counter refused"
+  line "caps-narrow tick cap at its counter" "$out" "$tick_warning"
+  out="$("$cli" caps "$repo" --failures 1 2>&1)" || fail "caps-narrow: a failure cap at its counter refused"
+  line "caps-narrow failure cap at its counter" "$out" "$failure_warning"
+  [[ "$out" != *clock_tick* ]] || fail "caps-narrow: --failures alone warns about the tick cap"
+  out="$("$cli" caps "$repo" --ticks 50 2>&1)" || fail "caps-narrow: a tick cap below its counter refused"
+  line "caps-narrow tick cap below its counter" "$out" "${tick_warning/cap 120/cap 50}"
+  want "caps-narrow warned caps are stored" "$(caps_of "$repo")" "50 1"
   printf 'PASS caps-narrow\n'
 fi
 
@@ -224,6 +237,8 @@ def caps(doc):
     after = re.split(r"once the operator has gone", apply, flags=re.I)[-1]
     if not re.search(r"(never|do not|must not|not run)[^.]*autometta caps", after, re.I):
         lost.append("a ban on autometta caps after the operator has gone")
+    if not re.search(r"autometta caps[^.]*(\braise\b[^.]*\blower\b|\blower\b[^.]*\braise\b)", after, re.I):
+        lost.append("a ban that covers raising and lowering")
     if doc.count("autometta caps") != section(doc, BEFORE).count("autometta caps"):
         lost.append("no mention of the verb outside Before the operator leaves")
     return lost
@@ -232,10 +247,13 @@ def caps(doc):
 def power(doc):
     check = step(doc, 4)
     lost = missing(check, [
-        ("the power log", r"pmset -g log"),
-        ("the lid state", r"AppleClamshellState"),
+        ("the last hour of the power log", r"last hour of `?pmset -g log"),
+        ("the lid state from ioreg", r"ioreg[^.]*AppleClamshellState|AppleClamshellState[^.]*ioreg"),
+        ("the newest entry", r"newest Sleep, DarkWake or Wake entry"),
+        ("an older entry when the last hour has none", r"last hour has no such entry[^.]*newest older one"),
+        ("the lid when the log has none", r"log has none[^.]*\blid\b"),
         ("at admission", r"admission"),
-        ("again before the first add-stage", r"before the first `?add-stage"),
+        ("again immediately before the first add-stage", r"immediately before the first `?add-stage"),
         ("a full wake", r"full `?wake"),
         ("queue nothing", r"queue nothing"),
         ("tell the operator", r"tell the operator"),
@@ -258,8 +276,10 @@ def repeat(doc):
         ("reading each red case", r"each (red )?case"),
         ("the hold set while the head is running", r"hold the repo while the head|hold[^.]*while[^.]*head[^.]*running"),
         ("the release when the head fails", r"head[^.]*\bfails?\b[^.]*release the hold|release the hold[^.]*head[^.]*\bfails?\b"),
-        ("an armed or scheduled hold", r"armed or scheduled hold"),
-        ("skipping it then", r"\bskip[^.]*\blog"),
+        ("the hold only once the head has dispatched", r"once the head has dispatched[^.]*hold the repo"),
+        ("skipping the repeat over an armed or scheduled hold", r"armed or scheduled hold is[^.]*\bskip[^.]*\blog"),
+        ("no release of another's hold", r"never release a hold you did not place"),
+        ("no hold over an armed or scheduled one", r"place none over an armed or scheduled hold"),
     ])
 
 
@@ -269,6 +289,8 @@ def run_slot(doc):
         ("another live chat owning the repo", r"another live chat owns the repo"),
         ("the run registration", r"wakeups\.sh enable <family> --session <id> --repo <repo> --run <run id>"),
         ("the agreed end on that registration", r"--run <run id> --lease-until <stop time utc>"),
+        ("a run already in the queue", r"once the run has a stage in the queue"),
+        ("the live owner's repo slot kept", r"live owner's repo slot stays"),
         ("the run slot confirmed in status", r"run slot[^.]*wakeups\.sh status|wakeups\.sh status[^.]*run slot"),
     ])
     if doc.count("--run <run id>") != check.count("--run <run id>"):
@@ -279,42 +301,57 @@ def run_slot(doc):
 GOOD = f"""## {BEFORE}
 
 3. **Apply.** Use `autometta caps <repo> --ticks N --failures N` for the caps.
-   Once the operator has gone the caps are fixed: never run `autometta caps` then.
-4. **Check.** At admission and before the first `add-stage` read `pmset -g log` and
-   AppleClamshellState. Without a full wake queue nothing, tell the operator and wait.
+   Once the operator has gone the caps are fixed: never run `autometta caps` then,
+   to raise or to lower one.
+4. **Check.** At admission and immediately before the first `add-stage` read the last hour of `pmset -g log` and
+   the lid (`ioreg`, AppleClamshellState). If the newest Sleep, DarkWake or Wake entry is not a full wake, queue nothing, tell the operator and wait.
+   If the last hour has no such entry, use the newest older one. If the log has none, an open lid is enough.
    `pmset -g` says sleep is prevented between dark wakes. A slow wall-clock time is a sign of sleep.
    If another live chat owns the repo, register for your run with `scripts/wakeups.sh enable <family>
    --session <id> --repo <repo> --run <run id> --lease-until <stop time UTC>` and find the run slot in
-   `scripts/wakeups.sh status`.
+   `scripts/wakeups.sh status`, once the run has a stage in the queue. The live owner's repo slot stays.
 
 ## {ALONE}
 
 - **Keep red checks clear of dispatch.** Never run a card's oracle or red
-  check while the tick could dispatch that card. For a dependant, hold the repo while the head
+  check while the tick could dispatch that card. Never release a hold you did not place, and place none over an armed or scheduled hold.
+  For a dependant, once the head has dispatched, hold the repo while the head
   is running, repeat the check once the head has landed and before it dispatches, and read
-  each red case. If the head fails, release the hold so its fixer can start. With an armed or scheduled hold, skip it and log that.
+  each red case. If the head fails, release the hold so its fixer can start. If an armed or scheduled hold is recorded, skip it and log that.
 - **Other.** Text.
 """
 CHECKS = {
     "yolo-caps": (caps, [
-        ("no ban", ": never run `autometta caps` then", ""),
+        ("no ban", ": never run `autometta caps` then,\n   to raise or to lower one", ""),
+        ("a ban on raising only", "to raise or to lower one", "to raise one"),
         ("the verb offered while deciding alone", "- **Other.** Text.", "- **Other.** Run `autometta caps <repo> --ticks 900`."),
-        ("the fixed-caps rule gone", "Once the operator has gone the caps are fixed: n", "N"),
+        ("the fixed-caps rule gone", "Once the operator has gone the caps are fixed: n", "Once the operator has gone n"),
     ]),
     "yolo-power": (power, [
-        ("a check at admission only", "At admission and before the first `add-stage`", "At admission"),
+        ("a check at admission only", "At admission and immediately before the first `add-stage`", "At admission"),
+        ("a second check at any time before queueing", "immediately before", "before"),
+        ("no window on the log", "the last hour of ", ""),
+        ("the lid without its source", "`ioreg`, ", ""),
+        ("any entry instead of the newest", "the newest Sleep", "a Sleep"),
+        ("an awake host left waiting", " If the last hour has no such entry, use the newest older one.".strip(), ""),
+        ("no evidence for an empty log", " If the log has none, an open lid is enough.", ""),
         ("the guidance in another step", "4. **Check.**", "5. **Check.**"),
         ("sleep prevented taken as proof", " between dark wakes", ""),
     ]),
     "yolo-run": (run_slot, [
         ("a registration without the run", " --run <run id>", ""),
         ("a registration without its end", " --lease-until <stop time UTC>", ""),
+        ("a run with no stage yet", ", once the run has a stage in the queue", ""),
+        ("the live owner's slot unprotected", " The live owner's repo slot stays.", ""),
         ("the condition dropped", "If another live chat owns the repo, register", "Register"),
         ("the registration offered while deciding alone", "- **Other.** Text.", "- **Other.** Use `--run <run id>`."),
     ]),
     "yolo-red-repeat": (repeat, [
-        ("the guidance in another bullet", " For a dependant,", "\n- **Later.** For a dependant,"),
-        ("the operator's hold ignored", " With an armed or scheduled hold, skip it and log that.", ""),
+        ("the guidance in another bullet", "  For a dependant,", "- **Later.** For a dependant,"),
+        ("the operator's hold ignored", " If an armed or scheduled hold is recorded, skip it and log that.", ""),
+        ("any hold released", "Never release a hold you did not place, and place", "Place"),
+        ("an operator's hold overwritten", ", and place none over an armed or scheduled hold", ""),
+        ("a hold before the head starts", "once the head has dispatched, ", ""),
         ("a hold that blocks the head's own repair", " If the head fails, release the hold so its fixer can start.", ""),
         ("no hold for the repeat", "hold the repo while the head\n  is running, ", ""),
     ]),
@@ -333,8 +370,10 @@ PY
 }
 if run_case yolo-run; then
   help="$("$cli" --help 2>&1 || true)"
-  grep -E '^ +autometta wake <' <<<"$help" | grep -qF -- '--run RUN_ID' \
-    || fail "yolo-run: the wake usage line does not name --run RUN_ID"
+  grep -E '^ +autometta wake <' <<<"$help" | grep -F -- '--run RUN_ID' | grep -qF -- '--lease-until UTC' \
+    || fail "yolo-run: the wake usage line does not name --run RUN_ID beside --lease-until UTC"
+  grep -F '| `autometta wake <enable' "$root/MANUAL.md" | grep -qF -- '--run RUN_ID' \
+    || fail "yolo-run: the MANUAL.md wake row does not name --run RUN_ID"
 fi
 for skill_case in yolo-caps yolo-power yolo-red-repeat yolo-run; do
   if run_case "$skill_case"; then skill_check "$skill_case"; fi
