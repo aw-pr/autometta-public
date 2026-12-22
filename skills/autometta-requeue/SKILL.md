@@ -32,8 +32,8 @@ specific ways:
    feedback-worktree-dispatch-thinned-preflight.md`), a FAILed or stalled
    stage leaves its `../<repo>-run-<stage>` worktree and `autometta/<stage>`
    branch standing for inspection. `git worktree add` refuses to cut a fresh
-   one over it, so it must be removed (the WIP inside is discarded, it was
-   already FAILed or stalled) before re-dispatch.
+   one over it, so it must be removed before re-dispatch, once its work is
+   preserved or the operator explicitly authorises discarding it.
    (Before that backport, trap 2 was uncommitted worker WIP dirtying
    `repo_root` itself, which the tick's dirty-tree halt refused to dispatch
    over; that no longer applies since dispatch never touches `repo_root`.)
@@ -104,22 +104,31 @@ cap. For a diagnosed tick or failure halt, see [the unhalt-only
 procedure](#related-unhalt-only-case). Never clear the halt by hand.
 `--keep-budget` leaves halt and failure state alone.
 
-**It refuses (exit 5, naming the files) when the worktree holds unpreserved
-ignored work.** If no `wip_commit` is recorded for the attempt and the run
-worktree has an ignored file (a deliverable outside `.gitignore`'s reach,
+**It refuses (exit 5, naming the files and full commit SHAs) when the
+worktree or run branch holds unpinned work.** This includes uncommitted
+changes (staged or unstaged) and untracked files outside `state`, even when
+a `wip_commit` is recorded, and commits reachable from the worktree HEAD or
+run branch which no surviving ref carries. The run branch, the stage's own
+stacked snapshot and worktrees' HEADs do not pin commits. It also
+refuses if Git cannot read status, list refs or walk history.
+
+The existing ignored-file check also applies. If no `wip_commit` is recorded
+for the attempt and the run worktree has an ignored file (a deliverable outside `.gitignore`'s reach,
 per card 110) with an mtime after the stage's `started_at`, the script stops
 before touching anything and lists the paths, because removing the worktree would
 discard that attempt's work for good. Preserve it first (`tick.sh`'s
 `preserve_failed_work`, or `phat-controller.sh preserve <repo> <stage-id>`)
-and re-run the plain command, or pass `--discard` to proceed and drop the
-files on purpose:
+and re-run the plain command. If the worktree is missing or its HEAD is
+detached, pin the listed commits by hand on a surviving ref. To drop the
+listed files and commits on purpose, pass `--discard`. Neither `--force`
+nor `--keep-budget` lifts the refusal.
 
 ```sh
 autometta/scripts/requeue-stage.sh --discard <repo-root> <stage-id>
 ```
 
-The check is skipped when `started_at` is missing or unparsable (nothing to
-call "newer" than) and when a `wip_commit` is already recorded, because a preserved
+The ignored-file check is skipped when `started_at` is missing or unparsable
+(nothing to call "newer" than) and when a `wip_commit` is already recorded, because a preserved
 attempt's ignored files are expected to still be sitting in the worktree and
 are not a reason to refuse.
 

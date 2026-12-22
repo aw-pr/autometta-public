@@ -13,7 +13,8 @@
 #   2. A run worktree (../<repo>-run-<stage>) and branch (autometta/<stage>)
 #      left standing by a prior FAIL or stall would collide with the fresh
 #      one the next dispatch tries to cut.
-# This script removes both mechanically. (Before the 2026-08-14
+# This script removes both mechanically, after checking for unpinned work.
+# (Before the 2026-08-14
 # worktree-per-run backport, trap 2 was dirty worker WIP in repo_root's own
 # tree, which this script refused to touch rather than discard; that no
 # longer applies since dispatch never touches repo_root.)
@@ -28,6 +29,12 @@
 # queue contradicts a decision already made and written down; without --force
 # this script refuses non-zero and names the status. Nothing unattended passes
 # --force: tick.sh --repair never considers a superseded stage.
+#
+# A full requeue refuses (exit 5, naming the paths and full commit SHAs)
+# when the run worktree has uncommitted work outside state or the worktree
+# HEAD or run branch has commits unreachable from any surviving ref. It
+# also refuses when status, refs or history cannot be read. Only --discard
+# overrides this check; otherwise preserve the work first.
 #
 # Without a recorded wip_commit, this script also refuses (exit 5, naming the
 # files) when the run worktree holds ignored files newer than the stage's
@@ -125,11 +132,72 @@ if [ "$stage_status" = "superseded" ] && [ "$force" = false ]; then
   exit 4
 fi
 
-# Trap 2 (retired 2026-08-14 by worktree-per-run dispatch): a prior attempt
-# leaves worker WIP in its own ephemeral worktree/run branch, not in
-# repo_root, so repo_root's tree is never a re-queue blocker. A verifier FAIL
-# pins that WIP under wip/<stage>-attempt-<n> before this removal. This script
-# removes only the exact autometta/<stage> run branch and never a wip/ ref.
+# List the files and commits that would be lost on removal, or any checks
+# whose result cannot be established. Keep status from refreshing the index
+# so a refusal leaves even its bytes untouched.
+unpinned_run_work() {
+  local work_dir run_ref stacked_ref status head refs ref target unpinned
+  local tips="" pins=""
+  work_dir="$(dirname "$repo_root")/$(basename "$repo_root")-run-${stage_id}"
+  run_ref="refs/heads/autometta/${stage_id}"
+  stacked_ref="refs/autometta/stacked/${stage_id}"
+
+  if [ -d "$work_dir" ]; then
+    if status="$(git --no-optional-locks -C "$work_dir" status --porcelain \
+        --untracked-files=all --ignore-submodules=none -- . ':(exclude)state' 2>/dev/null)"; then
+      [ -z "$status" ] || printf '%s\n' "$status"
+    else
+      printf 'cannot read git status in %s\n' "$work_dir"
+    fi
+    if head="$(git -C "$work_dir" rev-parse --verify HEAD 2>/dev/null)"; then
+      tips+="$head"$'\n'
+    else
+      printf 'cannot read HEAD in %s for autometta/%s\n' "$work_dir" "$stage_id"
+    fi
+  fi
+
+  # Enumerate refs explicitly: --all includes other worktrees' HEADs. A
+  # symbolic ref only pins work through its target, which must also survive.
+  if ! refs="$(git -C "$repo_root" for-each-ref --format='%(refname) %(symref)' 2>&1)"; then
+    printf 'cannot list refs for autometta/%s\n' "$stage_id"
+    return
+  fi
+  while IFS=' ' read -r ref target; do
+    case "$ref" in
+      "") ;;
+      "$run_ref") tips+="$ref"$'\n' ;;
+      "$stacked_ref") ;;
+      refs/*) [ -n "$target" ] || pins+="^$ref"$'\n' ;;
+      *) # for-each-ref can warn about broken refs while exiting successfully.
+        printf 'cannot list refs for autometta/%s\n' "$stage_id"
+        return ;;
+    esac
+  done <<< "$refs"
+
+  if [ -n "$tips" ]; then
+    if unpinned="$(printf '%s%s' "$tips" "$pins" | git --no-replace-objects -C "$repo_root" rev-list --no-abbrev-commit --stdin 2>/dev/null)"; then
+      [ -z "$unpinned" ] || printf '%s\n' "$unpinned"
+    else
+      printf 'cannot walk history for autometta/%s\n' "$stage_id"
+    fi
+  fi
+}
+
+unpinned="$(unpinned_run_work)"
+if [ -n "$unpinned" ]; then
+  if [ "$discard" = true ]; then
+    echo "requeue: --discard passed; proceeding despite unpinned work or unreadable Git data:" >&2
+  else
+    echo "requeue: refusing -- $stage_id holds unpinned work or unreadable Git data:" >&2
+  fi
+  printf '%s\n' "$unpinned" | sed 's/^/requeue:   /' >&2
+  if [ "$discard" = false ]; then
+    echo "requeue: preserve first (phat-controller.sh preserve), or pin commits by hand." >&2
+    echo "requeue: Pass --discard to proceed anyway." >&2
+    exit 5
+  fi
+fi
+
 preserved_sha="$(yq -o=json '.' "$state_yaml" | jq -r --arg id "$stage_id" \
   '.stages[] | select(.id == $id) | .wip_commit // empty')"
 preserved_branch="$(yq -o=json '.' "$state_yaml" | jq -r --arg id "$stage_id" \
@@ -162,8 +230,8 @@ PY
   fi
   work_dir_check="$(dirname "$repo_root")/$(basename "$repo_root")-run-${stage_id}"
   if [ -n "$started_epoch" ] && [ -d "$work_dir_check" ]; then
-    stale_ignored="$(
-      git -C "$work_dir_check" status --porcelain --ignored -- . ':(exclude)state' 2>/dev/null \
+    if ! stale_ignored="$(
+      git --no-optional-locks -C "$work_dir_check" status --porcelain --ignored -- . ':(exclude)state' 2>/dev/null \
         | awk '/^!! / { print substr($0, 4) }' \
         | while IFS= read -r f; do
             [ -e "$work_dir_check/$f" ] || continue
@@ -172,7 +240,13 @@ PY
               printf '%s\n' "$f"
             fi
           done
-    )"
+    )"; then
+      echo "requeue: cannot read ignored-file status in ${work_dir_check}" >&2
+      if [ "$discard" = false ]; then
+        echo "requeue: preserve first (phat-controller.sh preserve), or pass --discard to proceed anyway." >&2
+        exit 5
+      fi
+    fi
     if [ -n "$stale_ignored" ]; then
       if [ "$discard" = true ]; then
         echo "requeue: --discard passed; proceeding without preserving these ignored files:" >&2

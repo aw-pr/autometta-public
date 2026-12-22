@@ -97,7 +97,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/fix-round-ceiling-contract-smoke.sh`
-- **Assertions digest:** `sha256:d3d4be60a1c6bcaf8bd6ca89e0d03c15bd4a35c07afc793c89a1b7c22e6687c5`
+- **Assertions digest:** `sha256:54a824c02e74acab1918a99305dd6328bf79eb6e69e2c0fc068ebd19ba3f503e`
 - **Oracle proof:** Base `584e397` returned exit 1. The default settings returned 10 rounds on attempt 1 of 10, where the effective ceiling is 9.
 
 **Supplement to the baseline.** The later authorised card 200 and 200a amendments are also red on the old implementation. a-own-limit admits a fixer at 10 of 10, k-readers loses the cumulative round, and c-cap accepts the exhausted round. All three pass against the isolated effective-ceiling and cumulative-requeue reference.
@@ -148,3 +148,9 @@ The fixture now starts from the attempt two commit and requires fixed collection
 
 - Previous digest `sha256:309bb67c9a7c45c78f080942848e7b8a74cc80bfb560919f1e91418a21891e71`
 - Amended digest `sha256:d3d4be60a1c6bcaf8bd6ca89e0d03c15bd4a35c07afc793c89a1b7c22e6687c5`
+
+### Amendment, 22 December 2026
+
+Card 364 (P-20261222-b0ee, approved by the operator on 22 December 2026, "Approve non-policy, report after") refuses a requeue that would delete unpinned work. The `requeue_and_rounds` case now passes `--discard` alongside `--keep-budget` to requeue over unpinned work. It still proves that a requeue keeps `fixer_round` and clears the live fixer fields.
+
+Digest before `sha256:d3d4be60a1c6bcaf8bd6ca89e0d03c15bd4a35c07afc793c89a1b7c22e6687c5`. Digest after `sha256:54a824c02e74acab1918a99305dd6328bf79eb6e69e2c0fc068ebd19ba3f503e`.

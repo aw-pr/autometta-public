@@ -143,7 +143,7 @@ The worker cites the oracle's output and the six smokes in its envelope. The ver
 ## Contract test
 
 - **Test file:** `scripts/ready-siblings-landing-contract-smoke.sh`
-- **Assertions digest:** `sha256:80898b9b7af1d00c2e5bb56affb4a9626af612f9fbb656a645fd44e54a19922b`
+- **Assertions digest:** `sha256:946d0e9c50e79e63a4cb9ed84136f17dc566738b58ef45b47ce1d7f23b8c8a8e`
 - **Oracle proof:** On `0e68709` the oracle fails 25 of its 37 fixtures. A1 and A7 fail at admission, and every other sibling row fails at setup because admission refuses the opted-in head. L11 fails because the tail rebase's staging exits 1 under a literal `state` ignore, and L13 because a claims-only tail lands ahead of its awaiting head. The other 12 pass on the base: the rows marked "as today", plus refusals the base already makes for other reasons. With 187's attempt-3 work applied, it fails exactly F2, L8, L10, L11, L13, L14, L16 and L17, each for the reason its row names. A throwaway reference, that work plus about 40 lines in `scripts/tick.sh` and `scripts/phat-controller.sh`, passed all 37 fixtures and the six smokes in criterion 1. It is kept out of the dispatch baseline. Outputs are under `state/uat/194-ready-siblings-land-in-order/preparation/`.
 
 ## Out of scope
@@ -202,3 +202,9 @@ Attempt 3 started at 19:54 UTC on 27 November 2026 from `09bf4ae`. The Opus work
 - **Retired:** 2026-11-28 by the operator ("yes to all four, queue it"), recorded by Claude Fable 5.2 <claude-fable-5-2@local>
 - **Reason:** superseded by `195-tail-verifier-waits-for-its-rebase`, which lands this card's preserved attempt 3 (`a0fdc21`) with one repair for the in-tick race described under Final disposition, and a frozen test for it.
 - **What stands:** the three failed verdicts above stay as recorded. The Rules of this card bind 195 in full, and the frozen oracle `scripts/ready-siblings-landing-contract-smoke.sh` stays untouched as one of 195's acceptance commands.
+
+## Amendment, 22 December 2026
+
+Card 364 (P-20261222-b0ee, approved by the operator on 22 December 2026, "Approve non-policy, report after") refuses a requeue that would delete unpinned work. The `requeue` helper now forwards arguments after the stage ID, and row L14 passes `--discard` to requeue the tail over unpinned work. L14 still proves that a tail dispatched again outside its pair lands without waiting for its old head.
+
+Digest before `sha256:80898b9b7af1d00c2e5bb56affb4a9626af612f9fbb656a645fd44e54a19922b`. Digest after `sha256:946d0e9c50e79e63a4cb9ed84136f17dc566738b58ef45b47ce1d7f23b8c8a8e`.

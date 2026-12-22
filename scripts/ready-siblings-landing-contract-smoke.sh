@@ -214,7 +214,7 @@ move_dev() {
 }
 on_dev() { git -C "$repo" show "dev:$1" 2>/dev/null | grep -Fxq -- "$2"; }
 merge_awaiting() { "$root/scripts/phat-controller.sh" merge-awaiting "$repo" "$@" >>"$scratch/$name.controller.log" 2>&1 || true; }
-requeue() { "$root/scripts/requeue-stage.sh" --keep-budget "$repo" "$1" >>"$scratch/$name.requeue.log" 2>&1; }
+requeue() { "$root/scripts/requeue-stage.sh" --keep-budget "${@:2}" "$repo" "$1" >>"$scratch/$name.requeue.log" 2>&1; }
 
 land_parent() {
   local tip
@@ -716,7 +716,7 @@ row_L14() {
   form_pair
   finish_worker 03-tail
   awaiting_pair
-  requeue 03-tail || fail "setup: the held tail could not be requeued"
+  requeue 03-tail --discard || fail "setup: the held tail could not be requeued"
   tick_until "the requeued tail was not dispatched again" "$(status_is 03-tail in_progress)"
   finish_worker 03-tail
   tail_verifying

@@ -44,7 +44,7 @@ requeue_and_rounds() (
   load_fixture fix-loop
   case_name=requeue; verdicts I1 I2 I1 I2 I1 I2
   extra='{"fixer_round":3,"fix_loop":{"state":"closed"},"fixer_pid":99999999}' fixture
-  "$root/scripts/requeue-stage.sh" --keep-budget "$repo" "$stage" >/dev/null
+  "$root/scripts/requeue-stage.sh" --keep-budget --discard "$repo" "$stage" >/dev/null
   [[ "$(field .fixer_round)" == 3 && "$(yq -o=json ' .stages[0]' "$yaml" | jq '[.fixer_pid,.fix_loop,.reassessment] | all(. == null)')" == true ]]
   case_name=next-attempt; export FIX_ROUND_BASE=3
   verdicts I1 I2 I1 I2 I1 I2; extra='{"fixer_round":3}' fixture
