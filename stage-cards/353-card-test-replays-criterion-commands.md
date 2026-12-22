@@ -21,7 +21,7 @@
 - **Path claims:** scripts/card-test.sh, scripts/card-lint.sh, docs/dispatch-contract.md, scripts/card-test-replays-criterion-commands-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 implements a bounded change to two Python-in-bash scripts. Opus 5.6 verifies from the other family, and its host seat can start the real Codex launcher for criterion 3. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 2999c5d; findings folded in: assignment and fence cases corrected, truth values matched to dispatch, receipt and dependency behaviour specified.
 
 ## Surfacing concern
 
@@ -63,29 +63,33 @@ Do not read anything else unless you need to; keep your context lean.
 
 | Element | Rule |
 |---|---|
-| Section | Numbered items (`N. ` at the start of a line) of `Acceptance criteria`, with their continuation lines and nested bullets. Text before the first item, fenced blocks and HTML comments are not read. |
-| Operator criteria | Items listed in the card's `Operator criteria` metadata are not read. |
+| Section | Numbered items (`N. ` at the start of a line) of `Acceptance criteria`, with their continuation lines and nested bullets. Text before the first item and HTML comments are not read. A fenced block is not read either, whether it opens with three or more backticks or tildes and at any indentation. |
+| Operator criteria | Items listed in the card's `Operator criteria` metadata are not read. The syntax is the one `operator_criteria` in `scripts/lib/reassessment.py` accepts: one line under Metadata holding comma-separated positive integers without leading zeros, such as `2, 9`. A range, a space-separated list, a leading zero or a second such line assigns nothing, so every item is read. |
 | Span | An inline code span, with one or more backticks as its delimiter. A line break inside it, with the white space around it, becomes one space. |
 | Prefix | Leading `NAME=value` assignments are kept in the command and ignored when finding its first word. A value may be bare, single quoted or double quoted, and a double-quoted value may hold `$(...)`. |
 | Runner | The first word is one of `bash sh zsh python python3 node npm npx pnpm yarn pytest make swift cargo go uv deno bun ruby perl` and at least one word follows it. |
-| Repository program | Or the first word is a relative path containing `/` that names an executable file inside the repository. It needs a following word unless it starts with `./`, because a bare path is usually a file reference. |
+| Repository program | Or the first word is a relative path containing `/` that names an executable file inside the repository once `..` and symlinks are resolved. It needs a following word unless it starts with `./`, because a bare path is usually a file reference. |
 | Anything else | Not a command. This includes `git`, `nl` and `grep`, absolute paths, and compounds that start with another word. |
 | Already covered | A command equal to a Checks command, or to one already picked from the criteria, is not picked again. Compare the text literally after trimming. |
-| Not literal | A picked command is not runnable if it contains a `<word>` placeholder, `...` or its single-character form, or a shell variable other than `HOME`, `PWD`, `TMPDIR` and `PATH` that the command does not itself assign. Shell redirection such as `< in > out` is not a placeholder. |
+| Not literal: placeholder | A picked command is not run if it contains a `<word>` placeholder, the single-character ellipsis, or `...` not directly after `/`, inside quotes or not. `./...` is a Go pattern and is literal. Redirection such as `< in > out` is not a placeholder. |
+| Not literal: variable | Nor is it run if the shell would expand a named variable other than `HOME`, `PWD`, `TMPDIR` and `PATH`. That covers `$NAME`, `${NAME}` and every `${NAME...}` form, defaults included, unquoted or inside double quotes. Text inside single quotes and a `$` after a backslash are literal. A single quote inside double quotes does not start quoted text. A command's own assignment does not help, because the shell expands `$T` in `T=x bash run.sh "$T"` before it assigns. Command substitution such as `$(mktemp -d)` is allowed. |
 
 ### What the receipt says
 
 | Situation | Row |
 |---|---|
 | The verifier is not a Codex identity | No row, and nothing runs, even when the worker is Codex. |
-| `Requires GUI` is true | One WARN row named `criterion-commands`, naming that field and each command. Nothing runs, because that seat is not sandboxed. |
+| `Requires GUI` is on | One WARN row named `criterion-commands`, naming that field and each command. Nothing runs, because that seat is not sandboxed. |
 | A command is not literal | WARN `criterion-N-command-M`, with the command and `not replayed`. |
 | Exit 0 in the sandbox | PASS `criterion-N-command-M`, with the command and `exit 0`. |
-| Any other result, including a timeout | FAIL `criterion-N-command-M`, with the command, the reason `replay` gives today (exit and output tail, or phase and executable) and the text `add this command to Checks`. |
-| `Requires network` or `Requires agent home` is true | The command is still replayed. A FAIL also says `does not grant` and names the field, because the replay sandbox is narrower than the seat. |
+| Any other result once dependencies are ready, including a timeout | FAIL `criterion-N-command-M`, with the command, the reason `replay` gives today (exit and output tail, or phase and executable) and the text `add this command to Checks`. |
+| The clone's dependencies cannot be prepared | The status and reason `replay` already gives a Check, with the command added: WARN when an undeclared `node_modules` copy is unavailable, FAIL when a declared `Worktree dependencies` copy fails. The command does not run. |
+| `Requires network` or `Requires agent home` is on | The command is still replayed. A FAIL also says `does not grant` and names the field, because the replay sandbox is narrower than the seat. |
 | The Codex launcher is unavailable | The existing WARN `sandbox` row, once. No criterion row. The `inputs` row still follows. |
 
-N is the criterion's number. M counts the rows of that criterion from 1. A field is true when its value is `true`, `yes` or `1` in any case.
+N is the criterion's number. M counts the rows of that criterion from 1. A `Requires` field is on exactly when dispatch acts on it: the text after `- **Requires GUI:** ` (or the other field's label) on the first line of the card that starts with that label, untrimmed, is `true`, `True`, `TRUE`, `yes` or `1`. Any other value, `YES` included, leaves the seat sandboxed at dispatch and is off here.
+
+The new keys in the `card-lint.sh --json` plan are the worker's choice and are not judged. Only the receipt rows are. The keys already in that plan, and the receipt's `check`, `status` and `reason` fields, stay as they are.
 
 A criterion command runs once, in the same `:workspace` sandbox as `sandbox-check-N`, in its own disposable clone. It never runs on the host: a Checks row is the author's consent to a host run and prose is not. It has no declared colour and never earns GAP. A command that is red on the base by design therefore FAILs until the author lists it as `- red:`, which is the intended answer.
 
@@ -107,18 +111,27 @@ These stay as they are: every existing row and its text, the order of Checks row
 
 The verifier checks each criterion. Failure of any criterion is a failure of the stage.
 
-1. Both seats run Check 1 and observe exit 0 and `PASS: 353-card-test-replays-criterion-commands` on the candidate (red on the base). Its six cases are the whole of this criterion: `denied` (the Cat Herdr sentence; FAIL with command, denial, exit and advice; `add-stage.sh` warns; listed in Checks it has no criterion row), `sandbox_only` (PASS on a card with no Checks, and no host run even when the host would fail), `seats` (Claude verifier, `Requires GUI`, the two narrower grants and their `false` forms), `grammar` (every row of the grammar table, the commands that actually ran, and unchanged plain lint output), `unavailable` and `timeout`.
+1. Both seats run Check 1 and observe exit 0 and `PASS: 353-card-test-replays-criterion-commands` on the candidate (red on the base). Its ten cases are the whole of this criterion:
+   - `denied`: the Cat Herdr sentence gives FAIL with command, denial, exit and advice, and `add-stage.sh` warns. Listed in Checks, the command has no criterion row.
+   - `sandbox_only`: PASS on a card with no Checks, and no host run even when the host would fail.
+   - `seats`: a Claude verifier; the five values that turn `Requires GUI` on; `YES`, `tRUE`, a trailing space and `false`, which do not; and the two narrower grants.
+   - `grammar`: each row of the grammar table, by at least one accepted or refused example, with the commands that actually ran and unchanged plain lint output.
+   - `operator`: four malformed `Operator criteria` declarations.
+   - `runners`: every runner in the list.
+   - `clones`: a file one command leaves is not seen by the next.
+   - `dependencies`: the WARN and the FAIL.
+   - `unavailable` and `timeout`.
 2. Both seats run Checks 2 to 9 and observe exit 0 on each (all exit 0 on the base).
 3. The verifier, on its host seat with the real Codex launcher, builds a disposable Git subscriber holding `parent.sh` with the one line `/bin/ps -p $$ -o ppid=`, and a card with a Claude worker, a GPT-6.1 Sol verifier, no frozen test, the one Check `- green: true` and the one criterion "Run `bash parent.sh` and `bash -c true`." It runs `scripts/card-test.sh SUBSCRIBER CARD` from the candidate and records the codex-cli and macOS versions. Expect `criterion-1-command-1` FAIL carrying `Operation not permitted`, `criterion-1-command-2` PASS, and exit 1. If the launcher cannot start, that is an environment gap and does not earn PASS. If the sandbox allows the read, record it and fail this criterion, so that the operator decides.
-4. The verifier reads `git diff <dispatch-base-sha> --` for the four Path claims with the recorded SHA. It cites the lines that keep criterion commands off the host, choose the verifier's family and stop after an unavailable launcher, and confirms that deliverable 3 is present and matches the tables. It rejects a new lint finding, a changed existing row, a GAP for a criterion command, wider sandbox access and any change outside the Path claims. Anything else the verifier finds goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
+4. The verifier reads `git diff <dispatch-base-sha> --` for the four Path claims with the recorded SHA. It cites the lines that keep criterion commands off the host, choose the verifier's family and stop after an unavailable launcher, and confirms that deliverable 3 is present and matches the tables. It also reads the code for the properties the frozen cases only sample: a first word starting with `~` is refused; `${#NAME}` and `${!NAME}` count as variables while `$1` and `$?` do not; a fence closes only on a line of its own opening character at least as long as the opener; and the agent home field is compared as the GUI and network fields are. It rejects a new lint finding, a changed existing row, a GAP for a criterion command, wider sandbox access and any change outside the Path claims. Anything else the verifier finds goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/card-test-replays-criterion-commands-contract-smoke.sh`
-- **Assertions digest:** `sha256:dc4839e67612c1c915e1e2841d5db9cea5c46f38ba7958e2eb6b09b4830257c8`
-- **Oracle proof:** At `c03c05d4` the smoke exits 1 at `FAIL: 353-card-test-replays-criterion-commands: denied: wanted one row, criterion-2-command-1, for the discovery command`, listing a receipt whose Checks rows did run in the sandbox. Run alone, each other case is red at its first new row: `sandbox_only` at the two PASS rows, `seats` at the `Requires GUI` WARN, after its Claude verifier control passes, `grammar` at the picked commands, `unavailable` at the missing `sandbox` WARN and `timeout` at the missing FAIL.
-- **Residual risk:** The frozen cases use stage 248's offline seat launcher, so criterion 3 is the only live sandbox evidence. A command named only in prose, a compound that starts with another word, and a program the candidate has yet to add are not picked. A Codex worker's own commands outside Checks are not covered.
-- **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, regression rehearsal, strict lint and card-test ran. A scratch stand-in (not committed) passed the smoke on the host and under `codex sandbox -P :workspace`, and each of 25 mutants of it failed the smoke. Criterion 3 was rehearsed on the stand-in with codex-cli 0.179.0 on macOS 27.4 and gave the expected FAIL, PASS and exit 1. Of 24 card-test, card-lint and seat smokes run on the base and the stand-in, 22 exit 0 on both. `card-check-contract-smoke.sh` and `shared-preflight-contract-smoke.sh` exit 1 on both and are not Checks. No preparation usage meter ran. Cross-family cold read by the parent.
+- **Assertions digest:** `sha256:ef78a398f1433eeb942837ebee4abd3b30011d8c86683d06196802936b3d6b1b`
+- **Oracle proof:** At `c03c05d4` the smoke exits 1 at `FAIL: 353-card-test-replays-criterion-commands: denied: wanted one row, criterion-2-command-1, for the discovery command`, listing a receipt whose Checks rows did run in the sandbox. Run alone, each of the other nine cases is also red, at its first missing criterion or `sandbox` row. `seats` gets there only after its Claude verifier control passes.
+- **Residual risk:** The frozen cases use stage 248's offline seat launcher, which does not confine anything, so criterion 3 is the only live sandbox evidence. The replay does not grant network to a card that declares `Requires network`: at the Cat Herdr 87 commit, discovery without the grant fails 44 ways, mostly tmux sockets, which hide the two process-table failures that are all that remain with it. A command named only in prose, a compound that starts with another word, and a program the candidate has yet to add are not picked. A Codex worker's own commands outside Checks are not covered.
+- **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, regression rehearsal, strict lint and card-test ran. A scratch stand-in (not committed) passed the smoke on the host and under `codex sandbox -P :workspace`, and each of 44 mutants of it failed the smoke. Criterion 3 was rehearsed on the stand-in with codex-cli 0.179.0 on macOS 27.4 and gave the expected FAIL, PASS and exit 1. Of 24 card-test, card-lint and seat smokes run on the base and the stand-in, 22 exit 0 on both. `card-check-contract-smoke.sh` and `shared-preflight-contract-smoke.sh` exit 1 on both and are not Checks. No preparation usage meter ran.
 
 ## Out of scope
 
