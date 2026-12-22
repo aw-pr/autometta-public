@@ -9,7 +9,7 @@ trap 'rm -rf "$scratch"' EXIT
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/384-cold-read-pinned-snapshot.md
 env -i PATH="$PATH" HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null PYTHONDONTWRITEBYTECODE=1 \
   python3 -B - "$root" "$scratch" "$@" <<'PY'
-import json, os, re, shutil, subprocess as sp, sys
+import hashlib, json, os, re, shutil, subprocess as sp, sys
 from pathlib import Path
 
 root, scratch = Path(sys.argv[1]), Path(sys.argv[2])
@@ -24,7 +24,7 @@ def need(ok, why):
         raise Bad(why)
 
 STUB = r'''#!/usr/bin/env python3
-import json, os, subprocess as sp, sys
+import hashlib, json, os, subprocess as sp, sys
 from pathlib import Path
 base = Path(__file__).resolve().parent.parent
 args = sys.argv[1:]
@@ -38,7 +38,10 @@ def git(where, *rest):
     return done.stdout if done.returncode == 0 else "git failed: " + done.stderr
 def state():
     return [git(live["repo"], *a) for a in live["state"]]
-seen = {"reviewer": name, "argv": args, "cwd": os.getcwd(), "during": state()}
+def contents(top):
+    return {str(p.relative_to(top)): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "directory"
+            for p in Path(top).rglob("*")}
+seen = {"reviewer": name, "argv": args, "cwd": os.getcwd(), "during": state(), "contents": contents(live["common"])}
 work = args[args.index("-C") + 1] if name == "codex" and "-C" in args else os.getcwd()
 seen["work"] = work
 if (base / "move").exists():
@@ -79,7 +82,7 @@ class Fixture:
             (tools / tool).write_text(STUB)
             (tools / tool).chmod(0o755)
         self.env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", TMPDIR=str(self.temp),
-                        HOME=str(self.base), AUTOMETTA_HOME=str(self.base), PHAT_CONTROLLER_HOME=str(self.base),
+                        HOME=str(self.base), AUTOMETTA_HOME=str(self.base), PHAT_CONTROLLER_HOME=str(self.base), GIT_OPTIONAL_LOCKS="0",
                         AUTOMETTA_LOCAL_REFS=os.devnull, AUTOMETTA_ROOT=str(harness))
         # The lane is a linked worktree, as an author's lane is.
         self.source = self.base / "source"
@@ -93,7 +96,7 @@ class Fixture:
             self.write(card, text)
         self.pinned = self.commit("cards")
         (self.base / "live.json").write_text(json.dumps(
-            {"repo": str(self.repo), "state": STATE, "files": ["note.txt", "draft.txt", *CARDS]}))
+            {"repo": str(self.repo), "common": str(self.source / ".git"), "state": STATE, "files": ["note.txt", "draft.txt", *CARDS]}))
 
     def git(self, *args, where=None):
         return sp.run(["git", "-C", str(where or self.repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@local",
@@ -109,7 +112,7 @@ class Fixture:
         return self.git("rev-parse", "HEAD").strip()
 
     def state(self):
-        return [sp.run(["git", "-C", str(self.repo), *a], capture_output=True, text=True).stdout for a in STATE]
+        return [sp.run(["git", "-C", str(self.repo), *a], env=self.env, capture_output=True, text=True).stdout for a in STATE]
 
     def read(self, author="claude", cards=CARDS):
         (self.base / "seen.json").unlink(missing_ok=True)
@@ -154,6 +157,42 @@ def case_moving_codex():
 def case_moving_claude():
     pinned("codex")
 
+def case_head_moves():
+    """The author commits after HEAD is resolved and before the copy is made."""
+    f = Fixture("head_moves")
+    real = shutil.which("git")
+    (f.base / "bin/git").write_text(f'''#!/bin/bash
+for word in "$@"; do
+  if [ "$word" = clone ] && [ ! -e "{f.base}/fired" ]; then
+    : >"{f.base}/fired"
+    echo "committed too late" >"{f.repo}/note.txt"
+    "{real}" -C "{f.repo}" -c user.name=Fixture -c user.email=fixture@local commit -qam late
+  fi
+done
+exec "{real}" "$@"
+''')
+    (f.base / "bin/git").chmod(0o755)
+    done, seen = f.read()
+    need((f.base / "fired").exists(), "the copy was not made with git clone")
+    need(f.git("rev-parse", "HEAD").strip() != f.pinned, "fixture: HEAD did not move")
+    need(done.returncode == 0, f"exit {done.returncode}: {done.stderr.strip()[-200:]}")
+    need(seen["head"] == f.pinned and seen["files"]["note.txt"] == "pinned note\n", "the reader got the later commit")
+    need(f.receipt().get("commit") == f.pinned, "REPLY.json records the later commit")
+
+def case_temp_inside():
+    f = Fixture("temp_inside")
+    inside = f.repo / "scratch"
+    inside.mkdir()
+    link = f.base / "link"
+    link.symlink_to(inside)
+    for where in (inside, link):
+        f.env["TMPDIR"] = str(where)
+        before = f.state()
+        done, seen = f.read()
+        need(done.returncode != 0 and seen is None, "a temporary directory inside REPO was accepted")
+        need("TMPDIR" in done.stderr, f"the refusal does not name TMPDIR: {done.stderr.strip()}")
+        need(not any(inside.iterdir()) and not any(f.out.iterdir()) and f.state() == before, "the refusal left something behind")
+
 def case_uncommitted():
     """Work that is not in the commit is not in the review, and does not stop it."""
     f = Fixture("uncommitted")
@@ -173,6 +212,9 @@ def case_refuse():
     def staged(f):
         edited(f)
         f.git("add", "-A")
+    def index_only(f):
+        staged(f)
+        f.write(CARDS[1], TEXTS[1])
     def untracked(f):
         f.write("cards/new.md", "NEW\n")
         return ["cards/one.md", "cards/new.md"]
@@ -180,7 +222,7 @@ def case_refuse():
         (f.repo / CARDS[1]).unlink()
     def unborn(f):
         f.git("checkout", "-q", "--orphan", "fresh")
-    for change in (edited, staged, untracked, deleted, unborn):
+    for change in (edited, staged, index_only, untracked, deleted, unborn):
         f = Fixture("refuse-" + change.__name__)
         cards = change(f) or CARDS
         before = f.state()
@@ -197,7 +239,8 @@ def case_untouched():
     f = Fixture("untouched")
     common = f.source / ".git"
     def layout():
-        return sorted(str(p.relative_to(common)) for p in common.rglob("*"))
+        return {str(p.relative_to(common)): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "directory"
+                for p in common.rglob("*")}
     for label, flag, wanted in (("success", None, 0), ("transport error", "error", 1), ("empty reply", "empty", 1)):
         for author in ("claude", "codex"):
             for old in f.out.iterdir():
@@ -208,7 +251,7 @@ def case_untouched():
             done, seen = f.read(author)
             need((done.returncode != 0) == bool(wanted), f"{label}: exit {done.returncode}: {done.stderr.strip()[-200:]}")
             need(seen is not None, f"{label}: no reader was started")
-            need(seen["during"] == before, f"{label}: the live repository changed during the read")
+            need(seen["during"] == before and seen["contents"] == files, f"{label}: the live repository changed during the read")
             need(f.state() == before and layout() == files, f"{label}: the live repository changed")
             outside(f, seen)
             f.cleared(seen, label)
@@ -247,10 +290,10 @@ def case_owners():
     need(declared == [printed], f"card 315 declares {declared}")
     note = re.search(r"^## Amendment for card 384, \d+ [A-Z][a-z]+ \d{4}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     need(note, "card 315 has no dated amendment section for card 384")
-    for want in ("P-20261219-e3f6", "P-20261222-5153", before, after):
+    for want in ("P-20261219-e3f6", "P-20261222-5153", "Approve non-policy, report after", before, after):
         need(want in note[1], f"card 315's amendment does not name {want}")
 
-ALL = ["moving_codex", "moving_claude", "uncommitted", "refuse", "untouched", "links", "usage", "owners"]
+ALL = ["moving_codex", "moving_claude", "head_moves", "temp_inside", "uncommitted", "refuse", "untouched", "links", "usage", "owners"]
 names = sys.argv[3:] or ALL
 reasons = []
 for name in names:
