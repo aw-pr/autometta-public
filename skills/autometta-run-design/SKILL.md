@@ -53,7 +53,8 @@ chat short.
    under their own names using the route in `docs/setup.md`. Push only when
    `git-push-check` prints `PUSH` and, on `ASK` or `HOLD`, report the verdict
    without pushing.
-4. While authors draft, the parent runs the common baseline once. Review
+4. While authors draft, the parent runs the common baseline once using
+   `scripts/batch-baseline.sh REPO`. Review
    the combined changes for missing coverage and conflicting claims. Obtain
    the required independent cold reads and resolve findings.
 
@@ -391,6 +392,10 @@ and the reset time (`reset_at`, the next UTC midnight). For an earlier
 recorded window, only the tick forecast starts from zero used. The token
 figures still use recorded spend. The forecast is advisory and grants no
 dispatch authority.
+
+Report any `operator_hold` before queue review, whether held, armed or
+scheduled. Only `autometta release` lifts it, and a release needs the
+operator's word.
 
 The helper resolves an active scoped drain, repo cap, host default and floor
 in that order, without changing any of them, even for an expired drain.
