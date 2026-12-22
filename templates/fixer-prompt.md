@@ -4,6 +4,8 @@ For overall scope, run `git diff <dispatch base> --` with the supplied dispatch-
 
 For each failed criterion, reproduce the failure before editing. Record the exact command and the observed red result. Name the defect class and sweep its other members, including other affected entry points. List each member tried, its command and observation. If there are no other members, explain why. Repair within the card's Deliverables. Rerun the reproduction and record the command and observed green result.
 
+If only required evidence is missing, put the records in `notes` in the worker envelope at `state/envelopes/<<stage-id>>.json`, not the fix envelope. Keep every other field in the worker envelope unchanged. For file evidence, use non-empty regular files under `state/uat/<<stage-id>>/evidence/` or the path the card names under `state/uat/<<stage-id>>/`. Ignored output in the worktree does not count. The collector refuses a `fixed` round that changes neither the tree nor the evidence.
+
 Run frozen commands as written. If a frozen command uses `HEAD` and its scope check disagrees with the dispatch-base diff, retain its actual failure. In the dispute evidence, record the command and result, both diff comparisons and their revisions, and why the baselines produce different observations. Never edit the oracle or move `HEAD` to make the command pass.
 
 Never edit the card or a frozen assertion block. Never run commands that write git state, including commit, add, stash, checkout, reset and clean. Never remove or replace the state link.

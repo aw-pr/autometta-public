@@ -470,6 +470,51 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
     return record
 
 
+def evidence_files(repo, stage):
+    root = repo / "state/uat" / stage
+    records = {"attempts.jsonl", "fix", "reassessments", "referee", "verification-history", "verifier"}
+    pending = [root]
+    files = {}
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if directory == root and entry.name in records:
+                    continue
+                path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                elif entry.is_file(follow_symlinks=False) and entry.stat().st_size:
+                    digest = hashlib.sha256()
+                    with path.open("rb") as stream:
+                        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                    files[str(path.relative_to(repo))] = digest.hexdigest()
+    return files
+
+
+def changed_evidence(repo, stage, envelope, snapshot):
+    if snapshot.is_symlink() or not snapshot.is_file():
+        return {}
+    before = contents(snapshot)
+    try:
+        raw = envelope.read_bytes()
+        worker = json.loads(raw)
+    except (OSError, ValueError) as error:
+        raise ValueError("unreadable worker envelope") from error
+    require(isinstance(worker, dict) and isinstance(worker.get("notes"), str) and worker["notes"].strip(),
+            "worker envelope needs non-empty notes")
+    original = before["worker"]
+    require(worker == {**original, "notes": worker["notes"]}, "worker envelope changed outside notes")
+    changes = {}
+    if worker != original:
+        changes[str(envelope.relative_to(repo))] = sha(raw)
+    for path, digest in evidence_files(repo, stage).items():
+        if before["files"].get(path) != digest:
+            changes[path] = digest
+    return changes
+
+
 def checked_evidence(repo, stage, decision):
     root = repo / "state/uat" / stage
     source = (repo / decision["evidence"]).resolve(strict=True)
@@ -776,6 +821,16 @@ def main():
     if sys.argv[1] == "fix-envelope":
         _, _, path, round_number, started = sys.argv
         print(json.dumps(inspect_fix_envelope(Path(path), int(round_number), json.load(sys.stdin), int(started))))
+        return
+    if sys.argv[1] == "fix-evidence-before":
+        _, _, root, stage, envelope = sys.argv
+        print(json.dumps(dict(worker=contents(Path(envelope)), files=evidence_files(Path(root), stage))))
+        return
+    if sys.argv[1] == "fix-evidence-index":
+        _, _, root, stage, envelope, snapshot = sys.argv
+        changes = changed_evidence(Path(root), stage, Path(envelope), Path(snapshot))
+        for path, digest in sorted(changes.items()):
+            print(f"- {json.dumps(path, ensure_ascii=False)} sha256:{digest}")
         return
     if sys.argv[1] == "integrity":
         _, _, root, stage, record, phase = sys.argv

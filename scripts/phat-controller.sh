@@ -1101,7 +1101,7 @@ pc_fix_locked() (
       fi
       if [[ "$moved_envelope" == true ]]; then mv "$repo/$dest/stale-envelope.json" "$repo/$result"; fi
       if [[ "$made_round" == true ]]; then
-        rm -f "$repo/$dest/brief.md"
+        rm -f "$repo/$dest/brief.md" "$repo/$dest/evidence-before.json"
         rmdir "$repo/$dest"
       fi
       if [[ -n "$previous_round" && -d "$previous_round/round" ]]; then
@@ -1129,6 +1129,8 @@ pc_fix_locked() (
     mv "$repo/$result" "$repo/$dest/stale-envelope.json" || return 1
     moved_envelope=true
   fi
+  python3 "$script_dir/lib/reassessment.py" fix-evidence-before "$repo" "$stage" "$envelope" \
+    >"$repo/$dest/evidence-before.json" || return 1
   python3 "$claim_helper" extend-fixer "$repo" "$stage" "$seconds" || return 3
   extended=true
   started_at="$(date -u +%FT%TZ)"
@@ -1146,21 +1148,31 @@ pc_fix_locked() (
   printf '%s\n' "$pid" "$repo/state/logs/$stage-fixer.log" "$repo/$result"
 )
 
-# Read the recovery plan on stdin. Validate the decision against the appended
-# card before committing it. A refusal restores the exact previous card.
+# Read the recovery plan on stdin. Only a tree repair needs a Recovery log.
 pc_record_fixed_round() {
   local scratch="$1" dest="$2" candidate="$3" started="$4" wip_ref="$5"
   shift 5
-  local repo="$1" stage="$2" card="$3" decision="$1/$dest/decision.json"
+  local repo="$1" stage="$2" card="$3" envelope="$4" decision="$1/$dest/decision.json"
   local evidence="$scratch/evidence.md" appendix round
+  if [[ -z "$candidate" ]]; then
+    python3 "$script_dir/lib/reassessment.py" fix-evidence-index "$repo" "$stage" "$envelope" \
+      "$repo/$dest/evidence-before.json" >"$evidence" || return 3
+    [[ -s "$evidence" ]] || { echo "fixer returned fixed with no change"; return 3; }
+    printf '\n' >>"$evidence" || return 1
+  fi
   jq -r '.criteria[] | "## Criterion " + .criterion, "", "Red", .red.command, .red.observed,
     "", "Defect class", .defect_class, "", "Sweep", (.swept[] | .member, .command, .observed),
-    (.sweep_note // empty), "", "Green", .green.command, .green.observed, ""' "$scratch/envelope" >"$evidence" || return 1
+    (.sweep_note // empty), "", "Green", .green.command, .green.observed, ""' "$scratch/envelope" >>"$evidence" || return 1
   jq --arg c "$candidate" --arg e "$dest/evidence.md" --slurpfile fix "$scratch/envelope" '
-    . + {route:"repair", candidate:$c, evidence:$e, fixer_round:$fix[0].round,
-         diagnosis: ([$fix[0].criteria[].defect_class] | unique | join(", ") | gsub("[[:space:]]+"; " "))}' \
+    . + {evidence:$e, diagnosis: ([$fix[0].criteria[].defect_class] | unique | join(", ") | gsub("[[:space:]]+"; " "))}
+    | if $c == "" then . + {route:"evidence", candidate:.episode.preserved}
+      else . + {route:"repair", candidate:$c, fixer_round:$fix[0].round} end' \
     >"$scratch/decision.json" || return 1
   mv -f "$evidence" "$scratch/decision.json" "$repo/$dest/" || return 1
+  if [[ -z "$candidate" ]]; then
+    python3 "$script_dir/lib/reassessment.py" check "$@" "$decision" >/dev/null || return 3
+    return 0
+  fi
   round="$(jq -er .fixer_round "$decision")" || return 1
   appendix="$(jq -r --arg started "$started" --arg ref "$wip_ref" '
     "## Recovery log\n\n- Fixer round \(.fixer_round), dispatched \($started) on base \(.episode.dispatch_base). " +
@@ -1291,18 +1303,16 @@ pc_fix_collect_locked() (
     esac
     case "$status" in
       fixed)
-        note="fixer returned fixed with no change"
-        if [[ -n "$candidate" ]]; then
-          local wip_ref
-          wip_ref="$(jq -r .wip_branch <<<"$row")"
-          if note="$(pc_record_fixed_round "$scratch" "$dest" "$candidate" "$started" "$wip_ref" \
-              "${inputs[@]}" <<<"$plan" 2>&1)"; then
-            reference=""
-            outcome=acted
-            collected=fixed
-            code=0
-            printf -v note 'autometta phat-controller reassess %q %q %q' "$repo" "$stage" "$repo/$dest/decision.json"
-          fi
+        local wip_ref
+        wip_ref="$(jq -r .wip_branch <<<"$row")"
+        if note="$(pc_record_fixed_round "$scratch" "$dest" "$candidate" "$started" "$wip_ref" \
+            "${inputs[@]}" <<<"$plan" 2>&1)"; then
+          candidate="${candidate:-$preserved}"
+          reference=""
+          outcome=acted
+          collected=fixed
+          code=0
+          printf -v note 'autometta phat-controller reassess %q %q %q' "$repo" "$stage" "$repo/$dest/decision.json"
         fi ;;
       refused) note="$reason" ;;
       dispute|blocked)

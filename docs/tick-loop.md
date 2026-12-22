@@ -927,6 +927,34 @@ dispatch. Current repair ownership by a chat, or a refusal by an existing
 dispatch gate, holds the round. The tick claims each round as
 `autometta-tick` and releases it when collection finishes or the loop stops.
 
+Before the fixer starts, the controller saves the worker envelope and evidence
+file digests in `state/uat/<stage>/fix/<round>/evidence-before.json`. A failed
+dispatch removes the snapshot. A moved `HEAD` still causes refusal. If the
+collector creates a candidate commit, the usual repair checks apply even
+when evidence changed too.
+
+For a valid `fixed` receipt with no candidate commit, the collector needs
+the snapshot. Without it the round is refused for no change. The worker
+envelope must still parse, with non-empty string `notes` and all other
+fields unchanged, even if the fixer also supplied files. Either a change
+to the parsed `notes` or a new or changed evidence file qualifies.
+
+Evidence files are non-empty regular files under `state/uat/<stage>/`,
+excluding `attempts.jsonl`, `fix/`, `reassessments/`, `referee/`,
+`verification-history/` and `verifier/` at that level. The run worktree's
+`state` link is valid. The collector skips symlinks below the stage directory,
+including linked directories. It compares SHA-256 digests, so shortening a
+file counts if content remains. Rewriting identical bytes, deleting or
+emptying a file and producing ignored worktree output do not count.
+
+The collector checks the `evidence` decision against the preserved commit
+and leaves the card and Recovery log untouched. The round's `evidence.md`
+lists changed paths and digests alongside the fixer's red and green claims.
+The tick collects the round as `fixed`, clearing any first refusal towards
+`repeated-refusals`. Even a reproduction that changes evidence can therefore
+cost a fresh verifier on the unchanged candidate. The verifier judges the
+claim. The allowance, round ceiling and `no-progress` rule still apply.
+
 The other unsuccessful stop reasons are evaluated in this order:
 
 1. `allowance` when recorded spend has reached the allowance.
@@ -1058,7 +1086,7 @@ null) and `envelope` (the repo-relative copy path or null). The tick also
 records these keys in `fix_loop.collection` before processing the outcome.
 A schema refusal names only permitted key names, counts and fixed phrases,
 without quoting envelope values. A valid fixed envelope whose candidate is
-refused or makes no change can have a reason alongside a `fixer_round`
+refused or whose round changes neither tree nor evidence can have a reason alongside a `fixer_round`
 outcome of `fixed`. The `fixer_collected` lifecycle notice records the
 actual collection outcome alongside the claim for each round.
 

@@ -254,11 +254,15 @@ Each dispatch increments the stage's cumulative `fixer_round`, which survives a 
 
 The fixer checks overall scope with `git diff <dispatch base> --` and the repair-only delta with `git diff <starting commit> --`, using the supplied revisions. Both compare with the current working tree and include uncommitted tracked changes. If a frozen command uses `HEAD` and reports a scope failure that disagrees with the dispatch-base comparison, the fixer runs it as written and retains the failure. The dispute records the command and result, both comparisons and their revisions, and why they differ. The fixer leaves the oracle and `HEAD` untouched.
 
-The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed` until the claim holder arms reassessment for independent verification. The tick calls the same repair operations when it owns a round of the [fix loop](tick-loop.md#fix-loop). Reassessment accepts a fixer decision once, for the stage's latest round and on the fixer's own commit. Collection reports a fixer that exits without a valid envelope as failed whatever the run worktree holds. A landed fixer commit retains the fixer's authorship.
+The same claim holder runs `fix-collect`. The collector refuses a moved `HEAD`. If the tree changed, it creates one child of the preserved commit with the fixer as author. An accepted tree repair commits the Recovery log on the primary card. Reassessment accepts that repair decision once, for the stage's latest round and on the fixer's own commit. A landed fixer commit retains the fixer's authorship. Evidence cannot rescue a refused tree change.
+
+With the tree unchanged, a fixer can supply missing records in the worker envelope's `notes` or in a new or changed non-empty regular file under `state/uat/<stage>/`. Keep every other worker field unchanged and leave `notes` a non-empty string. Use `evidence/` or the path the card names. The [fix loop](tick-loop.md#fix-loop) excludes harness records, symlinks below the stage directory and ignored worktree output. The collector compares content with the dispatch snapshot. Deleting or emptying a file does not count.
+
+An accepted evidence round offers the preserved commit to a fresh verifier without a new commit or Recovery log. Like a tree repair, it clears the first refusal towards `repeated-refusals`. Two consecutive refusals close the loop without a referee. The stage stays at `verifier_failed` until the claim holder arms reassessment. Chat `fix-collect` prints the `reassess` command on acceptance. The tick uses the same operations under the loop bounds. Collection reports a fixer that exits without a valid envelope as failed whatever the run worktree holds.
 
 To preserve historical evidence, a `dispute` receipt may include `notes`, `validation`, or both. Each field, when present, contains 1 to 20 entries. Each note is a string of 1 to 4000 characters. Each validation record has exactly two fields, `command` and `observed`, each a string of 1 to 4000 characters. These fields are permitted only on disputes.
 
-The collector routes a valid receipt by its declared status and leaves the original receipt intact. For `dispute`, it holds any candidate under the round's held ref and reports the dispute claim and evidence. Supporting `criteria`, `notes` and `validation` remain in the receipt for diagnosis. Only an accepted `fixed` receipt produces the repair decision used to arm reassessment.
+The collector routes a valid receipt by its declared status and leaves the original receipt intact. For `dispute`, it holds any candidate under the round's held ref and reports the dispute claim and evidence. Supporting `criteria`, `notes` and `validation` remain in the receipt for diagnosis. An accepted `fixed` receipt produces either a `repair` or an `evidence` decision to arm reassessment.
 
 ## Contract tests: freezing acceptance as executable assertions
 
@@ -731,7 +735,7 @@ A stricter existing operator limit wins.
 
 Before the chat is involved, the tick runs a bounded fix loop
 (`docs/tick-loop.md`, Fix loop). When every failed criterion is an
-implementation defect, a fixer repairs the preserved candidate and a fresh
+implementation defect, a fixer repairs the candidate or its evidence and a fresh
 verifier judges it inside a `Loop allowance` of spend. The `Fix rounds` ceiling
 defaults to the attempts left after counting the current worker attempt.
 Cases the loop cannot settle go to a referee, whose
