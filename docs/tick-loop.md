@@ -728,8 +728,10 @@ To match an agreed stop time, add `--lease-until <UTC time>` to the chat's
 `enable` command. Supply a future ISO 8601 timestamp ending in `Z` or
 `+00:00`, at most 7 days ahead. The owner records that exact expiry. A human
 prompt or re-registration by the same session grants the standard 48 hours
-and preserves a later operator-set end. Start every scheduled check-in prompt
-with `[AUTOMETTA_CHECKIN]` so it cannot register a chat or renew its lease.
+when there is no agreed end or it has passed. While an agreed end is ahead,
+the expiry stays at that exact time. Start every scheduled check-in prompt
+with `[AUTOMETTA_CHECKIN]`. Prompts beginning with `[AUTOMETTA_CHECKIN]` or
+`<task-notification>` cannot register a chat, renew or reopen its lease.
 An unmarked check-in counts as a human prompt.
 
 The broker runs once at the end of the existing fleet tick. Worker and verifier
@@ -807,6 +809,7 @@ in a chat, so a wider bound spends that chat's provider window:
 Run `scripts/wakeups.sh renew` from an operator terminal to give every live
 owner without a delivery error at least 48 hours from now. For each it prints
 `renewed <scope> until <YYYY-MM-DDTHH:MM:SSZ>`, preserving any later expiry.
+If an agreed end is still ahead, `renew` moves that end to the resulting expiry.
 For each skipped owner it prints `not renewed <scope>: <reason>`, reporting
 `closed`, `lapsed` or `delivery error latched` in that order of precedence.
 An outstanding wake remains pending. The command refuses to run when wake-ups

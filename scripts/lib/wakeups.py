@@ -162,7 +162,8 @@ def live(owner, now):
 
 
 def lease_end(owner, now):
-    return max(now + LEASE, owner.get("lease_until", 0))
+    agreed_end = owner.get("lease_until", 0)
+    return agreed_end if agreed_end > now else now + LEASE
 
 
 def parse_lease_until(value, now):
@@ -212,7 +213,7 @@ def boundary(payload):
 def scheduled_checkin(payload):
     prompt = payload.get("prompt")
     return (payload.get("hook_event_name") == "UserPromptSubmit"
-            and isinstance(prompt, str) and prompt.startswith(CHECKIN_PREFIX))
+            and isinstance(prompt, str) and prompt.startswith((CHECKIN_PREFIX, "<task-notification>")))
 
 
 def observe(payload, family, blocking=False):
@@ -845,6 +846,8 @@ def renew(state, now):
             reason = "delivery error latched"
         else:
             owner["expires_at"] = max(owner["expires_at"], now + LEASE)
+            if owner.get("lease_until", 0) > now:
+                owner["lease_until"] = owner["expires_at"]
             end = datetime.fromtimestamp(owner["expires_at"], timezone.utc)
             lines.append(f"renewed {scope} until {end:%Y-%m-%dT%H:%M:%SZ}")
             continue

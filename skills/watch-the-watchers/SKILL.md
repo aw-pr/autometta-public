@@ -97,7 +97,7 @@ episode since the picture was taken.
 | --- | --- | --- |
 | `escalation-waiting` on a repo with a live chat | that chat | Nudge it once (see Talking to the repo chats). Still pending at the next check-in: treat the chat as deaf, work the escalation yourself and tell the operator. |
 | `no-live-owner` | nobody | The repo is yours until its chat returns; its events now route to you. Tell the operator once which chat needs a prompt. |
-| `lease-ending`, `fleet-lease-ending` | the operator | Give the scopes and expiry times. Tell the operator to run `scripts/wakeups.sh renew` from a terminal or prompt the affected chat before expiry. Never renew a lease yourself. |
+| `lease-ending`, `fleet-lease-ending` | the operator | Give the scopes and expiry times. Tell the operator to run `scripts/wakeups.sh renew` from a terminal. If no agreed end is in force, they can also prompt the affected chat before expiry. Never renew a lease yourself. |
 | `delivery-latched` | the operator | Clearing it is `scripts/wakeups.sh acknowledge` after inspecting the native queue, which is theirs. Until then that chat is deaf: watch its repo. |
 | `wake-unclaimed` | that chat | It has held one wake for 15 minutes: a long turn, or a session that died without closing. Read its repo's row now. A second sighting is a deaf chat. |
 | `routine-wake-held` | that chat | An action is waiting. The `held routine wake:` line gives the reason for the routine hold, the event count and the age of the oldest event. |
