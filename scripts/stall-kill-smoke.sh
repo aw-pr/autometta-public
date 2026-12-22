@@ -58,10 +58,11 @@ for _ in 1 2 3 4 5; do
 done
 child_pid="$(cat "$tmp/child.pid")"
 terminate_process_tree "$wrapper_pid"
+# Judge before the wait: it returns only once the wrapper has gone by itself.
+if kill -0 "$wrapper_pid" 2>/dev/null; then printf 'FAIL: 109: the wrapper is still alive\n' >&2; exit 1; fi
+if kill -0 "$child_pid" 2>/dev/null; then printf 'FAIL: 109: the child is still alive\n' >&2; exit 1; fi
+if pgrep -f "$marker" >/dev/null 2>&1; then printf 'FAIL: 109: a process still carries the marker\n' >&2; exit 1; fi
 wait "$wrapper_pid" 2>/dev/null || true
-! kill -0 "$wrapper_pid" 2>/dev/null
-! kill -0 "$child_pid" 2>/dev/null
-! pgrep -f "$marker" >/dev/null 2>&1
 # AUTOMETTA-CONTRACT-END
 
 wrapper_pid=""
