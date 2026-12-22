@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** One Python script and five skill passages, with every rule settled below, so Sol 6.2 works at high effort and Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at c9e77fc; findings folded in at PENDING: the `launch` row and "Take the watch" join the skill passages, "attend" is defined by the picture's silence, and there are frozen cases for letter case, a timeout and a missing `tmux`.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at c9e77fc; findings folded in at c319feff: the `launch` row and "Take the watch" join the skill passages, "attend" is defined by the picture's silence, and there are frozen cases for letter case, a timeout and a missing `tmux`.
 - **Path claims:** scripts/lib/fleet_spinup.py, skills/autometta-fleet-run/SKILL.md, scripts/fleet-spinup-trust-and-run-chats-contract-smoke.sh
 
 ## Surfacing concern
