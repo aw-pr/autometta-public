@@ -114,8 +114,10 @@ one-line report and ends.
    '<stage-id>'`). A carded stage that failed its third attempt goes back to
    the operator as a decision: reject the proposal, or re-card it.
 7. **Card the approved items.** Hand the approved set to
-   `autometta-run-design` as one batch so it can set pairings, gates and the
-   parallelism plan, then take each card through `autometta-card-review` and
+   `autometta-run-design` as one batch in a fresh chat from a written handover
+   of the decisions, the approved proposal ids and the clone to use, so it
+   can set pairings, gates and the parallelism plan, then take each card
+   through `autometta-card-review` and
    `autometta-oracle` as usual. Every card carries a `- **Proposal:** <id>`
    metadata line, and once `add-stage.sh` has queued it, record
    `scripts/proposals.sh card <id> --stage <stage-id>`. Harness cards edit

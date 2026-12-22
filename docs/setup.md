@@ -453,6 +453,25 @@ The hooks block (a) any commit that contains a personal-pattern string from `.pu
 
 For a deeper introduction or to retrofit a repo that pre-dates this pattern, use the `repo-publish-workflow` skill directly.
 
+### Backing up preparation branches
+
+Leave the build clone's push guard in place. From the main checkout, run the
+following once for each lane branch and repeat after each round of preparation,
+with `CLONE` set to the build clone's path and `BRANCH` to the lane branch
+name.
+
+```bash
+(
+    git fetch --no-tags "$CLONE" "refs/heads/$BRANCH" || exit 1
+    refspec="FETCH_HEAD:refs/heads/$BRANCH"
+    if verdict=$(git-push-check origin "$refspec") && [ "${verdict%%$'\t'*}" = PUSH ]; then
+        git push origin "$refspec"
+    else
+        printf '%s\n' "${verdict:-No verdict from git-push-check}"
+    fi
+)
+```
+
 ## 7. Auth routes: subscription, API key and free
 
 Every dispatched agent (worker or verifier) runs on its OAuth subscription session (Claude Pro / ChatGPT plan), its API key (`OPENAI_API_KEY` for Codex, `ANTHROPIC_API_KEY` for Claude), or, codex family only, local Ollama weights with no provider at all. Resolver fallback (no manifest) is `subscription` for both families; the shipped `.autometta.local.yaml.example` recommends `codex: api` + `claude: subscription`. Aligned to the `auth-route-security` skill: every launch goes through `op-fetch`, which exec's the child with `env -i` + an allowlist + named refs only, so no stray API key from your parent shell can accidentally redirect billing.

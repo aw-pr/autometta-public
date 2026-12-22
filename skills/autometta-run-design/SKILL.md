@@ -26,6 +26,9 @@ usually stays with the parent. If delegation is unavailable, needs explicit
 permission or would exceed the agreed budget, do the work locally. Respect
 any request for serial preparation.
 
+Prepare a batch in a fresh chat from a written handover and keep the parent
+chat short.
+
 1. The parent checks existing work, settles shared decisions and maps card
    IDs, dependencies, file ownership and any frozen cases moving between
    cards. Keep coupled drafts with one author. Two cards can be drafted
@@ -45,10 +48,26 @@ any request for serial preparation.
    Commit each card and its test as soon as each is written.
    Return commits, checks, gaps and preparation usage. Drafting gives no
    authority to implement, amend existing frozen tests, queue or dispatch.
+
+   After each drafting round, back up the lane branches to the private remote
+   under their own names using the route in `docs/setup.md`. Push only when
+   `git-push-check` prints `PUSH` and, on `ASK` or `HOLD`, report the verdict
+   without pushing.
 4. While authors draft, the parent runs the common baseline once. Review
    the combined changes for missing coverage and conflicting claims. Obtain
-   the required independent cold reads, resolve findings, then repeat strict
-   lint and `autometta card-test` on the final admission commit for every
+   the required independent cold reads and resolve findings.
+
+   Before admission, merge the cards' scratch stand-ins in queue order onto
+   a disposable copy of the cards tip and run every card's Checks there one
+   at a time. Resolve conflicts between stand-ins by hand. Where a later card
+   replaces an expectation by an authorised amendment, run the amended test
+   in place of the old one and list the amendment, and treat any other red
+   Check as a coupling to fix in the cards.
+
+   Take timing figures in a quiet, serial pass after the drafts and cold
+   reads have finished.
+
+   Repeat strict lint and `autometta card-test` on the final admission commit for every
    card. Include every author and reviewer in the preparation receipt.
    The parent owns integration and any authorised queue insertion.
 
@@ -61,6 +80,14 @@ One observable outcome per card, in the shape of `templates/stage-card.md`.
 Before writing a criterion, name the seat that will judge it and the command
 that produces its evidence (lessons gotcha 16). Never let a smoke supply the
 value it is testing.
+
+A run worktree starts with the tracked files, the shared `state/` link and,
+where the subscriber has a `node_modules`, a link to it or a private copy
+when the card declares `Worktree dependencies: local-copy`
+(`ensure_run_worktree` in `scripts/tick.sh`). Nothing else gitignored is
+present. For any private or gitignored input or local interpreter the card
+needs, prove from a fresh worktree of the base that each seat can reach it
+before queueing.
 
 Plan one frozen case per criterion and testable constraint. Record the base
 red and digest, fill in `## Checks` with the expected outcome of each command,
@@ -128,6 +155,12 @@ checking criteria is a reading task, and a cheaper cross-family verifier
 gets there sooner. `card-lint` prints a `frontier-tier` NOTE (never an
 error) for either pin; answer it in the pairing rationale by saying why the
 role needs the tier.
+
+When a batch reseats a card, probe the new worker's seat for hardware,
+network and packages, and update the card's `Requires` lines.
+
+Check the referee and fixer routes as well as the worker and verifier
+before a single-provider run.
 
 ## 3. Gates
 
@@ -316,7 +349,9 @@ Size preparation by tier during the
 An ordinary card need only allow for the preparation steps it will run.
 
 Estimate the batch from `state/cost-log.jsonl` (median per role, and the
-p95 for the headroom rule). `autometta cost-tolerance show <repo>` prints the
+p95 for the headroom rule). Where a comparable card has landed, take the
+spend basis from its measured cost in the cost log and name its stage id
+and figure in the run design. `autometta cost-tolerance show <repo>` prints the
 caps in force and their sources beside the selected profile; it is read-only
 and no gate enforces the profile yet, so plan against the caps. If the operator authorises a drain, size its
 total cap to cover recorded window spend plus the estimate and one outlier,
