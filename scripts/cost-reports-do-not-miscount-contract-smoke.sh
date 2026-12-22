@@ -21,6 +21,7 @@ import sys
 root, scratch, chosen = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
 RUN = "run-20261219-080000"
 WORKED, STARTED, FINISHED = "2026-12-19T09:00:00Z", "2026-12-19T09:05:00Z", "2026-12-19T09:30:00Z"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
 class Wrong(Exception):
@@ -32,11 +33,13 @@ def check(ok, reason):
         raise Wrong(reason)
 
 
-def repo(name, stages, rows, reports=()):
+def repo(name, stages, rows, reports=(), charges=None):
     path = scratch / name
     (path / "state" / "verifiers").mkdir(parents=True)
     (path / "state" / "state.yaml").write_text(json.dumps({"stages": stages}))
     (path / "state" / "cost-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    if charges is not None:
+        (path / "state" / "budget.json").write_text(json.dumps({"dispatch_charges": charges}))
     for report in reports:
         (path / "state" / "verifiers" / (report["stage_id"] + ".json")).write_text(json.dumps(report))
     return path
@@ -45,20 +48,20 @@ def repo(name, stages, rows, reports=()):
 # --- run-summary.sh ---------------------------------------------------------
 
 def stage(**extra):
-    return dict(id="01-card", run_id=RUN, status="completed", started_at="2026-12-19T08:10:00Z",
-                completed_at="2026-12-19T09:31:00Z", verifier_attempts=1, verifier_started_at=STARTED,
-                verifier_artefact="state/verifiers/01-card.json", **extra)
+    return dict(dict(id="01-card", run_id=RUN, status="completed", started_at="2026-12-19T08:10:00Z",
+                     completed_at="2026-12-19T09:31:00Z", verifier_attempts=1, verifier_started_at=STARTED,
+                     verifier_artefact="state/verifiers/01-card.json", commit=COMMIT), **extra)
 
 
-def usage(role, ts, tokens, result="pass"):
-    return dict(ts=ts, stage_id="01-card", role=role, result=result, total_tokens=tokens)
+def usage(role, ts, tokens, result="pass", **extra):
+    return dict(ts=ts, stage_id="01-card", role=role, result=result, total_tokens=tokens, **extra)
 
 
 PASSED = dict(stage_id="01-card", overall="PASS", ran_at="2026-12-19T09:20:00Z")
 
 
-def summary(name, row, rows, reports=(), outcome="finished"):
-    path = repo(name, [row], rows, reports)
+def summary(name, row, rows, reports=(), outcome="finished", charges=None):
+    path = repo(name, [row], rows, reports, charges)
     done = subprocess.run(["bash", str(root / "scripts/run-summary.sh"), str(path), RUN, outcome],
                           capture_output=True, text=True)
     check(done.returncode == 0, f"run-summary.sh exited {done.returncode}: {done.stderr[:200]}")
@@ -69,8 +72,9 @@ def no_total(name, row, rows, reports, verdict):
     got = summary(name, row, rows, reports)
     check(got["total_tokens"] is None,
           f"the total is {got['total_tokens']}, a partial sum: the finished verifier has no cost row")
-    check((got["worker_attempts"], got["retries"], got["verdict"]) == (1, 0, verdict),
-          f"the missing row changed another field: {got}")
+    want = dict(id="01-card", status="completed", verdict=verdict, worker_attempts=1, retries=0,
+                total_tokens=None, landed_commit=COMMIT)
+    check(got == want, f"the missing row changed another field: {got}, not {want}")
 
 
 def missing_verifier_row():
@@ -90,6 +94,38 @@ def earlier_verifier_row():
              [usage("worker", WORKED, 13), usage("verifier", "2026-12-19T08:50:00Z", 5, "fail")], [PASSED], "PASS")
 
 
+def row_from_another_run():
+    no_total("foreign", stage(verifier_completed_at=FINISHED),
+             [usage("worker", WORKED, 13), usage("verifier", FINISHED, 7, run_id="run-20261218-080000")], [PASSED], "PASS")
+
+
+def row_without_a_time():
+    for name, ts in (("absent", None), ("unreadable", "yesterday")):
+        row = usage("verifier", ts, 7, run_id=RUN)
+        if ts is None:
+            del row["ts"]
+        no_total("time-" + name, stage(verifier_completed_at=FINISHED), [usage("worker", WORKED, 13), row], [PASSED], "PASS")
+
+
+def total_kept(name, expected, row, rows, charges=None):
+    got = summary(name, row, rows, [PASSED], charges=charges)
+    check(got["total_tokens"] == expected, f"the total is {got['total_tokens']}, not {expected}")
+
+
+def row_at_the_start():
+    total_kept("at-start", 20, stage(verifier_completed_at=FINISHED), [usage("worker", WORKED, 13), usage("verifier", STARTED, 7)])
+
+
+def verifier_start_unknown():
+    total_kept("no-start", 18, stage(verifier_completed_at=FINISHED, verifier_started_at=None),
+               [usage("worker", WORKED, 13), usage("verifier", "2026-12-19T08:50:00Z", 5, "fail")])
+
+
+def receipt_in_the_budget():
+    total_kept("budget", 20, stage(verifier_completed_at=FINISHED), [usage("worker", WORKED, 13)],
+               {"v1": usage("verifier", FINISHED, 7, dispatch_id="v1", run_id=RUN)})
+
+
 def complete_rows():
     got = summary("complete", stage(verifier_completed_at=FINISHED),
                   [usage("worker", WORKED, 13), usage("verifier", "2026-12-19T08:50:00Z", 5, "fail"),
@@ -105,10 +141,10 @@ def verifier_in_flight():
 
 # --- cost-headroom.py -------------------------------------------------------
 
-def spend(card, role, day, result="pass"):
-    return dict(ts=f"2026-12-{day}T12:00:00Z", stage_id=card, role=role, result=result, model="m",
+def spend(card, role, day, result="pass", **extra):
+    return dict(dict(ts=f"2026-12-{day}T12:00:00Z", stage_id=card, role=role, result=result, model="m",
                 auth_route="subscription", total_tokens=10, cost_usd_est=1, total_cost_usd_est=1,
-                pricing=dict(pricing_status="exact"))
+                pricing=dict(pricing_status="exact")), **extra)
 
 
 def landed(name, rows, expected, status="completed"):
@@ -146,6 +182,22 @@ def no_passing_verifier():
     landed("accepted", [spend("a", "worker", 19), spend("a", "verifier", 20, "fail")], {19: 0, 20: 1})
 
 
+def rows_out_of_order():
+    landed("order", [spend("a", "verifier", 20), spend("a", "worker", 19), spend("a", "verifier", 18),
+                     spend("b", "verifier", 19, "fail"), spend("b", "worker", 18)], {18: 0, 19: 1, 20: 1})
+
+
+def utc_offsets():
+    # 01:30 UTC on the 21st, then 22:30 UTC on the 20th.
+    landed("west", [spend("a", "worker", 20), spend("a", "verifier", 20, ts="2026-12-20T23:30:00-02:00")], {20: 0, 21: 1})
+    landed("east", [spend("a", "worker", 19), spend("a", "verifier", 20, ts="2026-12-21T00:30:00+02:00")],
+           {19: 0, 20: 1, 21: 0})
+
+
+def same_id_on_two_days():
+    landed("ids", [spend("a", "verifier", 19, dispatch_id="x"), spend("b", "verifier", 20, dispatch_id="x")], {19: 1, 20: 1})
+
+
 def card_not_landed():
     landed("open", [spend("a", "worker", 19), spend("a", "verifier", 19)], {19: 0}, status="verifier_failed")
 
@@ -159,20 +211,22 @@ CALL = dict(ts="2026-11-30T23:59:59Z", identity="GPT-6.2 Sol <gpt-6-2-sol@local>
             metered_api_usd_est=4)
 
 
-def reconcile(name, charge=CHARGE, call=CALL, end=END):
+def reconcile(name, charge=CHARGE, call=CALL, start=START, end=END):
     files = [scratch / f"{name}-{kind}.jsonl" for kind in ("billing", "ledger")]
     for path, row in zip(files, (charge, call)):
         path.write_text(json.dumps(row) + "\n")
     return subprocess.run([sys.executable, "-B", str(root / "scripts/reconcile-costs.py"), "--billing", str(files[0]),
-                           "--ledger", str(files[1]), "--provider", "openai", "--start", START, "--end", end],
+                           "--ledger", str(files[1]), "--provider", "openai", "--start", start, "--end", end],
                           capture_output=True, text=True)
 
 
 def hour_24():
-    for name, field, change in (("ledger", "ledger line 1 ts", dict(call=dict(CALL, ts=HOUR_24))),
-                                ("billing", "billing line 1 end", dict(charge=dict(CHARGE, end=HOUR_24))),
-                                ("argument", "end", dict(end=HOUR_24))):
-        done = reconcile("hour24-" + name, **change)
+    for name, field, change in (("billing start", "billing line 1 start", dict(charge=dict(CHARGE, start=HOUR_24))),
+                                ("argument start", "start", dict(start=HOUR_24)),
+                                ("ledger", "ledger line 1 ts", dict(call=dict(CALL, ts=HOUR_24))),
+                                ("billing end", "billing line 1 end", dict(charge=dict(CHARGE, end=HOUR_24))),
+                                ("argument end", "end", dict(end=HOUR_24))):
+        done = reconcile("hour24-" + name.replace(" ", "-"), **change)
         check(done.returncode == 2 and not done.stdout and f"{field}: expected a valid UTC timestamp" in done.stderr,
               f"{HOUR_24} as the {name} value was not refused by name "
               f"(exit {done.returncode}): {(done.stderr or done.stdout).strip()[-200:]}")
@@ -185,8 +239,11 @@ def last_second():
 
 
 changed = [missing_verifier_row, missing_row_by_verdict, missing_row_by_completion, earlier_verifier_row,
-           card_over_two_days, last_passing_verifier, row_after_the_pass, no_passing_verifier, hour_24]
-controls = [complete_rows, verifier_in_flight, card_not_landed, last_second]
+           row_from_another_run, row_without_a_time,
+           card_over_two_days, last_passing_verifier, row_after_the_pass, no_passing_verifier,
+           rows_out_of_order, utc_offsets, hour_24]
+controls = [complete_rows, row_at_the_start, verifier_start_unknown, receipt_in_the_budget, verifier_in_flight,
+            same_id_on_two_days, card_not_landed, last_second]
 cases = {case.__name__: case for case in changed + controls}
 if chosen == ["controls"]:
     chosen = [case.__name__ for case in controls]
