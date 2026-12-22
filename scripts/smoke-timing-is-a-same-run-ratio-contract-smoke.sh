@@ -19,21 +19,25 @@ only="${1:-}"
 case "$only" in ''|frozen-block|grown-tick|sharing-lost|sharing-saves-nothing) ;; *) fail "unknown case $only" ;; esac
 want() { [[ -z "$only" || "$only" == "$1" ]]; }
 
-# plant <text in tick.sh, found once> <replacement>: a private tree whose tick
-# carries the change. The smoke under test runs from it, so it times that tick.
+# anchor <file> <text>: the planted trees meet the tick only at these names. A
+# change to scripts/tick.sh that renames one stops here, not in a case.
+anchor() {
+  grep -Fq -- "$2" "$root/scripts/$1" \
+    || fail "setup: anchor moved, not a candidate fault: scripts/$1 no longer has $2"
+}
+
+# plant: a private tree. The smoke under test runs from it, so it times this
+# tree's tick. Standard input goes in front of heartbeat.sh, which the tick
+# runs once per subscriber, and once per build check with --build-check-json.
 plant() {
+  anchor tick.sh 'heartbeat.sh" --build-check-json'
+  anchor tick.sh 'AUTOMETTA_BUILD_CHECK_JSON='
   rm -rf "$scratch/tree"
   mkdir "$scratch/tree"
   cp -R "$root/scripts" "$root/templates" "$root/bin" "$scratch/tree/"
-  python3 -I - "$scratch/tree/scripts/tick.sh" "$1" "$2" <<'PY' || fail "setup: tick.sh no longer has the line to change: $1"
-from pathlib import Path
-import sys
-path, old, new = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-text = path.read_text()
-if text.count(old) != 1:
-    raise SystemExit(1)
-path.write_text(text.replace(old, new))
-PY
+  mv "$scratch/tree/scripts/heartbeat.sh" "$scratch/tree/scripts/heartbeat-real.sh"
+  { cat; printf '%s\n' 'exec "$(dirname "$0")/heartbeat-real.sh" "$@"'; } >"$scratch/tree/scripts/heartbeat.sh"
+  chmod +x "$scratch/tree/scripts/heartbeat.sh"
 }
 
 # time_it [name=value ...]: run the smoke in the private tree.
@@ -42,11 +46,6 @@ time_it() {
   env "$@" bash "$scratch/tree/scripts/tick-cost-smoke.sh" >"$scratch/out" 2>&1 </dev/null || rc=$?
   last="$(tail -1 "$scratch/out")"
 }
-
-heartbeat_line='    refresh_heartbeat_build_check
-'
-share_test='-s "$heartbeat_build_check_share" ]]; then
-'
 
 # Card 105's assertions stay byte for byte.
 if want frozen-block; then
@@ -57,11 +56,15 @@ if want frozen-block; then
 fi
 
 # Four seconds more in every subscriber's visit, as a slow host or a tick that
-# has grown would add. Sharing still saves five build checks, so it passes. The
+# has grown would add. Only the real tick hands its heartbeats a build check, so
+# a model of a tick used as the reference does not get the delay. Sharing still
+# saves five build checks, so it passes. The
 # limit is 0.80 of the reference, and the delay is in the reference too.
 if want grown-tick; then
-  plant "$heartbeat_line" "    sleep 4
-$heartbeat_line"
+  plant <<'SH'
+#!/usr/bin/env bash
+[[ -z "${AUTOMETTA_BUILD_CHECK_JSON:-}" ]] || sleep 4
+SH
   time_it
   [[ "$rc" == 0 ]] || fail "grown-tick: exit $rc: $last"
   python3 -I - "$last" <<'PY' || fail "grown-tick: the result line is not the reference, the tick and 0.80 of the reference: $last"
@@ -78,21 +81,35 @@ raise SystemExit(not (off >= 30 and 25 <= on <= limit and abs(limit - 0.80 * off
 PY
 fi
 
-# The tick asks for the build check again in every subscriber.
+# The tick cannot make its share file, so it asks for the build check again in
+# every subscriber.
 if want sharing-lost; then
-  plant "$share_test" "-s /nowhere ]]; then
-"
-  time_it
+  anchor tick.sh 'autometta-build-check.'
+  plant <<<'#!/usr/bin/env bash'
+  mkdir "$scratch/no-share"
+  cat >"$scratch/no-share/mktemp" <<'SH'
+#!/bin/sh
+case "$*" in *autometta-build-check.*) exit 1 ;; esac
+exec /usr/bin/mktemp "$@"
+SH
+  chmod +x "$scratch/no-share/mktemp"
+  time_it PATH="$scratch/no-share:$PATH"
   [[ "$rc" != 0 ]] || fail "sharing-lost: passes with sharing removed: $last"
   [[ "$last" == 'FAIL: candidate tick did not share the build check across the fleet (got 6, expected 1)' ]] \
     || fail "sharing-lost: failed for another reason: $last"
 fi
 
-# One build check, but reading its result costs as much as another. A generous
-# limit in the environment does not hide it.
+# One build check, but every subscriber that reuses its result waits as long as
+# a check takes. A generous limit in the environment does not hide it.
 if want sharing-saves-nothing; then
-  plant "$share_test" "$share_test    sleep \"\$AUTOMETTA_TICK_COST_BUILD_CHECK_SLEEP\"
-"
+  plant <<'SH'
+#!/usr/bin/env bash
+fresh="$AUTOMETTA_TICK_COST_BUILD_CHECK_COUNT.fresh"
+if [[ "$1" == --build-check-json ]]; then : >"$fresh"
+elif [[ -e "$fresh" ]]; then rm "$fresh"
+else sleep "$AUTOMETTA_TICK_COST_BUILD_CHECK_SLEEP"
+fi
+SH
   time_it AUTOMETTA_TICK_COST_MAX_SECONDS=100000
   [[ "$rc" != 0 ]] || fail "sharing-saves-nothing: passes with nothing saved: $last"
   [[ "$last" =~ ^'FAIL: candidate tick exceeded the '[0-9.]+'s budget ('[0-9.]+'s)'$ ]] \

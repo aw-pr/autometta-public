@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes a small change to test scaffolding. Opus 5.6 verifies it from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 7f61cc7; no blocker; findings folded in at FOLDSHA: the frozen test no longer plants on exact lines of `scripts/tick.sh`, the names it still needs are under Residual risk, the approval cites its ledger entry, and criterion 4 names its diff base and what the diff alone can show.
 - **Path claims:** scripts/tick-cost-smoke.sh, stage-cards/105-the-cost-smoke-survives-its-own-commit.md, scripts/smoke-timing-is-a-same-run-ratio-contract-smoke.sh
 
 ## Surfacing concern
@@ -28,7 +28,7 @@
 
 The first plan was a ratio against the smoke's own pre-change arm. That is false on the base: the arm is a small model that runs only heartbeats and never took on the tick's growth, and the current tick was slower than it in every same-run measurement.
 
-On 22 December 2026 the operator accepted a different reference: the same tick, in the same run, with build-check sharing switched off ("okay gow with your recomednations and can yuo please fix all the issues", recorded on P-20261220-a725). Load and growth then fall on both sides, and what is left is what card 100 bought.
+On 22 December 2026 the operator accepted a different reference: the same tick, in the same run, with build-check sharing switched off ("okay gow with your recomednations and can yuo please fix all the issues", in the ledger as the `recurred` entry of 2026-12-22T15:16:19Z on P-20261220-a725, which names it option A). Load and growth then fall on both sides, and what is left is what card 100 bought.
 
 ## Objective
 
@@ -81,22 +81,22 @@ Card 357 (P-20261220-a725). The operator agreed on 22 December 2026 to judge thi
 
 1. Both seats run `bash scripts/smoke-timing-is-a-same-run-ratio-contract-smoke.sh` and it exits 0. It takes about five minutes and runs the smoke in private trees:
    - `frozen-block`: card 105's block has the digest above;
-   - `grown-tick`: with four seconds added to every subscriber's visit the smoke passes, and its result line gives the reference, the tick and a limit of 0.80 of the reference;
-   - `sharing-lost`: with sharing removed from the tick it fails on the count of build checks;
+   - `grown-tick`: with four seconds added to every subscriber's heartbeat the smoke passes, and its result line gives the reference, the tick and a limit of 0.80 of the reference;
+   - `sharing-lost`: with the share file refused to the tick it fails on the count of build checks;
    - `sharing-saves-nothing`: with one build check but no time saved it fails on the limit, whatever `AUTOMETTA_TICK_COST_MAX_SECONDS` says.
 2. Both seats run `bash scripts/tick-cost-smoke.sh` and it exits 0. It is not under Checks because its colour on the base depends on the host's load.
 3. Both seats run the remaining green Checks and each exits 0.
-4. The verifier runs `git diff <dispatch-base-sha>` with the recorded SHA and confirms that only the two deliverables changed, apart from the harness's own records, that no line between the markers of `scripts/tick-cost-smoke.sh` changed, that the reference arm runs the unmodified `scripts/tick.sh`, and that card 105 gained the note word for word and nothing else.
+4. The verifier runs `git diff <dispatch_base_tip>`, using the SHA recorded as `dispatch_base_tip` on this stage in `state/state.yaml`, and confirms that only the two deliverables changed, apart from the harness's own records, that no line between the markers of `scripts/tick-cost-smoke.sh` changed, that both arms run the unmodified `scripts/tick.sh` with a five second stub, that the reference's `mktemp` refuses only the build-check template, and that card 105 gained the note word for word and nothing else.
 
 These cases are the whole of the acceptance. Anything else goes in `additional_findings`, and fails the stage only if it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/smoke-timing-is-a-same-run-ratio-contract-smoke.sh`
-- **Assertions digest:** `sha256:f5326b595b69f9573f56283bed7335ee894bc872cd0159c62a17cdcae02af568`
-- **Oracle proof:** At `b7153139` on the host the test exits 1 at `grown-tick: exit 1: FAIL: candidate tick exceeded the 6.0s budget`. The delay alone is 24 seconds, so this does not depend on the host. Run alone there, `sharing-saves-nothing` fails because the fixed limit still comes from the environment, and `frozen-block` and `sharing-lost` pass: they are controls. All four pass against a scratch stand-in, which changed no line of card 105's block. Ten faulty stand-ins each fail at their case: the fixed limit, the old model as the reference with a ratio, a limit of 0.90, a reference that shares too, swapped figures, a count that is not measured, that count with a tick that is not timed, a limit from the environment, a tick that is not timed, and an edited block.
+- **Assertions digest:** `sha256:20f0891b7be4825f26f8a053fb05a06ff4ed698dc599969f62e3a2ca088ec4f2`
+- **Oracle proof:** At base `9344718b07b5c3d18eb76f948e3a3d88c8acb15e` on the host the test exits 1 at `grown-tick: exit 1: FAIL: candidate tick exceeded the 6.0s budget`. The delay alone is 24 seconds, so this does not depend on the host. Run alone there, `sharing-saves-nothing` fails because the fixed limit still comes from the environment, and `frozen-block` and `sharing-lost` pass: they are controls. All four pass against a scratch stand-in, which changed no line of card 105's block. Ten faulty stand-ins each fail at their case: the fixed limit, the old model as the reference with a ratio, a limit of 0.90, a reference that shares too, swapped figures, a count that is not measured, that count with a tick that is not timed, a limit from the environment, a tick that is not timed, and an edited block. Receipts: `mut2.log` and `measure5.log`. They are author scratch, not committed.
 - **Measurements:** On this host on 22 December, with the stub at five seconds: two runs of the stand-in with the load average at 216 and 146 gave ratios of 0.38 and 0.41, six runs at normal priority gave 0.29 to 0.32 with the load average falling from 76 to 16, and five under `taskpolicy -c utility` gave 0.30 to 0.41. The order of the arms was alternated and made no difference. Every reference counted six checks and every shared tick one. With the stub at three seconds six runs gave 0.42 to 0.75, the 0.75 when the load jumped between the arms, and at one second two runs gave 0.59. So the stub is five seconds: the longer the saved wait, the less the tick's own time moves the ratio. At 0.80 the shared tick may take over twice as long as measured before the smoke fails.
-- **Residual risk:** A burst of load that falls on the shared tick alone and adds about 18 seconds to it would still fail the smoke. The smoke now takes about 55 seconds, against about 20.
+- **Residual risk:** The frozen test needs three names in `scripts/tick.sh`, which cards 350 and 360 to 363 change this week in another clone: `heartbeat.sh" --build-check-json`, `AUTOMETTA_BUILD_CHECK_JSON=` and the share file template `autometta-build-check.`. It edits no line of that file, so other changes do not disturb it. If a merge renames one, it fails with "setup: anchor moved, not a candidate fault". A burst of load that falls on the shared tick alone and adds about 18 seconds to it would still fail the smoke. The smoke now takes about 55 seconds, against about 20.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, stand-in, mutants and regression rehearsal done. The parent records the cold read and usage.
 
 ## Out of scope
