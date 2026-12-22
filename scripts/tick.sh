@@ -5321,7 +5321,18 @@ _process_verifier_artefact() {
       fi
       commit_dir="$scratch"
     else
-      git add -- . ':(exclude)state' >/dev/null 2>&1 || true
+      local add_error
+      add_error="$(mktemp)" || exit 2
+      trap 'rm -f "$add_error"' EXIT
+      # Glob exclusions avoid the error from naming an ignored state link
+      # literally, while still excluding state when it is not ignored.
+      if ! git add -- . ':(glob,exclude)[s]tate' ':(glob,exclude)[s]tate/**' >/dev/null 2>"$add_error"; then
+        log "stage ${stage_id} PASS: git add failed; nothing landed"
+        escalation_write "$repo_root" "$stage_id" git-add-failed \
+          "Stage $stage_id: git add failed in $commit_dir. Clear the cause. Run phat-controller.sh preserve before any requeue." \
+          "$add_error" >/dev/null || log "stage ${stage_id}: landing escalation write failed"
+        exit 2
+      fi
       if git diff --cached --quiet; then
         log "stage ${stage_id} PASS: nothing staged after add (state-only diff); skipping worker commit"
         exit 0
