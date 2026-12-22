@@ -152,7 +152,12 @@ class Fleet:
         need(done.returncode == 0, f"the prompt hook exited {done.returncode}")
 
     def cli(self, *args):
-        return subprocess.run([str(root / "scripts/wakeups.sh"), *args], cwd=self.repo, capture_output=True, text=True, timeout=60)
+        return subprocess.run([str(root / "scripts/wakeups.sh"), *args], cwd=self.repo, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    def status(self):
+        done = self.cli("status")
+        need(done.returncode == 0, "status exited non-zero")
+        return json.loads(done.stdout)
 
 
 def run_owner(new):
@@ -165,7 +170,7 @@ def run_owner(new):
         need(done.returncode == 0, f"enable --run exited {done.returncode}: {(done.stderr.strip().splitlines() or [''])[-1]}")
         need(fleet.state()["owners"].get(str(fleet.repo)) == before, "enable --run changed the repo's own slot")
         slots = [scope for scope, owner in fleet.state()["owners"].items() if owner["session"] == "chat-b"]
-        need(len(slots) == 1, "enable --run did not register exactly one slot")
+        need(slots == [f"{fleet.repo}#{RUN}"], f"enable --run registered {slots}, expected the repo's path, # and the run id")
         fleet.edit(slots[0], registered_at=fleet.now - 3600)
         return fleet, slots[0]
 
@@ -200,6 +205,11 @@ def run_owner(new):
     fleet.edit(slot, error="fixture")
     fleet.blocked()
     need(woken(fleet) == ["chat-f"], "an action held by a latched run chat did not reach the fleet owner")
+    fleet, slot = joined()
+    fleet.own("fleet", "chat-f")
+    fleet.edit(slot, error="fixture")
+    fleet.routine()
+    need(not woken(fleet), "a routine notice held by a latched run chat woke another chat")
 
     # A Codex chat in a run slot is woken through its own queue. Registering one
     # needs a live socket, which a sandbox cannot bind, so the family is set here.
@@ -216,20 +226,110 @@ def run_owner(new):
     fleet, slot = joined()
     before = fleet.state()
     for args in (("--repo", str(fleet.repo), "--run", "run-20260101-000000"), ("--fleet", "--run", RUN), ("--repo", str(fleet.repo), "--run", "latest")):
-        need(fleet.cli("enable", "claude", "--session", "chat-c", *args).returncode != 0, f"enable {' '.join(args)} was accepted")
+        need(fleet.cli("enable", "claude", "--session", "chat-c", *args).returncode == 2, f"enable {' '.join(args)} was not refused as a usage error")
         need(fleet.state() == before, "a refused enable changed the state")
+    for args in (("enable",), ("enable", "claude"), ("enable", "--session", "chat-c")):
+        need(fleet.cli(*args, "--repo", str(fleet.repo), "--run", RUN).returncode == 2, f"{' '.join(args)} --run without a family and session was not refused as a usage error")
+        need(fleet.state() == before, "an enable without a family and session changed the state")
+    for command in ("disable", "status", "acknowledge", "flush", "hook", "wait", "limits", "renew", "release"):
+        need(fleet.cli(command, "claude", "--session", "chat-b", "--run", RUN).returncode == 2, f"{command} --run was not refused as a usage error")
+        need(fleet.state() == before, f"a refused {command} --run changed the state")
     fleet.prompt("chat-b", "carry on")
     need(fleet.state()["owners"][str(fleet.repo)]["session"] == "chat-a", "the run's chat took a repo slot that was still live")
     fleet.edit(str(fleet.repo), closed=True)
     fleet.prompt("chat-b", "carry on")
     need(fleet.state()["owners"][str(fleet.repo)]["session"] == "chat-b", "holding a run stopped a chat from taking the free repo slot")
+    link = fleet.home / "link"
+    link.symlink_to(fleet.repo)
+    for args in (("--repo", str(link)), ()):
+        fleet.edit(slot, session="chat-b")
+        done = fleet.cli("enable", "claude", "--session", "chat-c", *args, "--run", RUN)
+        need(done.returncode == 0 and set(fleet.state()["owners"]) == {str(fleet.repo), slot}
+             and fleet.state()["owners"][slot]["session"] == "chat-c", "enable --run did not key the slot by the repo's resolved path")
 
+    # Clean-up takes this repo's dead run slots, and never one that holds a wake.
+    wake = dict(id="b", status="ready", created_at=int(time.time()) - 60, message="m")
+    for fields, kept in ((dict(expires_at=1), False), (dict(closed=True), False), (dict(expires_at=1, pending=wake), True),
+                         (dict(closed=True, pending=wake), True), (dict(), True)):
+        fleet, slot = joined()
+        fleet.stages.append(dict(id="09-next", run_id="run-20261221-000000", status="pending"))
+        fleet.queue()
+        fleet.edit(slot, **fields)
+        other = f"/elsewhere#{OLD}"
+        fleet.own(other, "chat-d")
+        fleet.edit(other, closed=True)
+        held = fleet.state()["owners"][slot]
+        done = fleet.cli("enable", "claude", "--session", "chat-c", "--repo", str(fleet.repo), "--run", "run-20261221-000000")
+        owners = fleet.state()["owners"]
+        need(done.returncode == 0 and owners.get(slot) == (held if kept else None),
+             f"a run slot with {sorted(fields) or 'a live lease'} was {'not kept' if kept else 'kept'} when the next run registered")
+        need(other in owners and str(fleet.repo) in owners, "clean-up reached beyond this repo's run slots")
+
+    # A run slot renews, releases, acknowledges and is bounded as any other slot.
     fleet, slot = joined()
-    fleet.stages.append(dict(id="09-next", run_id="run-20261221-000000", status="pending"))
-    fleet.queue()
-    fleet.edit(slot, expires_at=1)
-    done = fleet.cli("enable", "claude", "--session", "chat-c", "--repo", str(fleet.repo), "--run", "run-20261221-000000")
-    need(done.returncode == 0 and slot not in fleet.state()["owners"], "a lapsed run slot was kept when the next run registered")
+    fleet.edit(slot, expires_at=fleet.now + 600)
+    fleet.prompt("chat-b", "carry on")
+    need(fleet.state()["owners"][slot]["expires_at"] > fleet.now + 47 * 3600, "the operator's prompt did not renew the run slot")
+    fleet.edit(slot, expires_at=fleet.now + 600)
+    need(fleet.cli("renew").returncode == 0 and fleet.state()["owners"][slot]["expires_at"] > fleet.now + 47 * 3600, "renew left the run slot out")
+    fleet.edit(slot, pending=wake, error="fixture")
+    need(fleet.cli("release", "claude", "--session", "chat-b").returncode != 0 and not fleet.state()["owners"][slot]["closed"],
+         "a run slot was released with a wake outstanding")
+    need(fleet.cli("acknowledge", "--session", "chat-b", "--batch", "b").returncode == 0, "acknowledge exited non-zero")
+    need((fleet.state()["owners"][slot]["pending"], fleet.state()["owners"][slot]["error"]) == (None, None), "acknowledge left the run slot's wake")
+    need(fleet.cli("release", "claude", "--session", "chat-b").returncode == 0 and fleet.state()["owners"][slot]["closed"], "release left the run slot open")
+    need(not fleet.state()["owners"][str(fleet.repo)]["closed"], "release closed another chat's slot")
+    fleet, slot = joined()
+    end = fleet.now + 7200
+    done = fleet.cli("enable", "claude", "--session", "chat-b", "--repo", str(fleet.repo), "--run", RUN, "--lease-until",
+                     datetime.fromtimestamp(end, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    need(done.returncode == 0 and fleet.state()["owners"][slot]["expires_at"] == end, "--lease-until did not set the run slot's end")
+    fleet.prompt("chat-b", "carry on")
+    need(fleet.state()["owners"][slot]["expires_at"] == end, "a prompt moved a run slot past its --lease-until")
+
+
+def reports(new):
+    """What the wake state says about a run slot."""
+    def joined(**fields):
+        fleet = new()
+        slot = f"{fleet.repo}#{RUN}"
+        fleet.stages = [dict(id="00-new", run_id=RUN, status="pending")]
+        fleet.queue()
+        fleet.own(slot, "chat-b")
+        fleet.edit(slot, **fields)
+        return fleet, slot
+
+    def decision(fleet, event):
+        return fleet.status().get("decisions", {}).get(event, {})
+
+    for kind in ("blocked", "halt"):
+        fleet, slot = joined()
+        event = getattr(fleet, kind)()
+        fleet.fire(ready=False)
+        row = decision(fleet, event)
+        need((row.get("scope"), row.get("session"), row.get("reason")) == (slot, "chat-b", "chat not listening"),
+             f"the decision on a {kind} notice of the run names {row.get('scope')} and {row.get('session')}")
+    fleet, slot = joined()
+    event = fleet.blocked(run=OLD)
+    fleet.fire(ready=False)
+    need(decision(fleet, event).get("scope") == str(fleet.repo), "the decision on another run's notice does not name the repo slot")
+
+    recent = int(time.time())
+    fleet, slot = joined(last_sent=recent)
+    fleet.edit(str(fleet.repo), session="chat-b")
+    fleet.routine()
+    held = fleet.status()["held_routine"]
+    need([(row["scope"], row.get("scopes"), row["session"], row["events"]) for row in held] == [(slot, [slot], "chat-b", 1)],
+         f"a held routine notice of the run is reported as {held}")
+    # One chat, two slots, a held notice in each: one row that lists both slots.
+    fleet, slot = joined(last_sent=recent)
+    fleet.edit(str(fleet.repo), session="chat-b")
+    fleet.routine("02-b")
+    fleet.routine("03-c", run=OLD)
+    held = fleet.status()["held_routine"]
+    need([(row["scope"], row.get("scopes"), row["events"]) for row in held] == [(str(fleet.repo), [str(fleet.repo), slot], 2)],
+         f"held notices in two slots of one chat are reported as {held}")
+
 
 def picture(new):
     def joined(work, run=RUN, repo_owner=False, **slot):
@@ -244,13 +344,16 @@ def picture(new):
     def stage(name, run, status="pending"):
         return dict(id=name, run_id=run, status=status)
 
-    def look(fleet, **env):
+    def watch(fleet, *args, **env):
         quota = fleet.home / "quota.json"
         quota.write_text('{"families":{}}')
-        done = subprocess.run([str(root / "scripts/fleet-watch.sh"), "--json", "--quota-json", str(quota), "--now", str(fleet.now)],
+        done = subprocess.run([str(root / "scripts/fleet-watch.sh"), *args, "--quota-json", str(quota), "--now", str(fleet.now)],
                               cwd=fleet.repo, env=dict(os.environ, **env), capture_output=True, text=True, timeout=60)
         need(done.returncode == 0, "fleet-watch.sh exited non-zero")
-        view = json.loads(done.stdout)
+        return done.stdout
+
+    def look(fleet, **env):
+        view = json.loads(watch(fleet, "--json", **env))
         return view["repos"][0], [(item["signal"], item["subject"]) for item in view["signals"] if item["scope"] == "repo"]
 
     def names(fleet):
@@ -291,14 +394,32 @@ def picture(new):
                            ("wake-unclaimed", dict(pending=dict(id="b", status="ready", created_at=int(time.time()) - 3600, message="m")))):
         need((signal, RUN) in look(joined([stage("01-a", RUN)], **fields))[1], f"{signal} is not raised for a run's chat")
 
+    def cell(fleet):
+        # The header row starts with "repo" as well.
+        return [line for line in watch(fleet).splitlines() if line.startswith("repo ")][-1]
+    need(" none +1 run " in cell(joined([stage("01-a", RUN)])), "the table does not show a run's chat beside an empty repo slot")
+    fleet = joined([stage("01-a", RUN)], repo_owner=True)
+    fleet.own(f"{fleet.repo}#{OLD}", "chat-c")
+    need(" claude 40h00m +2 run " in cell(fleet), "the table does not count the runs' chats beside the repo's own")
+    need("run" not in cell(joined([stage("01-a", RUN)], closed=True)), "the table counts a closed run chat")
+
+    fleet = joined([stage("01-a", RUN)], last_sent=int(time.time()))
+    fleet.blocked("02-b")
+    fleet.routine("03-c")
+    need(("routine-wake-held", "chat-b") in look(fleet)[1], "a run chat's held routine wake is not filed under its repo")
+
 
 def skill(new):
     text = (root / "skills/watch-the-watchers/SKILL.md").read_text()
     rows = [line for line in text.splitlines() if line.startswith("| `no-live-owner` |")]
     need(len(rows) == 1 and "run" in rows[0].split("|")[3].split(), "the no-live-owner row does not say that a run can have a chat of its own")
+    section = text.split("## Reading the picture\n", 1)[-1].split("| Signal |", 1)[0]
+    need("`+N run`" in section and "registered for a run" in " ".join(section.split()), "nothing before the signal table explains a run's chat and `+N run`")
+    rows = [line for line in text.splitlines() if line.startswith("| Work a repo's escalations")]
+    need(len(rows) == 1 and "run" in rows[0].split("|")[2].split(), "the Standing authority row on escalations does not consider a run's own chat")
 
 
-CASES = {"run-owner": run_owner, "picture": picture, "skill": skill}
+CASES = {"run-owner": run_owner, "reports": reports, "picture": picture, "skill": skill}
 if only and only not in CASES:
     fail(f"unknown case {only}")
 for case, check in CASES.items():

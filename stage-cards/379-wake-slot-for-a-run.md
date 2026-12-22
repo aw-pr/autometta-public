@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** One routing rule in the wake broker and the fleet picture's reading of it, with every rule settled below, so Sol 6.2 works at high effort and Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 729d7e9, as part of card 368; split out at e1c63f9c with the fleet picture and the watcher skill as its findings asked. This card as written has had no cold read of its own.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 57e2db6; findings folded in: only action notices fall back from a stuck run chat, `held_routine` lists every slot in `scopes`, and frozen cases for the key, refusals, clean-up, lease verbs, reported scopes and the rendered table.
 - **Scope:** scripts/lib/wakeups.py, scripts/lib/fleet_watch.py, skills/watch-the-watchers/SKILL.md, scripts/wake-run-owner-contract-smoke.sh
 
 ## Surfacing concern
@@ -50,11 +50,14 @@ Do not read anything else unless you need to; keep your context lean.
 
 | Rule | Detail |
 | --- | --- |
-| Routing | An event goes to the live owner of its run, else the repo owner, else the fleet owner, by the rules those slots already follow. This includes the fallback to the fleet owner when the chosen chat is stuck. `decisions` and `held_routine` name the slot the event is routed to |
+| Routing | An event goes to the live owner of its run, else the repo owner, else the fleet owner, by the rules those slots already follow. |
+| Stuck chat | A chat that is live but latched, or holds a wake nobody claimed, keeps its run's notices. As today, only an action notice then falls back, and only to the fleet owner. A routine notice waits for the chat or ages out. Neither goes to the repo owner instead |
+| `decisions` | A row's `scope` is the slot the notice is routed to, so a run's notice, its halt included, names the run slot |
+| `held_routine` | Still one row per chat, because its caps and its count of distinct events are per chat. Each row gains `scopes`, every slot of that chat with a notice counted in the row, in the order the state holds them. `scope` stays the first of them |
 | Halts | A `run_blocked` notice carries no run id. Route it as the run of the last row in the repo's `state.yaml` |
-| Refused, state unchanged | `--run` with `--fleet`, with any command but `enable`, without a family and session, or naming a run that no stage in that repo's queue has |
+| Refused as a usage error (exit 2), state unchanged | `--run` with `--fleet`, with any command but `enable`, without a family and session, or naming a run that no stage in that repo's queue has |
 | Repo slot | Holding only run slots does not stop a chat taking a repo slot that has no live owner at its next human prompt. It never takes a live one |
-| Clean-up | `enable --run` drops that repo's other run slots that are lapsed or closed and have no pending wake |
+| Clean-up | `enable --run` drops that repo's other run slots that are lapsed or closed, unless they have a pending wake. It touches no live slot and no other repo's |
 | Unchanged | One outstanding wake per chat across all its slots, every cap and cooldown, and `renew`, `release`, `acknowledge` and `--lease-until`, which treat a run slot as any other |
 
 2. **The picture.** In `scripts/lib/fleet_watch.py`:
@@ -64,6 +67,7 @@ Do not read anything else unless you need to; keep your context lean.
 | Row `run_owners` | The live run slots of the repo, as `{RUN_ID: view}` with the same view as `owner`. `owner` stays the repo's own slot. The owner cell adds ` +N run` when there are any |
 | `no-live-owner` | Raised when the repo slot has no live owner and some work belongs to a run with no live chat of its own. Work is every stage in flight or pending and every unsettled escalation. An escalation belongs to its stage's run, or to the last row's run when it names no stage. A stage that is not in the queue, or has no run id, belongs to no run |
 | `chat-waiting-on-operator` | Also read for each run's chat, by card 367's rules, with the question on that chat's view. One signal per chat, whatever number of slots it holds |
+| `routine-wake-held` | A held wake whose `scope` is a run slot is filed under its repo's name, as the text line is. Its subject stays the session |
 | `lease-ending`, `delivery-latched`, `wake-unclaimed` | Also raised for each run's chat, with the run id as the subject. The repo slot's keep their empty subject |
 
 3. **The skill.** In `skills/watch-the-watchers/SKILL.md`, the `no-live-owner` row says that only work with neither a live chat for its run nor a live repo chat is the watcher's, and that a run with its own live chat is not. The Standing authority row on working a repo's escalations says the same. One sentence before the signal table says that a chat registered for a run is the repo chat for that run, and what ` +N run` means. Change nothing else.
@@ -72,7 +76,7 @@ Do not read anything else unless you need to; keep your context lean.
 ## Constraints
 
 - Only the Scope paths may change. Every existing smoke, the frozen tests of cards 367 and 368 included, stays unedited and green.
-- With no run slot registered, routing, the picture and its digest are exactly as before.
+- With no run slot registered, routing, the picture and its digest are exactly as before, apart from the new JSON fields `run_owners` and `scopes`.
 - No cap, cooldown, debounce, lease length or freshness rule changes. The state file version stays 1. The picture never writes.
 - The documentation line for `--run` belongs to the card that owns `docs/tick-loop.md`. Do not edit that file.
 - Never run `scripts/wakeups.sh` against the real controller home. Set `AUTOMETTA_HOME` to a temporary directory for every command, as the smokes do.
@@ -93,11 +97,11 @@ Do not read anything else unless you need to; keep your context lean.
 
 ## Acceptance criteria
 
-1. (P-20261220-7193) Both seats run `bash scripts/wake-run-owner-contract-smoke.sh` and it exits 0 with a `PASS` line for `run-owner`, `picture` and `skill`. Baseline: red at `run-owner`, and each other case is red when run alone.
+1. (P-20261220-7193) Both seats run `bash scripts/wake-run-owner-contract-smoke.sh` and it exits 0 with a `PASS` line for `run-owner`, `reports`, `picture` and `skill`. Baseline: red at `run-owner`, and each other case is red when run alone.
 2. Both seats run the other nine Checks and each exits 0. Baseline: all green.
-3. Both seats run `bash scripts/fleet-watch-sees-parked-and-waiting-contract-smoke.sh` and `bash scripts/wake-delivery-gaps-contract-smoke.sh`, which arrive with cards 367 and 368, and each exits 0. They are not Checks because they do not exist on the base this card was drafted at.
+3. Both seats run `bash scripts/fleet-watch-sees-parked-and-waiting-contract-smoke.sh` and `bash scripts/wake-delivery-gaps-contract-smoke.sh`, and each exits 0. They are the frozen tests of cards 367 and 368. Both files are already on the base this card was drafted at and are red there, because the changes they test are not. They turn green when those cards land, which this card depends on, so they are named here and not among the Checks.
 4. The verifier reads `git diff <dispatch-base-sha> -- scripts/lib/wakeups.py scripts/lib/fleet_watch.py` with the recorded SHA and confirms these cases, which are the whole of the criterion: (a) `enable codex --run` takes the same path as `enable claude --run`, with the live socket Codex registration already demands (the frozen case sets the family on a registered slot, because a sandbox cannot bind a socket); (b) with no run slot in the state, routing never reads a queue it did not read before.
-5. The verifier reads the diff of `skills/watch-the-watchers/SKILL.md` against deliverable 3. Reject wording that lets the watcher take a run whose own chat is live.
+5. The verifier reads the diff of `skills/watch-the-watchers/SKILL.md` against deliverable 3. The frozen case checks only that the three places mention a run's chat. Read for the meaning: reject wording that lets the watcher take a run whose own chat is live, or that leaves a run with no live chat to nobody.
 6. The verifier runs `git diff --name-only <dispatch-base-sha>` and finds only Scope paths.
 
 Anything else the verifier finds goes in `additional_findings` with its reproduction and fails the stage only if it breaks a listed case or another criterion.
@@ -105,8 +109,8 @@ Anything else the verifier finds goes in `additional_findings` with its reproduc
 ## Contract test
 
 - **Test file:** `scripts/wake-run-owner-contract-smoke.sh`
-- **Assertions digest:** `sha256:63675ce3a1cec74bab2d4da6dff501547f500f8cd74db0773f111d9852a1efd7`
-- **Oracle proof:** At `bd5202a` the smoke exits 1 at `run-owner`, because `--run` is not recognised. Run alone, `picture` is red because a repo whose only queued run has its own live chat reads `no-live-owner`, and `skill` because the row does not mention runs. On a stand-in (`wakeups.py`, `fleet_watch.py`, `SKILL.md`) built on cards 367 and 368's, all three pass, on the host and in the Codex sandbox. Twenty-three single changes (`mut379.py`, results in `mut379.txt`) were tried: 21 were caught and two are equivalent, because the check that the run is in the queue already refuses the same input. Those files are author scratch, not committed.
+- **Assertions digest:** `sha256:fa4903660d603a3ed6afbcf8df072c9c7f892a01d75c1e8eb6eecc91a2838bf7`
+- **Oracle proof:** At `bd5202a` the smoke exits 1 at `run-owner`, because `--run` is not recognised. Run alone, `reports` is red because no decision names the run slot, `picture` because a repo whose only queued run has its own live chat reads `no-live-owner`, and `skill` because the row does not mention runs. On a stand-in for card 368, which is what this card is dispatched on, all four are red as well. On a stand-in (`wakeups.py`, `fleet_watch.py`, `SKILL.md`) built on cards 367 and 368's, all four pass, on the host and in the Codex sandbox. Forty-nine single changes (`mut379b.py`, results in `mut379-r2.txt` and `mut379c.txt`) were tried: 47 were caught and two are equivalent, because the check that the run is in the queue already refuses the same input. Those files are author scratch, not committed.
 - **Residual risk:** Registration is opt-in: until something runs `enable --run` when a run is queued, wakes keep going to the repo's chat. `scripts/fleet-spinup.sh` still looks at the repo slot only, so it offers to start a chat for a repo that a run's chat attends.
 - **Preparation receipt:** Harness card, split from 368 at its cold read. Base red, stand-in, mutants and regression rehearsal ran at `bd5202a`. Usage is recorded by the parent.
 
