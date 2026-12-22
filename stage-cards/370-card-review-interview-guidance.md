@@ -133,10 +133,10 @@ Criteria 1 to 26 follow the table row by row.
 ## Contract test
 
 - **Test file:** `scripts/card-review-interview-guidance-contract-smoke.sh`
-- **Assertions digest:** `sha256:7dca24bb3a6f4dd501f4c29b11973cd00481bc0f1ce2717dc6a8d0bd163aafe2`
-- **Oracle proof:** At base `bd5202ad`, `bash scripts/card-review-interview-guidance-contract-smoke.sh` exits 1. The first failing assertion is `delegated_brief`: no three consecutive sentences of the opening guidance carry the brief, `agent-whoami`, hook, uncommitted and PID elements. All 26 cases run alone on the base fail at their own assertion. Two scratch stand-ins with different wording pass all 26. Removing one element from a stand-in turned only its own case red, for every case. The same rules placed at the end of the skill, or inside an HTML comment, turned all 26 red. All 26 pass with the "Preparation trial" section removed.
+- **Assertions digest:** `sha256:02f49c00ce8caa62771a71c9634169373c677afd8222d1088f3adf28fc1ddded`
+- **Oracle proof:** At base `bd5202ad`, `bash scripts/card-review-interview-guidance-contract-smoke.sh` exits 1. The first failing assertion is `delegated_brief`: no three consecutive sentences of the opening guidance carry the brief, `agent-whoami`, hook, uncommitted and PID elements. All 26 cases run alone on the base fail at their own assertion. Two scratch stand-ins with different wording pass all 26. Removing one element from a stand-in turned only its own case red, for every case. The same rules placed at the end of the skill, or inside an HTML comment, turned all 26 red. All 26 pass with the "Preparation trial" section removed. Evidence, author scratch, not committed: `apply370.py`, `mutants.py`, `mutants.log`, `standin-interview-guidance.log`, `alt-interview-guidance.log`, `ct-370-card-review-interview-guidance.log`.
 - **Residual risk:** The test finds elements, not meaning. A sentence that carries the words and says the opposite would pass, so criteria 1 to 26 also ask the verifier to read each rule.
-- **Preparation receipt:** Harness card. Proposals checked against the skill at the base. Claims closure, base red, negative controls, regression rehearsal on a stand-in, strict lint and card-test ran. Cold read pending with the parent.
+- **Preparation receipt:** Harness card. Proposals checked against the skill at the base. Claims closure, base red, negative controls, regression rehearsal on a stand-in, strict lint and card-test ran. Cold read recorded above.
 
 ## Out of scope
 

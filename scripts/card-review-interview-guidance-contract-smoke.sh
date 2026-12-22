@@ -163,12 +163,13 @@ def case_iteration_and_matrix():  # P-20261214-daab
 
 def case_before_subscription():  # P-20261218-43ca
     rule(item("Baseline"), "Baseline item", r"state/state\.yaml|subscri", r"first batch", r"red/green after",
-         r"skip", r"rerun|run (?:it |card-test )?again|re-run", r"before (?:queue|the \w+ is queued)")
+         r"skip", r"autometta init", r"rerun|run (?:it |card-test )?again|re-run", r"before (?:queue|the \w+ is queued)")
 
 
 def case_reused_engine():  # P-20261122-602f
     rule(item("Surfaces"), "Surfaces item", r"mode|view", r"existing", r"engine", r"reus", r"behaviour",
-         r"motion", r"precision", r"assertion")
+         r"motion", r"precision", r"controls?\b", r"charts?\b",
+         r"assertion")
 
 
 def case_format_change():  # P-20261214-506b
