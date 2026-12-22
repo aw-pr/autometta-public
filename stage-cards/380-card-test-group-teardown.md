@@ -21,7 +21,7 @@
 - **Path claims:** scripts/card-test.sh, scripts/card-test-group-teardown-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 makes one small change to a Python function. Opus 5.6 verifies from the other family and judges whether a live process can still be hidden. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at bc2f860; findings folded in at the commit that adds this line: the time limit and pause given as numbers and frozen, a refusal in the sandbox seat frozen, each fault case made to fail when its stand-in is bypassed, the seat stand-in distinguished from the real Codex sandbox, and the same catch in the classifier named as a residual risk.
 
 ## Surfacing concern
 
@@ -54,9 +54,11 @@ Do not read anything else unless you need to; keep your context lean.
 |---|---|
 | Succeeds | As now: one call, then collect the leader |
 | `ProcessLookupError` | As now: the group is gone. Do not call it again. |
-| `PermissionError` | Collect the leader if it has exited, without blocking. Pause briefly, then send SIGKILL to the group again. |
+| `PermissionError` | Collect the leader if it has exited, without blocking. Pause for 10 to 100 milliseconds, then send SIGKILL to the group again. |
 | `PermissionError`, then success or `ProcessLookupError` | The row keeps the command's own result: its exit code, or `timed out after N seconds` |
-| `PermissionError` for 5 seconds | Stop trying and raise it, without waiting for the leader. What follows stays as now: on the host, a FAIL row that carries `Operation not permitted`, and the remaining Checks still run; in the sandbox seat, the `sandbox` WARN with the same text. |
+| `PermissionError` still, 5 seconds after the first one | Make no further call and stop trying and raise it, without waiting for the leader. What follows stays as now: on the host, a FAIL row that carries `Operation not permitted`, and the remaining Checks still run; in the sandbox seat, the `sandbox` WARN with the same text. |
+
+On an idle machine card-test gives up between 5 and 5.5 seconds after the first refusal. The frozen test accepts 4.5 to 10 seconds and 10 to 600 calls, which leaves room for a busy machine but not for a 30-second limit, a single retry, a one-second pause or no pause.
 
 Retrying tells the two causes apart: a zombie goes when it is reaped, and a live process that refuses the signal stays. Do not use `ps` or `pgrep` for this, because the Codex sandbox denies both. Do not simply ignore `PermissionError`, because that would hide a live process.
 
@@ -75,24 +77,25 @@ Change nothing else in `card-test.sh`: no other row, phase name, time-out or exi
 
 The verifier checks each criterion. Failure of any criterion is a failure of the stage.
 
-1. Both seats run Check 1 and observe exit 0 and `PASS: 380-card-test-group-teardown` on the candidate (red on the base). Its seven cases are the whole of this criterion:
+1. Both seats run Check 1 and observe exit 0 and `PASS: 380-card-test-group-teardown` on the candidate (red on the base). Its eight cases are the whole of this criterion:
    - `gone`: a real group that holds only a zombie for 1.5 seconds; the command's exit 0 is a PASS on the host and in the sandbox seat, and the next sandbox row is still there.
    - `failing`: the same group after exit 3 is a FAIL as green and a PASS as red, each naming exit 3, and a plain failing command still fails.
    - `brief`: two refusals and then success; the row says it timed out and the command is dead.
    - `late`: a timed-out leader that dies before the signal arrives; the row says it timed out.
-   - `held`: a live member, and separately a live leader, that always refuse; both rows FAIL with the refusal, the next Check passes, and card-test does not wait for them.
+   - `held`: a live member, and separately a live leader, that always refuse; both rows FAIL with the refusal, the next Check passes, and card-test gives up within the stated bounds.
+   - `held_seat`: the same refusal in the sandbox seat is the `sandbox` WARN that carries its text.
    - `absent`: `ProcessLookupError` is accepted on one call.
    - `sent`: a successful signal is sent once and kills the process left behind.
 2. Both seats run Checks 2 to 6 on the candidate and observe exit 0 on each. The fault this card repairs makes them fail at random on the base, so one green base run each is all that is claimed. On the candidate a failure that carries `Operation not permitted`, or a missing sandbox row, fails this criterion; do not re-run it away.
-3. The verifier reads `git diff <dispatch-base-sha> --` for the Path claims with the recorded SHA and confirms that the change is confined to the teardown in `run()` and any constant it needs, that the retry pauses between calls, and that every retry sends SIGKILL and not a probe. Anything else the verifier finds goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
+3. The verifier reads `git diff <dispatch-base-sha> --` for the Path claims with the recorded SHA and confirms that the change is confined to the teardown in `run()` and any constant it needs, that the limit is 5 seconds and the pause between 10 and 100 milliseconds, and that every retry sends SIGKILL and not a probe. Anything else the verifier finds goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/card-test-group-teardown-contract-smoke.sh`
-- **Assertions digest:** `sha256:3a8b05143cd58491f4cf929a25972a8654bec632e5056dfe2eb894d51492f520`
-- **Oracle proof:** At `581ad996` the smoke exits 1 at `FAIL: 380-card-test-group-teardown: gone: check-1: wanted PASS`, with the row `teardown phase, executable bash: [Errno 1] Operation not permitted`. Run alone, `failing`, `brief` and `late` are red for the same row. `held`, `absent` and `sent` are controls and pass on the base.
-- **Residual risk:** `gone` and `failing` use the real macOS behaviour. The other cases wrap `os.killpg` through a `python3` stand-in on `PATH`, because a process that refuses the operator's signal needs another user. That stand-in recognises card-test's present launch, `python3 -I -`; a change to it fails the smoke instead of skipping the fault. A zombie that nobody reaps for 5 seconds is still reported as a refusal. On a system where a zombie accepts the signal, `gone` would pass without the repair.
-- **Preparation receipt:** Harness card. A scratch stand-in (not committed) passed the smoke on the host and under `codex sandbox -P :workspace`, and each of 16 mutants of it failed the case that covers it. The five green Checks ran one at a time, at load averages between 37 and 110. In two runs of each, the stand-in passed all 10. The base passed 8: `card-test-unavailable-contract-smoke.sh` failed both, once on a host row and once on lost sandbox rows. Its base green comes from three earlier runs the same day on `b7153139`, whose `card-test.sh` is identical. No preparation usage meter ran.
+- **Assertions digest:** `sha256:71d820011be14f9e53a0a91c7f77ee2bbb69edf6d7e5b1b65ff92cbbc44ad0b8`
+- **Oracle proof:** At `6d9fa90d` the smoke exits 1 at `FAIL: 380-card-test-group-teardown: gone: check-1: wanted PASS`, with the row `teardown phase, executable bash: [Errno 1] Operation not permitted`. Run alone, `failing`, `brief` and `late` are red for the same row. `held_seat`, `absent` and `sent` are controls and pass on the base. `held` is red because the base makes one call and gives up at once.
+- **Residual risk:** `gone` and `failing` use the real macOS behaviour. The other cases wrap `os.killpg` through a `python3` stand-in on `PATH`, because a process that refuses the operator's signal needs another user. That stand-in recognises card-test's present launch, `python3 -I -`. Each case that needs the fault checks that the stand-in ran, so another launch fails those cases; `gone` and `failing` do not need it. The "sandbox" rows in this test come from stage 248's offline seat stand-in, which confines nothing. That the whole smoke also passes inside the real Codex sandbox is separate author evidence, in the receipt below. A zombie that nobody reaps for 5 seconds is still reported as a refusal. `run_classify_with_timeout` in `scripts/spawn-verifier.sh` has the same catch and keeps the fault; it is out of scope here. On a system where a zombie accepts the signal, `gone` would pass without the repair.
+- **Preparation receipt:** Harness card. A scratch stand-in (not committed) passed the smoke on the host and under `codex sandbox -P :workspace`, and each of 26 mutants of it failed the case that covers it. The five green Checks ran one at a time, at load averages between 37 and 110. In two runs of each at `581ad996`, the stand-in passed all 10. The base passed 8: `card-test-unavailable-contract-smoke.sh` failed both, once on a host row and once on lost sandbox rows. Its base green comes from three earlier runs the same day on `b7153139`, whose `card-test.sh` is identical. At `6d9fa90d`, with a load average below 16, both trees passed all five once. No preparation usage meter ran.
 
 ## Out of scope
 

@@ -59,6 +59,7 @@ def killpg(group, number):
     if not registered:
         return real(group, number)
     calls[group] = calls.get(group, 0) + 1
+    called = time.monotonic()
     result = "sent" if number == signal.SIGKILL else f"signal-{number}"
     try:
         if mode == "held" or mode == "brief" and calls[group] <= 2:
@@ -74,9 +75,12 @@ def killpg(group, number):
         raise
     finally:
         with open(os.environ["CALLS_FILE"], "a") as log:
-            log.write(f"{group} {result}\\n")
+            log.write(f"{group} {result} {called}\\n")
 os.killpg = killpg
-exec(compile(sys.stdin.read(), "card-test", "exec"))
+program = sys.stdin.read()
+if "autometta card-test" in program:
+    open(os.environ["SHIM_FILE"], "w").close()
+exec(compile(program, "card-test", "exec"))
 '''
 
 
@@ -84,6 +88,7 @@ class Fixture(Subscriber):
     def __init__(self, work):
         super().__init__(work)
         self.groups, self.members, self.calls = work / "groups", work / "members", work / "calls"
+        self.shim_used = work / "shim-used"
         (self.repo / "gone.py").write_text(GONE)
         (self.repo / "live.py").write_text(LIVE)
         bin_dir = work / "bin"
@@ -94,7 +99,8 @@ class Fixture(Subscriber):
                         f'exec {shlex.quote(sys.executable)} "$@"\n')
         shim.chmod(0o700)
         self.env.update(PATH=f"{bin_dir}:{self.env['PATH']}", GROUPS_FILE=str(self.groups),
-                        MEMBERS_FILE=str(self.members), CALLS_FILE=str(self.calls))
+                        MEMBERS_FILE=str(self.members), CALLS_FILE=str(self.calls),
+                        SHIM_FILE=str(self.shim_used))
 
     def replay(self, stage, *checks, fault="", timeout=30, seat=False):
         """Return the receipt rows of a card. Without a Codex seat each Check runs once."""
@@ -109,7 +115,9 @@ class Fixture(Subscriber):
         path.write_text(text)
         self.git("commit", "-qam", f"{stage} checks")
         self.env["FAULT"] = fault
+        self.shim_used.unlink(missing_ok=True)
         self.run([root / "scripts/card-test.sh", self.repo, path, "--timeout", timeout])
+        require(self.shim_used.exists() == bool(fault), "card-test's launch no longer meets the fault stand-in")
         receipt = json.loads((self.repo / f"state/card-tests/{stage}.json").read_text())
         rows = {row["check"]: row for row in receipt["results"]}
         require(status(rows, "lint") == "PASS", f"{stage} fails strict lint: {rows['lint']}")
@@ -117,9 +125,10 @@ class Fixture(Subscriber):
 
     def attempts(self, count):
         """The outcomes of each registered group's killpg calls, in order."""
-        found = {}
+        found, self.times = {}, {}
         for line in self.calls.read_text().splitlines() if self.calls.exists() else ():
-            group, result = line.split()
+            group, result, called = line.split()
+            self.times.setdefault(group, []).append(float(called))
             found.setdefault(group, []).append(result)
         require(len(found) == count, f"the fault saw {len(found)} groups, not {count}")
         return list(found.values())
@@ -192,7 +201,19 @@ def case_held(s):
     row(rows, "check-3", "PASS")
     require(time.monotonic() - started < 100, "card-test waited for a member it could not stop")
     s.attempts(2)
+    for times in s.times.values():
+        lasted = times[-1] - times[0]
+        require(4.5 <= lasted <= 10, f"card-test gave up after {lasted:.1f} seconds, not about 5")
+        require(10 <= len(times) <= 600, f"{len(times)} signals in {lasted:.1f} seconds is not a brief pause")
     require(not dead(s.members.read_text().split()[0]), "fixture: the member was not alive")
+
+
+def case_held_seat(s):
+    # The sandbox seat reports the same refusal as its launcher WARN.
+    rows = s.replay("18-held-seat", "green: python3 live.py leave", fault="held", seat=True)
+    row(rows, "check-1", "FAIL", DENIED)
+    row(rows, "sandbox", "WARN", DENIED)
+    s.attempts(2)
 
 
 def case_absent(s):
@@ -209,7 +230,7 @@ def case_sent(s):
 
 
 cases = dict(gone=case_gone, failing=case_failing, brief=case_brief, late=case_late,
-             held=case_held, absent=case_absent, sent=case_sent)
+             held=case_held, held_seat=case_held_seat, absent=case_absent, sent=case_sent)
 if only and only not in cases:
     sys.exit(f"FAIL: {STAGE}: unknown case: {only}")
 for name, run_case in cases.items():
