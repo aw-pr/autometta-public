@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes a small change to test scaffolding. Opus 5.6 verifies it from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 7f61cc7; no blocker; findings folded in at FOLDSHA: the frozen test no longer plants on exact lines of `scripts/tick.sh`, the names it still needs are under Residual risk, the approval cites its ledger entry, and criterion 4 names its diff base and what the diff alone can show.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 7f61cc7; no blocker; findings folded in at 9da7d7c3: the frozen test no longer plants on exact lines of `scripts/tick.sh`, the names it still needs are under Residual risk, the approval cites its ledger entry, and criterion 4 names its diff base and what the diff alone can show.
 - **Path claims:** scripts/tick-cost-smoke.sh, stage-cards/105-the-cost-smoke-survives-its-own-commit.md, scripts/smoke-timing-is-a-same-run-ratio-contract-smoke.sh
 
 ## Surfacing concern
