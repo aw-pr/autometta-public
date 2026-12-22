@@ -13,6 +13,7 @@ python3 -I - "$root" "$scratch" "${1:-}" <<'PY'
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -101,10 +102,26 @@ def case_no_hold_unchanged():
 
 
 def case_hold_unreadable():
-    for name, value in (("text", "held"), ("state", stored("parked", utc()))):
+    old = utc(days=-3)
+    held = stored("held", old, held_at=old, cause="operator")
+    scheduled = stored("scheduled", old, at=utc(hours=5))
+    bad = {
+        "text": "held", "list": ["held"], "unknown-state": stored("parked", old),
+        "no-state": {k: v for k, v in held.items() if k != "state"},
+        "held-no-time": {k: v for k, v in held.items() if k != "held_at"},
+        "held-null-time": dict(held, held_at=None),
+        "held-no-cause": {k: v for k, v in held.items() if k != "cause"},
+        "armed-no-time": {k: v for k, v in stored("armed", old).items() if k != "set_at"},
+        "cutoff-missing": {k: v for k, v in scheduled.items() if k != "at"},
+        "cutoff-null": dict(scheduled, at=None), "cutoff-text": dict(scheduled, at="soon"),
+        "cutoff-no-such-day": dict(scheduled, at="2026-02-31T10:00:00Z"),
+        "cutoff-number": dict(scheduled, at=1800000000),
+    }
+    for name, value in bad.items():
         result = headroom(name, operator_hold=value)
-        require(result.returncode != 0 and "operator_hold" in result.stderr,
-                f"an unreadable hold ({name}) is not refused by name: exit {result.returncode}")
+        require(result.returncode == 2 and not result.stdout.strip() and "operator_hold" in result.stderr
+                and "Traceback" not in result.stderr,
+                f"{name}: exit {result.returncode}, expected 2 with no report and a reason naming operator_hold")
 
 
 # ---- batch-baseline.sh -------------------------------------------------------
@@ -175,7 +192,8 @@ def case_baseline_selects_and_isolates():
             require(value and value != live, "a smoke ran with the caller's home, controller or quota directory")
         require(Path(row[6]).resolve() != repo.resolve(), "a smoke ran inside the source checkout")
     require(all(a != b for a, b in zip(rows[0][:4], rows[1][:4])), "two smokes shared a home, controller or quota directory")
-    require(not any(Path(value).exists() for row in rows for value in row[:4]), "the baseline left its temporary homes behind")
+    require(Path(rows[0][6]) != Path(rows[1][6]), "two smokes shared a checkout")
+    require(not any(Path(value).exists() for row in rows for value in row[:4] + row[6:]), "the baseline left its temporary homes behind")
     require(git(repo, "rev-parse", "HEAD") == head and git(repo, "status", "--porcelain") == before
             and "worktree" not in git(repo, "worktree", "list", "--porcelain").replace("worktree " + str(repo), "", 1),
             "the baseline changed the source checkout")
@@ -184,30 +202,85 @@ def case_baseline_selects_and_isolates():
 def case_baseline_bounds_jobs():
     marks = scratch / "marks"
     marks.mkdir()
-    body = f'echo "+ $(basename "$0")" >>"{marks}/log"\nsleep 1\necho "- $(basename "$0")" >>"{marks}/log"'
-    repo = fixture("jobs", {f"scripts/s{n}-smoke.sh": frozen(body) for n in range(5)})
-    for jobs in (1, 2):
+    body = f'echo "+ $(basename "$0")" >>"{marks}/log"\nsleep 2\necho "- $(basename "$0")" >>"{marks}/log"'
+    repo = fixture("jobs", {f"scripts/s{n}-smoke.sh": frozen(body) for n in range(6)})
+    for jobs, args in ((1, ("--jobs", "1", "--timeout", "30")), (2, ("--jobs", "2")), (4, ())):
         (marks / "log").write_text("")
-        rows = table(baseline(repo, "--jobs", str(jobs)))
-        require(len(rows) == 5 and all(code == "0" for _, code in rows), f"--jobs {jobs}: rows {rows}")
+        result = baseline(repo, *args)
+        rows = table(result)
+        require(len(rows) == 6 and all(code == "0" for _, code in rows), f"{args}: rows {rows}")
+        limits = f"Jobs: {jobs}. Timeout: {30 if jobs == 1 else 600} seconds."
+        require(limits in result.stdout, f"{args}: the report does not state [{limits}]")
         live = peak = 0
         for line in (marks / "log").read_text().splitlines():
             live += 1 if line[0] == "+" else -1
             peak = max(peak, live)
-        require(peak == jobs, f"--jobs {jobs}: {peak} smokes ran at once")
+        require(peak == jobs, f"{args or 'default'}: {peak} smokes ran at once, expected {jobs}")
+
+
+def late_child(mark):
+    return f"(trap '' TERM INT HUP; sleep 9; echo late >\"{mark}\") &\nwait"
 
 
 def case_baseline_times_out():
     late = scratch / "late"
     repo = fixture("slow", {
         "scripts/quick-smoke.sh": frozen("exit 0"),
-        "scripts/slow-smoke.sh": frozen(f'(sleep 9; echo late >"{late}") &\nwait'),
+        "scripts/slow-smoke.sh": frozen(late_child(late)),
     })
     started = time.monotonic()
     rows = table(baseline(repo, "--timeout", "4"))
     require(rows == [("scripts/quick-smoke.sh", "0"), ("scripts/slow-smoke.sh", "124")], f"timeout rows: {rows}")
-    time.sleep(max(0.0, 13 - (time.monotonic() - started)))
-    require(not late.exists(), "a timed-out smoke's child process survived")
+    time.sleep(max(0.0, 15 - (time.monotonic() - started)))
+    require(not late.exists(), "a timed-out smoke's child that ignores TERM survived")
+
+
+def case_baseline_reports_a_signal():
+    repo = fixture("signal", {"scripts/a-smoke.sh": frozen("kill -KILL $$"), "scripts/b-smoke.sh": frozen("exit 0")})
+    rows = table(baseline(repo))
+    require(rows == [("scripts/a-smoke.sh", "137"), ("scripts/b-smoke.sh", "0")], f"a smoke killed by a signal: rows {rows}")
+
+
+def case_baseline_clone_fails():
+    repo = fixture("noclone", {"scripts/a-smoke.sh": frozen("exit 0")})
+    real = subprocess.run(["bash", "-c", "command -v git"], env=ENV, text=True, capture_output=True, check=True).stdout.strip()
+    stub = scratch / "stub"
+    stub.mkdir()
+    (stub / "git").write_text(f'#!/bin/bash\nfor a in "$@"; do [ "$a" != clone ] || {{ echo "no space" >&2; exit 128; }}; done\nexec "{real}" "$@"\n')
+    (stub / "git").chmod(0o755)
+    result = baseline(repo, PATH=f"{stub}:{ENV['PATH']}")
+    require(result.returncode == 1 and "no space" in result.stderr and "| `" not in result.stdout
+            and "Traceback" not in result.stderr,
+            f"a failed clone: exit {result.returncode}, expected 1 with Git's reason and no table")
+
+
+def case_baseline_interrupted():
+    for number, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143)):
+        name = number.name.lower()
+        seen, late = scratch / f"{name}-seen", scratch / f"{name}-late"
+        repo = fixture(name, {"scripts/slow-smoke.sh": frozen(
+            f'printf "%s\\n" "$HOME" "$AI_QUOTA_DIR" "$PWD" >"{seen}.part"; mv "{seen}.part" "{seen}"\n' + late_child(late))})
+        require(BASELINE.is_file(), "scripts/batch-baseline.sh is missing")
+        run = subprocess.Popen(["bash", str(BASELINE), str(repo)], cwd=scratch, env=ENV, text=True, start_new_session=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        deadline = time.monotonic() + 30
+        while not seen.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        require(seen.exists(), f"{name}: the smoke never started")
+        started = time.monotonic()
+        os.killpg(run.pid, number)
+        try:
+            out, _ = run.communicate(timeout=8)
+        except subprocess.TimeoutExpired:
+            os.killpg(run.pid, signal.SIGKILL)
+            raise AssertionError(f"{name}: the baseline did not stop") from None
+        require(run.returncode in (code, -number), f"{name}: exit {run.returncode}, expected {code}")
+        require("| `" not in out, f"{name}: an interrupted baseline printed a table")
+        left = [value for value in seen.read_text().splitlines() if Path(value).exists()]
+        require(not left, f"{name}: temporary paths were left behind")
+        time.sleep(max(0.0, 11 - (time.monotonic() - started)))
+        require(not late.exists(), f"{name}: the running smoke's child survived")
 
 
 def case_baseline_refuses():

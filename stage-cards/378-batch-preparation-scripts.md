@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 writes one bounded script and a small report change. Opus 5.6 verifies from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `pending`: incomplete holds, run failures, one checkout per smoke, default limits, resistant children and interrupts, each frozen; limits re-measured; named proof files.
 - **Scope:** scripts/batch-baseline.sh, scripts/readiness-headroom.sh, skills/autometta-run-design/SKILL.md, docs/runbook.md, scripts/batch-preparation-scripts-contract-smoke.sh
 
 ## Surfacing concern
@@ -67,19 +67,21 @@ Do not read anything else unless you need to; keep your context lean.
 | `scheduled`, cutoff ahead | `scheduled`, cause null, since `set_at`, the stored `at` |
 | `scheduled`, cutoff reached | `held`, cause `cutoff`, since and `at` both the stored `at`; the budget file is not written |
 | any of these with recorded spend unknown | reported as above, with the existing exit 1 |
-| not an object, or another state | exit non-zero with a reason on stderr that names `operator_hold` |
+| not an object; an unknown state; any of the six schema fields missing; or a time this table reports that is not a real UTC second (`YYYY-MM-DDTHH:MM:SSZ`), such as a null, text or impossible cutoff | exit 2, nothing on stdout, a reason on stderr that names `operator_hold` and no traceback |
 
 ### The baseline script
 
 | Element | Rule |
 |---|---|
 | Selection | Files at REPO's committed HEAD matching `scripts/*-smoke.sh` with a `CONTRACT-BEGIN card=` marker. Not `NONE` smokes, other scripts, uncommitted edits or untracked files |
-| Where | A temporary clone at that commit. REPO, its worktree list and its state are unchanged, and the temporary files are removed |
-| Isolation | Each smoke has its own new, existing `HOME`, `AUTOMETTA_HOME`, `PHAT_CONTROLLER_HOME` and `AI_QUOTA_DIR`. `AUTOMETTA_CODEX_LIVE_READ` and `AUTOMETTA_CLAUDE_LIVE_READ` are `0` whatever the caller set |
+| Where | Each smoke runs in its own new temporary checkout of that commit, never one another smoke has used. Take the copies with `git clone`, not `git worktree`. REPO, its worktree list and its state are unchanged, and the temporary files are removed |
+| Isolation | Each smoke has its own new, existing `HOME`, `AUTOMETTA_HOME`, `PHAT_CONTROLLER_HOME` and `AI_QUOTA_DIR`. `AUTOMETTA_CODEX_LIVE_READ` and `AUTOMETTA_CLAUDE_LIVE_READ` are `0` whatever the caller set. Smokes share no checkout, home or controller, so they may run in parallel by default |
 | Jobs | At most N at once and N when enough remain. Default 4 |
-| Timeout | Default 600 seconds a smoke. A timed-out smoke is stopped with its child processes and reported as 124 |
-| Output | The full base commit, then one Markdown row a smoke in name order, beginning ``| `scripts/NAME` | EXIT |`` |
-| Exit | 0 when the baseline completes, whatever the smokes returned. 2 with a reason on stderr and no table for a bad REPO, no frozen smoke, a jobs or timeout value that is not a positive integer, or an unknown option |
+| Timeout | Default 600 seconds a smoke. A timed-out smoke is killed with every process in its group, including a child that ignores TERM, and reported as 124 |
+| Killed smoke | A smoke that dies on signal N is reported as 128 plus N |
+| Output | The full base commit, the line `Jobs: N. Timeout: S seconds.` with the values in force, then one Markdown row a smoke in name order, beginning ``| `scripts/NAME` | EXIT |`` |
+| Exit | 0 when the baseline completes, whatever the smokes returned. 2 with a reason on stderr and no table for a bad REPO, no frozen smoke, a jobs or timeout value that is not a positive integer, or an unknown option. 1 with the reason on stderr, no table and no traceback when the clone or a checkout fails, or a smoke cannot be started or its result collected |
+| Interrupt | On INT or TERM: kill the running smokes and their groups, remove every temporary path, print no table and exit 130 or 143 (or die on that same signal) |
 
 ## Constraints
 
@@ -105,17 +107,18 @@ Do not read anything else unless you need to; keep your context lean.
 Seat for criteria 1 to 3: both. Command: `bash scripts/batch-preparation-scripts-contract-smoke.sh CASE`, exit 0.
 
 1. P-20261219-4444: cases `hold_reported`, `hold_with_unknown_spend`, `no_hold_unchanged` and `hold_unreadable`, one row or more each of the first table.
-2. P-20261218-8819: cases `baseline_selects_and_isolates`, `baseline_bounds_jobs`, `baseline_times_out` and `baseline_refuses`, for the second table.
+2. P-20261218-8819: cases `baseline_selects_and_isolates`, `baseline_bounds_jobs`, `baseline_times_out`, `baseline_reports_a_signal`, `baseline_clone_fails`, `baseline_interrupted` and `baseline_refuses`, for the second table.
 3. Both proposals: case `skill_names_both`.
 4. Both seats run every other Check and each exits 0. The three headroom smokes show the report is unchanged where no hold exists.
-5. The verifier runs `git diff <dispatch-base-sha>` with the recorded SHA and confirms that only the Scope files changed, that the runbook clause is there, that the hold is only read, that the baseline script stops a whole process group on timeout and uses none of the barred commands, and that its temporary clone and homes are removed on a normal exit and on a refusal.
+5. The verifier runs `git diff <dispatch-base-sha>` with the recorded SHA and confirms that only the Scope files changed, that the runbook clause is there, that the hold is only read, that the baseline script stops a whole process group on timeout and uses none of the barred commands, and that its temporary checkouts and homes are removed on a normal exit and on a refusal. Three rows are judged by reading, not by a case: a smoke that cannot be started, a result that cannot be collected, and a checkout that fails after the first clone each end in exit 1 with no table and no process or path left behind.
 
 ## Contract test
 
 - **Test file:** `scripts/batch-preparation-scripts-contract-smoke.sh`
-- **Assertions digest:** `sha256:1d086f633fe307702e3c350d80adfd75c333a9508cd820ed8d73aa59779eb943`
-- **Oracle proof:** At `bd5202ad` the test exits 1 at `hold_reported: held: operator_hold is None`. Run alone, `hold_with_unknown_spend` and `hold_unreadable` fail because the hold is not read, the four baseline cases at `scripts/batch-baseline.sh is missing`, and `skill_names_both` at the unnamed script. `no_hold_unchanged` is a control and passes. A throwaway stand-in passed all nine cases. Twenty-one single-change mutants each failed the intended case, among them a key printed with no hold, a due cutoff read as scheduled, marker-carrying scripts selected, the working tree run instead of the commit, a shared home, `--jobs` ignored, and a timeout that killed only the shell.
-- **Residual risk:** The fixtures are small. The script is not run over the full suite here, because that takes the host for a long time; the parent's next baseline is its first full use. Cleanup after an interrupt is not tested.
+- **Assertions digest:** `sha256:343f16615657a2b2f77dbe93af0c3610d9cecefe78a85c5f6121063d30526181`
+- **Oracle proof:** At `bd5202ad` the test exits 1 at `hold_reported: held: operator_hold is None`. Run alone, `hold_with_unknown_spend` and `hold_unreadable` fail because the hold is not read, the seven baseline cases at `scripts/batch-baseline.sh is missing`, and `skill_names_both` at the unnamed script. `no_hold_unchanged` is a control and passes. A throwaway stand-in passed all twelve cases. Thirty-five single-change mutants each failed the intended case, among them a key printed with no hold, a due cutoff read as scheduled, marker-carrying scripts selected, the working tree run instead of the commit, a shared home or checkout, another default limit, `--jobs` ignored, a timeout that killed only the shell or sent only TERM, and an unhandled INT or TERM. Author scratch, not committed: `apply378.py` and `batch-baseline.standin.sh` (stand-in), `mut378.py`, `mut378-final.log`, `timing378.log`, `regress-final.log`.
+- **Time limits:** Re-measured on 22 December 2026 on the stand-in, three serial runs with nothing else from this author running and other lanes loading the host. One-minute load at the start of each run: 38, 67 and 109. `baseline_bounds_jobs` took 24, 25 and 25 seconds, `baseline_times_out` 15, 15 and 16, and `baseline_interrupted` 24, 23 and 23. All nine exited 0.
+- **Residual risk:** The fixtures are small. The script is not run over the full suite here, because that takes the host for a long time; the parent's next baseline is its first full use. A child that starts its own session leaves the process group and is not covered. Cleanup after KILL is not possible and not required.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, stand-in, mutants and regression rehearsal done. The parent records the cold read and usage.
 
 ## Out of scope
