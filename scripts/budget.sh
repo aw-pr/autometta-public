@@ -667,6 +667,36 @@ budget_release_hold() {
   budget_write_atomic "$1" 'del(.operator_hold)'
 }
 
+_budget_report_cap_change() {
+  local before="$1" after="$2" cap="$3" counter="$4" old new
+  old="$(jq -r --arg cap "$cap" '.[$cap]' <<<"$before")" || return 1
+  new="$(jq -r --arg cap "$cap" '.[$cap]' <<<"$after")" || return 1
+  printf '%s: %s -> %s\n' "$cap" "$old" "$new"
+  jq -r --arg cap "$cap" --arg counter "$counter" '
+    select(.[$counter] >= .[$cap]) |
+    "warning: \($cap) \(.[$cap]) is at or below \($counter) \(.[$counter]); the repo will halt at the next tick"
+  ' <<<"$after" >&2
+}
+
+# The caller holds the tick lock and has validated both flags. An empty value
+# means the operator did not ask to change that cap.
+budget_set_caps() {
+  local repo="$1" ticks="$2" failures="$3" before after
+  before="$(budget_read "$repo")" || return 1
+  budget_write_atomic "$repo" '
+    if $ticks != "" then .clock_tick_cap = ($ticks | tonumber) else . end
+    | if $failures != "" then .consecutive_failure_cap = ($failures | tonumber) else . end
+  ' --arg ticks "$ticks" --arg failures "$failures" || return 1
+  after="$(budget_read "$repo")" || return 1
+  printf 'caps for %s\n' "$repo"
+  if [[ -n "$ticks" ]]; then
+    _budget_report_cap_change "$before" "$after" clock_tick_cap clock_ticks_used || return 1
+  fi
+  if [[ -n "$failures" ]]; then
+    _budget_report_cap_change "$before" "$after" consecutive_failure_cap consecutive_failures || return 1
+  fi
+}
+
 # budget_pause_until: suspend dispatch until an epoch second, because the
 # provider refused for a limit reason rather than because anything failed.
 #

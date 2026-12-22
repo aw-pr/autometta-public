@@ -8,7 +8,9 @@ source "$script_dir/subscribers.sh"
 
 usage() {
   printf '%s\n' 'Usage: autometta hold REPO [--at UTC | --on-next-pause]' \
-    '       autometta release REPO' >&2
+    '       autometta release REPO' \
+    '       autometta caps REPO [--ticks N] [--failures N]' \
+    '       REPO is a registry name or a repo path.' >&2
   exit 2
 }
 
@@ -18,6 +20,8 @@ repo="${2:-}"
 shift 2
 state=held
 at=''
+ticks=''
+failures=''
 case "$verb" in
   hold)
     if [[ $# == 1 && "$1" == --on-next-pause ]]; then
@@ -35,8 +39,31 @@ case "$verb" in
     fi
     ;;
   release) [[ $# == 0 ]] || usage ;;
+  caps)
+    [[ $# -gt 0 ]] || usage
+    while [[ $# -gt 0 ]]; do
+      [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]{0,8}$ ]] || usage
+      case "$1" in
+        --ticks) [[ -z "$ticks" ]] || usage; ticks="$2" ;;
+        --failures) [[ -z "$failures" ]] || usage; failures="$2" ;;
+        *) usage ;;
+      esac
+      shift 2
+    done
+    ;;
   *) usage ;;
 esac
+
+if [[ "$repo" != */* && "$repo" != template ]]; then
+  entry="$(autometta_subscribers_dir)/$repo.yaml"
+  if [[ -e "$entry" ]]; then
+    if ! registered_repo="$(read_subscriber_field "$entry" repo_path)" || [[ -z "$registered_repo" ]]; then
+      printf '%s: registry entry has no repo_path: %s\n' "$verb" "$entry" >&2
+      exit 1
+    fi
+    repo="$registered_repo"
+  fi
+fi
 
 if ! budget_readable "$repo"; then
   printf '%s: missing or unreadable budget: %s\n' "$verb" "$(budget_file "$repo")" >&2
@@ -55,7 +82,9 @@ trap 'exit 1' HUP INT TERM
 budget_readable "$repo" || exit 1
 stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [[ "$state" != scheduled || "$at" > "$stamp" ]] || usage
-if [[ "$verb" == release ]]; then
+if [[ "$verb" == caps ]]; then
+  budget_set_caps "$repo" "$ticks" "$failures"
+elif [[ "$verb" == release ]]; then
   detail="$(budget_hold_detail "$repo")"
   if jq -e 'has("operator_hold")' "$(budget_file "$repo")" >/dev/null; then
     budget_release_hold "$repo"

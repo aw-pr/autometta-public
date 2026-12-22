@@ -33,6 +33,8 @@ Usage:
   autometta status
   autometta hold REPO [--at UTC | --on-next-pause]
   autometta release REPO
+  autometta caps REPO [--ticks N] [--failures N]
+    For hold, release and caps, REPO is a registry name or a repo path.
   autometta prep-start CARD [--source ROLE FAMILY FILE ...]
     Start passive preparation measurement. Repeat --source to record extra
     preparation or cold-read transcript paths (claude or codex).
@@ -47,7 +49,7 @@ Usage:
   autometta tick [--repair]
   autometta tick --reset-halt <repo-path>      # one enabled repo, keeps the spend latch
   autometta tick --reset-halt [--reset-tokens] # all enabled repos, optional token reset
-  autometta wake <enable|disable|status|acknowledge|renew> [options]  (enable accepts --lease-until UTC)
+  autometta wake <enable|disable|status|acknowledge|renew> [options]  (enable accepts --lease-until UTC and --run RUN_ID)
   autometta wake release <claude|codex> --session ID
   autometta wake limits [--set NAME=VALUE ...|--clear]
   autometta phat-controller <verb> [args]   # picture | preserve |
@@ -233,7 +235,7 @@ case "$command_name" in
   cost-tolerance)
     run_script cost-tolerance.sh "$@"
     ;;
-  hold|release)
+  hold|release|caps)
     run_script hold.sh "$command_name" "$@"
     ;;
   check-deps)
