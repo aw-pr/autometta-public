@@ -21,7 +21,7 @@
 - **Path claims:** scripts/card-test.sh, scripts/card-lint.sh, docs/dispatch-contract.md, scripts/card-test-replays-criterion-commands-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 implements a bounded change to two Python-in-bash scripts. Opus 5.6 verifies from the other family, and its host seat can start the real Codex launcher for criterion 3. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 2999c5d; findings folded in: assignment and fence cases corrected, truth values matched to dispatch, receipt and dependency behaviour specified.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 2999c5d; findings folded in at eb3ea105: assignment and fence cases corrected, truth values matched to dispatch, receipt and dependency behaviour specified.
 
 ## Surfacing concern
 
