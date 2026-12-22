@@ -83,6 +83,7 @@ spawn_verifier_for_stage() {
   sleep 7193 &
   pid=$!
   printf '%s\n' "$pid" >>"$scratch/pids"
+  printf 'Total tokens: 4321\n' >"$repo_root/state/logs/$id-verifier.log"
   state_apply_json "$repo_root/state/state.yaml" \
     '(.stages[] | select(.id == $id)).verifier_pid = $pid
      | (.stages[] | select(.id == $id)).verifier_artefact = ("state/verifiers/" + $id + ".json")' \
@@ -285,7 +286,7 @@ case_install_holds_every_tick_lock() {
   [[ -z "$(locks_left)" ]] || die "the finished install left a tick lock: $(locks_left)"
 }
 case_install_waits_then_refuses() {
-  local rc holder
+  local rc holder began took
   installer_tree busy
   subscriber alpha true
   subscriber beta true
@@ -294,12 +295,17 @@ case_install_waits_then_refuses() {
   printf '%s\n' "$holder" >>"$scratch/pids"
   mkdir "$lab/repos/beta/state/.tick.lock"
   printf '%s\n' "$holder" >"$lab/repos/beta/state/.tick.lock/pid"
-  rc="$(AUTOMETTA_INSTALL_LOCK_WAIT_SECONDS=2 install_rc)"
+  began="$(date +%s)"
+  rc="$(AUTOMETTA_INSTALL_LOCK_WAIT_SECONDS=6 install_rc)"
+  took=$(($(date +%s) - began))
   [[ "$rc" != 0 && ! -s "$lab/calls" ]] || die "with a tick running in beta the install exited $rc and ran: $(tr '\n' ' ' <"$lab/calls")"
   grep -q "$lab/repos/beta" "$lab/out" || die "the refusal does not name the busy subscriber: $(tail -n 1 "$lab/out")"
   [[ "$(cat "$lab/repos/beta/state/.tick.lock/pid" 2>/dev/null)" == "$holder" ]] || die "the refused install removed the running tick's lock"
   [[ ! -e "$lab/repos/alpha/state/.tick.lock" ]] || die "the refused install kept alpha's lock"
-  # The wait is real: a tick that ends inside it lets the install through.
+  # A second of rounding below; above, room for a busy host but not for the
+  # default of 120.
+  (( took >= 5 && took < 90 )) || die "told to wait 6 seconds, the install refused after $took"
+  # A tick that ends inside it lets the install through.
   ( sleep 2; rm -rf "$lab/repos/beta/state/.tick.lock" ) &
   rc="$(AUTOMETTA_INSTALL_LOCK_WAIT_SECONDS=30 install_rc)"
   wait $! 2>/dev/null || true
@@ -328,6 +334,7 @@ case_install_dry_run_takes_no_lock() {
 untouched() {
   [[ "$(bd .halted)" == false && "$(bd .consecutive_failures)" == 0 ]] || die "$1 halted the repo or counted a failure"
   [[ "$(bd .clock_ticks_used)" == "$2" ]] || die "$1 charged a work tick ($2 -> $(bd .clock_ticks_used))"
+  [[ "$(bd .idle_ticks_used)" == "$3" ]] || die "$1 did not charge one idle tick a fire ($(bd .idle_ticks_used), not $3)"
 }
 case_battery_holds_a_gui_worker() {
   new_repo battery-worker true
@@ -337,26 +344,31 @@ case_battery_holds_a_gui_worker() {
   tick
   [[ "$(st .status)" == pending && -z "$(st .started_at)" ]] || die "a GUI worker started on battery with sleep enabled (status '$(st .status)')"
   [[ ! -e "$(worktree_path_for_stage "$repo" "$id")" ]] || die "the hold cut a run worktree"
-  untouched "the hold" 0
+  untouched "the hold" 0 2
   grep -F "$id" "$log_file" | grep -qi battery || die "no tick-log line names the stage and the battery"
   power 'AC Power' 1
   tick
   started "back on AC power the worker did not start"
 }
 case_battery_holds_a_gui_verifier() {
-  local used
+  local used idle
   new_repo battery-verifier true
   power 'AC Power' 1
   tick
   started "setup: the worker was not dispatched"
   worker_done
   power 'Battery Power' 1
-  tick
   used="$(bd .clock_ticks_used)"
+  idle="$(bd .idle_ticks_used)"
+  # This fire also collects the finished worker, so it did work.
+  tick
+  [[ -z "$(st .worker_pid)" ]] || die "setup: the first held fire did not collect the worker"
+  [[ "$(bd .clock_ticks_used)" == $((used + 1)) && "$(bd .idle_ticks_used)" == "$idle" ]] \
+    || die "a held fire that collected the worker was not charged as one work tick (work $used -> $(bd .clock_ticks_used), idle $idle -> $(bd .idle_ticks_used))"
   tick
   [[ -z "$(st .verifier_pid)" && "$(st .status)" == in_progress ]] || die "a GUI verifier started on battery with sleep enabled (status '$(st .status)')"
   [[ "$(st '.verifier_attempts')" =~ ^0?$ && -z "$(st .verifier_started_at)" ]] || die "the hold spent a verifier attempt"
-  untouched "the hold" "$used"
+  untouched "the hold" "$((used + 1))" "$((idle + 1))"
   power 'AC Power' 1
   verifying "back on AC power the verifier did not start"
   [[ "$(st .verifier_attempts)" == 1 ]] || die "the released verifier is attempt $(st .verifier_attempts), not 1"
@@ -438,9 +450,11 @@ case_slept_verdict_is_set_aside_once() {
   [[ "$(st .verifier_attempts)" =~ ^0?$ ]] || die "the set-aside verdict spent verifier attempt $(st .verifier_attempts)"
   [[ "$(bd .halted)" == false && "$(bd .consecutive_failures)" == 0 ]] || die "the set-aside verdict halted the repo or counted a failure"
   [[ ! -e "$repo/state/verifiers/$id.json" ]] || die "the set-aside verdict is still where the tick collects verdicts"
-  kept="$(find "$aside" -type f 2>/dev/null)"
+  kept="$(find "$aside" -type f 2>/dev/null || true)"
   [[ -n "$kept" && "$(shasum -a 256 <"$kept")" == "$written" ]] || die "the verdict was not kept unchanged as one file under state/uat/$id/host-sleep"
   [[ "$(jq -s '[.[] | select(.stage_id == "'"$id"'" and .role == "verifier")] | length' "$repo/state/cost-log.jsonl")" == 1 ]] || die "the verifier that ran was not costed exactly once"
+  [[ "$(jq -s '[.[] | select(.stage_id == "'"$id"'" and .role == "verifier") | .total_tokens] | add' "$repo/state/cost-log.jsonl")" == 4321 && "$(bd .tokens_spent)" == 4321 ]] \
+    || die "the 4321 tokens the verifier used are not all charged (cost log $(jq -c 'select(.role == "verifier") | .total_tokens' "$repo/state/cost-log.jsonl"), budget $(bd .tokens_spent))"
   grep -F "$id" "$log_file" | grep -qi 'slept' || die "no tick-log line says the host slept during $id"
   [[ "$(cat "$work/work.txt")" == 'finished work' ]] || die "the candidate changed"
   # A fresh verifier judges the same candidate. If the host sleeps again the
@@ -452,6 +466,57 @@ case_slept_verdict_is_set_aside_once() {
   tick
   [[ "$(st .status)" == verifier_failed ]] || die "the second slept verdict was not judged (status '$(st .status)')"
   [[ "$(find "$aside" -type f | wc -l | tr -d ' ')" == 1 && -f "$repo/state/verifiers/$id.json" ]] || die "the second slept verdict was set aside as well"
+  # A requeue starts another worker, and its verdict has its own chance.
+  "$root/scripts/requeue-stage.sh" "$repo" "$id" >>"$log_file" 2>&1 || die "setup: requeue failed: $(last_log)"
+  : >"$FIXTURE_POWER/log"
+  tick
+  started "setup: the requeued worker was not dispatched"
+  worker_done
+  verdict FAIL environment implementation
+  sleep_rows sleep 1800
+  tick
+  [[ "$(st .status)" == in_progress && "$(find "$aside" -type f | wc -l | tr -d ' ')" == 2 ]] \
+    || die "after a new worker dispatch the first slept verdict was not set aside (status '$(st .status)')"
+}
+# Intake can rewrite a verdict before it is judged. Here a criterion that was
+# not judged turns a claimed PASS into a FAIL.
+rewritten() {
+  jq '.overall = "PASS" | .criteria[1] |= {id, name, verdict: "NOT JUDGED", evidence: "no time"}' "$repo/state/verifiers/$id.json" >"$scratch/claimed"
+  cat "$scratch/claimed" >"$repo/state/verifiers/$id.json"
+  python3 -c 'import os, sys; os.utime(sys.argv[1], (int(sys.argv[2]),) * 2)' "$repo/state/verifiers/$id.json" "$((now - 300))"
+}
+case_rewritten_verdict_keeps_its_time() {
+  local kept
+  judged rewritten true FAIL environment implementation
+  rewritten
+  sleep_rows sleep 1800
+  tick
+  kept="$(find "$aside" -type f 2>/dev/null || true)"
+  [[ -n "$kept" ]] || die "a rewritten slept verdict was not set aside (status '$(st .status)')"
+  jq -e '.overall == "FAIL" and .criteria[0].failure_class == "environment" and .criteria[1].verdict == "NOT JUDGED"' "$kept" >/dev/null \
+    || die "the file kept is not the verdict as judged: $(jq -c . "$kept")"
+  cmp -s "$scratch/claimed" "$repo/state/verifiers/$id.as-written.json" || die "the verifier's own bytes were lost"
+  # The host slept after the verifier wrote and before the tick collected.
+  judged rewritten-late true FAIL environment implementation
+  rewritten
+  sleep_rows sleep 60
+  tick
+  [[ ! -e "$aside" && "$(st .status)" == verifier_failed ]] || die "a sleep after the verdict was written counted, because intake rewrote the file (status '$(st .status)')"
+}
+case_repair_verdicts_stand() {
+  local row filter
+  # Each excluded alone. Their integrity checks are other cards' contracts.
+  guard_reassessment() { return 0; }
+  for row in reassessed open-loop; do
+    judged "repair-$row" true FAIL environment PASS
+    filter='.reassessment = {candidate:$c, verifier_floor:0}'
+    [[ "$row" == reassessed ]] || filter='.fixer_round = 1 | .fix_loop = {state:"open", opened_at:"2026-01-01T00:00:00Z", rounds_limit:3, allowance_tokens:9000000, spend_tokens:0, reason:null, cost_offset:0, failure_streaks:{}}'
+    state_apply_json "$yaml" "(.stages[] | select(.id == \$id)) |= ($filter)" --arg id "$id" --arg c "$(git -C "$work" rev-parse HEAD)"
+    sleep_rows sleep 1800
+    tick
+    [[ ! -e "$aside" && "$(shasum -a 256 <"$repo/state/verifiers/$id.json")" == "$written" ]] || die "$row: the verdict was set aside"
+    [[ "$(st .status)" == verifier_failed && "$(st .verifier_attempts)" == 1 ]] || die "$row: the verdict was not judged (status '$(st .status)', attempts $(st .verifier_attempts), tick log: $(last_log))"
+  done
 }
 case_sleep_outside_the_run_is_ignored() {
   judged outside true FAIL environment PASS
@@ -482,9 +547,10 @@ case_other_verdicts_stand() {
 }
 
 risks=(yq-one-miss-does-not-halt yq-separate-misses-do-not-halt install-holds-every-tick-lock
-  install-waits-then-refuses battery-holds-a-gui-worker battery-holds-a-gui-verifier slept-verdict-is-set-aside-once)
+  install-waits-then-refuses battery-holds-a-gui-worker battery-holds-a-gui-verifier slept-verdict-is-set-aside-once
+  rewritten-verdict-keeps-its-time)
 controls=(yq-two-misses-halt install-failure-releases-locks install-dry-run-takes-no-lock
-  other-starts-are-not-held sleep-outside-the-run-is-ignored other-verdicts-stand)
+  other-starts-are-not-held sleep-outside-the-run-is-ignored other-verdicts-stand repair-verdicts-stand)
 selected=()
 for case_id in "${risks[@]}" "${controls[@]}"; do
   if [[ -z "$only" || "$case_id" == "$only" ]]; then selected+=("$case_id"); fi
