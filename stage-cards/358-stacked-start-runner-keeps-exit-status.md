@@ -18,8 +18,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** The batch default, Sol 6.2 with Opus 5.6 from the other family. It applies only if the open decision below ends in a dispatch.
-- **Open decisions:** 1. The whole fix is inside card 206's frozen block, so the orchestrator made it in the commit that adds this card and no worker deliverable is left. Close the card on that commit after the parent's cross-family read, without a dispatch? Recommended: yes.
-- **Cold read:** pending, parent
+- **Open decisions:** none. The whole fix is inside card 206's frozen block, so the orchestrator made it in the commit that adds this card. No worker deliverable is left and the card is closed on that commit without a dispatch, after the cross-family read below.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `a34f52c6`, card and diff. No blocker: the diff changes only the runner inside card 206's block, the digest and the amendment. Two receipt wordings on card 206 corrected. Noted: the concurrency case accepts a peak between two and eight, so it does not by itself prove the limit of eight, which the diff keeps.
 - **Path claims:** scripts/stacked-start-runner-contract-smoke.sh, scripts/stacked-start-contract-smoke.sh, stage-cards/206-stacked-start.md
 
 ## Surfacing concern

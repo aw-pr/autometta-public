@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes a small change to test scaffolding. Opus 5.6 verifies it from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `a34f52c6`. No blocker. The unreadable-ledger case shows the tests work with reads denied, not that no open is attempted; the verifier's static reading of the change covers that.
 - **Path claims:** scripts/lib/test-escalation-context.py, scripts/ledger-recurrence-event-contract-smoke.sh, scripts/lesson-lookup-and-ledger-guard-contract-smoke.sh, scripts/smokes-read-a-fixture-ledger-contract-smoke.sh
 
 ## Surfacing concern
