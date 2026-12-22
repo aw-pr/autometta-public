@@ -919,6 +919,14 @@ else:
 '
 }
 
+# Call inside the controller action's subshell so the override ends with it.
+pc_use_operator_hooks() {
+  local hooks config_index="${GIT_CONFIG_COUNT:-0}"
+  hooks="$(operator_hooks_path "$1")" || return 1
+  export GIT_CONFIG_COUNT=$((config_index + 1))
+  export "GIT_CONFIG_KEY_${config_index}=core.hooksPath" "GIT_CONFIG_VALUE_${config_index}=$hooks"
+}
+
 pc_referee_collect() (
   local repo="$1" stage="$2" row="$3" card="$4" work="$5" yaml="$1/state/state.yaml"
   local round started identity trigger candidate dest ruling log_path epoch wall family tokens dispatch
@@ -936,7 +944,7 @@ pc_referee_collect() (
   wall=$(( $(date +%s) - epoch ))
   family="$(agent_family_for_identity "$identity")"
 
-  local result="" reason="" status=refused plan fixer step hooks config_index diagnostics referee_exit=null
+  local result="" reason="" status=refused plan fixer step diagnostics referee_exit=null
   diagnostics="$(mktemp -d)" || return 1
   trap 'rm -rf "$diagnostics"' EXIT
   if [[ ! -e "$repo/$ruling" && ! -L "$repo/$ruling" ]]; then
@@ -959,10 +967,7 @@ pc_referee_collect() (
     [[ -n "$fixer" ]] || fixer="$(sed -n 's/^- \*\*Fixer:\*\* //p' "$card" | head -1)"
     [[ -n "$fixer" ]] || fixer="$(sed -n 's/^- \*\*Worker:\*\* //p' "$card" | head -1)"
     step="$(fixer_step_up_identity "$fixer")"
-    hooks="$(operator_hooks_path "$repo")" || return 1
-    config_index="${GIT_CONFIG_COUNT:-0}"
-    local -x GIT_CONFIG_COUNT=$((config_index + 1))
-    local -x "GIT_CONFIG_KEY_${config_index}=core.hooksPath" "GIT_CONFIG_VALUE_${config_index}=$hooks"
+    pc_use_operator_hooks "$repo" || return 1
     if ! plan="$(pc_reassessment_locked recovery-plan "$repo" "$stage" 2>"$diagnostics/error")"; then
       reason="$(cat "$diagnostics/error")"
     elif ! result="$(python3 -B "$script_dir/lib/referee.py" apply "$repo" "$stage" "$work" "$card" "$step" <<<"$plan" 2>"$diagnostics/error")"; then
@@ -1002,6 +1007,29 @@ pc_referee_collect() (
     failed/*) return 1 ;;
     */park) return 3 ;;
   esac
+)
+
+pc_approve_amendment_locked() (
+  local repo="$1" stage="$2" round="$3" note="$4" journal card work plan candidate decision
+  journal="$(pc_journal_decision "$repo" approve-amendment "$stage" "$note" "referee round $round" \
+    "record approval and prepare an evidence decision for reassessment")" || return 1
+  trap 'pc_journal_outcome "$repo" "$journal" refused "could not approve referee round $round"' EXIT
+  candidate="$(python3 -B "$script_dir/lib/referee.py" parked-candidate "$repo" "$stage" "$round")" || return 3
+  python3 -B "$script_dir/lib/repair_activity.py" check-owner "$repo" "$stage" || return 3
+  plan="$(pc_reassessment_locked recovery-plan "$repo" "$stage")" || return 3
+  card="$(stage_card_for_id "$repo" "$stage")" || return 3
+  work="$(worktree_path_for_stage "$repo" "$stage")" || return 3
+  if [[ -e "$work" || -L "$work" ]]; then
+    reassessment_tree_matches "$repo" "$stage" "$candidate" || {
+      echo "run worktree differs from the preserved commit" >&2; return 3;
+    }
+  fi
+  pc_use_operator_hooks "$repo" || return 1
+  decision="$(python3 -B "$script_dir/lib/referee.py" approve-amendment "$repo" "$stage" "$card" "$round" \
+    "$note" "$PC_AGENT_IDENTITY" "$(pc_controller_trailers)" <<<"$plan")" || return 3
+  trap - EXIT
+  pc_journal_outcome "$repo" "$journal" acted "approved referee round $round; decision at $decision" || return 1
+  printf '%s\n' "$decision"
 )
 
 pc_referee_locked() (
@@ -2206,6 +2234,8 @@ exactly what it is asked for.
   recovery-plan <repo> <stage-id>       print an episode-bound JSON decision form
   fix <repo> <stage-id> [brief-file]    dispatch a fixer on the preserved commit
   referee <repo> <stage-id> [trigger [verdict]] dispatch or collect a referee ruling
+  approve-amendment <repo> <stage-id> <round> --note TEXT
+                                        record operator approval of a parked amendment
   referee-flags <repo> [--since TIME]   list flagged rulings as JSON lines
   fix-collect <repo> <stage-id>         collect the finished fixer round
   reassess <repo> <stage-id> <json>     verify a preserved or repaired candidate
@@ -2262,6 +2292,13 @@ pc_main() {
       referee_repo="$(cd "$1" && pwd -P)" || return 2
       shift
       pc_with_repair_lock pc_referee_locked "$referee_repo" "$@"
+      ;;
+    approve-amendment)
+      [[ $# == 5 && "$4" == --note && "$5" =~ [^[:space:]] ]] || { usage >&2; return 2; }
+      validate_stage_id "$2" || return 2
+      local approval_repo
+      approval_repo="$(cd "$1" && pwd -P)" || return 2
+      pc_with_repair_lock pc_approve_amendment_locked "$approval_repo" "$2" "$3" "$5"
       ;;
     referee-flags)
       [[ $# == 1 || ( $# == 3 && "$2" == --since ) ]] || return 2

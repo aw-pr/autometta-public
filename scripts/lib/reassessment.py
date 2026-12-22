@@ -314,14 +314,15 @@ def check_deadline(decision):
 
 def check_referee_decision(repo, stage, card, state, row, decision, previous_card, current):
     # The flag and the ruling bind the exact card appendix and candidate.
-    from referee import checked_dispatch, round_path, plain_path, ruling_section, validate_ruling
+    from referee import checked_dispatch, parked_card, round_path, plain_path, ruling_section, validate_ruling
     ref = decision["referee"]
     require(isinstance(ref, dict) and not row.get("referee_pid"), "collect the referee before reassessment")
     record, flags = checked_dispatch(repo, stage, card, state, row, collected=True)
     folder = round_path(repo, stage, ref["round"])
     path = plain_path(folder, "ruling.json")
     require(ref["ruling"] == str(path.relative_to(repo)), "referee ruling is outside its round")
-    data = contents(path)
+    raw = path.read_bytes()
+    data = json.loads(raw)
     validate_ruling(data)
     kind = data["kind"]
     binding = decision["episode"]
@@ -343,13 +344,24 @@ def check_referee_decision(repo, stage, card, state, row, decision, previous_car
     if kind == "reverify":
         require(not flags, "unexpected hand-back flag for reverify")
         return current
-    if kind == "amend":
-        require(dispatch["referee_authority"] == "decide-and-flag" and
-                ref.get("reads_after") == data["amendment"]["reads_after"], "unapproved referee amendment")
     expected = dict(stage_id=stage, round=ref["round"], kind=kind, criteria=data["criteria"], old_digest=old,
                     new_digest=new, meaning_changed=kind == "amend", candidate=decision["candidate"], ruling=ref["ruling"])
+    parked = kind == "amend" and dispatch["referee_authority"] == "park"
+    if kind == "amend":
+        require(ref.get("reads_after") == data["amendment"]["reads_after"], "unapproved referee amendment")
+        if parked:
+            require("test_file" not in data and old == new and isinstance(ref.get("approval"), dict),
+                    "unapproved referee amendment")
+            original, approval = parked_card(repo, card, dispatch, data, ref["ruling"], sha(raw))
+            require(approval == ref["approval"], "approval differs from the card")
+            expected["approval"] = approval
+        else:
+            require(dispatch["referee_authority"] == "decide-and-flag" and "approval" not in ref,
+                    "unapproved referee amendment")
     require(len(flags) == 1 and all(flags[0].get(k) == v for k, v in expected.items()),
             "referee ruling lacks its hand-back flag")
+    if parked:
+        return original
     section = "\n\n" + ruling_section(data, old, new, ref["ruling"]) + "\n"
     require(current.endswith(section), "card differs from the flagged referee ruling")
     return current[:-len(section)]
@@ -373,14 +385,8 @@ def fixer_round_record(decision, archive):
                 decision_digest=archive.name)
 
 
-def validate_decision(repo, stage, card, state, row, decision, binding, archive):
-    require(decision["episode"] == binding, "stale episode; inspect this failure again")
-    check_deadline(decision)
-    route = decision["route"]
-    require(route in ("evidence", "repair", "oracle"), "choose evidence, repair or oracle after diagnosis")
-    for key in ("diagnosis", "evidence"):
-        require(isinstance(decision[key], str) and decision[key].strip(), "missing " + key)
-    candidate, preserved = decision["candidate"], binding["preserved"]
+def check_preserved(repo, stage, row, binding, candidate):
+    preserved = binding["preserved"]
     for commit in (preserved, candidate, row.get("dispatch_base_tip")):
         require(isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit), "missing exact commit")
         require(git(repo, "rev-parse", commit + "^{commit}").decode().strip() == commit, "invalid commit")
@@ -396,6 +402,18 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
         start = dt.datetime.fromisoformat(binding["worker_started"].replace("Z", "+00:00"))
         require(int(git(repo, "show", "-s", "--format=%ct", preserved)) >= int(start.timestamp()),
                 "preserved commit predates this worker")
+
+
+def validate_decision(repo, stage, card, state, row, decision, binding, archive):
+    require(decision["episode"] == binding, "stale episode; inspect this failure again")
+    check_deadline(decision)
+    route = decision["route"]
+    require(route in ("evidence", "repair", "oracle"), "choose evidence, repair or oracle after diagnosis")
+    for key in ("diagnosis", "evidence"):
+        require(isinstance(decision[key], str) and decision[key].strip(), "missing " + key)
+    candidate, preserved = decision["candidate"], binding["preserved"]
+    check_preserved(repo, stage, row, binding, candidate)
+    previous = row.get("reassessment") or {}
     require((route == "evidence") == (candidate == preserved), "route and candidate delta disagree")
     rel = str(card.relative_to(repo))
     previous_card = (repo / previous["archive"] / "card.md").read_text() if previous else git(
@@ -683,6 +701,9 @@ def verifier_context(work, stage):
                    f"Previous digest: {ref['old_digest']}. Current digest: {ref['new_digest']}.\n")
         if ref["kind"] == "amend":
             referee += f"Amended reading: {ref['reads_after']}\n"
+            if "approval" in ref:
+                approval = ref["approval"]
+                referee += f"The operator approved this amendment at {approval['at']}. Operator's words: {approval['note']}\n"
         referee += corrected_contract_notice(work, stage, row, archive, decision)
         referee += "FAIL the stage if this change removes anything the card's Objective asks for.\n"
     return (f"\n## Independent reassessment\nCandidate {record['candidate']}. "
