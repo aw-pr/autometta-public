@@ -142,3 +142,7 @@ Both seats run all Checks from the checkout root. Colours describe the base. Req
 ## Family-specific notes
 
 Everything runs offline in temporary directories. No Check needs the process table: the timeout case looks for a file the child would have written.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-22T20:00:45Z on base b6d23b26c92132784957eb23c1ea001399fd2d20. Fixed from 406bdc7786e9f56a3ae887332aed63bdb80abf15 (wip/378-batch-preparation-scripts-attempt-1) in f39668420c6c373861ae0e76d3f7f054d116244c. Darwin killpg(SIGKILL) can raise EPERM when the group consists of unreaped dead processes. run_child allowed that cleanup error to override the smoke or Git subprocess result, aborting collection. The shared finally block now tolerates Darwin EPERM specifically, still attempts SIGKILL and waits for the leader, and propagates other permission errors.. Evidence in state/uat/378-batch-preparation-scripts/fix/1/evidence.md.
