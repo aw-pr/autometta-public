@@ -41,10 +41,12 @@ printf '%s\\n' "$name"
 TMUX = """#!/bin/bash
 printf '%s\\n' "$*" >> "$FIXTURE/tmux"
 if [[ $# == 3 && "$1 $2" == "has-session -t" && "$3" == "="* ]]; then
-  [[ -e "$FIXTURE/sessions/${3#=}" ]]
+  [[ -e "$FIXTURE/sessions/${3#=}" ]] || exit 1
+  [[ "$3" != =vanish-* ]] || rm "$0"
 elif [[ $# == 4 && "$1 $2 $3" == "capture-pane -p -t" && "$4" == "="*":" ]]; then
   name="${4#=}"; name="${name%:}"
   [[ -e "$FIXTURE/sessions/$name" ]] || { echo "can't find pane: $4" >&2; exit 1; }
+  [[ "$name" != slow-* ]] || read -r -t 30 -u 3 3<>"$FIXTURE/silent" || true
   cat "$FIXTURE/panes/${name%%-orch-*}"
   [[ "$name" != unread-* ]]
 else
@@ -85,6 +87,8 @@ LATER = """\
  ❯ No, exit
    Yes, I trust this folder and its repository
 """
+# Codex's words as they stand in the installed program (0.179.0). Nobody has seen
+# them on a screen, so only the case codex-prompt uses them.
 CODEX = """\
  Trust this folder?
 
@@ -122,6 +126,7 @@ class Fleet:
             (self.bin / name).chmod(0o755)
         for name in ("launches", "tmux", "yq"):
             (folder / name).touch()
+        os.mkfifo(folder / "silent")
         real = shutil.which("yq")
         need(real, "yq is not on PATH")
         kept = {key: value for key, value in os.environ.items() if not key.startswith(
@@ -214,6 +219,8 @@ def run_chat(new):
     add("idle", "none +1 run", "keep", RUN_WHY, False, stages=[stage("01-a", RUN, "completed")])
     add("off", "none +1 run", "keep", RUN_WHY, enabled=False)
     fleet.own(f'{add("pair", "none +2 run", "keep", RUN_WHY, False, stages=both)}#{OLD}', "chat-cccc-3", "codex")
+    # The picture is silent about a blocked stage with no escalation, once the repo has a run slot.
+    add("quiet", "none +1 run", "keep", RUN_WHY, False, stages=[stage("00-z", OLD, "verifier_failed"), stage("01-a", RUN)])
     broken = add("broken", "none +1 run", "keep", RUN_WHY, False)
     (broken / "state/state.yaml").write_text("stages: [\n")
     fleet.escalate(add("asked", "none +1 run", "keep", RUN_WHY, False, stages=[
@@ -273,56 +280,90 @@ def no_run_chat(new):
     need(not fleet.lines("yq"), "a plan with no live run chat read a queue")
 
 
-def trust(new):
-    """What a launch says about a chat that has not got past its trust prompt."""
-    fleet = new()
-    waiting = dict(fresh=CLAUDE, narrow=NARROW.encode() + b"\xff\n", later=LATER, odd=CLAUDE, codex=CODEX)
-    # Half a prompt is a chat quoting it. A pane that is empty or cannot be read says nothing.
-    half = "\n ⏺ The brief quotes: "
-    calm = dict(chat=CHAT, answer=CHAT + half + "Yes, I trust this folder", question=CHAT + half + "a project you created or one you trust?",
-                title=CHAT + half + "Trust this folder?", body=CHAT + half + "Codex can read, edit, and run files here", blank="", unread=CLAUDE)
-    for name, pane in {**waiting, **calm, "gone": CLAUDE}.items():
-        fleet.repo(name, stage("01-a", RUN), pane=pane)
-    fleet.repo("standing", stage("01-a", RUN), pane=CLAUDE)
-    (fleet.folder / "sessions/standing-orch-cl").touch()
+HALF = CHAT + "\n ⏺ The brief quotes: "
 
-    def launch(*names):
-        done = fleet.spinup("--launch", "--watcher", "w", *names)
-        said = {}
+
+class Launches:
+    """Launch chats that show the given panes and read what the script says of each."""
+
+    def __init__(self, fleet, panes):
+        self.fleet = fleet
+        for name, pane in panes.items():
+            fleet.repo(name, stage("01-a", RUN), pane=pane)
+
+    def launch(self, *names):
+        done, said = self.fleet.spinup("--launch", "--watcher", "w", *names), {}
         for line in done.stdout.splitlines():
             fields = line.split("\t")
             if fields[0] in ("started", "waiting for trust"):
                 said[fields[1]] = [fields[0], *fields[2:]]
         return done, said
 
-    def reads():
-        return [line for line in fleet.lines("tmux") if not line.startswith("has-session ")]
+    def reads(self):
+        return [line for line in self.fleet.lines("tmux") if not line.startswith("has-session ")]
 
-    def brief(name):
-        found = sorted((fleet.home / "fleet/briefs").glob(f"*Z-{name}.md"))
+    def brief(self, name):
+        found = sorted((self.fleet.home / "fleet/briefs").glob(f"*Z-{name}.md"))
         need(len(found) == 1, f"{name} has {len(found)} briefs, expected one")
         return f"brief {found[0]}"
 
-    done, said = launch("fresh")
-    need(said.get("fresh") == ["waiting for trust", "fresh-orch-cl", "tmux attach -t fresh-orch-cl", brief("fresh")],
-         f"a chat at the trust prompt of 18 December is reported as {said.get('fresh')}")
-    need(done.returncode == 1, f"a launch whose only chat waits for trust exited {done.returncode}, expected 1")
-    need(reads() == ["capture-pane -p -t =fresh-orch-cl:"], f"beyond has-session the launch called tmux with {reads()}")
+    def all_wait(self, sessions, *others):
+        done, said = self.launch(*sessions, *others)
+        for name, session in sessions.items():
+            name = name.split(":")[0]
+            need(said.get(name) == ["waiting for trust", session, f"tmux attach -t {session}", self.brief(name)],
+                 f"the {name} pane's trust prompt is reported as {said.get(name)}")
+        need(len(said) == len(sessions) and done.returncode == 1, f"a launch with chats waiting for trust exited {done.returncode}, expected 1")
+        need(sorted(self.reads()) == sorted(f"capture-pane -p -t ={session}:" for session in sessions.values()),
+             f"beyond has-session the launch called tmux with {self.reads()}")
+        return done
 
-    done, said = launch(*calm)
-    need(said == {name: ["started", f"{name}-orch-cl", brief(name)] for name in calm},
-         f"chats that are not at a trust prompt are reported as {said}")
-    need(done.returncode == 0 and not done.stderr, f"a launch with no chat waiting exited {done.returncode}")
+    def all_start(self, *names):
+        done, said = self.launch(*names)
+        for name in names:
+            need(said.get(name) == ["started", f"{name}-orch-cl", self.brief(name)],
+                 f"{name}, not known to be at a trust prompt, is reported as {said.get(name)}: {(done.stderr.strip().splitlines() or [''])[-1]}")
+        need(done.returncode == 0 and not done.stderr, f"a launch with no chat waiting exited {done.returncode}")
 
-    done, said = launch("narrow", "later", "odd", "codex:codex", "gone", "standing")
-    sessions = dict(narrow="narrow-orch-cl", later="later-orch-cl", odd="odd-orch-cl-2", codex="codex-orch-cxa")
-    for name, session in sessions.items():
-        need(said.get(name) == ["waiting for trust", session, f"tmux attach -t {session}", brief(name)],
-             f"the {name} pane's trust prompt is reported as {said.get(name)}")
-    need(set(said) == set(sessions) and done.stderr == "died\tgone\tgone-orch-cl exited after launch\n" and done.returncode == 1,
-         "a chat that died or was already standing is not reported as before")
-    need(sorted(reads()) == sorted(f"capture-pane -p -t ={session}:" for session in sessions.values()),
-         f"beyond has-session the launch called tmux with {reads()}")
+
+def trust(new):
+    """What a launch says about a Claude Code chat that has not got past its trust prompt."""
+    fleet = new()
+    # Half a prompt is a chat quoting it. A pane that is empty or cannot be read says nothing.
+    calm = dict(chat=CHAT, answer=HALF + "Yes, I trust this folder", question=HALF + "a project you created or one you trust?",
+                blank="", unread=CLAUDE)
+    run = Launches(fleet, dict(calm, fresh=CLAUDE, narrow=NARROW.encode() + b"\xff\n", later=LATER, upper=CLAUDE.upper(),
+                               lower=CLAUDE.lower(), odd=CLAUDE, gone=CLAUDE, standing=CLAUDE))
+    (fleet.folder / "sessions/standing-orch-cl").touch()
+    run.all_wait(dict(fresh="fresh-orch-cl"))
+    run.all_start(*calm)
+    done = run.all_wait(dict(narrow="narrow-orch-cl", later="later-orch-cl", upper="upper-orch-cl", lower="lower-orch-cl",
+                             odd="odd-orch-cl-2"), "gone", "standing")
+    need(done.stderr == "died\tgone\tgone-orch-cl exited after launch\n", "a chat that died is not reported as before")
+
+
+def codex_prompt(new):
+    """The same for Codex, from its program text. Correct this case if the screen differs."""
+    calm = dict(title=HALF + "Trust this folder?", body=HALF + "Codex can read, edit, and run files here")
+    run = Launches(new(), dict(calm, codex=CODEX, loud=CODEX.upper()))
+    run.all_wait({"codex:codex": "codex-orch-cxa", "loud:codex": "loud-orch-cxa"})
+    run.all_start(*calm)
+
+
+def failed_read(new):
+    """A pane that does not answer, or a tmux that has gone, leaves the row at started."""
+    fleet = new()
+    run = Launches(fleet, dict(slow=CLAUDE, vanish=CLAUDE))
+    begun = time.monotonic()
+    run.all_start("slow")
+    need(time.monotonic() - begun < 25, "a pane that does not answer held the launch for 25 seconds")
+    # Here no other tmux may be found once the stub removes itself.
+    (fleet.bin / "python3").write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+    (fleet.bin / "python3").chmod(0o755)
+    fleet.env["PATH"] = f"{fleet.bin}:/usr/bin:/bin"
+    need(not shutil.which("tmux", path="/usr/bin:/bin"), "this case needs /usr/bin and /bin to hold no tmux")
+    run.all_start("vanish")
+    need(not (fleet.bin / "tmux").exists(), "control: the stub tmux was still there for the read")
 
 
 def skill(new):
@@ -335,13 +376,21 @@ def skill(new):
     rows = [line.split("|") for line in section("Read the plan").splitlines() if line.startswith("| `keep` |")]
     need(len(rows) == 1 and "run" in rows[0][2].split(), "the keep row does not say that a run's chat can attend the repo")
     need("`--replace NAME`" in rows[0][3], "the keep row lost --replace")
+    rows = [line.split("|") for line in section("Read the plan").splitlines() if line.startswith("| `launch` |")]
+    need(len(rows) == 1 and "run" in rows[0][2].split() and "No live owner and" not in rows[0][2],
+         "the launch row does not say that a repo with a live run chat can still need one")
+    watch = " ".join(section("Take the watch").split())
+    need("one distinct responsive owner per named repo" not in watch and "every run with work" in watch,
+         "Take the watch still asks for a single owner per repo")
+    need("`waiting for trust`" in watch and "`exists`" in watch.split("`waiting for trust`", 1)[0] and "attach command" in watch.split("`waiting for trust`", 1)[1],
+         "Take the watch does not say what to do with a chat still at its trust prompt")
     found = [part for part in section("Start the chats").split("\n\n") if "`waiting for trust`" in part]
     need(len(found) == 1 and "`started`" in found[0], "the outcomes of a launch do not include `waiting for trust`")
     for word in ("first launch", "operator", "attach"):
         need(word in found[0].split("`waiting for trust`", 1)[1], f"the text on `waiting for trust` does not mention {word!r}")
 
 
-cases = {"run-chat": run_chat, "no-run-chat": no_run_chat, "trust": trust, "skill": skill}
+cases = {"run-chat": run_chat, "no-run-chat": no_run_chat, "trust": trust, "codex-prompt": codex_prompt, "failed-read": failed_read, "skill": skill}
 if only and only not in cases:
     sys.exit(f"unknown case {only}; choose from {' '.join(cases)}")
 for case, check in cases.items():
