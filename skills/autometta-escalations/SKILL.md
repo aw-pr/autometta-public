@@ -51,7 +51,12 @@ what the loop leaves, in four forms:
 - **A referee park**: the referee returned a `park` ruling, or an `amend`
   ruling met an effective `Amendment authority` of `park`. Read its ruling under
   `state/uat/<stage>/referee/`, give the operator one recommendation, and act
-  only after their yes where a criterion or frozen test would change.
+  only after the operator's explicit yes where a criterion or frozen test would
+  change. For an approved parked amendment, run
+  `autometta phat-controller approve-amendment REPO STAGE ROUND --note TEXT`
+  with their words and the time in `--note`, then run `reassess` using the
+  returned decision. A chat attending a run under `yolo` never runs the
+  approval verb.
 - **A flagged ruling**: the controller applied a correction or tightening
   under either authority, or an amendment under `decide-and-flag`, and recorded it in
   `state/referee-flags.jsonl` (`phat-controller referee-flags REPO`). Check it
@@ -103,6 +108,12 @@ models, chats or run IDs does not reset the same stage allowance.
 When the operator leaves the chat to attend a run alone, the `yolo` skill
 governs: it keeps this policy, says which of the decisions below may be taken
 without them, and parks the rest.
+
+When a fleet watcher is attending your run, keep the chat free to take wakes.
+Do not open a question dialog, because it stops your wakes. Append the question
+and your recommendation to the pending escalation file. Take any action already
+inside the brief's ceilings without asking. An action outside those ceilings
+still waits for the operator's explicit yes.
 
 Whatever the harness cost you along the way (a halt, a failure it caused, a
 workaround, a signal that never came) is recorded as it happens with
@@ -166,6 +177,7 @@ the same candidate. Keep the original ruling and evidence intact.
 | Frozen test rejects a valid case | Use the disputed-test procedure in `autometta-oracle`. Choose `oracle` for an orchestrator-owned correction to the named test and its digest. |
 | Several defects, an uncertain repair scope, or missing implementation | Give a worker a diagnosed re-brief starting from the preserved work, using `autometta-requeue` and the existing attempt allowance. |
 | Requirement, threshold, permitted skips or required coverage must change, or the evidence is inconclusive | Park the disputed criterion with the smallest decision the operator must make. Record separately any genuine defects found alongside it. |
+| The operator explicitly accepts a candidate despite its FAIL | After the operator's explicit yes, run `autometta phat-controller accept REPO STAGE --waive IDS --note TEXT` with every FAIL and NOT JUDGED criterion id and their words and the time in `--note`. A standing authority is not enough. A chat attending under `yolo` never runs the verb. |
 | Quota, budget, deadline, attempt allowance or another owner prevents recovery | Wait or park under the run's standing authority. |
 
 For a repair from attempt 1 to 2, set `- **Recovery attempt:** 2` in the

@@ -455,13 +455,13 @@
           "integration": {
             "type": ["object", "null"],
             "additionalProperties": false,
-            "description": "What happened to this stage's run branch on PASS, written by tick.sh and read by scripts/status.sh and scripts/reap-worktrees.sh. Absent for a stage that has not passed, or one dispatched before worktree-per-run landed.",
+            "description": "What happened to this stage's run branch on PASS or on a FAIL the operator accepted, written by tick.sh or phat-controller.sh and read by scripts/status.sh and scripts/reap-worktrees.sh. Absent when neither has occurred, or for a stage dispatched before worktree-per-run landed.",
             "required": ["state"],
             "properties": {
               "state": {
                 "type": "string",
                 "enum": ["merged", "awaiting"],
-                "description": "merged: the run branch was fast-forwarded into base_branch and the worktree removed, nothing outstanding. awaiting: base_branch had moved since dispatch, so the commit sits on the run branch only and a person has to merge it. reap-worktrees.sh will not remove a worktree while this reads awaiting, and closes the record out to merged once the run branch is contained in base."
+                "description": "merged: the candidate was integrated into base_branch by fast-forward or merge; a FAIL the operator accepted always lands as a merge commit. Cleanup of the run worktree and branch may still be outstanding. awaiting: base_branch had moved since dispatch, so the commit sits on the run branch only and a person has to merge it. reap-worktrees.sh will not remove a worktree while this reads awaiting, and closes the record out to merged once the run branch is contained in base."
               },
               "base_branch": {
                 "type": ["string", "null"],
@@ -498,6 +498,17 @@
                 "type": ["string", "null"],
                 "format": "date-time",
                 "description": "ISO 8601 timestamp the orchestrator hand-integrated the run branch (for example after a manual rebase). Not written by tick.sh; present only where a human recorded the intervention."
+              },
+              "operator_accepted": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["waived_criteria", "note", "accepted_at"],
+                "description": "Operator waiver of the criteria left open by the bound FAIL report.",
+                "properties": {
+                  "waived_criteria": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+                  "note": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                  "accepted_at": {"type": "string", "format": "date-time"}
+                }
               },
               "note": {
                 "type": "string",
