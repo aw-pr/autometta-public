@@ -46,6 +46,14 @@ def one_rule(text, where, *patterns):
         raise ValueError(f"{where} has no single rule covering all parts; the closest lacks {best}")
 
 
+def in_order(*headings):
+    """The sections with these headings follow one another in this order."""
+    titles = re.findall(r"(?m)^## (.*)$", skill)
+    places = [next((n for n, title in enumerate(titles) if re.search(h, title, re.I)), -1) for h in headings]
+    if -1 in places or places != sorted(places):
+        raise ValueError(f"the sections {headings} are missing or out of order")
+
+
 def linked(text, where, heading):
     """A Markdown link in text resolves to the one section with that heading."""
     section(skill, heading)
@@ -59,6 +67,7 @@ def linked(text, where, heading):
 def case_sections_linked():
     for heading in (r"^browser cases$", r"^timed cases$", r"^reference builds$"):
         linked(step(4), "step 4", heading)
+        in_order(r"^procedure$", heading, r"disputes the test$")
 
 
 def browser(*patterns):
@@ -114,13 +123,13 @@ def case_gpu_hash():  # P-20261220-1086
 
 
 def case_same_run_base():  # P-20261219-f0ab
-    timed(r"\bbase\b", r"same run", r"absolute|literal", r"seat priority", r"taskpolicy -c utility")
+    timed(r"\bbase\b", r"same run", r"\bratio (to|against)\b", r"baseline", r"literal on the card", r"\b(never|not)\b", r"absolute", r"seat priority", r"taskpolicy -c utility")
     timed(r"fixed wait", r"state", r"timing literal")
     timed(r"passing reference", r"browser contract", r"seat priority", r"before")
 
 
 def case_idle_wait():  # P-20261220-8d9e
-    timed(r"five[- ]minute", r"idle", r"before every|before each", r"first")
+    timed(r"five[- ]minute", r"idle", r"before every|before each", r"first", r"reading", r"wait alone", r"end of a long")
 
 
 def case_verifier_decides():  # P-20261219-6e84
@@ -128,13 +137,15 @@ def case_verifier_decides():  # P-20261219-6e84
 
 
 def case_gpu_holders():  # P-20261220-ab19
-    timed(r"before", r"gpu", r"process", r"training", r"\bname\b", r"docs/lessons\.md")
+    timed(r"before", r"uptime", r"ioreg -r -c agxdeviceuserclient -d 1", r"twice", r"ten seconds", r"accumulatedgputime",
+          r"idle", r"window server", r"one second", r"training", r"\bname\b", r"paused", r"docs/lessons\.md")
+    timed(r"seat that runs", r"workspace-write", r"ioreg", r"\b(not|cannot|never)\b[^.]*\bps\b", r"process table", r"host seat")
     lessons = Path("docs/lessons.md").read_text()
     body = section(lessons, r"shared-host")
     if re.search(r"headless gotcha", next(line for line in lessons.splitlines()
                                           if re.match(r"## .*shared-host", line, re.I)), re.I):
         raise ValueError("the shared-host lesson is numbered as a headless gotcha")
-    one_rule(body, "the shared-host lesson", r"2026-12-20", r"1\.9", r"training", r"load")
+    one_rule(body, "the shared-host lesson", r"2026-12-20", r"15:22z", r"17:31z", r"1\.9", r"training", r"load", r"\bpaus")
     one_rule(body, "the shared-host lesson", r"before", r"gpu", r"\bname\b", r"timed cases")
 
 
