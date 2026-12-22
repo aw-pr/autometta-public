@@ -648,3 +648,15 @@ re-briefed stage that has already spent its allowance takes the
 missing-envelope path on its next mid-run limit match. Clear the field by hand
 if a fresh allowance is wanted. `scripts/limit-refusal-keeps-work-smoke.sh`
 covers it.
+
+## Shared-host GPU contention
+
+On 2026-12-20, while preparing emergence-lab card 215, every frame-time
+reading from 15:22Z to 17:31Z was about 1.9 times slow. The quiet check read
+the load and checked for other headless browsers, and a local training run on
+the same GPU showed in neither. The operator found the cause by pausing that
+run.
+
+Before each timed suite, the seat running it must check the GPU for active
+processes and name any that exceed the idle threshold, following the procedure
+in [Timed cases](../skills/autometta-oracle/SKILL.md#timed-cases).

@@ -145,6 +145,11 @@ exemption for a card with executable acceptance.
      replacement; on macOS `mktemp -d` lives under `/var`, which git
      reports as `/private/var`.
 
+   For cases that drive a browser, see [Browser cases](#browser-cases).
+   For cases that measure time, see [Timed cases](#timed-cases).
+   For cases that take values from a reference build, see
+   [Reference builds](#reference-builds).
+
 5. **Prove red on the base.** Run the literal test command on the pinned
    base revision before any implementation. Record the command and base SHA,
    the actual red (exit status, first failing assertion and observed reason),
@@ -201,6 +206,85 @@ misreads the test, a fixture the seat cannot reach) is recorded with
 For a setting declared tunable after landing, follow “Tuning after landing” in
 `docs/dispatch-contract.md`. Exercise the agreed run value explicitly, check
 the production range, and retain the behavioural assertions across later tuning.
+
+## Browser cases
+
+- Register listeners and response waits before the navigation, reload or
+  click that triggers the event. A listener registered afterwards can miss
+  hydration.
+- Playwright's `goto` to the current URL with only a fragment change does not
+  load a new document. Navigate through `about:blank` or call `page.reload()`,
+  and check that every load of a multi-load case started afresh.
+- New UI can capture a first-match selector such as `querySelector`. Grep
+  the frozen specs for these selectors on every class the card reuses and
+  pin the new element's document order on the card.
+- Playwright CSS locators cross open shadow roots. Read the count after the
+  component mounts and use `:visible` when a hidden duplicate is intended.
+- Computed style does not prove rendered output, since WebKit can report a
+  CSS filter on an SVG element without drawing it. Judge colour and
+  visibility from screenshot pixels in WebKit as well as Chromium, counting
+  only lit, coloured pixels. To isolate an element, hide its siblings one
+  by one and keep its ancestors.
+- When the card requires steady layout, sample the main figure's document
+  position across every changing state at each tested width.
+- Round the value passed to `fill()` on a range input to the input's step.
+  Playwright refuses a value the browser would change.
+- Start the keyboard case from its own fresh starting point before any
+  trial click, because a click moves the sequential focus position. Use real
+  Tab and Enter presses and add controls that reject skipped and invisible
+  focus.
+- Run a no-JavaScript pointer case in a fresh page with fixed banners still
+  present. Scroll the target to a reachable position and fail if it cannot
+  be clicked. Never force the click or hide the banner.
+- Before freezing an exact hash of a GPU-rendered frame, read it over at
+  least ten cold loads with other GPU work running. If any load misses,
+  freeze a pass on any of three loads or a tolerance. Record the loads read.
+
+## Timed cases
+
+- Judge speed as a ratio to the base build timed in the same run. The base
+  run serves only as the performance baseline, and the permitted ratio is
+  a literal on the card, never derived from the run. An absolute wall-clock
+  literal holds only on the host state where it was measured, so when one
+  is unavoidable, measure it at seat priority (`taskpolicy -c utility` for
+  a utility-priority seat).
+- A fixed wait before reading changing state is a timing literal too, so
+  wait for the state itself.
+- When a passing reference exists, run the whole browser contract on it
+  once at seat priority before freezing.
+- Before every timed suite, including the first, the seat that will run it
+  starts nothing for five minutes and then takes the GPU reading below, as
+  the wait alone cannot establish that the host is idle. Do not leave a
+  timed case until the end of a long GPU suite.
+- The independent verifier's run decides a timed criterion. The worker
+  records its readings as evidence. Never require both seats to pass it.
+- Before each timed suite, record `uptime`, then run
+  `ioreg -r -c AGXDeviceUserClient -d 1` (Apple silicon) twice, ten seconds
+  apart. Subtract each process's earlier `accumulatedGPUTime` (in nanoseconds)
+  from its later reading. The host is idle when no process except the window
+  server gained one second or more. Name any process that did, including a
+  local training run, and ask for it to be paused or record the reading as
+  taken on a busy host. See [the shared-host lesson](../../docs/lessons.md#shared-host-gpu-contention).
+- The seat that runs the timed suite takes the reading itself. A Codex
+  workspace-write seat can run `uptime` and `ioreg` but cannot run `ps`.
+  Assign a check needing the process table to a host seat, the orchestrator
+  or a Claude verifier.
+
+## Reference builds
+
+- Keep a worktree read-only while it is served for literals. Run mutation
+  and bite checks in a scratch copy.
+- Before drafting, compare every counter the test pins with the base at
+  every tier it covers. Explain each counter that moves. An unexplained
+  move is a defect.
+- Get one cross-family read of a non-trivial reference diff before freezing.
+  Measure whether each finding is reachable in the shipped configurations,
+  fix those that are and record the rest on the card as accepted limits with
+  their measured incidence. Scope any second read to the named fixes.
+- Agreement with a reference alone cannot establish correctness. Check a
+  region measure against the underlying maths and match a solution against
+  an independently continued one, since any exact solution can be on the
+  wrong branch.
 
 ## When a verifier disputes the test
 
