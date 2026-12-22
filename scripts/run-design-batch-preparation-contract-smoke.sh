@@ -101,7 +101,8 @@ def case_measured_basis():
 
 def case_backup_design():
     one_block(section(read(DESIGN), r"^1\. "), "section 1, backing up preparation",
-              r"back\w* up|backup", r"private", r"branch", r"docs/setup\.md", r"push")
+              r"back\w* up|backup", r"private", r"lane branch", r"own names?", r"docs/setup\.md",
+              r"git-push-check", r"\bpush\b", r"\bask\b", r"\bhold\b", r"report")
 
 
 def git(*args, cwd, ok=True):
@@ -124,8 +125,11 @@ def case_backup_commands():
     fences = re.findall(r"^```(?:sh|bash)\n(.*?)^```", text, re.M | re.S)
     require(len(fences) == 1, f"docs/setup.md backup section has {len(fences)} shell blocks, expected 1")
     work = scratch / "backup"
-    remote, main, clone = work / "private.git", work / "main", work / "clone"
-    work.mkdir()
+    remote, main, clone, stub = work / "private.git", work / "main", work / "clone", work / "bin"
+    stub.mkdir(parents=True)
+    checker = stub / "git-push-check"
+    checker.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$CHECK_LOG\"\n[ -n \"$VERDICT\" ] || exit 127\nprintf '%b\\n' \"$VERDICT\"\n")
+    checker.chmod(0o755)
     git("init", "-q", "--bare", str(remote), cwd=work)
     git("init", "-q", "-b", "dev", str(main), cwd=work)
     git("commit", "-q", "--allow-empty", "-m", "base", cwd=main)
@@ -136,21 +140,33 @@ def case_backup_commands():
     hook.parent.mkdir(exist_ok=True)
     hook.write_text("#!/bin/sh\necho 'one dated branch only' >&2\nexit 1\n")
     hook.chmod(0o755)
-    git("checkout", "-q", "-b", "cards/demo", cwd=clone)
+    branch = "cards/demo-lane"
+    git("checkout", "-q", "-b", branch, cwd=clone)
     base = git("rev-parse", "dev", cwd=main)
-    for round_number in (1, 2):
-        git("commit", "-q", "--allow-empty", "-m", f"card {round_number}", cwd=clone)
+    expected = {"refs/heads/dev": base}
+    rounds = (("ASK\\tnot a plain PUSH", False), ("HOLD\\tPUSH refused here", False), ("", False),
+              ("PUSH\\torigin", True), ("PUSH\\torigin", True))
+    for number, (verdict, pushes) in enumerate(rounds, 1):
+        git("commit", "-q", "--allow-empty", "-m", f"card {number}", cwd=clone)
         tip = git("rev-parse", "HEAD", cwd=clone)
-        refused = git("push", "origin", "cards/demo", cwd=clone, ok=False)
+        refused = git("push", "origin", branch, cwd=clone, ok=False)
         require(refused.returncode != 0 and "one dated branch only" in refused.stderr,
                 "fixture clone accepted the push")
-        run = subprocess.run(["bash", "-euc", fences[0]], cwd=main, text=True, capture_output=True, timeout=30,
-                             env=dict(ENV, CLONE=str(clone), BATCH="demo"))
-        require(run.returncode == 0, f"documented backup commands exit {run.returncode}: {run.stderr.strip()[:200]}")
+        log = work / f"check-{number}"
+        run = subprocess.run(["bash", "-uc", fences[0]], cwd=main, text=True, capture_output=True, timeout=30,
+                             env=dict(ENV, CLONE=str(clone), BRANCH=branch, VERDICT=verdict, CHECK_LOG=str(log),
+                                      PATH=f"{stub}:{ENV['PATH']}"))
+        label = verdict.split("\\t")[0] or "no verdict"
+        require(log.exists() and "origin" in log.read_text() and branch in log.read_text(),
+                f"{label}: git-push-check was not asked about this push")
+        if pushes:
+            require(run.returncode == 0, f"{label}: the commands exit {run.returncode}: {run.stderr.strip()[:200]}")
+            expected[f"refs/heads/{branch}"] = tip
+        elif verdict:
+            require(label in run.stdout + run.stderr, f"{label}: the verdict is not shown")
         refs = dict(reversed(line.split()) for line in
                     git("for-each-ref", "--format=%(objectname) %(refname)", cwd=remote).splitlines())
-        require(refs == {"refs/heads/dev": base, "refs/heads/drafts/demo": tip},
-                f"round {round_number}: private remote holds {sorted(refs)}, expected dev and drafts/demo at the cards tip")
+        require(refs == expected, f"round {number} ({label}): the private remote holds {sorted(refs)}, expected {sorted(expected)}")
     require(git("symbolic-ref", "--short", "HEAD", cwd=main) == "dev"
             and git("rev-parse", "HEAD", cwd=main) == base
             and not git("status", "--porcelain", cwd=main), "backup commands moved the main checkout")
@@ -159,7 +175,8 @@ def case_backup_commands():
 def case_combined_rehearsal():
     one_block(section(read(DESIGN), r"^1\. "), "section 1, combined stand-in rehearsal",
               r"stand-ins?", r"merge|combin", r"queue order", r"\bchecks\b",
-              r"one at a time|serially|in turn", r"before [^.]*(?:admission|admit|queu)", r"scratch|disposable|throwaway")
+              r"one at a time|serially|in turn", r"before [^.]*(?:admission|admit|queu)", r"scratch|disposable|throwaway",
+              r"authorised amendment", r"amended", r"\blist\b")
 
 
 def case_quiet_timing():
@@ -170,6 +187,11 @@ def case_quiet_timing():
 def case_reseated_worker():
     one_block(section(read(DESIGN), r"^2\. Pairing"), "section 2, reseated worker",
               r"reseat", r"prob", r"worker", r"hardware", r"network", r"packages?", r"\brequires\b")
+
+
+def case_repair_routes():
+    one_block(section(read(DESIGN), r"^2\. Pairing"), "section 2, single-provider run",
+              r"referee", r"fixer", r"route", r"worker and (?:the )?verifier", r"before [^.]*single-provider|single-provider [^.]*before")
 
 
 cases = {name[5:]: value for name, value in list(globals().items()) if name.startswith("case_")}
