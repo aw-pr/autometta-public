@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 handles bounded prose edits against a frozen test. Opus 5.6 reads the diff from the other family for meaning the test cannot measure. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 794a547; findings folded in at 282a37a6: approval boundary for superseding, frozen section order, seat assessment, evidence file names.
 - **Path claims:** skills/autometta-oracle/SKILL.md, scripts/oracle-fixture-controls-contract-smoke.sh
 
 ## Surfacing concern
