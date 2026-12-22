@@ -43,23 +43,30 @@ A fixer round that repairs only the evidence is collected as `fixed` and the unc
 
 ## Deliverables
 
-1. `scripts/phat-controller.sh`, with any helper in `scripts/lib/reassessment.py`. Before the fixer starts, `pc_fix_locked` records in the round directory the worker envelope and the path and content digest of each evidence file. `finish_fix` removes that record when the dispatch fails. At collection of a `fixed` envelope with no candidate commit, compare against the record using the table below.
+1. `scripts/phat-controller.sh`, with any helper in `scripts/lib/reassessment.py`. Before the fixer starts, `pc_fix_locked` records the worker envelope and the path and content digest of each evidence file in `state/uat/<stage>/fix/<round>/evidence-before.json`. `finish_fix` removes that record when the dispatch fails. At collection of a `fixed` envelope with no candidate commit, compare against the record using the table below.
 2. An accepted evidence round writes `decision.json` and `evidence.md` in `state/uat/<stage>/fix/<round>/`. The decision has route `evidence`, the preserved commit as candidate, the fixer's defect classes as diagnosis and no `fixer_round` key, because `validate_decision` ties that key to a repair commit. The index names each changed evidence path on one line with its sha256, and keeps the fixer's red and green claims. The decision passes `reassessment.py check` before the round is accepted. The collection outcome is `fixed` with the preserved commit as candidate and a null reason. Leave the card alone: no Recovery log entry and no commit on the base branch. Chat `fix-collect` prints the `reassess` command and exits 0.
-3. `templates/fixer-prompt.md`: when only required evidence is missing, put the records in the `notes` of `state/envelopes/<<stage-id>>.json`, or in files under `state/uat/<<stage-id>>/evidence/` or the path under `state/uat/<<stage-id>>/` that the card names. Say that other envelope fields must stay as they are, that ignored output in the worktree does not count, and that a round changing neither tree nor evidence is refused. Use only placeholders the template already has.
+3. `templates/fixer-prompt.md`: when only required evidence is missing, put the records in the `notes` of the worker envelope, `state/envelopes/<<stage-id>>.json`, or in files under `state/uat/<<stage-id>>/evidence/` or the path under `state/uat/<<stage-id>>/` that the card names. State on the line that names that path that it is the worker envelope and not the fix envelope, because the template already forbids `notes` in a `fixed` fix envelope. Say that the worker envelope's other fields must stay as they are, that ignored output in the worktree does not count, and that a round changing neither tree nor evidence is refused. Use only placeholders the template already has.
 4. `docs/tick-loop.md` and `docs/dispatch-contract.md`: describe the evidence round, what counts, and its effect on `repeated-refusals`. Correct the sentences that say an accepted round always creates a commit and a Recovery log entry, and that only a repair decision arms reassessment.
 
 ### What counts, for a valid `fixed` envelope
 
-"Evidence file" means a non-empty regular file, not a symlink, under `state/uat/<stage>/`, outside the harness's own records: `attempts.jsonl`, `fix/`, `reassessments/`, `referee/`, `verification-history/` and `verifier/`.
+"Evidence file" means a non-empty regular file under `state/uat/<stage>/`, outside the harness's own records: `attempts.jsonl`, `fix/`, `reassessments/`, `referee/`, `verification-history/` and `verifier/`. Below `state/uat/<stage>/`, neither the file nor any directory on its path may be a symlink. The rule does not look at the path above that directory, so work written through the run worktree's `state` link counts.
+
+Apply the first row that matches.
 
 | Change since dispatch | Result |
 | --- | --- |
-| Any candidate commit, with or without evidence beside it | Existing repair path, including its refusals and refs |
+| The run worktree's HEAD moved, as when the fixer commits | Refused as today, whatever evidence sits beside it |
+| A candidate created by existing collection from the worktree's changes, with or without evidence beside it | Existing repair path, including its refusals and refs |
+| No `evidence-before.json`, as for a round in flight at upgrade | Refused with `fixer returned fixed with no change`, even if the worker envelope is also unreadable: there is nothing to compare |
+| Worker envelope is missing, not JSON, differs in anything besides `notes`, or has `notes` that is no longer a non-empty string, even beside new evidence files | Refused. The reason contains `worker envelope` |
 | Worker envelope differs only in `notes`, as parsed JSON | Evidence round |
 | An evidence file is new or its content differs | Evidence round |
-| Worker envelope is unreadable or differs in anything besides `notes`, even beside new evidence files | Refused. The reason contains `worker envelope` |
-| None of these, including a rewrite with equal content, an empty file, a symlink, a harness record or ignored worktree output | Refused with `fixer returned fixed with no change` |
-| No record from dispatch, as for a round in flight at upgrade | Refused with `fixer returned fixed with no change` |
+| None of these | Refused with `fixer returned fixed with no change` |
+
+The last row covers a rewrite with equal content, an empty file, a symlink, a harness record and ignored worktree output. Deleting an evidence file or emptying it does not count. Shortening one to other non-empty content does count, because its content differs, and the verifier judges it.
+
+An unreadable worker envelope needs no change to the recovery plan. `reassessment.py plan` returns before the check that parses the envelope, so collection, spend and the refusal record already happen. The next fixer dispatch then fails its own envelope check and the loop closes as `fix-refused`, as today.
 
 ### Interaction with card 347
 
@@ -80,17 +87,17 @@ No change to `scripts/tick.sh`, any schema, the round ceiling, the loop allowanc
 The worker and the independent verifier run all three Checks from the checkout root. Named cases belong to Check 1.
 
 1. **Evidence reaches a verifier.** `notes` replays stage 219: one fixer, one fresh verifier on the unchanged candidate, a landing with the card untouched. `files` does the same twice for a new and a changed file, each index naming only its own round's evidence. `chat` collects and arms the same decision through `fix-collect` and `reassess`.
-2. **Empty rounds are refused.** `empty` refuses a round with no change and one with only the changes in the table's fifth row, then closes `repeated-refusals` with no referee. `envelope` refuses changed fields besides `notes`. `tree` keeps a refused tree change refused and a good one on the repair route when evidence sits beside it. Check 2 stays green.
+2. **Empty rounds are refused.** `empty` refuses a round with no change and one with only the changes the paragraph under the table excludes, then closes `repeated-refusals` with no referee. `envelope` refuses changed fields besides `notes`, and `unreadable` a broken, missing or blanked worker envelope, each charged and recorded. `norecord` and `committed` hold the third and first rows. `tree` keeps a refused tree change refused and a good one on the repair route when evidence sits beside it. Check 2 stays green.
 3. **Bounds hold.** `sequence` lands after refused, evidence, refused, repaired. `allowance` stops before a verifier. `ceiling` verifies an evidence round in the last permitted round, then closes `rounds-spent`. Check 3 stays green.
 4. **Prompt.** `prompt` finds both evidence paths in the rendered fixer prompt.
-5. **Scope and text.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` and `git diff <dispatch-base-sha> --` with the recorded dispatch base. Check only the claimed paths changed, the last table row, that `attempts.jsonl` is excluded, that a failed dispatch leaves no record, Deliverable 3's three statements and Deliverable 4. This list is the whole of the criterion. Put anything further in `additional_findings`.
+5. **Scope and text.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` and `git diff <dispatch-base-sha> --` with the recorded dispatch base. Check only the claimed paths changed, that a failed dispatch leaves no `evidence-before.json`, Deliverable 3's statements and Deliverable 4. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/evidence-only-repair-contract-smoke.sh`
-- **Assertions digest:** `sha256:7f6f841bdac57579105009b02062d60692126bf39a58a1930458f6927ddde308`
-- **Oracle proof:** At `c03c05d`, Check 1 exits 1. First failure, `notes: collected ["refused","none"], not ["fixed"]`, with reason `fixer returned fixed with no change`: the fixer put the records in the envelope and collection refused the round for lack of a commit. `files`, `sequence`, `allowance`, `ceiling` and `chat` fail on the same refusal, `envelope` because the reason does not name the worker envelope, and `prompt` on the missing path. `empty` and `tree` are controls and pass on the base. All ten cases pass against a disposable stand-in. Twelve altered stand-ins each turned their case red, including one that accepts any round, one that counts empty files, one that counts symlinks, one that counts harness directories and one that lets evidence hide a tree change.
-- **Residual risk:** The fixture is loaded from Git history at `2d83f47e` and stubs the fixer and verifier, so the smoke shows that the verifier starts, not how it judges the records. The last table row, the exclusion of `attempts.jsonl` and dispatch cleanup are diff checks. A file another process writes under the stage's evidence area during a round counts as that round's evidence and costs at most one verifier.
+- **Assertions digest:** `sha256:ad3e8f25463fa366420e6ae0681ba557d528ccff4f9cf63218308f9e96dc3642`
+- **Oracle proof:** At `c03c05d`, Check 1 exits 1. First failure, `notes: collected ["refused","none"], not ["fixed"]`, with reason `fixer returned fixed with no change`: the fixer put the records in the envelope and collection refused the round for lack of a commit. `files`, `sequence`, `allowance`, `ceiling` and `chat` fail on the same refusal, `envelope` and `unreadable` because the reason does not name the worker envelope, `norecord` because dispatch leaves no record, and `prompt` on the missing path. `empty`, `committed` and `tree` are controls and pass on the base. All 13 cases pass against a disposable stand-in with only `PATH` and a disposable `HOME` set. Twenty-four altered stand-ins each turned their named case red, covering every refusal in the table, each half of the index claims, a linked directory, a deletion and the harness ledger.
+- **Residual risk:** The fixture is loaded from Git history at `2d83f47e` and stubs the fixer and verifier, so the smoke shows that the verifier starts, not how it judges the records. Cleanup after a failed dispatch is a diff check. A file another process writes under the stage's evidence area during a round counts as that round's evidence and costs at most one verifier.
 - **Preparation receipt:** Harness card. Seats checked, claims closed over the collection, reassessment, ledger and lifecycle readers, base red and stand-in green recorded, 23 existing smokes compared between base and stand-in with equal results. `scripts/fix-round-ceiling-contract-smoke.sh` is red on the base in its `cumulative` case (closes `repeated-refusals`, expects `rounds-spent`) and is not a Check. Strict lint passed. Cold read and usage recorded by the parent.
 
 ## Out of scope

@@ -30,7 +30,11 @@ n=$(( $(cat "$FIX_CASE_DIR/fixer-calls" 2>/dev/null || echo 0) + 1 ))
 echo "$n" >"$FIX_CASE_DIR/fixer-calls"
 plan="$(sed -n "${n}p" "$FIX_CASE_DIR/fixer-plan")"
 sleep 1
-area="$FIX_REPO/state/uat/$FIX_STAGE"
+started="$(git -C "$dir" rev-parse HEAD)"
+# The fixer reaches state through the run worktree's link, as in production.
+[[ -L "$dir/state" ]] || exit 8
+area="$dir/state/uat/$FIX_STAGE"
+before="$area/fix/$n/evidence-before.json"
 envelope="$FIX_REPO/state/envelopes/$FIX_STAGE.json"
 edit() { jq "$1" "$envelope" >"$envelope.new" && mv "$envelope.new" "$envelope"; }
 record() { mkdir -p "$area/evidence"; printf '{"case":"mesh-row","round":%s}\n' "$n" >"$area/evidence/records-$n.jsonl"; }
@@ -40,6 +44,13 @@ case "$plan" in
   file) record ;;
   append) printf '{"case":"cloud"}\n' >>"$area/worker/cases.jsonl" ;;
   status) edit '.status = "partial" | .notes += " more"'; record ;;
+  broken) printf '{"notes": broken' >"$envelope"; record ;;
+  gone) rm "$envelope"; record ;;
+  blank) edit '.notes = ""'; record ;;
+  norecord) [[ ! -s "$before" ]] || touch "$FIX_CASE_DIR/had-record"
+    rm -f "$before"; printf '{"notes": broken' >"$envelope"; record ;;
+  committed) printf 'fix round %s\n' "$n" >>"$dir/output"; record
+    git -C "$dir" -c user.name=Fixer -c user.email=fixer@local commit -qam 'fixer commit' ;;
   deliverables) edit '.deliverables += ["other"] | .notes += " more"' ;;
   fixed-file) printf 'fix round %s\n' "$n" >>"$dir/output"; record ;;
   frozen-file) printf 'fix round %s\n' "$n" >>"$dir/output"; record
@@ -49,16 +60,22 @@ case "$plan" in
     mkdir -p "$area/evidence" "$area/verifier" "$dir/test-results"
     : >"$area/evidence/empty.jsonl"
     ln -s "$envelope" "$area/evidence/link.json"
+    mkdir "$FIX_CASE_DIR/elsewhere"
+    echo '{"case":"mesh-row"}' >"$FIX_CASE_DIR/elsewhere/cases.jsonl"
+    ln -s "$FIX_CASE_DIR/elsewhere" "$area/evidence/linked"
+    rm "$area/worker/deleted.jsonl"
+    : >"$area/worker/emptied.jsonl"
+    python3 -B "$AUTOMETTA_ROOT/scripts/lib/attempt_ledger.py" append "$FIX_REPO" "$FIX_STAGE" '{"event":"fixture","key":"fixture:decoy"}'
     echo note >"$area/fix/$n/note.md"
     echo note >"$area/verifier/note.md"
     echo '{"case":"mesh-row"}' >"$dir/test-results/cases.jsonl" ;;
   *) exit 9 ;;
 esac
 printf 'tokens used\n2,000\n'
-jq -n --arg id "$FIX_STAGE" --argjson r "$n" --arg w "$FIX_WORKER" --arg c "$(git -C "$dir" rev-parse HEAD)" \
+jq -n --arg id "$FIX_STAGE" --argjson r "$n" --arg w "$FIX_WORKER" --arg c "$started" \
   '{stage_id:$id,round:$r,fixer_identity:$w,started_from:$c,status:"fixed",criteria:(["1","2"] | map({criterion:.,
-    red:{command:"read records",observed:"absent"},defect_class:"missing raw records",swept:[],sweep_note:"one member",
-    green:{command:"read records",observed:"present"}}))}' >"$FIX_REPO/state/fixers/$FIX_STAGE.json"
+    red:{command:"read records before",observed:"records absent"},defect_class:"missing raw records",swept:[],sweep_note:"one member",
+    green:{command:"read records after",observed:"records present"}}))}' >"$FIX_REPO/state/fixers/$FIX_STAGE.json"
 STUB
 }
 
@@ -98,7 +115,7 @@ card_untouched() {
 # evidence_round ROUND PATH: the decision offers the unchanged candidate and
 # its index names the evidence by path and content.
 evidence_round() {
-  local folder="state/uat/$stage/fix/$1" path="$2" digest
+  local folder="state/uat/$stage/fix/$1" path="$2" digest claim
   digest="$(shasum -a 256 "$repo/$path" | cut -d' ' -f1)"
   ev_is fix_collected "any(.[]; .round == $1 and .outcome == \"fixed\" and .candidate == \"$preserved\" and .reason == null)" ||
     die "round $1 does not record the unchanged candidate: $(loop_events fix_collected)"
@@ -106,7 +123,9 @@ evidence_round() {
     '.route == "evidence" and .candidate == $c and .evidence == $e and (.diagnosis | contains("missing raw records"))' \
     "$repo/$folder/decision.json" >/dev/null || die "round $1 has no evidence decision for the unchanged candidate"
   grep -F "$path" "$repo/$folder/evidence.md" | grep -qF "$digest" || die "round $1 index does not name $path with its sha256"
-  grep -qF 'read records' "$repo/$folder/evidence.md" || die "round $1 index lost the fixer's claims"
+  for claim in 'read records before' 'records absent' 'read records after' 'records present'; do
+    grep -qF "$claim" "$repo/$folder/evidence.md" || die "round $1 index lost the fixer's claim: $claim"
+  done
 }
 valid_records() {
   "$validator" - "$root" "$yaml" "$ledger" <<'PY'
@@ -151,11 +170,14 @@ case_files() {
 case_empty() {
   verdicts I1 P; fixer_plan none decoy; begin
   printf 'test-results/\n' >>"$repo/.git/info/exclude"
+  mkdir -p "$repo/state/uat/$stage/worker"
+  echo '{"case":"stem"}' | tee "$repo/state/uat/$stage/worker/deleted.jsonl" >"$repo/state/uat/$stage/worker/emptied.jsonl"
   play 12
   expect '["refused","refused"]' 2 1
   ev_is fix_collected "all(.[]; .candidate == null and .reason == \"$no_change\")" ||
     die "an empty round lost its refusal: $(loop_events fix_collected)"
   halted repeated-refusals
+  [[ "$(count_event fixture)" == 1 ]] || die "the decoy round did not write the ledger"
   [[ "$(count_event reassessed)" == 0 && "$(count_event referee_dispatched)" == 0 ]] || die "an empty round went further than the stop"
   [[ -z "$(find "$repo/state/uat/$stage/fix" -name decision.json)" ]] || die "an empty round left a decision"
 }
@@ -173,6 +195,32 @@ case_envelope() {
     die "the refusal does not name the worker envelope: $(loop_events fix_collected | jq -c 'map(.reason)')"
   halted repeated-refusals
 }
+
+# One round each, with new evidence beside a state that must still be refused.
+refuses() { # plan, text in the reason
+  local i
+  case_name="$1"
+  verdicts I1 P; fixer_plan "$1"; begin
+  for ((i = 0; i < 6; i++)); do
+    fire
+    [[ "$(count_event fix_collected)" == 0 ]] || break
+  done
+  ev_is fix_collected "length == 1 and .[0].outcome == \"refused\" and .[0].candidate == null and (.[0].reason | contains(\"$2\"))" ||
+    die "$1: collected $(loop_events fix_collected | jq -c 'map({outcome,candidate,reason})'), not a refusal naming $2"
+  [[ "$(field .fixer_tokens)" == 2000 ]] && jq -se 'any(.[]; .role == "fixer" and .total_tokens == 2000)' "$repo/state/cost-log.jsonl" >/dev/null ||
+    die "$1: the refused round was not charged"
+  [[ "$(count_event reassessed)" == 0 && "$(calls verifier)" == 1 ]] || die "$1: the refused round reached a verifier"
+}
+case_unreadable() {
+  refuses broken 'worker envelope'
+  refuses gone 'worker envelope'
+  refuses blank 'worker envelope'
+}
+case_norecord() {
+  refuses norecord "$no_change"
+  [[ -e "$case_dir/had-record" ]] || die "dispatch left no evidence-before.json in the round directory"
+}
+case_committed() { refuses committed 'preserved checkout'; }
 
 case_tree() {
   local pin
@@ -236,9 +284,11 @@ case_prompt() {
   for path in state/envelopes/90-fixture.json state/uat/90-fixture/evidence/; do
     grep -qF "$path" <<<"$prompt" || die "the fixer prompt does not name $path for evidence"
   done
+  grep -F state/envelopes/90-fixture.json <<<"$prompt" | grep -F 'worker envelope' | grep -qF 'fix envelope' ||
+    die "the fixer prompt does not tell the worker envelope from the fix envelope"
 }
 
-cases=(notes files empty sequence envelope tree allowance ceiling chat prompt)
+cases=(notes files empty sequence envelope unreadable norecord committed tree allowance ceiling chat prompt)
 if (( $# )); then cases=("$@"); fi
 failed=0
 for label in "${cases[@]}"; do
