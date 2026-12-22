@@ -30,6 +30,12 @@ IFS=$'\n\t'
 #       Compare the working tree and index with HEAD, plus untracked candidates.
 #   check-contract-test-gate.sh --verify-card <card>
 #       Verify the named oracle even when unchanged, then gate worktree changes.
+#
+# The change gates also refuse new negated commands and bare [[ ]] tests
+# that bash errexit ignores. Lines already dead on the comparison base are
+# accepted. If ShellCheck is unavailable or fails, the gate notes this once
+# and applies only the freeze checks. Use if cmd; then fail ...; fi,
+# ! cmd || fail ... or [[ ... ]] || fail ... for assertions that must fail.
 
 MARKER_BEGIN='AUTOMETTA-CONTRACT-BEGIN'
 MARKER_END='AUTOMETTA-CONTRACT-END'
@@ -315,13 +321,75 @@ path_in_changes() {
   return 1
 }
 
+new_ignored_assertions() {
+  python3 -I - "$@" 3<&0 <<'PYTHON'
+import json
+import os
+import re
+import subprocess
+import sys
+
+bare_test = re.compile(rb"^([ \t]*)\[\[ .* \]\][ \t]*;?[ \t]*(?:#.*)?$")
+directive = re.compile(rb"(#[ \t]*)shellcheck\b")
+env = os.environ.copy()
+env.pop("SHELLCHECK_OPTS", None)
+
+
+def findings(content):
+    original = content.split(b"\n")
+    transformed = original.copy()
+    bare_lines = set()
+    for index, line in enumerate(original):
+        match = bare_test.fullmatch(line)
+        if match:
+            transformed[index] = match[1] + b"! :"
+            bare_lines.add(index + 1)
+        else:
+            transformed[index] = directive.sub(rb"\1shell-check", line)
+
+    try:
+        result = subprocess.run(
+            ["shellcheck", "--shell=bash", "--norc", "--include=SC2251",
+             "--format=json", "-"],
+            input=b"\n".join(transformed), capture_output=True, env=env)
+        if result.returncode not in (0, 1):
+            raise SystemExit(2)
+        diagnostics = json.loads(result.stdout)
+    except (OSError, ValueError):
+        raise SystemExit(2)
+
+    return [(number, original[number - 1],
+             "bare [[ ]] test" if number in bare_lines else "negated command")
+            for number in sorted({item["line"] for item in diagnostics
+                                  if item["code"] == 2251})]
+
+
+base, base_path = sys.argv[1:]
+with open(3, "rb") as candidate:
+    current = findings(candidate.read())
+if current and base_path:
+    result = subprocess.run(["git", "show", f"{base}:{base_path}"],
+                            capture_output=True)
+    if result.returncode:
+        raise SystemExit(f"contract-gate: cannot read {base}:{base_path}")
+    legacy = {line for _, line, _ in findings(result.stdout)}
+else:
+    legacy = set()
+
+for number, line, kind in current:
+    if line not in legacy:
+        print(f"{number}: {kind} ignored by errexit")
+PYTHON
+}
+
 cmd_gate() {
   local mode="$1" base="${2:-HEAD}" untracked f card recomputed declared violations=0
   local declarations naming_card naming_cards content reader source original_card original_digest owner_path
   local selected_declarations index_declarations
   local raw status=1 i count=0
-  local diff_args=() entry=() paths=() sources=()
+  local diff_args=() entry=() paths=() sources=() base_paths=()
   local named_test="${3:-}" violation_suffix=
+  local assertion_findings=() assertion_count=0 findings finding shellcheck_failed=0
 
   case "$mode" in
     staged)
@@ -351,6 +419,11 @@ cmd_gate() {
     fi
     paths[count]="$f"
     sources[count]="$source"
+    if [[ "${entry[4]}" == A* ]]; then
+      base_paths[count]=
+    else
+      base_paths[count]="${source:-$f}"
+    fi
     count=$((count + 1))
   done < <(read_gate_diff "${diff_args[@]}")
   [ "$status" -eq 0 ] || return "$status"
@@ -371,6 +444,7 @@ cmd_gate() {
       fi
       paths[count]="$f"
       sources[count]=
+      base_paths[count]=
       count=$((count + 1))
     done <<EOF
 $untracked
@@ -421,6 +495,20 @@ EOF
     violation_suffix=
     if [[ -n "$named_test" && "$f" != "$named_test" ]]; then
       violation_suffix=' (not the named oracle)'
+    fi
+
+    if [[ "$f" == *.sh && "$shellcheck_failed" -eq 0 ]]; then
+      if findings="$("$reader" "$f" | new_ignored_assertions "$base" "${base_paths[i]}")"; then
+        while IFS= read -r finding; do
+          [ -n "$finding" ] || continue
+          assertion_findings[assertion_count]="$f:$finding$violation_suffix"
+          assertion_count=$((assertion_count + 1))
+        done <<<"$findings"
+      elif [ "$?" -eq 2 ]; then
+        shellcheck_failed=1
+      else
+        return 1
+      fi
     fi
 
     if [ -n "$source" ]; then
@@ -517,6 +605,14 @@ EOF
   done
 
   violation_suffix=
+  if [ "$shellcheck_failed" -eq 1 ]; then
+    warn "shellcheck unavailable or failed; skipped ignored-assertion checks"
+  else
+    for ((i=0; i<assertion_count; i++)); do
+      warn "${assertion_findings[i]}"
+    done
+    violations=$((violations + assertion_count))
+  fi
   [ "$violations" -eq 0 ] || die "$violations contract-test freeze violation(s); see messages above"
 }
 
