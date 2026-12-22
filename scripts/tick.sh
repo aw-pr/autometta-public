@@ -3701,20 +3701,48 @@ teardown_run_worktree() {
   remove_run_worktree "$repo_root" "$stage_id"
 }
 
-# card_deliverable_paths: repo-relative paths named as deliverables on a
-# stage card. Only the backticked-path form is honoured (see card 110's
-# Escalation section) -- a backticked token containing a "/" and no
-# whitespace or shell metacharacters. This deliberately also matches a
-# card's own path-claim prose (e.g. `scripts/tick.sh`), which is harmless:
-# force-adding an already-tracked, non-ignored file is a no-op.
+# card_deliverable_paths: repo-relative backticked paths in Deliverables.
+# A declared path opens a numbered item outside a code fence, as in card-lint.
+# A path may be mentioned repeatedly but belongs to only one of the two sets.
 card_deliverable_paths() {
-  local card_path="$1"
+  local card_path="$1" kind="${2:-declared}"
   [[ -n "$card_path" && -f "$card_path" ]] || return 0
-  awk '
+  awk -v kind="$kind" '
     /^## Deliverables/ { inblk=1; next }
     /^## / { if (inblk) exit }
-    inblk { print }
-  ' "$card_path" | grep -oE '`[^`]+`' | tr -d '`' | while IFS= read -r tok; do
+    inblk {
+      if (match($0, /^[[:space:]]*(```+|~~~+)/)) {
+        marker=substr($0, RSTART, RLENGTH)
+        sub(/^[[:space:]]*/, "", marker)
+        if (!length(fence)) fence=marker
+        else if (substr(marker, 1, 1) == substr(fence, 1, 1) &&
+                 length(marker) >= length(fence) &&
+                 substr($0, RLENGTH+1) ~ /^[[:space:]]*$/) fence=""
+        next
+      }
+      if (!length(fence) && match($0, /^[[:space:]]*[0-9]+\.[[:space:]]+`[^`]+`/)) {
+        token=substr($0, RSTART, RLENGTH)
+        sub(/^[^`]*`/, "", token)
+        sub(/`$/, "", token)
+        declared[token]=1
+      }
+      line=$0
+      while (match(line, /`[^`]+`/)) {
+        token=substr(line, RSTART+1, RLENGTH-2)
+        if (!(token in seen)) {
+          seen[token]=1
+          paths[++count]=token
+        }
+        line=substr(line, RSTART+RLENGTH)
+      }
+    }
+    END {
+      for (i=1; i<=count; i++) {
+        token=paths[i]
+        if ((kind == "declared") == (token in declared)) print token
+      }
+    }
+  ' "$card_path" | while IFS= read -r tok; do
     case "$tok" in
       */*) ;;
       *) continue ;;
@@ -3777,6 +3805,7 @@ card_deliverables_exist() {
     [[ -n "$rel_path" ]] || continue
     physical_path="$(card_deliverable_physical_path "$work_dir" "$rel_path")" || continue
     rel_path="${physical_path#"$work_phys/"}"
+    case "$rel_path" in state|state/*) continue ;; esac
     [[ -n "$(git -C "$work_dir" status --porcelain --ignored=matching -- "$rel_path" 2>/dev/null)" ]] && return 0
   done < <(card_deliverable_paths "$card_path")
   return 1
@@ -3806,6 +3835,7 @@ force_add_card_deliverables() {
       continue
     }
     safe_path="${physical_path#"$work_dir/"}"
+    case "$safe_path" in state|state/*) continue ;; esac
     if [[ -d "$safe_path" ]]; then
       git check-ignore --no-index -q -- "$safe_path/" || continue
       local f size
@@ -3826,6 +3856,30 @@ force_add_card_deliverables() {
       fi
     fi
   done < <(card_deliverable_paths "$card_path")
+  log_unpreserved_card_mentions "$stage_id" "$reason_label" "$work_dir" "$card_path"
+}
+
+# Log ignored mentions still outside the index, including when there is no
+# work to commit. A declared directory or a worker-staged file may already
+# have brought the mentioned path into the index.
+log_unpreserved_card_mentions() {
+  local stage_id="$1" reason_label="$2" work_dir="$3" card_path="$4"
+  local rel_path physical_path safe_path work_phys
+  work_phys="$(cd -P "$work_dir" 2>/dev/null && pwd -P)" || return 1
+  while IFS= read -r rel_path; do
+    [[ -e "$work_dir/$rel_path" ]] || continue
+    physical_path="$(card_deliverable_physical_path "$work_dir" "$rel_path")" || {
+      log "stage ${stage_id} ${reason_label}: skipping deliverable ${rel_path} outside run worktree"
+      continue
+    }
+    safe_path="${physical_path#"$work_phys/"}"
+    case "$safe_path" in state|state/*) continue ;; esac
+    [[ ! -d "$physical_path" ]] || safe_path="${safe_path}/"
+    git -C "$work_dir" check-ignore --no-index -q -- "$safe_path" || continue
+    if [[ -n "$(git -C "$work_dir" --literal-pathspecs ls-files --others --ignored --exclude-standard -- "$safe_path")" ]]; then
+      log "stage ${stage_id} ${reason_label}: leaving mentioned ignored path ${rel_path} out of preservation"
+    fi
+  done < <(card_deliverable_paths "$card_path" mentioned)
 }
 
 # The hooks directory the operator's checkout runs, as an absolute path. Git
@@ -3962,6 +4016,7 @@ preserve_failed_work() {
   local non_state_changes
   non_state_changes="$(git -C "$work_dir" status --porcelain -- . ':(exclude)state' 2>/dev/null || true)"
   if [[ -z "$non_state_changes" ]] && ! card_deliverables_exist "$work_dir" "$card_path"; then
+    log_unpreserved_card_mentions "$stage_id" "$reason_label" "$work_dir" "$card_path"
     pin_committed_run_tip "$repo_root" "$state_yaml" "$stage_id" "$work_dir" "$wip_branch" "$attempt" "$reason_label" \
       "clean worktree, nothing to preserve"
     return

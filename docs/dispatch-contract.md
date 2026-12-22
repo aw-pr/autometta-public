@@ -705,13 +705,18 @@ cannot delete the only ref that holds them. A clean worktree with nothing
 ahead of the base has nothing to preserve. A preservation error is loud but non-fatal: the tick
 leaves the worktree standing and completes the FAIL transition.
 
-A preserve stays inside its run worktree. The tick keeps an ignored file when
-the card names it or names an ignored directory containing it, such as
-`build/`. Naming an ordinary directory such as `scripts/` leaves its ignored
-`__pycache__` files out. The tick resolves each named path to a physical
-path and logs any it skips outside the worktree: a card quoting an absolute path
-or a bare slash in that section no longer sends the preserve walking the
-disk (`docs/lessons.md` gotcha 21).
+A preserve stays inside its run worktree. To preserve ignored output, open a
+numbered item in Deliverables with its backticked path containing a slash,
+outside any code fence. Use one path per item. The tick force-adds that file
+or the contents of that ignored directory, such as `build/`, within the size
+limit. Naming an ordinary directory such as `scripts/` leaves its ignored
+`__pycache__` files out. An ignored path only mentioned elsewhere in the
+section is left in the worktree, logged once with the stage id and lost at
+requeue. Files already tracked or staged by the worker are committed as
+usual. The tick resolves each named path to a physical path and logs any it
+skips outside the worktree. A card quoting an absolute path or a bare slash
+in that section no longer sends the preserve walking the disk
+(`docs/lessons.md` gotcha 21).
 
 Before re-dispatch, amend the card with the prior FAIL evidence and cite the
 stage record's `wip_commit` in the re-brief. `scripts/requeue-stage.sh` removes
