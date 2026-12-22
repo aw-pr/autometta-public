@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 edits three skills and one named frozen test to a closed table. Opus 5.6 verifies from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `pending`: helper and case changes separated with the case count, the red to be proved again after cards 370 to 373, and named proof files.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `41aea2cd`: helper and case changes separated with the case count, the red to be proved again after cards 370 to 373, and named proof files.
 - **Scope:** skills/autometta-card-review/SKILL.md, skills/autometta-oracle/SKILL.md, skills/autometta-run-design/SKILL.md, scripts/preparation-trial-contract-smoke.sh, stage-cards/247-preparation-trial.md, scripts/preparation-tiers-contract-smoke.sh
 
 ## Surfacing concern

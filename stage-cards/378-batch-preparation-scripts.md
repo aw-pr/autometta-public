@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 writes one bounded script and a small report change. Opus 5.6 verifies from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `pending`: incomplete holds, run failures, one checkout per smoke, default limits, resistant children and interrupts, each frozen; limits re-measured; named proof files.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `072ed955`: incomplete holds, run failures, one checkout per smoke, default limits, resistant children and interrupts, each frozen; limits re-measured; named proof files.
 - **Scope:** scripts/batch-baseline.sh, scripts/readiness-headroom.sh, skills/autometta-run-design/SKILL.md, docs/runbook.md, scripts/batch-preparation-scripts-contract-smoke.sh
 
 ## Surfacing concern

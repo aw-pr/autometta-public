@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes short prose edits to two skills and one doc against a frozen test. Opus 5.6 verifies from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `pending`: the node_modules sentence made exact, amended tests in the combined rehearsal, the approved push-check backup route, the repair-route rule and named proof files.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `488a736a`: the node_modules sentence made exact, amended tests in the combined rehearsal, the approved push-check backup route, the repair-route rule and named proof files.
 - **Path claims:** skills/autometta-run-design/SKILL.md, skills/autometta-weekly-review/SKILL.md, docs/setup.md, scripts/run-design-batch-preparation-contract-smoke.sh
 
 ## Surfacing concern
