@@ -21,14 +21,14 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 edits three skills and one named frozen test to a closed table. Opus 5.6 verifies from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `41aea2cd`: helper and case changes separated with the case count, the red to be proved again after cards 370 to 373, and named proof files.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `d786401d`: helper and case changes separated with the case count, the red to be proved again after cards 370 to 373, and named proof files. The frozen block has not changed since.
 - **Scope:** skills/autometta-card-review/SKILL.md, skills/autometta-oracle/SKILL.md, skills/autometta-run-design/SKILL.md, scripts/preparation-trial-contract-smoke.sh, stage-cards/247-preparation-trial.md, scripts/preparation-tiers-contract-smoke.sh
 
 ## Surfacing concern
 
 Card 247 opened a two-week preparation trial on 8 December 2026. It ended on 22 December. The proposal reports 249 stages, a first-attempt pass rate of 79.9 per cent and card or oracle defects at 8.0 per cent, so neither rollback line was crossed. A recount of the tally at carding gives 199 first-attempt passes and 20 defects in 249 stages, which agrees. On ordinary cards 27 of 35 passed first time with a cold read and 30 of 43 without one.
 
-At `bd5202ad` three skills still describe a running trial: the "Preparation trial" section of card review, step 8 of the oracle skill and the first sentence of run design's spend plan. The first still bars new card-time checks and still carries a rollback instruction.
+At `b6d23b26` three skills still describe a running trial: the "Preparation trial" section of card review, step 8 of the oracle skill and the first sentence of run design's spend plan. The first still bars new card-time checks and still carries a rollback instruction.
 
 The operator approved the change on 22 December 2026 ("okay gow with your recomednations and can yuo please fix all the issues"). The recommendation was to keep the steps optional and card the formal end.
 
@@ -78,6 +78,8 @@ Case changes:
 | `dates_and_thresholds` | two weeks, cutover, a Trial start line, 20 and 65 per cent, roll back, first-attempt | replaced by `trial_ended`: the section carries no "trial", no length or ISO date, no rollback, no 20 or 65 per cent, and no bar on new card-time checks |
 | `other_skills_follow` | oracle step 8 has "ordinary" and "trial"; run-design section 5 has "ordinary" and "trial" | oracle step 8 has "ordinary" and "optional" and no "trial"; run-design section 5 has "ordinary" and "tier" and no "trial" |
 
+The worker makes this amendment. The oracle skill's "Superseding frozen assertions", landed by card 373 after this card was assigned, says the orchestrator does so before queueing. This card keeps the assigned route: the table is closed, card 247's test stays green until the skills change, and criterion 6 has the verifier compare it row by row. In that section's terms, every row marked as frozen or unchanged is `carried forward` and the rest `moves`.
+
 ## Constraints
 
 - Only the Scope files change, and this card's own frozen test does not.
@@ -113,8 +115,8 @@ Seat for criteria 1 to 4: both. Command: `bash scripts/preparation-tiers-contrac
 
 - **Test file:** `scripts/preparation-tiers-contract-smoke.sh`
 - **Assertions digest:** `sha256:2c36ce945629adc0cfd1c8eb88cd930dd89a551343283f13a31ba863d97a9d41`
-- **Oracle proof:** At `bd5202ad` the test exits 1 at `trial_removed: skills/autometta-card-review/SKILL.md still names the preparation trial`. Run alone, `tiers_and_steps` and `owner_keeps_its_teeth` fail at the missing "Preparation by card tier" section and `owner_amended` at "card 247's smoke still carries its trial expectations". `pointers` is a regression guard and passes. A throwaway stand-in of the three skill edits and the amended test passed all five cases in about a minute, on top of a stand-in of card 374. Mutants failed at their own case: trial start or rollback kept, a step optional on every tier, the harness and UI requirement dropped or negated, precedence lost, a dangling link, a digest not re-recorded, no amendment note, and an amended test with a case emptied or dropped. Author scratch, not committed: `apply374.py` and `apply377.py` (stand-in), `mut377.py`, `mut377-final.log`, `regress-final.log`.
-- **Residual risk:** This card was proved on a base without cards 370 to 373, so its fit with their final text is not proved here. It must be proved red again after they land: run `autometta card-test` on that tip before its worker starts. If any of them reworded the trial section, oracle step 8 or the first paragraph of run-design section 5, prove the red and the stand-in again. Criterion 6, not the test, catches an unlisted edit to card 247's block.
+- **Oracle proof:** Proved again on 22 December 2026 at `b6d23b26`, which holds landed cards 370 to 374. There the test exits 1 at `trial_removed: skills/autometta-card-review/SKILL.md still names the preparation trial`. Run alone, `tiers_and_steps` and `owner_keeps_its_teeth` fail at the missing "Preparation by card tier" section and `owner_amended` at "card 247's smoke still carries its trial expectations". `pointers` is a regression guard and passes. A throwaway stand-in of the three skill edits and the amended test built on that base passed all five cases, and card 247's amended test passed. Seventeen mutants each failed at their own case: trial start or rollback kept, a step optional on every tier, the harness and UI requirement dropped or negated, precedence lost, a dangling link, a digest not re-recorded, no amendment note, and an amended test with a case emptied or dropped. Author scratch, not committed: `apply377.py` (stand-in), `mut377.py`, `mut377-landed.log`, `regress377-landed.log`.
+- **Residual risk:** Cards 370 to 374 left the trial section, oracle step 8 and the first paragraph of run-design section 5 as they were at `bd5202ad`. Criterion 6, not the test, catches an unlisted edit to card 247's block.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, stand-in, mutants and regression rehearsal done. The parent records the cold read and usage.
 
 ## Out of scope
