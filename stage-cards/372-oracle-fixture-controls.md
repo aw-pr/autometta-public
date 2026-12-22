@@ -67,10 +67,11 @@ Each rule is one list item or one paragraph, one to three sentences long. The te
 
 ### The superseding section
 
-A level-2 section whose heading starts with `Superseding`, placed after "When a verifier disputes the test". Step 3 of the Procedure links to it for the case where approved behaviour contradicts an assertion an earlier card froze. The section says, each as one list item or paragraph:
+A level-2 section whose heading starts with `Superseding`, placed after "When a verifier disputes the test" (the test checks the order). Step 3 of the Procedure links to it for the case where approved behaviour contradicts an assertion an earlier card froze. The section says, each as one list item or paragraph:
 
 - The orchestrator does this before queueing and a worker never edits the block. Words: `orchestrator`, `worker`, `never`/`not`.
 - The operator's written words that name the new behaviour, quoted on the new card, are the approval. They cover only the assertions that behaviour contradicts. Words: `operator`, `written`, `quote`, `only`.
+- Superseding is an authorised change of requirements. Loosening, narrowing or dropping an assertion because a candidate fails it, without those words, weakens a historical frozen test and stays forbidden. Words: `authorised change`, `weaken`, `historical`, `forbidden`/`never`/`not allowed`, `without`.
 - Grep every frozen test for the old literals and list each assertion of an affected block as `moves` or `carried forward`, with old and new expectation, for the cold reader. Words: `grep`, `every frozen test`, `moves`, `carried forward`.
 - Change only the assertions that move, in the earlier test, and record the date, reason, new card, and the old and new digests on the earlier card. Words: `earlier card`, `old`, `new`, `digest`/`digests`.
 - The amended test stays red until the new card lands, so it is a red Check there and not a green Check on any other card. Words: `red`, `until`, `lands`, `green`.
@@ -80,6 +81,7 @@ A level-2 section whose heading starts with `Superseding`, placed after "When a 
 - Wording only, in the one skill file.
 - Do not make a passing reference or stand-in a general requirement. Step 6 keeps base red and assertion review as the default proof, and row 11 asks only for a stub per control case. Leave steps 6, 7 and 8 exactly as they are.
 - Keep the numbering and the headings that exist. Rows for step 4 join its list of rules; group them if that reads better.
+- The sentence "Do not weaken historical frozen tests" in "Keep proof proportional" stays as it is. The new section sets out what it does not forbid: a change of requirements the operator approved in writing.
 - Keep the added text under 700 words. Leave the "When a verifier disputes the test" section as it is: it still applies after a dispute.
 - British English, no em dashes, and none of the words delve, leverage, seamless, robust. No home directory path.
 
@@ -87,6 +89,7 @@ A level-2 section whose heading starts with `Superseding`, placed after "When a 
 
 - red: bash scripts/oracle-fixture-controls-contract-smoke.sh
 - green: grep -q "Base red and assertion review" skills/autometta-oracle/SKILL.md
+- green: grep -q "Do not weaken historical frozen tests" skills/autometta-oracle/SKILL.md
 - green: bash scripts/oracle-and-card-review-guidance-contract-smoke.sh
 - green: bash scripts/card-time-check-updates-contract-smoke.sh
 - green: bash scripts/card-test-contract-smoke.sh docs-and-skills
@@ -108,15 +111,15 @@ The verifier checks each criterion. Failure of any criterion is a failure of the
 11. P-20261208-c791. Both seats run `bash scripts/oracle-fixture-controls-contract-smoke.sh control_mutant` and observe exit 0. The verifier reads the rule and confirms that it says what row 11 asks.
 12. P-20261124-9224. Both seats run `bash scripts/oracle-fixture-controls-contract-smoke.sh supersede` and observe exit 0. The verifier reads the rule and confirms that it says what row 12 asks.
 13. Both seats run every Check and observe exit 0 on the candidate.
-14. The verifier runs `git diff <dispatch-base-sha> -- skills/autometta-oracle/SKILL.md` with the recorded SHA. It confirms that steps 6, 7 and 8, the disputes section and existing headings are unchanged, that no rule requires a passing reference in general, that no two rules in the skill now contradict each other, and that added words (`+` lines, by `wc -w`) are under 700. It rejects any change outside the Path claims.
+14. The verifier runs `git diff <dispatch-base-sha> -- skills/autometta-oracle/SKILL.md` with the recorded SHA. It confirms that steps 6, 7 and 8, the "Keep proof proportional" and disputes sections and existing headings are unchanged, that the superseding section lets nothing change a historical assertion without the operator's quoted words, that no rule requires a passing reference in general, that no two rules in the skill now contradict each other, and that added words (`+` lines, by `wc -w`) are under 700. It rejects any change outside the Path claims.
 
 ## Contract test
 
 - **Test file:** `scripts/oracle-fixture-controls-contract-smoke.sh`
-- **Assertions digest:** `sha256:4f23fb9af0f794232b123be8d5d7ab1e2dcf02308a4c53ba0f14203d17aec903`
+- **Assertions digest:** `sha256:f027a0fbdf76b06f3f03bfc504788f85a970ca8769e28596b3757d53cc0e8fc2`
 - **Oracle proof:** At `bd5202ad` the smoke exits 1. First failure: `reported_wording: step 4 has no single rule covering all parts`. All twelve cases are red there, each for its missing rule, and `supersede` because the section does not exist.
 - **Residual risk:** The test finds the required words in one item at the right place. It does not judge meaning, so a rule that says the opposite with the same words passes it; criteria 1 to 12 give that to the verifier.
-- **Preparation receipt:** Harness card. Seat check: every Check is a text read in Python or grep, with no process table, network or GUI. Claims closure: four existing smokes read this skill, and none pins a passage this card changes. A scratch stand-in (not committed) passed the smoke, and each of 34 mutants of it, one rule deleted or moved to the end of the file at a time, failed only the case for that rule. `scripts/oracle-and-card-review-guidance-contract-smoke.sh`, `scripts/card-time-check-updates-contract-smoke.sh`, `scripts/card-test-contract-smoke.sh` and `scripts/preparation-trial-contract-smoke.sh` exit 0 on the base and on the stand-in. The last is not a Check because card 374 ends the trial it tests. The parent records the cold read and usage.
+- **Preparation receipt:** Harness card. Seat check: the new smokes and the grep Checks only read text. `scripts/oracle-and-card-review-guidance-contract-smoke.sh` does too. `scripts/card-time-check-updates-contract-smoke.sh` creates temporary files, initialises a Git repository and runs `scripts/card-lint.sh`. `scripts/card-test-contract-smoke.sh docs-and-skills` creates a temporary directory and temporary homes. Those writes go to the temporary directory, which Codex workspace-write allows, and card-test ran every Check that was due in that sandbox with the expected exit. No Check needs the process table, network or a GUI. Claims closure: four existing smokes read this skill, and none pins a passage this card changes. Author scratch, not committed: stand-in `standin-372.patch` over the base, green output `green-standin372.log`, base output `red-base-oracle-fixture-controls.log`. Each of 34 mutants, one rule deleted or moved to the end of the file at a time, failed only the case for that rule (`mutate.py`, `mutants-372.log`). So did four mutants of the approval boundary and the section order (`mutate2.py`, `mutants-after-cold-read.log`). `scripts/oracle-and-card-review-guidance-contract-smoke.sh`, `scripts/card-time-check-updates-contract-smoke.sh`, `scripts/card-test-contract-smoke.sh` and `scripts/preparation-trial-contract-smoke.sh` exit 0 on the base and on the stand-in. The last is not a Check because card 374 ends the trial it tests. The parent records the cold read and usage.
 
 ## Out of scope
 

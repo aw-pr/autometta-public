@@ -46,6 +46,14 @@ def one_rule(text, where, *patterns):
         raise ValueError(f"{where} has no single rule covering all parts; the closest lacks {best}")
 
 
+def in_order(*headings):
+    """The sections with these headings follow one another in this order."""
+    titles = re.findall(r"(?m)^## (.*)$", skill)
+    places = [next((n for n, title in enumerate(titles) if re.search(h, title, re.I)), -1) for h in headings]
+    if -1 in places or places != sorted(places):
+        raise ValueError(f"the sections {headings} are missing or out of order")
+
+
 def linked(text, where, heading):
     """A Markdown link in text resolves to the one section with that heading."""
     section(skill, heading)
@@ -104,8 +112,10 @@ def case_supersede():  # P-20261124-9224
     heading = r"^supersed"
     body = section(skill, heading)
     linked(step(3), "step 3", heading)
+    in_order(r"disputes the test$", heading)
     where = "the superseding section"
     one_rule(body, where, r"operator", r"written", r"quote", r"only")
+    one_rule(body, where, r"authorised change", r"weaken", r"historical", r"forbidden|never|not allowed", r"without")
     one_rule(body, where, r"grep", r"every frozen test", r"moves", r"carried forward")
     one_rule(body, where, r"earlier card", r"\bold\b", r"\bnew\b", r"digests?")
     one_rule(body, where, r"\bred\b", r"until", r"lands", r"green")
