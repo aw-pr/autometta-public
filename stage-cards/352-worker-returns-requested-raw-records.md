@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** One line of prompt text inside a fixed byte limit, so Sol 6.2 at medium effort is enough. Opus 5.6 judges the wording independently. No Check needs the process table or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `b5c9091`. No blocker. The frozen matcher does not judge 'each record', 'only when requested' or a card-named destination; criterion 3 carries that judgement.
 - **Path claims:** templates/worker-prompt.md, scripts/worker-returns-requested-raw-records-contract-smoke.sh
 
 ## Surfacing concern

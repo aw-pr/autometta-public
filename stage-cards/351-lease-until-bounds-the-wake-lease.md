@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** The code change is a few lines in one Python file, but it governs when an unattended chat may be woken, so Sol 6.2 works at high effort and Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network, so both default seats can run everything.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `b5c9091`. No blocker. Clarified that an explicitly released owner stays released. Noted that notification suppression in `wait` and Codex transport discovery rest on verifier inspection, as the card already assigns.
 - **Path claims:** scripts/lib/wakeups.py, docs/tick-loop.md, skills/agent-orchestrator/SKILL.md, skills/watch-the-watchers/SKILL.md, scripts/lease-until-bounds-the-wake-lease-contract-smoke.sh
 
 ## Surfacing concern
@@ -57,7 +57,7 @@ Do not read anything else unless you need to; keep your context lean.
 | Event | Agreed end ahead | No agreed end, or it has passed |
 | --- | --- | --- |
 | Human prompt, live owner | `expires_at` stays at the agreed end | now plus the standard 48 hours, as today |
-| Human prompt, closed owner of the same chat | reopens, `expires_at` stays at the agreed end | reopens with 48 hours, as today |
+| Human prompt, closed owner of the same chat (closed by session end; an explicitly released owner stays released, as `observe` treats it today) | reopens, `expires_at` stays at the agreed end | reopens with 48 hours, as today |
 | `enable` without `--lease-until`, same chat, live or closed | `expires_at` stays at the agreed end | 48 hours, as today |
 | `enable --lease-until`, same chat | the new end replaces the old, earlier or later, as today | sets the end, as today |
 | `renew` from an operator terminal | `expires_at` becomes the later of its value and now plus 48 hours, and `lease_until` becomes that same time, so the next prompt neither pulls it back nor pushes it on | `expires_at` as today |
