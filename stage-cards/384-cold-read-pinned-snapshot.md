@@ -21,7 +21,7 @@
 - **Path claims:** scripts/card-cold-read.sh, scripts/card-cold-read-pinned-contract-smoke.sh, scripts/card-cold-read-contract-smoke.sh, stage-cards/315-card-cold-read.md
 - **Pairing rationale:** Sol 6.2 makes a narrow change to one Python-in-bash script and applies a given patch. Opus 5.6 verifies from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 310bb637; findings folded in at PENDING: which inputs come from the commit and which do not, a temporary directory inside REPO, a card changed only in the index, HEAD moving before the copy and Git file contents, each of the last four frozen; the limit of the link request stated; the amendment's explanation assigned to the verifier.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 310bb637; findings folded in at f5020917: which inputs come from the commit and which do not, a temporary directory inside REPO, a card changed only in the index, HEAD moving before the copy and Git file contents, each of the last four frozen; the limit of the link request stated; the amendment's explanation assigned to the verifier.
 
 ## Surfacing concern
 
