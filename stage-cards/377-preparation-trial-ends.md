@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 edits three skills and one named frozen test to a closed table. Opus 5.6 verifies from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `d513732`; findings folded in at `pending`: helper and case changes separated with the case count, the red to be proved again after cards 370 to 373, and named proof files.
 - **Scope:** skills/autometta-card-review/SKILL.md, skills/autometta-oracle/SKILL.md, skills/autometta-run-design/SKILL.md, scripts/preparation-trial-contract-smoke.sh, stage-cards/247-preparation-trial.md, scripts/preparation-tiers-contract-smoke.sh
 
 ## Surfacing concern
@@ -60,18 +60,23 @@ Do not read anything else unless you need to; keep your context lean.
 
 ### Authorised amendment of card 247's frozen test
 
-Owner: `stage-cards/247-preparation-trial.md`. Digest before: `sha256:e0ecb53bdb683f727c2328a6b6ae9db3b62b2482a15ffff5d5fccb9d73661841`. This card authorises these changes and no others.
+Owner: `stage-cards/247-preparation-trial.md`. Digest before: `sha256:e0ecb53bdb683f727c2328a6b6ae9db3b62b2482a15ffff5d5fccb9d73661841`. This card authorises these changes and no others. The block has seven cases before and seven after: four are unchanged, two change and one is replaced.
 
-| Place in the block | Old expectation | New expectation |
+Helper changes:
+
+| Helper | Old | New |
 |---|---|---|
-| `trial_section` | a card-review heading matching `trial` | the heading "Preparation by card tier" |
+| `trial_section`, used by five cases | finds a card-review heading matching `trial` | finds the heading "Preparation by card tier" |
+| names and failure messages | name the trial section | may name the tier section |
+
+Case changes:
+
+| Case | Old expectation | New expectation |
+|---|---|---|
 | `tiers_defined`, `optional_steps`, `deterministic_gates`, `kept_rules` | as frozen | unchanged |
 | `batch_rules` | fresh chat, receipt naming the steps, and "no new card-time check" | fresh chat and receipt as frozen; the third is removed |
 | `dates_and_thresholds` | two weeks, cutover, a Trial start line, 20 and 65 per cent, roll back, first-attempt | replaced by `trial_ended`: the section carries no "trial", no length or ISO date, no rollback, no 20 or 65 per cent, and no bar on new card-time checks |
-| `other_skills_follow`, oracle step 8 | "ordinary" and "trial" | "ordinary" and "optional", and no "trial" |
-| `other_skills_follow`, run-design section 5 | "ordinary" and "trial" | "ordinary" and "tier", and no "trial" |
-| failure messages and helper names | name the trial section | may name the tier section |
-| case list | seven cases | seven cases, with `trial_ended` for `dates_and_thresholds` |
+| `other_skills_follow` | oracle step 8 has "ordinary" and "trial"; run-design section 5 has "ordinary" and "trial" | oracle step 8 has "ordinary" and "optional" and no "trial"; run-design section 5 has "ordinary" and "tier" and no "trial" |
 
 ## Constraints
 
@@ -108,8 +113,8 @@ Seat for criteria 1 to 4: both. Command: `bash scripts/preparation-tiers-contrac
 
 - **Test file:** `scripts/preparation-tiers-contract-smoke.sh`
 - **Assertions digest:** `sha256:2c36ce945629adc0cfd1c8eb88cd930dd89a551343283f13a31ba863d97a9d41`
-- **Oracle proof:** At `bd5202ad` the test exits 1 at `trial_removed: skills/autometta-card-review/SKILL.md still names the preparation trial`. Run alone, `tiers_and_steps` and `owner_keeps_its_teeth` fail at the missing "Preparation by card tier" section and `owner_amended` at "card 247's smoke still carries its trial expectations". `pointers` is a regression guard and passes. A throwaway stand-in of the three skill edits and the amended test passed all five cases in about a minute, on top of a stand-in of card 374. Mutants failed at their own case: trial start or rollback kept, a step optional on every tier, the harness and UI requirement dropped or negated, precedence lost, a dangling link, a digest not re-recorded, no amendment note, and an amended test with a case emptied or dropped.
-- **Residual risk:** The base has none of cards 370 to 373. If one of them rewords the trial section, prove the red again after they land. Criterion 6, not the test, catches an unlisted edit to card 247's block.
+- **Oracle proof:** At `bd5202ad` the test exits 1 at `trial_removed: skills/autometta-card-review/SKILL.md still names the preparation trial`. Run alone, `tiers_and_steps` and `owner_keeps_its_teeth` fail at the missing "Preparation by card tier" section and `owner_amended` at "card 247's smoke still carries its trial expectations". `pointers` is a regression guard and passes. A throwaway stand-in of the three skill edits and the amended test passed all five cases in about a minute, on top of a stand-in of card 374. Mutants failed at their own case: trial start or rollback kept, a step optional on every tier, the harness and UI requirement dropped or negated, precedence lost, a dangling link, a digest not re-recorded, no amendment note, and an amended test with a case emptied or dropped. Author scratch, not committed: `apply374.py` and `apply377.py` (stand-in), `mut377.py`, `mut377-final.log`, `regress-final.log`.
+- **Residual risk:** This card was proved on a base without cards 370 to 373, so its fit with their final text is not proved here. It must be proved red again after they land: run `autometta card-test` on that tip before its worker starts. If any of them reworded the trial section, oracle step 8 or the first paragraph of run-design section 5, prove the red and the stand-in again. Criterion 6, not the test, catches an unlisted edit to card 247's block.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, stand-in, mutants and regression rehearsal done. The parent records the cold read and usage.
 
 ## Out of scope
