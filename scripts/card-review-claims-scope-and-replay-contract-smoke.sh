@@ -96,7 +96,7 @@ def case_long_regression_pass():  # P-20261219-5370
 def case_documented_commands():  # P-20261123-a56f
     rule(item("Baseline"), "Baseline item", r"fixture", r"captur",
          r"(?:as written|literal|exact)[^.]*\bseat\b|\bseat\b[^.]*(?:as written|literal|exact)", r"\bcard\b",
-         r"other command|outside (?:the )?(?:## )?checks|every (?:documented )?command")
+         r"card-test[^.]*\b(?:only|not|never|cannot)\b", r"other command|outside (?:the )?(?:## )?checks|every (?:documented )?command")
 
 
 def case_reference_path():  # P-20261207-8288, merged into P-20261123-a56f
@@ -137,10 +137,11 @@ def case_uncommitted_scope():  # P-20261214-8dc9
 
 def live_scope_base(text, where):
     """A live candidate is measured from the run worktree's HEAD, checked to be
-    on the base branch. The stage row's pair_rebased_onto is not that base: it
+    an ancestor of the base branch. The stage row's pair_rebased_onto is not that base: it
     can hold the landed head's commit from before its own rebase."""
     rule(text, where, r"git diff (?:--[\w-]+ )*head(?![\w/])")
-    rule(text, where, r"\bhead\b", r"(?:on|in|reachable from|ancestor of) the (?:base branch|landed)", r"confirm|check|make sure|verify")
+    rule(text, where, r"\bhead\b[^.]*(?:ancestor of|reachable from) the base branch",
+         r"confirm|check|make sure|verify")
     rule(text, where, r"\btail\b", r"rebased", r"dispatch base", r"landed", r"\bfiles?\b|\bpaths?\b")
     require("pair_rebased_onto" not in text, where + ": names pair_rebased_onto, which is not always the rebased base")
 
@@ -163,6 +164,12 @@ def case_provided_inputs():  # P-20261218-cbf3
     wanted = (r"constraint", r"\binputs?\b", r"\btests?\b", NOT)
     require(any(all(re.search(p, line.lower()) for p in wanted) for line in lines),
             "worker prompt Step 5: no self-check line covers a card's limit on where test inputs come from")
+
+
+def case_card_read_first():  # control: green on the base, the prompt trim removes no rule
+    rules = prompt("templates/worker-prompt.md", "Hard rules for every dispatch").splitlines()
+    require("- Read the card before writing anything." in rules,
+            "worker prompt hard rules: 'Read the card before writing anything.' is gone")
 
 
 def case_oracle_pointer():  # P-20261221-5428, 1453, 1d0f, 700d, 575b
