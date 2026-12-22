@@ -129,3 +129,7 @@ Both seats run the Checks from the checkout root, one at a time. The colours des
 ## Family-specific notes
 
 The Codex worker runs under `workspace-write`, where `ps` and `pgrep` are denied. It runs the `gate` and `dashboard` groups there and leaves `stall` to the verifier. `scripts/stall-kill-smoke.sh` itself now fails in that seat, and that is not a defect of the candidate.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-22T22:23:54Z on base f22bee2afdc42d86a0f26255eb60008f199ebea4. Fixed from 4b22a0f5202746ae21c16c0e82400d2a551aee46 (wip/355-negated-assertions-can-fail-attempt-1) in f921524b5d23b799f50df11e2d64c69b1057d774. Same-line ShellCheck directives escaped the line-leading-only neutralisation and suppressed SC2251 (both negated and bare assertions, all change gate entry points).. Evidence in state/uat/355-negated-assertions-can-fail/fix/1/evidence.md.
