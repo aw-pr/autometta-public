@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Display work, kept on the batch's display pairing. Sol 6.2 at medium effort is enough for one condition, one sentence of help and one of documentation. The verifier role needs the frontier tier, Claude Fable 5.2, for criterion 3: it judges whether help text is true of the sort code, and cheaper tiers have gamed display smokes in this repo. The two seats are in different families.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `c4d1c633`; findings folded in at the commit that records this line: totals follow the stage id through the whole cost log, the test names its fixture as an in-progress stage with no recorded cost row, and the verifier reads where `run_totals` comes from.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `c4d1c633`; findings folded in at `f1a9b0f3`: totals follow the stage id through the whole cost log, the test names its fixture as an in-progress stage with no recorded cost row, and the verifier reads where `run_totals` comes from.
 - **Path claims:** dashboard/dashboard.js, dashboard/index.html, docs/dashboard.md, scripts/dashboard-empty-run-and-order-help-contract-smoke.sh
 
 ## Surfacing concern

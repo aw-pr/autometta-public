@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Display work. Sol 6.2 works at high effort because the 80 by 24 frame has eleven content rows for six panels and every row given to one is taken from another. The verifier role needs the frontier tier, Claude Fable 5.2, for UI judgement in criterion 6: cheaper tiers have gamed display smokes in this repo, and the frozen test reads strings, not whether a frame makes sense. The two seats are in different families.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `c4d1c633`; findings folded in at the commit that records this line: the queue phrase at 80 by 24, the width rule for one-row boxes, the exact row allocation and counts, the `O` key, the exclusion that contradicted rule 1, and the existing smokes named in criterion 5.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `c4d1c633`; findings folded in at `8436875b`: the queue phrase at 80 by 24, the width rule for one-row boxes, the exact row allocation and counts, the `O` key, the exclusion that contradicted rule 1, and the existing smokes named in criterion 5.
 - **Path claims:** scripts/lib/tui/render.py, scripts/lib/tui/app.py, docs/observability.md, scripts/tui-failed-stage-and-compact-contract-smoke.sh
 
 ## Surfacing concern
