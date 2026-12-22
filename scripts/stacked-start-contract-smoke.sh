@@ -1219,21 +1219,25 @@ else
     selected+=("$arg")
   done
 fi
-# Cases share nothing but the controller home, so they run side by side.
+# Cases share nothing but the controller home, so they run side by side. Each
+# writes its own exit status: bash 3.2 forgets or replaces what `wait PID`
+# returns once a later child is given a finished case's pid.
 max_jobs=8
-case_pids=()
 for c in "${selected[@]}"; do
   while (( $(jobs -pr | wc -l) >= max_jobs )); do sleep 0.2; done
-  ( set -e; "case_${c//-/_}"; [[ "$c" == premises ]] || [[ -z "${m:-}" ]] || after_case ) >"$scratch/$c.out" 2>"$scratch/$c.err" &
-  case_pids+=("$!")
+  (
+    set +e
+    ( set -e; "case_${c//-/_}"; [[ "$c" == premises ]] || [[ -z "${m:-}" ]] || after_case )
+    printf '%s\n' "$?" >"$scratch/$c.rc"
+  ) >"$scratch/$c.out" 2>"$scratch/$c.err" &
 done
+wait
 reasons=()
-i=0
 for c in "${selected[@]}"; do
-  rc=0
-  wait "${case_pids[$i]}" || rc=$?
-  i=$((i + 1))
-  if (( rc != 0 )); then
+  rc="$(cat "$scratch/$c.rc" 2>/dev/null || true)"
+  if [[ -z "$rc" ]]; then
+    reasons+=("$c: the case recorded no exit status")
+  elif [[ "$rc" != 0 ]]; then
     reasons+=("$c: $(grep -v '^[[:space:]]*$' "$scratch/$c.err" | tail -n 1 || true)")
   fi
 done

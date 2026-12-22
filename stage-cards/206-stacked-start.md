@@ -176,7 +176,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/stacked-start-contract-smoke.sh`
-- **Assertions digest:** `sha256:88b5c34df3f18a7cf0808ca03cdbdd98a1c8bee218ebcc918201626db27a2c4e`
+- **Assertions digest:** `sha256:d3c6b131b65cd50af8a21b4fef50193b35036dec397024a5bfc4201cb93a4d7a`
 - **Oracle proof:** Red at 0f61f04 (199 and 199a landed): exit 1 in 53 seconds, first failing `adm-ok`, because `scripts/add-stage.sh` refuses a dependency card declared `stacked` and the tick has no stacked start; 20 of 24 cases fail for that reason, and the four regression cases pass. The same run in a Codex workspace-write seat (the worker's) gave exit 1 in 40 seconds with the identical first line and no sandbox denial. No reference implementation was built, so no case has been seen to pass after the change; the `premises` case shows the recorders trip on today's pipeline release paths, so the assertions have teeth.
 
 ## Out of scope
@@ -214,3 +214,9 @@ Card 331 (P-20261211-1c29, approved by the operator on 18 December) stops a stag
 - `fire_invariants`: a dependant in progress while `current_stage` is null is no longer a violation while its head's fix loop is open. The tick clears `current_stage` when it opens a fix loop and supervises the dependant's worker from the loop itself. No other case opens a fix loop.
 
 The amended smoke exits 0 in full at `69c2a725`, before card 331, and against a scratch stand-in of card 331. Red controls on the amended smoke: with the tick's `rebased` result switched off `s5-rebased` fails on `stacked.result`; with the overlap check switched off `s5-overlap` fails because the dependant is not stalled; with the invariant's exception removed `s5-rebased` fails on the invariant. Digest before: `sha256:d4b39b772a8aa62468d1ef744a92926a2c8e1498960c18d81bc7023c58240020`. Digest after: `sha256:88b5c34df3f18a7cf0808ca03cdbdd98a1c8bee218ebcc918201626db27a2c4e`.
+
+## Amendment, 22 December 2026
+
+Card 358 (P-20261220-ea5f). The operator approved the 22 December runs ("okay do those runs ... Card those runs"), which include the scope "Stop the stacked-start runner losing a child's exit status." The orchestrator changed only the parallel runner at the end of the frozen block. Each case now writes its own exit status to a file, the runner waits for all of them with a bare `wait` and then reads the files, and a case that left no status fails. Before, the runner took each status from `wait PID`. Under bash 3.2 that returns 127 or another child's status once a later child is given a finished case's pid, so a green case could fail with an empty reason and a red case could pass.
+
+No case, assertion, message, case list or concurrency limit changed. The amended smoke exits 0 in full on `c03c05d`. `scripts/stacked-start-runner-contract-smoke.sh` holds the red controls and fails on the runner as it was. Digest before: `sha256:88b5c34df3f18a7cf0808ca03cdbdd98a1c8bee218ebcc918201626db27a2c4e`. Digest after: `sha256:d3c6b131b65cd50af8a21b4fef50193b35036dec397024a5bfc4201cb93a4d7a`.
