@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Astra 6.3 because the change crosses fixer dispatch, locked collection and the reassessment guards, where a wrong acceptance rule either loses work or spends verifiers on nothing. Opus 5.6 independently checks the acceptance rule and the untouched repair path.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 31101af; findings folded in at 4f1abcc9: discriminating index assertions, unreadable envelope and refusal precedence, symlinked directories, deletion and emptying, candidate wording, worker envelope told apart from fix envelope, ledger exclusion frozen.
 
 ## Surfacing concern
 
@@ -98,7 +98,7 @@ The worker and the independent verifier run all three Checks from the checkout r
 - **Assertions digest:** `sha256:ad3e8f25463fa366420e6ae0681ba557d528ccff4f9cf63218308f9e96dc3642`
 - **Oracle proof:** At `c03c05d`, Check 1 exits 1. First failure, `notes: collected ["refused","none"], not ["fixed"]`, with reason `fixer returned fixed with no change`: the fixer put the records in the envelope and collection refused the round for lack of a commit. `files`, `sequence`, `allowance`, `ceiling` and `chat` fail on the same refusal, `envelope` and `unreadable` because the reason does not name the worker envelope, `norecord` because dispatch leaves no record, and `prompt` on the missing path. `empty`, `committed` and `tree` are controls and pass on the base. All 13 cases pass against a disposable stand-in with only `PATH` and a disposable `HOME` set. Twenty-four altered stand-ins each turned their named case red, covering every refusal in the table, each half of the index claims, a linked directory, a deletion and the harness ledger.
 - **Residual risk:** The fixture is loaded from Git history at `2d83f47e` and stubs the fixer and verifier, so the smoke shows that the verifier starts, not how it judges the records. Cleanup after a failed dispatch is a diff check. A file another process writes under the stage's evidence area during a round counts as that round's evidence and costs at most one verifier.
-- **Preparation receipt:** Harness card. Seats checked, claims closed over the collection, reassessment, ledger and lifecycle readers, base red and stand-in green recorded, 23 existing smokes compared between base and stand-in with equal results. `scripts/fix-round-ceiling-contract-smoke.sh` is red on the base in its `cumulative` case (closes `repeated-refusals`, expects `rounds-spent`) and is not a Check. Strict lint passed. Cold read and usage recorded by the parent.
+- **Preparation receipt:** Harness card. Seats checked, claims closed over the collection, reassessment, ledger and lifecycle readers, base red and stand-in green recorded, 23 existing smokes compared between base and stand-in with equal results. `scripts/fix-round-ceiling-contract-smoke.sh` is red on the base in its `cumulative` case (closes `repeated-refusals`, expects `rounds-spent`) and is not a Check. Strict lint passed. Usage recorded by the parent.
 
 ## Out of scope
 
