@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** One routing rule in the wake broker and the fleet picture's reading of it, with every rule settled below, so Sol 6.2 works at high effort and Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 729d7e9, as part of card 368; split out with the fleet picture and the watcher skill as its findings asked. This card as written has had no cold read of its own.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 729d7e9, as part of card 368; split out at e1c63f9c with the fleet picture and the watcher skill as its findings asked. This card as written has had no cold read of its own.
 - **Scope:** scripts/lib/wakeups.py, scripts/lib/fleet_watch.py, skills/watch-the-watchers/SKILL.md, scripts/wake-run-owner-contract-smoke.sh
 
 ## Surfacing concern

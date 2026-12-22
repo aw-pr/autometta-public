@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Three bounded changes to one Python broker and one hook, each with its rules settled below, so Sol 6.2 works at high effort and Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 729d7e9; findings folded in: one delivery record per recipient, `unreadable` kept apart from `resolved`, frozen cases for malformed `decisions` and a released reservation, and the run slot moved to card 379.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 729d7e9; findings folded in at 4db4e4aa: one delivery record per recipient, `unreadable` kept apart from `resolved`, frozen cases for malformed `decisions` and a released reservation, and the run slot moved to card 379.
 - **Scope:** scripts/lib/wakeups.py, scripts/hooks/escalation-context.py, scripts/wake-delivery-gaps-contract-smoke.sh
 
 ## Surfacing concern

@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** One read-only Python script and four table rows, with every rule settled below, so Sol 6.2 works at high effort and Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 729d7e9; findings folded in: tick timestamps pooled across logs in time order, first readable timestamp, frozen cases for the transcript tail, subagent rows, repair activity and unreadable inputs.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 729d7e9; findings folded in at 2ad587dc: tick timestamps pooled across logs in time order, first readable timestamp, frozen cases for the transcript tail, subagent rows, repair activity and unreadable inputs.
 - **Path claims:** scripts/lib/fleet_watch.py, skills/watch-the-watchers/SKILL.md, scripts/fleet-watch-sees-parked-and-waiting-contract-smoke.sh
 
 ## Surfacing concern
