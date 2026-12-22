@@ -22,7 +22,7 @@
 - **Scope:** scripts/models.sh, scripts/spawn-verifier.sh, scripts/card-lint.sh, scripts/card-test.sh, docs/dispatch-contract.md, templates/stage-card.md, scripts/verifier-host-access-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 implements a small change to the sandbox resolver and its two readers. Opus 5.6 verifies from the other family, because a Codex verifier should not judge a change that widens its own sandbox. Its host seat can start the real Codex launcher for criterion 3. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 93d9769; findings folded in at the commit that adds this line: empty and unreadable settings defined and frozen, panel and SDK routes excluded from the replay grant, the network and agent-home consequence allowed by name, consent for Checks stated, and the documentation phrase made the same in both places.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 93d9769; findings folded in at 70c811ac: empty and unreadable settings defined and frozen, panel and SDK routes excluded from the replay grant, the network and agent-home consequence allowed by name, consent for Checks stated, and the documentation phrase made the same in both places.
 
 ## Surfacing concern
 
