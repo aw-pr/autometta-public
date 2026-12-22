@@ -164,6 +164,11 @@ def live(owner, now):
     return not owner.get("closed") and owner["expires_at"] > now
 
 
+def run_slots(owners, repo):
+    prefix = repo + "#"
+    return {scope[len(prefix):]: owner for scope, owner in owners.items() if scope.startswith(prefix)}
+
+
 def lease_end(owner, now):
     agreed_end = owner.get("lease_until", 0)
     return agreed_end if agreed_end > now else now + LEASE
@@ -235,9 +240,9 @@ def observe(payload, family, blocking=False):
     with locked(blocking=blocking) as state:
         if not state["enabled"]:
             return
-        owned = [owner for owner in state["owners"].values()
-                 if (owner["family"], owner["session"]) == (family, session)]
-        for owner in owned:
+        owned = {scope: owner for scope, owner in state["owners"].items()
+                 if (owner["family"], owner["session"]) == (family, session)}
+        for owner in owned.values():
             pending = owner.get("pending")
             if event == "SessionEnd":
                 owner["closed"] = True
@@ -257,13 +262,21 @@ def observe(payload, family, blocking=False):
                   and pending.get("armed_boundary") != boundary(payload)):
                 owner["pending"] = None
         human_start = event == "SessionStart" and payload.get("source") == "startup"
-        if not owned and (human_start or human_prompt):
+        if (human_start and not owned) or (human_prompt and all("#" in scope for scope in owned)):
             cwd = payload.get("cwd") or os.getcwd()
-            scope = scope_for(cwd)
-            if scope is None:
+            try:
+                scope = scope_for(cwd)
+            except (OSError, subprocess.SubprocessError):
+                if not owned:
+                    raise
+                scope = None
+            if scope is None and not owned:
                 return
-            socket, pid = (transport or codex_socket()) if family == "codex" else (None, None)
-            register(state, scope, family, session, now, socket, pid)
+            if scope is not None:
+                previous = state["owners"].get(scope)
+                if not owned or not previous or not live(previous, now):
+                    socket, pid = (transport or codex_socket()) if family == "codex" else (None, None)
+                    register(state, scope, family, session, now, socket, pid)
         save(state)
 
 
@@ -376,10 +389,12 @@ def mark_hook_seen(family, session, notices):
                 if not isinstance(owner.get("hook_seen"), dict):
                     owner["hook_seen"] = {}
                 owner["hook_seen"].update({notice["id"]: now for notice in notices})
+            authority = {}
             for notice in notices:
                 if not action_candidate(notice):
                     continue
-                scope = next((scope for scope in (notice["repo"], "fleet") if scope in owned), next(iter(owned)))
+                preferred = repo_event_scope(notice, owned, authority)
+                scope = next((scope for scope in (preferred, "fleet") if scope in owned), next(iter(owned)))
                 item = delivery("hook", now, scope, owned[scope])
                 row = state["decisions"].get(notice["id"])
                 if row is None:
@@ -476,6 +491,17 @@ def wake_state(authority, repo, kind):
 def queue_rows(state):
     rows = state.get("stages") if isinstance(state, dict) else None
     return rows if isinstance(rows, list) and all(isinstance(row, dict) for row in rows) else None
+
+
+def repo_event_scope(record, owners, authority):
+    """Select a live run slot before the repo slot, even if it cannot receive a wake."""
+    repo = record["repo"]
+    run_id = record.get("run_id")
+    if record["kind"] == "run_blocked" and run_slots(owners, repo):
+        rows = queue_rows(wake_state(authority, repo, "stage_blocked"))
+        run_id = rows[-1].get("run_id") if rows else None
+    scope = f"{repo}#{run_id}"
+    return scope if run_id and scope in owners else repo
 
 
 def decision_episode(record, authority):
@@ -627,13 +653,14 @@ def eligible_events(events, owners, available, seen_actions, now, *, stuck=None,
             kind, repo = record["kind"], record["repo"]
             if kind not in KINDS or not 0 <= now - created <= ACTION_MAX_AGE:
                 continue
-            scope = repo if repo in owners else "fleet"
+            primary = repo_event_scope(record, owners, authority)
+            scope = primary if primary in owners else "fleet"
             scopes = owners if fleet_broadcast(record) else (scope,)
             targets = [scope for scope in scopes if scope in available
                        and created > owners[scope]["registered_at"] and record["id"] not in owners[scope]["seen"]
                        and not shown_by_hook(owners[scope], record, now)]
-            fallback = (repo in stuck and "fleet" in available
-                        and created > owners[repo]["registered_at"]
+            fallback = (primary in stuck and "fleet" in available
+                        and created > owners[primary]["registered_at"]
                         and not shown_by_hook(owners["fleet"], record, now))
             already_seen = record["id"] in seen_actions
             if not fallback and (already_seen or not targets):
@@ -645,7 +672,7 @@ def eligible_events(events, owners, available, seen_actions, now, *, stuck=None,
             seen = already_seen or episode in seen_actions
             if episode:
                 if (fallback and episode not in fleet_actions
-                        and (not seen or {episode, record["id"]} & stuck[repo])):
+                        and (not seen or {episode, record["id"]} & stuck[primary])):
                     grouped["action"].setdefault("fleet", {}).setdefault(
                         episode, dict(record, wake_episode=episode, fleet_attention=True))
                 elif targets and not seen:
@@ -734,7 +761,8 @@ def held_routine(state, events, now):
         distinct = {e["id"]: e for batch in batches.values() for e in batch}
         waiting = any(s in grouped["action"] or (o.get("pending") or {}).get("class") == "action"
                       for s, o in members.items())
-        rows.append(dict(scope=next(iter(batches)), family=family, session=session, events=len(distinct),
+        rows.append(dict(scope=next(iter(batches)), scopes=list(batches), family=family, session=session,
+                         events=len(distinct),
                          oldest_age_seconds=int(now - min(map(timestamp, distinct.values()))),
                          reason=reason, action_waiting=waiting))
     return rows
@@ -777,27 +805,25 @@ def stuck_actions(owners, chats, attempts, now):
             if scope != "fleet" and chat_key(owner) in stuck}
 
 
-def decision_route(record, episode, state, owners, stuck, now):
-    repo = record["repo"]
+def decision_route(record, episode, state, owners, stuck, now, primary):
     seen = state.get("seen_actions", {})
     keys = {episode, record["id"]}
-    if (episode and repo in stuck and "fleet" in owners
-            and timestamp(record) > owners[repo]["registered_at"]
+    if (episode and primary in stuck and "fleet" in owners
+            and timestamp(record) > owners[primary]["registered_at"]
             and episode not in state.get("fleet_actions", {})
-            and (not keys.intersection(seen) or keys.intersection(stuck[repo]))
+            and (not keys.intersection(seen) or keys.intersection(stuck[primary]))
             and not shown_by_hook(owners["fleet"], record, now)):
         return "fleet"
-    return repo if repo in owners else "fleet" if "fleet" in owners else None
+    return primary if primary in owners else "fleet" if "fleet" in owners else None
 
 
-def action_hold(row, record, episode, state, owner, members, now, limit, ready):
+def action_hold(row, record, episode, state, owner, members, now, limit, ready, primary_owner):
     if carried(row) or any(key in state.get("seen_actions", {}) for key in (record["id"], episode)):
         return None
     if owner is None:
         return "no live owner"
-    # A stuck repo's fleet fallback uses the repo owner's registration boundary.
-    repo_owner = state["owners"].get(record["repo"])
-    registered = repo_owner if row["scope"] == "fleet" and repo_owner and live(repo_owner, now) else owner
+    # Fleet fallback uses the primary owner's registration boundary.
+    registered = primary_owner if row["scope"] == "fleet" and primary_owner else owner
     if timestamp(record) <= registered["registered_at"]:
         return "registered later"
     if any(member.get("error") for member in members):
@@ -851,7 +877,8 @@ def record_decisions(state, events, now, limit, ready, reservations):
                 if row is None:
                     row = rows[key] = dict(kind=record["kind"], repo=record["repo"], stage=record.get("stage", ""),
                                            created_at=record["created_at"], eligible_at=now, reason=None, deliveries=[])
-                scope = decision_route(record, episode, state, owners, stuck, now)
+                primary = repo_event_scope(record, owners, authority)
+                scope = decision_route(record, episode, state, owners, stuck, now, primary)
                 if key in reserved:
                     scope = reserved[key][-1]["scope"]
                 owner = owners.get(scope)
@@ -868,7 +895,8 @@ def record_decisions(state, events, now, limit, ready, reservations):
                 row["reason"] = "state unreadable"
             elif row["status"] == "open":
                 members = chats.get(chat_key(owner), []) if owner else []
-                row["reason"] = action_hold(row, record, episode, state, owner, members, now, limit, ready)
+                row["reason"] = action_hold(row, record, episode, state, owner, members, now, limit, ready,
+                                            owners.get(primary))
         except (KeyError, TypeError, ValueError, OSError):
             continue
     for row in rows.values():
@@ -1152,6 +1180,7 @@ def main():
     parser.add_argument("--lease-until", metavar="UTC")
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--fleet", action="store_true")
+    parser.add_argument("--run", metavar="RUN_ID", help="register for one run within the repo")
     parser.add_argument("--socket")
     parser.add_argument("--batch")
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", dest="chosen")
@@ -1160,6 +1189,8 @@ def main():
     thread = os.environ.get("CODEX_THREAD_ID")
     family = args.family or ("codex" if thread else None)
     session = args.session or (thread if family == "codex" else None)
+    if args.run is not None and (args.command != "enable" or args.fleet or not (family and session)):
+        parser.error("--run requires enable with a chat family and session id for a repo")
     lease_until = None
     if args.lease_until is not None:
         if args.command != "enable" or not (family and session):
@@ -1217,6 +1248,7 @@ def main():
                               undelivered_actions=undelivered), indent=2))
         return 0
     scope = None
+    run_repo = None
     if args.command == "enable" and session and family:
         if args.fleet:
             scope = "fleet"
@@ -1226,6 +1258,12 @@ def main():
             scope = scope_for(Path.cwd())
             if scope is None:
                 parser.error("outside a subscriber repo, enable requires --repo or --fleet")
+        if args.run is not None:
+            run_repo = str(Path(scope).resolve())
+            rows = queue_rows(read_wake_state(run_repo, "stage_blocked"))
+            if not args.run or not rows or not any(row.get("run_id") == args.run for row in rows):
+                parser.error("--run must name a run in the repo's queue")
+            scope = f"{run_repo}#{args.run}"
     if args.command == "release" and not (args.family and args.session):
         parser.error("release requires a chat family and --session")
     with locked() as state:
@@ -1255,9 +1293,15 @@ def main():
             state["enabled"] = True
             if scope is not None:
                 socket, pid = (args.socket, None) if args.socket else codex_socket() if family == "codex" else (None, None)
-                owner = register(state, scope, family, session, time.time(), socket, pid, replace=True)
+                now = time.time()
+                owner = register(state, scope, family, session, now, socket, pid, replace=True)
                 if lease_until is not None:
                     owner["lease_until"] = owner["expires_at"] = lease_until
+                if run_repo is not None:
+                    for run_id, previous in run_slots(state["owners"], run_repo).items():
+                        other_scope = f"{run_repo}#{run_id}"
+                        if other_scope != scope and not live(previous, now) and not previous.get("pending"):
+                            del state["owners"][other_scope]
         save(state)
     if args.command == "release":
         print("Released wake-up owner slots for " + session)

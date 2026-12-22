@@ -93,10 +93,12 @@ before acting: `scripts/phat-controller.sh picture <repo>`, the escalation
 file, `state/budget.json`, the logs. The tick or a chat may have moved the
 episode since the picture was taken.
 
+A chat registered for a run is the repo chat for that run, and `+N run` in the owner cell counts the repo's live run slots.
+
 | Signal | First owner | You |
 | --- | --- | --- |
 | `escalation-waiting` on a repo with a live chat | that chat | Nudge it once (see Talking to the repo chats). Still pending at the next check-in: treat the chat as deaf, work the escalation yourself and tell the operator. |
-| `no-live-owner` | nobody | The repo is yours until its chat returns; its events now route to you. Tell the operator once which chat needs a prompt. |
+| `no-live-owner` | nobody | Only work with neither a live chat for its run nor a live repo chat is yours. A run with its own live chat belongs to that chat. Tell the operator once which chat needs a prompt. |
 | `lease-ending`, `fleet-lease-ending` | the operator | Give the scopes and expiry times. Tell the operator to run `scripts/wakeups.sh renew` from a terminal. If no agreed end is in force, they can also prompt the affected chat before expiry. Never renew a lease yourself. |
 | `delivery-latched` | the operator | Clearing it is `scripts/wakeups.sh acknowledge` after inspecting the native queue, which is theirs. Until then that chat is deaf: watch its repo. |
 | `wake-unclaimed` | that chat | It has held one wake for 15 minutes. Read its repo's row, including any open question. A second sighting is a deaf chat. |
@@ -159,7 +161,7 @@ Inside the ceilings from the start prompt, and only as this table allows:
 
 | You may, alone | Bound |
 | --- | --- |
-| Work a repo's escalations under `autometta-escalations` and its recovery policy | Only when that repo has no live chat, or its chat stayed silent through one nudge and one check-in |
+| Work a repo's escalations under `autometta-escalations` and its recovery policy | Only when neither the run nor the repo has a live chat, or the chat responsible for the escalation stayed silent through one nudge and one check-in. Use the run's own live chat for that check when it has one |
 | Grant a stage its next attempt | Up to the operator's ceiling. From the fourth attempt the retry must differ in kind: a re-brief on a changed approach, or a card the operator already approved as its replacement. The same remedy twice without movement parks the stage |
 | Clear a halt on one repo | As Halts allows, counted against the agreed clears |
 | `scripts/phat-controller.sh merge-awaiting <repo>` and `push` | For a repo that is yours, when clean and on a `PUSH` verdict. `ASK` is parked and `HOLD` stands |

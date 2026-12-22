@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from wakeups import read_held_routine, limits as wake_limits
+from wakeups import read_held_routine, limits as wake_limits, run_slots
 from repair_activity import activity_text, current_view
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -401,7 +401,7 @@ def settled_escalation(item, stage):
     return completed is not None and completed >= item["created"]
 
 
-def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
+def repo_row(name, repo, wake_owners, pending_escalations, now, signals, chat_questions=None):
     def signal(kind, subject="", watch=True):
         signals.append(dict(scope=name, signal=kind, subject=str(subject), watch=watch))
 
@@ -508,29 +508,57 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
     registered_owner = wake_owners.get(repo) or wake_owners.get(os.path.realpath(repo))
     owner = owner_view(registered_owner, now)
     row["owner"] = owner
+    registered_runs = run_slots(wake_owners, os.path.realpath(repo))
+    run_owners = {}
+    for run_id, registered in registered_runs.items():
+        view = owner_view(registered, now)
+        if view["state"] == "live":
+            run_owners[run_id] = view
+    row["run_owners"] = run_owners
     has_work = bool(row["in_flight"] or row["pending"] or row["blocked"] or waiting)
     if readable and not has_work:
         signal("queue-empty")
-    if owner["state"] != "live" and has_work:
+    uncovered = has_work
+    if registered_runs:
+        work_runs = {stage.get("run_id") for stage in listed if stage.get("status") in ("in_progress", "pending")}
+        latest_run = listed[-1].get("run_id") if listed else None
+        work_runs.update(by_id.get(item["stage"], {}).get("run_id") if item.get("stage") else latest_run
+                         for item in waiting)
+        uncovered = any(run_id not in run_owners for run_id in work_runs)
+    if owner["state"] != "live" and uncovered:
         signal("no-live-owner")
-    if owner["state"] == "live":
-        if owner["lease_seconds"] < LEASE_WARN:
-            signal("lease-ending")
-        if owner["error"]:
-            signal("delivery-latched")
-        elif (owner["pending_seconds"] or 0) >= PENDING_WAKE_WAIT:
-            signal("wake-unclaimed")
-        if owner["family"] == "claude" and has_work:
-            question = open_question(registered_owner.get("session"), now)
+    if chat_questions is None:
+        chat_questions = {}
+    views = [("", registered_owner, owner)] + [
+        (run_id, registered_runs[run_id], view) for run_id, view in run_owners.items()]
+    for subject, registered, view in views:
+        if view["state"] != "live":
+            continue
+        if view["lease_seconds"] < LEASE_WARN:
+            signal("lease-ending", subject)
+        if view["error"]:
+            signal("delivery-latched", subject)
+        elif (view["pending_seconds"] or 0) >= PENDING_WAKE_WAIT:
+            signal("wake-unclaimed", subject)
+        if view["family"] == "claude" and has_work:
+            session = registered.get("session")
+            if not isinstance(session, str):
+                continue
+            if session not in chat_questions:
+                question = chat_questions[session] = open_question(session, now)
+                if question:
+                    signal("chat-waiting-on-operator", question["text"])
+            question = chat_questions[session]
             if question:
-                owner["question"] = question
-                signal("chat-waiting-on-operator", question["text"])
+                view["question"] = question
     return row
 
 
 def scope_name(scope, repos):
-    return next((row["name"] for row in repos if os.path.realpath(row["repo"]) == scope),
-                Path(scope).name)
+    names = {}
+    for row in repos:
+        names.setdefault(os.path.realpath(row["repo"]), row["name"])
+    return names.get(scope, names.get(scope.rpartition("#")[0], Path(scope).name))
 
 
 def fleet_picture(args):
@@ -545,7 +573,10 @@ def fleet_picture(args):
     pending_escalations = escalations(home)
     wakes = read_json(home / "wakeups" / "state.json") or {}
     wake_owners = wakes.get("owners") or {}
-    rows = [repo_row(name, repo, wake_owners, pending_escalations, now, signals) for name, repo in enabled]
+    # Preserve per-repo question signals on fleets without run slots.
+    chat_questions = {} if any(run_slots(wake_owners, os.path.realpath(repo)) for _, repo in enabled) else None
+    rows = [repo_row(name, repo, wake_owners, pending_escalations, now, signals, chat_questions)
+            for name, repo in enabled]
 
     known = {os.path.realpath(repo) for _, repo in enabled}
     for item in pending_escalations:
@@ -671,8 +702,11 @@ def render(picture):
         ages = [entry["seconds"] for entry in row["parked"] if entry["seconds"] is not None]
         if ages:
             blocked += f" ({span(max(ages))})"
+        owner = owner_text(row["owner"])
+        if row["run_owners"]:
+            owner += f" +{len(row['run_owners'])} run"
         table.append((row["name"], flight, str(row["pending"]), blocked, row["failures"],
-                      f"{count(row['tokens_spent'])}/{cap}", row["ticks"], state, owner_text(row["owner"]), waiting))
+                      f"{count(row['tokens_spent'])}/{cap}", row["ticks"], state, owner, waiting))
     widths = [max(len(line[i]) for line in table) for i in range(len(header))]
     out += ["  ".join(cell.ljust(width) for cell, width in zip(line, widths)).rstrip() for line in table]
     out.append("")
