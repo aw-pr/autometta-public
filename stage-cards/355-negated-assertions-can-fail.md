@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol handles a bounded change to the gate. Opus checks it independently for false refusals and, from a host seat, runs the group that needs the process table. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 3178e03; findings folded in at FOLDSHA: the adopted-base case asserts exit 0, the `&&` forms are spelled out, indentation, the final semicolon and staged against unstaged content are frozen, the claim on the smoke is explained and the receipts are named. A first read at 4222cc5, before the bare `[[ ]]` rule was added, confirmed the five corrected lines and found gaps that are also closed. The read at 3178e03 covers that rule.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 3178e03; findings folded in at 45d2786d: the adopted-base case asserts exit 0, the `&&` forms are spelled out, indentation, the final semicolon and staged against unstaged content are frozen, the claim on the smoke is explained and the receipts are named. A first read at 4222cc5, before the bare `[[ ]]` rule was added, confirmed the five corrected lines and found gaps that are also closed. The read at 3178e03 covers that rule.
 - **Path claims:** scripts/check-contract-test-gate.sh, scripts/negated-assertions-contract-smoke.sh
 
 ## Surfacing concern
