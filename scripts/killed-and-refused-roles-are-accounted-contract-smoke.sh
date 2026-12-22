@@ -119,10 +119,10 @@ new_repo() {
 row() { state_json "$yaml" | jq -r --arg id "$stage" ".stages[] | select(.id == \$id) | $1"; }
 set_row() { state_apply_json "$yaml" "(.stages[] | select(.id == \"$stage\")) |= ($1)"; }
 
-# running <role> <pid> <started-at> [quota-start-json]: record a live or dead
+# running <role> <pid> <started-at> [quota-start-json] [registered-at]: record a live or dead
 # role in the state and, as the spawn scripts do, in the agent registry.
 running() {
-  local role="$1" pid="$2" started="$3" quota="${4:-null}" identity family field=started_at
+  local role="$1" pid="$2" started="$3" quota="${4:-null}" registered="${5:-$3}" identity family field=started_at
   identity="$(row ".$role")"
   family=codex
   [[ "$identity" != Claude* ]] || family=claude
@@ -134,7 +134,7 @@ running() {
   fi
   set_row ".${role}_pid = $pid | .$field = \"$started\""
   : >"$repo/state/logs/$stage-$role.log"
-  register "$role" "$pid" "$started" "$family" "$identity" "$quota"
+  register "$role" "$pid" "$registered" "$family" "$identity" "$quota"
 }
 register() {
   jq -n --argjson pid "$2" --arg role "$1" --arg started "$3" --arg family "$4" --arg identity "$5" --argjson quota "$6" \
@@ -177,15 +177,24 @@ fire() {
   set -e
   (( rc == 0 )) || die "fire $fires exited $rc: $(tail -n 1 "$marks/fire.log")"
 }
+fire_with=fire
+# try_fire: a fire that may stop early, as one that cannot write its ledger may.
+try_fire() {
+  fires=$((fires + 1))
+  set +e
+  ( set -e; process_repo "$repo" "" ) >>"$marks/fire.log" 2>&1
+  set -e
+}
 unpause() { budget_write_atomic "$repo" 'del(.paused_until, .paused_reason)'; }
 
-# charged <role> <tokens>: one ledger row for the killed role, one charge.
+# charged <role> <tokens>: one aborted ledger row for the killed role, one charge.
 charged() {
   local rows spent
   rows="$(jq -sc --arg role "$1" '[.[] | select(.fixture != true and .role == $role) | {total_tokens, result}]' "$repo/state/cost-log.jsonl")"
   spent="$(jq -r .tokens_spent "$budget")"
   [[ "$(jq length <<<"$rows")" == 1 ]] || die "$(jq length <<<"$rows") cost-log rows for the $1, not one (budget charged $spent)"
   [[ "$(jq '.[0].total_tokens' <<<"$rows")" == "$2" ]] || die "the cost-log row holds $(jq '.[0].total_tokens' <<<"$rows") tokens, not $2"
+  [[ "$(jq -r '.[0].result' <<<"$rows")" == aborted ]] || die "the killed $1's row says $(jq -r '.[0].result' <<<"$rows"), not aborted"
   [[ "$spent" == "$2" ]] || die "the budget was charged $spent tokens, not $2"
 }
 
@@ -205,23 +214,26 @@ history() {
   done >"$repo/state/cost-log.jsonl"
 }
 outlier_tokens=45758708
-# spend_kill <outlier|quota> <role>: one fire in which the heartbeat kills.
+# spend_kill <outlier|quota> <role> [row-filter]: one fire in which the
+# heartbeat kills. The registry stamps a start of its own, after the row's.
 spend_kill() {
   local pid quota=null reset
   pid="$(live_pid)"
   if [[ "$1" == outlier ]]; then
     history "$2"
-    running "$2" "$pid" "$(ago 0)"
+    running "$2" "$pid" "$(ago 4)" null "$(ago 2)"
     transcript 1000000 44000000 758708
   else
     reset="$(( $(date +%s) + 259200 ))"
     quota="$(jq -nc --arg r "$(date -u -r "$reset" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$reset" +%Y-%m-%dT%H:%M:%SZ)" '{used:5,run_cap_percent:7,week_resets_at:$r}')"
-    running "$2" "$pid" "$(ago 0)" "$quota"
+    running "$2" "$pid" "$(ago 4)" "$quota" "$(ago 2)"
     transcript 1000 2000 300
     jq -nc --arg ts "$(ago 0)" --argjson r "$reset" '{timestamp:$ts,payload:{rate_limits:{secondary:{used_percent:13,window_minutes:10080,resets_at:$r}}}}' \
       >"$scratch/sessions/rollout-$name.jsonl"
   fi
-  fire
+  [[ -z "${3:-}" ]] || set_row "$3"
+  "$fire_with"
+  killed_pid="$pid"
   gone "$pid" || die "setup: the heartbeat did not kill the $2: $(grep heartbeat "$marks/fire.log" | tail -n 1)"
   grep -q 'heartbeat: KILLED: ' "$marks/fire.log" || die "setup: no heartbeat kill line"
   rm -f "$scratch/sessions/rollout-$name.jsonl"
@@ -297,7 +309,59 @@ case_requeue_clears_hold() {
   fire
   [[ "$(starts worker)" == 2 ]] || die "the next worker's ordinary death was not retried ($(starts worker) starts, status $(row .status))"
 }
+# The operating system reuses process ids. A record of an earlier kill does not
+# hold a later run that was given the same one, in either role.
+requeue_killed() {
+  fire
+  sleep 1
+  "$root/scripts/requeue-stage.sh" --keep-budget "$repo" "$stage" >"$marks/requeue.log" 2>&1 || die "setup: requeue-stage.sh exited $?"
+  rm -f "$scratch/transcripts/$name.jsonl"
+  fire
+  [[ "$(starts worker)" == 1 ]] || die "$(starts worker) workers started after the operator's requeue, not one"
+}
+# dies_as <role> <pid>: the running role dies, and its row holds that pid.
+dies_as() {
+  local live
+  live="$(row ".$1_pid")"
+  kill "$live"
+  gone "$live" || die "setup: the second $1 would not die"
+  set_row ".$1_pid = $2"
+}
+case_reused_pid_is_not_held() {
+  local killed first
+  for first in worker verifier; do
+    if [[ "$first" == worker ]]; then new_repo "reused-after-$first" "$codex" "$claude"; else new_repo "reused-after-$first" "$claude" "$codex"; fi
+    keep_worktree
+    spend_kill outlier "$first"
+    killed="$killed_pid"
+    requeue_killed
+    printf '{"stage_id":"%s","status":"pass","deliverables":["result.txt"],"notes":"fixture"}\n' "$stage" >"$repo/state/envelopes/$stage.json"
+    kill "$(row .worker_pid)"
+    gone "$(row .worker_pid)" || die "setup: the second worker would not die"
+    fire
+    [[ "$(starts verifier)" == 1 ]] || die "setup: the later verifier was not dispatched"
+    dies_as verifier "$killed"
+    fire
+    [[ "$(row .stall_marker)" != heartbeat_spend_kill ]] || die "a killed $first's record held a later verifier with the same pid"
+    [[ "$(starts verifier)" == 2 && "$(row .status)" == in_progress ]] || die "a later verifier with a killed $first's pid was not dispatched again ($(starts verifier) starts, status $(row .status))"
+  done
+  new_repo reused-by-worker "$codex" "$claude"
+  keep_worktree
+  spend_kill outlier worker
+  killed="$killed_pid"
+  requeue_killed
+  dies_as worker "$killed"
+  fire
+  [[ "$(row .stall_marker)" != heartbeat_spend_kill ]] || die "a killed worker's record held a later worker with the same pid"
+  fire
+  [[ "$(starts worker)" == 2 ]] || die "a later worker with a killed worker's pid was not retried ($(starts worker) starts, status $(row .status))"
+}
 # A role that finished before the kill landed keeps its result.
+finished_row() {
+  local results
+  results="$(jq -sr --arg role "$1" '[.[] | select(.fixture != true and .role == $role) | .result] | join(",")' "$repo/state/cost-log.jsonl")"
+  [[ "$results" == "$2" ]] || die "the row of a $1 that finished before the kill says '$results', not $2"
+}
 case_finished_role_is_honoured() {
   new_repo finished-worker "$codex" "$claude"
   printf 'finished\n' >"$work/result.txt"
@@ -305,6 +369,7 @@ case_finished_role_is_honoured() {
   spend_kill outlier worker
   fire
   [[ "$(row .status)" == in_progress && "$(starts verifier)" == 1 ]] || die "a worker that had written its envelope is $(row .status) with $(starts verifier) verifier starts"
+  finished_row worker pass
   new_repo finished-verifier "$claude" "$codex"
   printf '{"stage_id":"%s","overall":"FAIL","criteria":[{"id":1,"verdict":"FAIL","failure_class":"environment","evidence":"fixture"}]}\n' "$stage" \
     >"$repo/state/verifiers/$stage.json"
@@ -312,6 +377,7 @@ case_finished_role_is_honoured() {
   spend_kill outlier verifier
   fire
   [[ "$(row .status)" == verifier_failed && "$(starts verifier)" == 0 ]] || die "a verifier that had written its verdict left the stage $(row .status) with $(starts verifier) verifier starts"
+  finished_row verifier fail
 }
 case_ordinary_death_retries() {
   new_repo ordinary-reaped "$codex" "$claude"
@@ -406,7 +472,6 @@ tick_kill() {
 killed_role_is_charged() {
   tick_kill "$1" "$2"
   charged "$1" 410797
-  [[ "$(jq -sr --arg role "$1" '.[] | select(.role == $role) | .result' "$repo/state/cost-log.jsonl")" == aborted ]] || die "the killed $1's row is not marked aborted"
   [[ "$(jq -r .consecutive_failures "$budget")" == 1 ]] || die "$(jq -r .consecutive_failures "$budget") failures counted for one kill"
   fire; fire
   charged "$1" 410797
@@ -416,26 +481,105 @@ case_overrun_worker_charged() { new_repo overrun-worker "$codex" "$claude"; kill
 case_api_error_worker_charged() { new_repo api-worker "$claude" "$codex"; killed_role_is_charged worker api; }
 case_silent_verifier_charged() { new_repo silent-verifier "$codex" "$claude"; killed_role_is_charged verifier silence; }
 case_overrun_verifier_charged() { new_repo overrun-verifier "$codex" "$claude"; killed_role_is_charged verifier clock; }
-# Accounting never stops a kill: a row with no identity still stalls.
+# account_lines <role> [text]: the lines that say a role could not be charged.
+account_lines() { grep -F "cannot account interrupted $stage/$1: ${2:-}" "$marks/fire.log" | grep -c . || true; }
+# Accounting never stops a kill: a row that cannot be charged still stalls.
+# The API-error kill applies only to a worker whose family is known, so that
+# row loses its start time instead of its identity.
 case_unaccountable_kill_still_stalls() {
-  new_repo no-identity "$codex" "$claude"
-  tick_kill worker clock 'del(.worker)'
-  new_repo no-verifier-identity "$codex" "$claude"
-  tick_kill verifier clock 'del(.verifier)'
+  local role how filter
+  while IFS=' ' read -r role how filter <&3; do
+    if [[ "$how" == api ]]; then new_repo "bare-$role-$how" "$claude" "$codex"; else new_repo "bare-$role-$how" "$codex" "$claude"; fi
+    tick_kill "$role" "$how" "del(.$filter)"
+  done 3<<<'worker clock worker
+worker silence worker
+worker api started_at
+verifier clock verifier
+verifier silence verifier'
 }
+# A spend kill with no identity is held too. The verifier is the hard one: an
+# ordinary dead verifier that cannot be charged ends the fire before it stalls.
+case_unaccountable_spend_kill_is_held() {
+  local role
+  for role in worker verifier; do
+    if [[ "$role" == worker ]]; then new_repo "bare-spend-$role" "$codex" "$claude"; else new_repo "bare-spend-$role" "$claude" "$codex"; fi
+    spend_kill outlier "$role" "del(.$role)"
+    fire; fire
+    [[ "$(starts worker)$(starts verifier)" == 00 ]] || die "a killed $role with no recorded identity was dispatched again"
+    [[ "$(row .status) $(row .stall_marker)" == 'stalled heartbeat_spend_kill' ]] || die "a killed $role with no recorded identity is $(row .status) ($(row .stall_marker)), not stalled heartbeat_spend_kill"
+  done
+}
+# A ledger that is a directory can be neither read nor written.
+break_ledger() { mv "$repo/state/cost-log.jsonl" "$marks/ledger"; mkdir "$repo/state/cost-log.jsonl"; }
+mend_ledger() { rmdir "$repo/state/cost-log.jsonl"; mv "$marks/ledger" "$repo/state/cost-log.jsonl"; }
+write_fault='ledger or budget write failed'
+case_failed_charge_still_stalls() {
+  local role how
+  while IFS=' ' read -r role how <&3; do
+    if [[ "$how" == api ]]; then new_repo "unwritable-$role-$how" "$claude" "$codex"; else new_repo "unwritable-$role-$how" "$codex" "$claude"; fi
+    break_ledger
+    tick_kill "$role" "$how"
+    [[ "$(account_lines "$role" "$write_fault")" == 1 ]] || die "$(account_lines "$role" "$write_fault") lines say that the $role killed for $how could not be charged, not one"
+    [[ "$(jq -r .consecutive_failures "$budget")" == 1 ]] || die "the uncharged $role kill counted $(jq -r .consecutive_failures "$budget") failures"
+  done 3<<<'worker clock
+worker silence
+worker api
+verifier clock
+verifier silence'
+  new_repo unwritable-budget "$codex" "$claude"
+  budget_record_dispatch_charge() { return 1; }
+  tick_kill worker clock
+  [[ "$(account_lines worker "$write_fault")" == 1 ]] || die "a failed budget write left $(account_lines worker "$write_fault") lines, not one"
+}
+# After a spend kill the charge stays owed: nothing is dispatched while the
+# ledger cannot be written, and the kill is charged once when it can.
+case_spend_kill_charge_stays_owed() {
+  local role
+  for role in worker verifier; do
+    if [[ "$role" == worker ]]; then new_repo "owed-$role" "$codex" "$claude"; else new_repo "owed-$role" "$claude" "$codex"; fi
+    break_ledger
+    fire_with=try_fire
+    spend_kill quota "$role"
+    fire_with=fire
+    try_fire; try_fire
+    [[ "$(starts worker)$(starts verifier)" == 00 ]] || die "a killed $role was dispatched again while its charge could not be written"
+    mend_ledger
+    held "$role" 3300
+  done
+}
+# A loop verifier the tick kills was charged before this card, and once.
+case_loop_verifier_charged_once() {
+  local pid
+  new_repo loop-verifier "$codex" "$claude"
+  pid="$(live_pid)"
+  running verifier "$pid" "$(ago 600)"
+  printf 'Total tokens: 410797\n' >"$repo/state/logs/$stage-verifier.log"
+  age_file "$repo/state/logs/$stage-verifier.log" 300
+  set_row '.fixer_round = 1 | .fix_loop = {state:"open",cost_offset:0,spend_tokens:0,allowance_tokens:900000000,rounds_limit:3,failure_streaks:{}}'
+  export AUTOMETTA_SILENCE_KILL_SECONDS=120
+  fire
+  gone "$pid" || die "setup: the tick did not kill the loop verifier"
+  charged verifier 410797
+  fire
+  charged verifier 410797
+}
+# The value has to stand with the kills: the section already gives `aborted`
+# for a dead verifier, and that sentence proves nothing about these.
 case_cost_log_doc() {
-  local section
-  section="$(sed -n '/^### Interrupted dispatch accounting/,/^##* [^I]/p' "$root/docs/cost-log.md" | tr '\n' ' ')"
+  local section word
+  section="$(sed -n '/^### Interrupted dispatch accounting/,/^##* [^I]/p' "$root/docs/cost-log.md" | tr '\n' ' ' | awk '{ gsub(/[.] +/, ".\n"); print }')"
   for word in 'wall-clock' 'silen' 'API'; do
-    grep -qi -- "$word" <<<"$section" || die "the interrupted dispatch section does not cover the $word kill"
+    grep -i -- "$word" <<<"$section" | grep -Fq 'result: "aborted"' || die "no sentence in the interrupted dispatch section gives result: \"aborted\" for the $word kill"
   done
 }
 
 risks=(outlier-worker-held quota-worker-held outlier-verifier-held quota-verifier-held
   refusals-cost-no-attempt refusal-returns-one-attempt late-match-keeps-attempt
   silent-worker-charged overrun-worker-charged api-error-worker-charged silent-verifier-charged overrun-verifier-charged
-  requeue-clears-hold cost-log-doc)
-controls=(finished-role-is-honoured ordinary-death-retries unaccountable-kill-still-stalls)
+  unaccountable-spend-kill-is-held failed-charge-still-stalls spend-kill-charge-stays-owed
+  requeue-clears-hold reused-pid-is-not-held cost-log-doc)
+controls=(finished-role-is-honoured ordinary-death-retries loop-verifier-charged-once
+  unaccountable-kill-still-stalls)
 all_cases=("${risks[@]}" "${controls[@]}")
 selected=()
 for case_name in "${all_cases[@]}"; do
