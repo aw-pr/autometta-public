@@ -345,8 +345,8 @@ that re-pinned it.
 
 ## 5. Spend plan
 
-Size preparation by tier during the
-[preparation trial](../autometta-card-review/SKILL.md#preparation-trial).
+Size preparation by card tier according to
+[Preparation by card tier](../autometta-card-review/SKILL.md#preparation-by-card-tier).
 An ordinary card need only allow for the preparation steps it will run.
 
 Estimate the batch from `state/cost-log.jsonl` (median per role, and the

@@ -78,7 +78,7 @@ Path claims: `skills/autometta-card-review/SKILL.md`, `skills/autometta-oracle/S
 ## Contract test
 
 - **Test file:** `scripts/preparation-trial-contract-smoke.sh`
-- **Assertions digest:** `sha256:e0ecb53bdb683f727c2328a6b6ae9db3b62b2482a15ffff5d5fccb9d73661841`
+- **Assertions digest:** `sha256:057a963cd593f461aeab5cd86606726f245caba87aa6fd027523990bc631508a`
 - **Oracle proof:** On dev `a84d5c3` (cards 245, 250 and 246 queued but not landed), each case run alone: the five trial-section cases exit 1 at "card-review has no section whose heading names the preparation trial". `other_skills_follow` exits 1 at "oracle step 8 still asks for a cold read on every card". `kept_rules` passes, as a regression guard should. Positive control: a scratch section of about 30 lines of ordinary prose, plus one clause each in oracle step 8 and run-design section 5, passed all seven cases. It was then reverted. Card 246's smoke on that base still fails only on 246's own retired-rule case, which 246 lands first.
 
 ## Out of scope
@@ -99,3 +99,15 @@ Both seats record each Check's command, revision, exit status and observed resul
 ## Family-specific notes
 
 Checks are offline and read only files in the worktree.
+
+## Amendment, 22 December 2026
+
+Card 377 (P-20261222-4fbb) settles the preparation rule after the trial. The operator approved the recommendation on 22 December 2026 ("okay gow with your recomednations and can yuo please fix all the issues").
+
+- The renamed `tier_section` helper finds the heading "Preparation by card tier". The corresponding failure messages refer to the tier section.
+- `batch_rules` retains the fresh chat and preparation receipt naming the steps that ran, and removes the requirement to freeze new card-time checks.
+- `trial_ended` replaces `dates_and_thresholds` and requires the section to carry no trial reference, trial length, ISO date, rollback rule, 20 or 65 per cent threshold, or bar on new card-time checks.
+- `other_skills_follow` requires "ordinary" and "optional" in oracle step 8, and "ordinary" and "tier" in run-design section 5. Both must be free of trial references.
+- The expectations in `tiers_defined`, `optional_steps`, `deterministic_gates` and `kept_rules` are carried forward unchanged. The case count remains seven.
+
+Digest before: `sha256:e0ecb53bdb683f727c2328a6b6ae9db3b62b2482a15ffff5d5fccb9d73661841`. Digest after: `sha256:057a963cd593f461aeab5cd86606726f245caba87aa6fd027523990bc631508a`.

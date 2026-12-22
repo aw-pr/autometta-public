@@ -122,13 +122,7 @@ For parallel carding, stagger the start of drafting waves and read the shared
 `autometta prep-usage` receipt early enough to narrow the remaining work.
 Include each subagent transcript once. Report missing usage explicitly.
 
-## Preparation trial
-
-The trial runs for two weeks from the cutover that lands this card on
-canonical `dev`. At cutover, set the trial start below to the ISO date
-(`YYYY-MM-DD`). The trial ends 14 days after that date.
-
-- **Trial start:** 2026-12-08
+## Preparation by card tier
 
 - **Harness card.** Any card in the Autometta repo, or any card whose
   deliverables include `scripts/`, `skills/`, `schemas/` or `templates/` of
@@ -139,11 +133,11 @@ canonical `dev`. At cutover, set the trial start below to the ISO date
 - **Ordinary card.** Everything else, including cards for terminal text output
   or unit-tested terminal UI logic.
 
-During the trial, the cold read is optional on ordinary cards. The regression
+The cold read is optional on ordinary cards. The regression
 rehearsal is optional on ordinary cards. Claims closure is optional on ordinary
-cards. All three steps remain required on harness and UI cards.
+cards. Full preparation is required on harness and UI cards.
 
-For ordinary cards during the trial, these exceptions take precedence over
+For ordinary cards, these exceptions take precedence over
 claims closure in [1. Interview, briefly](#1-interview-briefly), regression
 rehearsal in [2. The oracle](#2-the-oracle) and the default cold read in
 [3. Cold read by the other family](#3-cold-read-by-the-other-family).
@@ -153,12 +147,7 @@ Every card still requires strict lint (`card-lint.sh --strict`), `card-test`,
 base-red proof and the oracle's negative-case cross-check.
 
 Prepare each batch in a fresh chat. Every card carries a preparation receipt
-naming the steps that ran. Add no new card-time checks during the trial.
-
-Measure first-attempt pass, card or oracle defect rate, and preparation tokens
-per card over the trial. Roll back and require all three optional steps again
-if card or oracle defects exceed 20 per cent of stages or first-attempt pass
-falls below 65 per cent.
+naming the steps that ran.
 
 ## Recovery limit
 
