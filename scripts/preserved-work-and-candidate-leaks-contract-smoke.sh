@@ -170,10 +170,24 @@ undisturbed() {
 }
 candidate_state() { before="$(git -C "$work" status --porcelain -- . ':(exclude)state')"; }
 
+# What leaked, and the pattern that found it, stay in one local log.
+confined() {
+  local hits
+  hits="$(grep -rlF -e "$leak" -e "$pattern" "$repo/state" "$AUTOMETTA_HOME" "$AUTOMETTA_ESCALATIONS" "$log_file" 2>/dev/null | grep -v "/state/logs/$id-leak-guard\.log$" || true)"
+  [[ -z "$hits" ]] || die "$1: the leaked text or its pattern is quoted in $(tr '\n' ' ' <<<"$hits")"
+  ! git -C "$repo" log --format=%B --all | grep -qF -e "$leak" -e "$pattern" || die "$1: a commit message quotes the leak"
+}
+# A finding a refusing hook printed is kept, and kept only there.
+finding_logged() {
+  grep -qF "stdout $leak" "$repo/state/logs/$id-leak-guard.log" 2>/dev/null && grep -qF "stderr $leak" "$repo/state/logs/$id-leak-guard.log" \
+    || die "$1: the refusing hook's output is not in state/logs/$id-leak-guard.log"
+  confined "$1"
+}
+
 # ---- preservation -------------------------------------------------------
 edits_frozen() { printf 'broken\n' >"$work/frozen.txt"; }
 refusing_hook() {
-  printf '#!/bin/sh\necho pre-commit >>"%s"\nif git diff --cached --name-only | grep -qx frozen.txt; then echo "fixture gate: refused" >&2; exit 1; fi\n' "$marks" | hook pre-commit
+  printf '#!/bin/sh\necho pre-commit >>"%s"\nif git diff --cached --name-only | grep -qx frozen.txt; then echo "stdout %s"; echo "stderr %s" >&2; exit 1; fi\n' "$marks" "$leak" "$leak" | hook pre-commit
 }
 case_refused_preserve_is_pinned() {
   local pin ref
@@ -197,8 +211,29 @@ case_refused_preserve_is_pinned() {
   [[ "$(git -C "$repo" rev-parse "refs/heads/autometta/$id")" == "$pin" && -z "$(git -C "$work" status --porcelain -- . ':(exclude)state')" ]] \
     || die "the run branch and worktree do not stand on the pin, as they do after an accepted preserve"
   grep -F "$id" "$log_file" | grep -qi 'hook' || die "no tick-log line says a hook refused the preservation of $id"
+  finding_logged "a refused preserve"
   "$root/scripts/requeue-stage.sh" "$repo" "$id" >>"$log_file" 2>&1 || die "requeue failed: $(last_log)"
   [[ ! -e "$work" && "$(git -C "$repo" rev-parse -q --verify "refs/heads/wip/$id-attempt-1")" == "$pin" ]] || die "the pin did not outlive a requeue"
+}
+# A fixer round is a commit on the run branch. The pin goes on top of it.
+commits_a_round() {
+  git -C "$work" add -- work.txt new.txt
+  git -C "$work" commit -qm 'fixer round 1'
+  round="$(git -C "$work" rev-parse HEAD)"
+  edits_frozen
+}
+case_refused_preserve_keeps_a_committed_round() {
+  local pin round
+  new_repo round
+  refusing_hook
+  worked commits_a_round
+  verifying "setup: the verifier was not dispatched"
+  verdict FAIL
+  tick
+  pin="$(st .wip_commit)"
+  [[ -n "$pin" && "$pin" == "$(git -C "$repo" rev-parse -q --verify "refs/heads/wip/$id-attempt-1")" ]] || die "work on top of a committed round is unpinned after a refusal"
+  [[ "$(git -C "$repo" show -s --format=%P "$pin")" == "$round" ]] || die "the pin's parent is not the committed round: $(git -C "$repo" show -s --format=%P "$pin")"
+  [[ "$(git -C "$repo" show "$pin:frozen.txt")" == broken && "$(git -C "$repo" show "$pin:work.txt")" == 'finished work' ]] || die "the pin does not hold the whole candidate"
 }
 case_accepted_preserve_keeps_the_hooks() {
   new_repo accepted
@@ -220,6 +255,7 @@ case_refused_landing_does_not_land() {
   tick
   [[ "$(git -C "$repo" rev-parse dev)" == "$base" && "$(st .status)" == verifier_failed ]] || die "a PASS landed past the hook that refused it (status '$(st .status)')"
   [[ "$(cat "$work/frozen.txt")" == broken ]] || die "the refused landing lost the candidate"
+  finding_logged "a refused landing"
 }
 # The call fix-collect makes. A repaired candidate is on its way to landing, so
 # the hook's refusal stands and the edit stays uncommitted in the worktree.
@@ -234,6 +270,7 @@ case_refused_fixer_commit_stays_refused() {
   # 3 means there was nothing to commit.
   [[ "$rc" != 0 && "$rc" != 3 && "$(git -C "$work" rev-parse HEAD)" == "$tip" ]] || die "a fixer round was committed past the hook that refused it (exit $rc)"
   [[ "$(cat "$work/frozen.txt")" == broken ]] || die "the refused fixer round lost the edit"
+  finding_logged "a refused fixer round"
 }
 
 # ---- leak guard ---------------------------------------------------------
@@ -244,9 +281,10 @@ arm() {
 }
 tracks_scanner() { cp "$root/scripts/publish-guard-strict-scan.sh" "$repo/scripts/"; chmod +x "$repo/scripts/publish-guard-strict-scan.sh"; }
 leaks() { printf 'a line with %s in it\n' "$leak" >>"$work/new.txt"; }
-# The refusal is an ordinary implementation FAIL that no verifier wrote.
+# refused_attempt LABEL [FILE]: the refusal is an ordinary implementation FAIL
+# that no verifier wrote. FILE holds the leak.
 refused_attempt() {
-  local v="$repo/state/verifiers/$id.json" pin hits
+  local v="$repo/state/verifiers/$id.json" file="${2:-new.txt}" pin
   [[ "$(verifiers)" == 0 && "$(st .verifier_attempts)" =~ ^0?$ ]] || die "$1: a verifier started on a candidate the leak guard refuses"
   [[ "$(bd .halted)" == false && "$(st .status)" == verifier_failed ]] || die "$1: the stage is '$(st .status)', halted $(bd .halted) (tick log: $(last_log))"
   jq -e --arg id "$id" --arg log "state/logs/$id-leak-guard.log" '.stage_id == $id and .overall == "FAIL" and (.criteria | length) == 1
@@ -254,12 +292,9 @@ refused_attempt() {
     || die "$1: the verdict is not one implementation FAIL numbered 3 that names state/logs/$id-leak-guard.log: $(jq -c '.criteria' "$v" 2>/dev/null)"
   [[ "$(st .fix_loop.state)" == open ]] || die "$1: the implementation FAIL did not open the ordinary fix loop"
   pin="$(st .wip_commit)"
-  [[ -n "$pin" ]] && git -C "$repo" show "$pin:new.txt" | grep -qF "$leak" || die "$1: the refused candidate is not pinned"
-  grep -qF new.txt "$repo/state/logs/$id-leak-guard.log" || die "$1: the guard's own output does not name the file"
-  # What leaked, and the pattern that found it, stay in that one local log.
-  hits="$(grep -rlF -e "$leak" -e "$pattern" "$repo/state" "$AUTOMETTA_HOME" "$AUTOMETTA_ESCALATIONS" "$log_file" 2>/dev/null | grep -v "/state/logs/$id-leak-guard" || true)"
-  [[ -z "$hits" ]] || die "$1: the leaked text or its pattern is quoted in $(tr '\n' ' ' <<<"$hits")"
-  ! git -C "$repo" log --format=%B --all | grep -qF -e "$leak" -e "$pattern" || die "$1: a commit message quotes the leak"
+  [[ -n "$pin" ]] && git -C "$repo" show "$pin:$file" | grep -qF "$leak" || die "$1: the refused candidate is not pinned"
+  grep -qF "$file" "$repo/state/logs/$id-leak-guard.log" || die "$1: the guard's own output does not name the file"
+  confined "$1"
 }
 case_leak_fails_the_attempt() {
   new_repo leak
@@ -268,13 +303,14 @@ case_leak_fails_the_attempt() {
   tick
   refused_attempt "personal pattern"
 }
-# A worker cannot answer for the guard, and its script never runs here.
+# A worker cannot answer for the guard, and its script never runs here. The
+# only leak is inside that script, so leaving it out of the scan shows.
 rewrites_scanner() {
-  leaks
   # Only a run before the verdict exists is the guard's. The preservation
   # commit that follows runs the hook in the run worktree, as it does today.
   printf '#!/bin/sh\n[ -e "%s" ] || echo worker-scanner >>"%s"\nexit 0\n' "$repo/state/verifiers/$id.json" "$marks" >"$work/scripts/publish-guard-strict-scan.sh"
   printf '#!/bin/sh\n[ -e "%s" ] || echo worker-chain >>"%s"\nexit 0\n' "$repo/state/verifiers/$id.json" "$marks" >"$work/scripts/check-secrets.sh"
+  printf '# %s\n' "$leak" >>"$work/scripts/publish-guard-strict-scan.sh"
   chmod +x "$work/scripts/publish-guard-strict-scan.sh" "$work/scripts/check-secrets.sh"
   printf 'nothing-to-see\n' >"$work/.publish-guard-strict.local"
 }
@@ -285,7 +321,7 @@ case_strict_scan_uses_the_base_scripts() {
   tick
   [[ "$(verifiers)" == 0 ]] || die "the strict scanner did not see the candidate, or the worker's own scanner answered for it"
   [[ ! -s "$marks" ]] || die "the guard ran the worker's script: $(sort -u "$marks" | tr '\n' ' ')"
-  refused_attempt "strict pattern"
+  refused_attempt "strict pattern" scripts/publish-guard-strict-scan.sh
 }
 case_reassessed_leak_stops_the_loop() {
   local offset=0
@@ -343,6 +379,61 @@ case_baseline_finding_is_not_the_candidates() {
   undisturbed "a baseline finding"
   grep -F "$id" "$log_file" | grep -i 'guard' | grep -qi 'base' || die "no tick-log line says the guard refuses the base of $id too"
 }
+# The hook judges a personal pattern in staged paths only, so the base is
+# staged as its own version of the paths the candidate changes.
+old_finding() { printf 'an old encoded fixture: %s\n' "$leak" >"$repo/old.txt"; }
+extends_old() { printf 'one more line\n' >>"$work/old.txt"; }
+case_personal_baseline_is_judged_on_changed_paths() {
+  new_repo personal-touched old_finding
+  arm
+  worked extends_old
+  candidate_state
+  verifying "a finding the base already has in a file the candidate edits failed the candidate"
+  undisturbed "a personal baseline finding"
+  grep -F "$id" "$log_file" | grep -i 'guard' | grep -qi 'base' || die "no tick-log line says the guard refuses the base of $id too"
+  confined "a personal baseline finding"
+  # An old finding in a file the candidate leaves alone excuses nothing.
+  new_repo personal-untouched old_finding
+  arm
+  worked leaks
+  tick
+  refused_attempt "an untouched baseline finding"
+}
+# A guard that cannot judge holds the stage. It neither passes nor fails it.
+case_guard_that_cannot_run_holds_the_stage() {
+  local row real n=0
+  real="$(command -v git)"
+  mkdir -p "$scratch/shim"
+  cat >"$scratch/shim/git" <<STUB
+#!/bin/bash
+for arg in "\$@"; do
+  case "\$last:\$arg" in worktree:add|*:clone|*:checkout|*:checkout-index|*:archive) echo "fixture: no checkout" >&2; exit 1 ;; esac
+  last="\$arg"
+done
+exec "$real" "\$@"
+STUB
+  chmod +x "$scratch/shim/git"
+  for row in bad-pattern unreadable-patterns unknown-base no-checkout; do
+    new_repo "$row"
+    arm
+    worked leaks
+    candidate_state
+    case "$row" in
+      bad-pattern) printf '%s[\n' "$pattern" >>"$repo/.publish-guard.local" ;;
+      unreadable-patterns) chmod 000 "$repo/.publish-guard.local" ;;
+      unknown-base) state_apply_json "$yaml" '(.stages[] | select(.id == $id)).dispatch_base_tip = "dddddddddddddddddddddddddddddddddddddddd"' --arg id "$id" ;;
+    esac
+    if [[ "$row" == no-checkout ]]; then ( PATH="$scratch/shim:$PATH"; tick ); else tick; fi
+    [[ "$(verifiers)" == 0 && "$(st .verifier_attempts)" =~ ^0?$ ]] || die "$row: a verifier started although the guard could not judge the candidate"
+    [[ "$(st .status)" == stalled && "$(st .stall_marker)" == dispatch_configuration_fault:verifier ]] || die "$row: the stage is '$(st .status)' with marker '$(st .stall_marker)' (tick log: $(last_log))"
+    [[ "$(bd .halted)" == true && "$(bd '.halt_reasons | join(",")')" == dispatch-configuration-fault && "$(bd .halt_reason)" == *'leak guard'* ]] || die "$row: the halt does not name the leak guard: '$(bd .halt_reason)'"
+    [[ ! -e "$repo/state/verifiers/$id.json" ]] || die "$row: a guard that could not judge wrote a verdict"
+    undisturbed "$row"
+    confined "$row"
+    n=$((n + 1))
+  done
+  (( n == 4 )) || die "$n fault rows ran, not 4"
+}
 case_unconfigured_repo_runs_no_guard() {
   new_repo plain
   printf '#!/bin/sh\necho pre-commit >>"%s"\nexit 1\n' "$marks" | hook pre-commit
@@ -351,9 +442,10 @@ case_unconfigured_repo_runs_no_guard() {
   [[ ! -s "$marks" ]] || die "the tick ran the commit hook of a repo with no guard patterns before verification"
 }
 
-risks=(refused-preserve-is-pinned leak-fails-the-attempt strict-scan-uses-the-base-scripts reassessed-leak-stops-the-loop
-  baseline-finding-is-not-the-candidates)
-controls=(accepted-preserve-keeps-the-hooks refused-landing-does-not-land refused-fixer-commit-stays-refused clean-candidate-is-verified unconfigured-repo-runs-no-guard)
+risks=(refused-preserve-is-pinned refused-preserve-keeps-a-committed-round
+  refused-landing-does-not-land refused-fixer-commit-stays-refused leak-fails-the-attempt strict-scan-uses-the-base-scripts reassessed-leak-stops-the-loop
+  baseline-finding-is-not-the-candidates personal-baseline-is-judged-on-changed-paths guard-that-cannot-run-holds-the-stage)
+controls=(accepted-preserve-keeps-the-hooks clean-candidate-is-verified unconfigured-repo-runs-no-guard)
 selected=()
 for case_id in "${risks[@]}" "${controls[@]}"; do
   if [[ -z "$only" || "$case_id" == "$only" ]]; then selected+=("$case_id"); fi
