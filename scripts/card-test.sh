@@ -223,10 +223,21 @@ def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=No
         finally:
             # The foreground process may leave a sleeping descendant behind.
             with replay_phase(phase or "teardown", executable):
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                teardown_deadline = None
+                while True:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        break
+                    except ProcessLookupError:
+                        break
+                    except PermissionError:
+                        # macOS can refuse a signal to a group of unreaped zombies.
+                        if teardown_deadline is None:
+                            teardown_deadline = time.monotonic() + 5
+                        proc.poll()
+                        time.sleep(0.05)
+                        if time.monotonic() >= teardown_deadline:
+                            raise
                 proc.wait()
         with replay_phase(phase or "wait", executable):
             if start_marker:
