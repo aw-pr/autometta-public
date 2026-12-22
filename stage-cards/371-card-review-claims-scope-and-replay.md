@@ -23,7 +23,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 handles bounded prose edits against a frozen test. Opus 5.6 reads the diff from the other family for meaning the test cannot measure. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at ac0146f; findings folded in at bb0e3a89: ancestry wording, dependency on 373, test requires card-test's limit, no worker rule removed, lint interval, evidence file names.
 
 ## Surfacing concern
 
