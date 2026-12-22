@@ -12,8 +12,16 @@ fail() { printf 'FAIL: 386-attempt-ledger-noadopt-case: %s\n' "$1" >&2; exit 1; 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/386-attempt-ledger-noadopt-case.md
 owner=attempt-ledger-contract-smoke.sh
 owner_card="$root/stage-cards/207-attempt-ledger.md"
-before=sha256:eb6b2de014f3d9d39e0324ede4c1efa3f9063d7a5b9e8875d9e4c8138e9ea52c
 after=sha256:03fc9a40d444e026062045657f78ca48f0f49d3e1e30b6de2cbd3c86c8fb25f8
+note() { cat <<'NOTE'
+Card 386 (P-20261130-c2c3) adds two cases to the frozen block. The operator approved it on 22 December 2026 ("Approve non-policy, report after"). A subscriber adopts the fact ledger by having a `memory/` directory, and every fixture in this card's test had one, so the test passed with the opt-in gate removed.
+
+- `noadopt-diff`: a landing that commits the worker's diff in a repo without `memory/` still writes its token trailer and its `landed` line, and creates no `memory/` in the commit or the checkout.
+- `noadopt-committed`: a landing of an already committed candidate in such a repo leaves no fact in `state/facts-pending.jsonl`.
+
+Where this card describes the `measured` facts of a landing, in `memory/facts.jsonl` or in the spool, that applies only to a repo that has adopted the ledger. The fifteen earlier cases are unchanged. Digest before: `sha256:eb6b2de014f3d9d39e0324ede4c1efa3f9063d7a5b9e8875d9e4c8138e9ea52c`. Digest after: `sha256:03fc9a40d444e026062045657f78ca48f0f49d3e1e30b6de2cbd3c86c8fb25f8`.
+NOTE
+}
 die() { printf '%s\n' "$1" >&2; exit 1; }
 
 run_owner() { # tree case: sets rc and said
@@ -44,15 +52,14 @@ case_bites() {
 }
 
 case_owners() {
-  local got note
+  local got got_note
   got="$("$root/scripts/check-contract-test-gate.sh" print "$root/scripts/$owner")" || die "card 207's test has no readable frozen block"
   [[ "$got" == "$after" ]] || die "card 207's frozen block is $got, not the amended $after"
   [[ "$(grep -c '^- \*\*Assertions digest:\*\*' "$owner_card")" == 1 ]] || die "card 207 does not have one Assertions digest line"
   grep -qxF -- "- **Assertions digest:** \`$after\`" "$owner_card" || die "card 207 does not record the amended digest"
-  note="$(awk '/^## Amendment, [0-9]+ [A-Z][a-z]+ [0-9][0-9][0-9][0-9]$/ { inside = 1; next } /^## / { inside = 0 } inside' "$owner_card")"
-  for want in "card 386" P-20261130-c2c3 noadopt-diff noadopt-committed "Digest before: \`$before\`" "Digest after: \`$after\`"; do
-    grep -qiF -- "$want" <<<"$note" || die "card 207's amendment note does not say: $want"
-  done
+  got_note="$(awk '/^## Amendment, [0-9]+ [A-Z][a-z]+ [0-9][0-9][0-9][0-9]$/ { inside = 1; next } /^## / { inside = 0 } inside' "$owner_card")"
+  [[ -n "$got_note" ]] || die "card 207 has no dated Amendment section"
+  [[ "$(tr -s '[:space:]' ' ' <<<"$got_note")" == "$(printf '\n%s\n' "$(note)" | tr -s '[:space:]' ' ')" ]] || die "card 207's amendment note is not the text card 386 gives"
 }
 
 cases=(lands bites owners)

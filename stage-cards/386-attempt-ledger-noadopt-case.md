@@ -43,7 +43,7 @@ Card 207's frozen test fails if a landing writes a fact into a repo without `mem
 1. `scripts/attempt-ledger-contract-smoke.sh`: the amendment below, byte for byte, and nothing else.
    - Insert the text under "Added text" directly before the line `requeue_fixture() {`, followed by one blank line.
    - In the `cases=(...)` line, put `noadopt-diff noadopt-committed` between `land-committed` and `requeue`.
-2. `stage-cards/207-attempt-ledger.md`: put the new digest on the `Assertions digest` line. Append `## Amendment, <day> <month> <year>` at the end. It names card 386, P-20261130-c2c3, the operator's approval on 22 December 2026 ("Approve non-policy, report after"), both new cases and what they prove, and ends with "Digest before: `...`. Digest after: `...`."
+2. `stage-cards/207-attempt-ledger.md`: put the new digest on the `Assertions digest` line. Append `## Amendment, <day> <month> <year>` with the date of the change, a blank line, and the text under "Amendment note" word for word, at the end of the card.
 
 | Card 207's frozen block | Digest |
 | --- | --- |
@@ -87,10 +87,21 @@ case_noadopt_diff() {
 case_noadopt_committed() { noadopt_landing noadopt-committed committed; }
 ```
 
+### Amendment note
+
+```text
+Card 386 (P-20261130-c2c3) adds two cases to the frozen block. The operator approved it on 22 December 2026 ("Approve non-policy, report after"). A subscriber adopts the fact ledger by having a `memory/` directory, and every fixture in this card's test had one, so the test passed with the opt-in gate removed.
+
+- `noadopt-diff`: a landing that commits the worker's diff in a repo without `memory/` still writes its token trailer and its `landed` line, and creates no `memory/` in the commit or the checkout.
+- `noadopt-committed`: a landing of an already committed candidate in such a repo leaves no fact in `state/facts-pending.jsonl`.
+
+Where this card describes the `measured` facts of a landing, in `memory/facts.jsonl` or in the spool, that applies only to a repo that has adopted the ledger. The fifteen earlier cases are unchanged. Digest before: `sha256:eb6b2de014f3d9d39e0324ede4c1efa3f9063d7a5b9e8875d9e4c8138e9ea52c`. Digest after: `sha256:03fc9a40d444e026062045657f78ca48f0f49d3e1e30b6de2cbd3c86c8fb25f8`.
+```
+
 ## Constraints
 
 - No change to `scripts/tick.sh` or `scripts/lib/attempt_ledger.py`.
-- Leave the criteria and history of card 207 as they are.
+- Leave the criteria and history of card 207 as they are. Its prose on measured facts and spooling reads as unconditional, and the note says when it applies.
 
 ## Checks
 
@@ -103,16 +114,16 @@ The worker and the verifier run both Checks from the checkout root and each exit
 
 1. **The gap is covered (P-20261130-c2c3).** `lands`: card 207's test has passing cases `noadopt-diff` and `noadopt-committed`. Check 2 passes all 17 cases.
 2. **The new cases bite.** `bites`: in a copy whose opt-in gate is always open, `noadopt-diff` fails on the created `memory/` and `noadopt-committed` fails on the spooled fact.
-3. **The amendment is recorded.** `owners` finds the new digest on the block and on card 207, and the note with both digests. The verifier runs `bash scripts/check-contract-test-gate.sh --verify-card stage-cards/207-attempt-ledger.md` and it exits 0.
-4. **Scope.** The verifier compares the working tree with the run worktree's `HEAD`, new files included. Only claimed paths changed, and the diff of card 207's test holds Deliverable 1 alone.
+3. **The amendment is recorded.** `owners` finds the new digest on the block and on card 207, and the note as given, under a dated heading. The verifier runs `bash scripts/check-contract-test-gate.sh --verify-card stage-cards/207-attempt-ledger.md` and it exits 0.
+4. **Scope.** The verifier compares the working tree, new files included, with two revisions. The recorded dispatch base shows everything the stage changed, including work a fix round committed during the attempt. The run worktree's `HEAD` shows what is still uncommitted. Only claimed paths changed, and the diff of card 207's test against the dispatch base holds Deliverable 1 alone. If a rebase moved `HEAD` past that base, files from the landed head are not this stage's.
 
 The listed cases are the whole of these criteria. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/attempt-ledger-noadopt-contract-smoke.sh`
-- **Assertions digest:** `sha256:141a8b3634528e39ecd541e740ff80ac39e7fc4dd738dc68cf91b18bc1a90e3b`
-- **Oracle proof:** At `d640c2e4` Check 1 exits 1. First failure, `lands: card 207's test has no passing case noadopt-diff (exit 2): unknown case noadopt-diff`. `bites` fails for the same missing case and `owners` on the old digest. All three cases pass with the amendment applied to a disposable copy, on the host and in the Codex sandbox, where card 207's amended test also passes all 17 cases. Eight altered copies each turned their named case red. The two gates in `scripts/tick.sh` were also removed one at a time: each turned only its own new case red. Author scratch, not committed: `mut386.py`, `mut386.log`, `failspool.sh`.
+- **Assertions digest:** `sha256:69034c0b6608a32426068e56d99b2214ad3d57588f30fcb8fe6bd6276a0bf3f3`
+- **Oracle proof:** At `d640c2e4` Check 1 exits 1. First failure, `lands: card 207's test has no passing case noadopt-diff (exit 2): unknown case noadopt-diff`. `bites` fails for the same missing case and `owners` on the old digest. All three cases pass with the amendment applied to a disposable copy, on the host and in the Codex sandbox, where card 207's amended test also passes all 17 cases. Thirteen altered copies each turned their named case red. The two gates in `scripts/tick.sh` were also removed one at a time: each turned only its own new case red. Author scratch, not committed: `mut386.py`, `mut386.log`, `failspool.sh`.
 - **Residual risk:** The new cases pass on today's `scripts/tick.sh`, because the defect they guard against is already fixed. A FAIL without `memory/` was probed by hand and has no frozen case.
 - **Preparation receipt:** Harness card. Seats checked, both landing paths and the FAIL spool probed, base red, amended test green and mutants recorded. Usage recorded by the parent.
 
