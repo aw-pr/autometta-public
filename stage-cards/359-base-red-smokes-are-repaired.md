@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** The card edits two frozen tests, and one repair rebuilds the starting state of a fix loop, so a frontier worker is used by the batch plan. Opus 5.6 is the other family and judges that no coverage was lost.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 8530533; no blocking contradiction, two wordings clarified by the orchestrator (the `case_1` function body, the inherited controller home); the `owners` case does not replace the criterion 4 diff reading.
 
 ## Surfacing concern
 
@@ -81,10 +81,10 @@ The three smokes exit 0 on `dev`, from a shell with no chat identity, and each s
 
 Worker and verifier each run every Check from the checkout root, one at a time, and each exits 0 on the candidate. The frozen test took about four minutes in preparation, so give it a timeout of at least fifteen.
 
-1. **The three smokes are green (P-20261222-98b9).** Cases `landing`, `ceiling` and `guidance` of the frozen test run each real smoke with an empty home, no controller home and no chat identity. Baseline: all three red, with the lines quoted above.
+1. **The three smokes are green (P-20261222-98b9).** Cases `landing`, `ceiling` and `guidance` of the frozen test run each real smoke with an empty home, no inherited controller home (each smoke still creates its own) and no chat identity. Baseline: all three red, with the lines quoted above.
 2. **Each still catches a break.** Same command. `landing-control` breaks the route check, then the gate. `ceiling-control` turns every collection into a refusal, with the two-refusal stop in place and then removed. `guidance-control` takes a rule out of the repair row, then removes the passage below the table. Each amended smoke must fail in each broken copy. Baseline: `landing-control` and `ceiling-control` red. The second half of `ceiling-control` is red because the old smoke passes with every round refused. `guidance-control` is green because the smoke fails there anyway.
 3. **The amendments are recorded.** Same command, case `owners`. Baseline: red, `the frozen block of fix-round-ceiling-contract-smoke.sh is not amended`.
-4. **Nothing else moved.** The verifier runs `git diff <dispatch-base-sha> HEAD` with the recorded SHA. Only claimed files change. In card 228's smoke no line is removed. In card 233's smoke only the `case_1` line is replaced. In `scripts/landing-dispatch-smoke.sh` the frozen block and every `assert_` line are unchanged and no tick function beyond those already stubbed is replaced. These cases are the whole of this criterion. Anything else goes in `additional_findings` as a follow-up.
+4. **Nothing else moved.** The verifier runs `git diff <dispatch-base-sha> HEAD` with the recorded SHA. Only claimed files change. In card 228's smoke no line is removed. In card 233's smoke only the body of the `case_1` function changes (more than one statement is allowed). In `scripts/landing-dispatch-smoke.sh` the frozen block and every `assert_` line are unchanged and no tick function beyond those already stubbed is replaced. These cases are the whole of this criterion. Anything else goes in `additional_findings` as a follow-up.
 
 ## Contract test
 
