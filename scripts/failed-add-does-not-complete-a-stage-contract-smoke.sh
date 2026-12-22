@@ -205,6 +205,7 @@ assert_held() {
     shift 2
   done
 }
+failure_lines() { grep -F "$id" "$log_file" | grep -F 'git add failed' | grep -Fc 'nothing landed' || true; }
 pending() { find "$AUTOMETTA_ESCALATIONS/pending" -name "*-$name-$id-*.md" 2>/dev/null | sort; }
 
 case_lock_holds_the_stage() {
@@ -215,22 +216,28 @@ case_lock_holds_the_stage() {
   # A later fire neither completes it nor clears it away.
   tick
   assert_held work.txt 'verified work' new.txt 'new file'
+  [[ "$(failure_lines)" == 1 ]] || die "$(failure_lines) tick-log lines say the git add of $id failed and nothing landed, not one"
 }
 
 # The operator reads the cause in the escalation, once.
 case_lock_is_escalated() {
-  local file told=0 before
+  local file told=0 before cause='' line git_error
   verified_work lock-told 'state/**'
   plant_lock
+  git_error="$(git -C "$work" add -- . 2>&1 >/dev/null || true)"
+  [[ "$git_error" == *"$lock"* ]] || die "setup: git did not report the planted lock"
   tick
   [[ "$(st .status)" == verifier_failed ]] || die "a failed add left the stage '$(st .status)', so no stage escalation is due"
   while IFS= read -r file; do
     [[ -n "$file" ]] || continue
-    if grep -Fq 'git add' "$file" && grep -Fq "$lock" "$file" && grep -Fq "$work" "$file"; then told=$((told + 1)); fi
+    if grep -Fq 'git add' "$file" && grep -Fq "$lock" "$file" && grep -Fq "$work" "$file"; then told=$((told + 1)); cause="$file"; fi
   done < <(pending)
   (( told == 1 )) || die "$told pending escalations name the failed git add, git's own error and the run worktree, not one"
-  grep -l 'git add' $(pending) | xargs grep -Fq 'phat-controller.sh preserve' \
-    || die "the escalation does not tell the operator to run phat-controller.sh preserve before a requeue"
+  while IFS= read -r line; do
+    [[ -z "$line" ]] || grep -Fq -- "$line" "$cause" || die "the escalation leaves out git's error text: $line"
+  done <<<"$git_error"
+  grep -Fq 'Run phat-controller.sh preserve before any requeue' "$cause" \
+    || die "the escalation does not say 'Run phat-controller.sh preserve before any requeue'"
   before="$(pending)"
   tick
   [[ "$(pending)" == "$before" ]] || die "a later fire escalated the same failed add again"
@@ -270,6 +277,7 @@ assert_landed() {
   [[ -z "$(git -C "$repo" ls-tree -r --name-only dev -- state)" ]] || die "the state link reached dev"
   [[ ! -d "$work" ]] || die "an ordinary PASS left its run worktree standing"
   [[ -z "$(pending)" ]] || die "an ordinary PASS raised an escalation"
+  [[ "$(failure_lines)" == 0 ]] || die "an ordinary PASS logged a failed add"
 }
 case_ordinary_pass_lands() {
   verified_work ordinary 'state/**'

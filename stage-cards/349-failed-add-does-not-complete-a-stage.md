@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes a bounded change to load-bearing shell. Opus 5.6 verifies it from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 7fa9d5e; findings folded in at the commit titled "card(349): fold in the cold read": tick-log line and preserve-before-requeue frozen, with git's full error text.
 - **Scope:** scripts/tick.sh, docs/tick-loop.md, scripts/failed-add-does-not-complete-a-stage-contract-smoke.sh
 
 ## Surfacing concern
@@ -51,8 +51,8 @@ When the add that stages a PASS fails, nothing lands, the verified work stays in
    - A failure takes the exit a failed `git commit` already takes on this path: status `verifier_failed`, no current stage, counted once towards `consecutive_failures`, no landing record. The base branch, run branch and run worktree are left as they are.
    - This holds whether or not the index already contains staged work.
    - Exit 1 caused only by the ignored `state` link is not a failure. The link is never staged.
-   - One escalation, written through `escalation_write`, contains the words `git add`, git's own error text, the path of the run worktree, and the instruction to run `phat-controller.sh preserve` before any requeue, since a requeue deletes the worktree. The ordinary `verifier_failed` escalation from the scan may appear beside it. Later fires add nothing.
-   - The tick log carries one line saying that the add failed and that nothing landed.
+   - One escalation, written through `escalation_write`, contains the words `git add`, every line git wrote to standard error, the path of the run worktree, and the literal sentence opening `Run phat-controller.sh preserve before any requeue`. The order matters: a requeue deletes the worktree with the unpinned work in it. The ordinary `verifier_failed` escalation from the scan may appear beside it. Later fires add nothing.
+   - The tick log carries exactly one line for the held stage, containing the stage id, `git add failed` and `nothing landed`. An ordinary landing logs none.
 2. `docs/tick-loop.md`: beside the landing outcomes, say what a failed add does, what the escalation contains, and that the operator clears the cause and preserves the work before any requeue.
 
 ## Constraints
@@ -87,10 +87,10 @@ These named cases are the whole of criterion 1. Anything further goes in `additi
 ## Contract test
 
 - **Test file:** `scripts/failed-add-does-not-complete-a-stage-contract-smoke.sh`
-- **Assertions digest:** `sha256:5b2b4db7593366a1d1d1320dc6dacca89074d68c9dc6cb0fbe03d50e0eb8ad92`
-- **Oracle proof:** At `c03c05d4` the smoke exits 1. First failure: `lock-holds-the-stage: the failed add completed the stage (dev moved: no; run worktree: removed)`. `partial-index-is-not-landed` fails with `dev moved: yes`. The three controls pass. A scratch stand-in passed all seven. Six mutants each failed at the intended case: refusing every non-zero exit, refusing only an empty index, no escalation, tearing the worktree down, holding every PASS, and holding a self-committed PASS.
+- **Assertions digest:** `sha256:3621f139a3aa5a15f6eaf8eeeaafcccdf50e4f4e825f51abd01f6130d118a968`
+- **Oracle proof:** At `c03c05d4` the smoke exits 1. First failure: `lock-holds-the-stage: the failed add completed the stage (dev moved: no; run worktree: removed)`. `partial-index-is-not-landed` fails with `dev moved: yes`. The three controls pass. A scratch stand-in passed all seven. Nine mutants each failed at the intended case: refusing every non-zero exit, refusing only an empty index, no escalation, tearing the worktree down, holding every PASS, holding a self-committed PASS, no tick-log line, an escalation that puts requeue before preserve, and one that keeps only the first line of git's error.
 - **Residual risk:** The deprecated landing without a run worktree shares the code and has no case. After a successful add that stages nothing, such as a dirty submodule, the state-only path is unchanged.
-- **Preparation receipt:** Harness card. Claims closed, base red, stand-in, mutants and regression rehearsal done. The parent records the cold read, final replay and usage.
+- **Preparation receipt:** Harness card. Claims closed, base red, stand-in, mutants and regression rehearsal done. The parent records the final replay and usage.
 
 ## Out of scope
 
