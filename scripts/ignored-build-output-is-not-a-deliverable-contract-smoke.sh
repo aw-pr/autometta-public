@@ -116,7 +116,7 @@ new_repo() {
   git -C "$repo" config user.name Fixture
   git -C "$repo" config user.email fixture@local
   git -C "$repo" config commit.gpgsign false
-  printf '%s\n' 'state/**' '.test-build/' 'out/' 'build/' >"$repo/.gitignore"
+  printf '%s\n' 'state/**' '.test-build/' 'out/' 'build/' '/report.png' >"$repo/.gitignore"
   printf 'base\n' >"$repo/src/app/existing.ts"
   {
     printf '# Stage card %s: fixture\n\n## Metadata\n\n' "$id"
@@ -174,9 +174,18 @@ case_mentioned_build_output() {
 
 # An attempt that produced nothing but the mentioned output has no work to pin.
 case_mention_alone_is_no_work() {
+  local base
   new_repo mention-alone '1. `src/app/existing.ts`, tested through `.test-build/app/hybridEdge.js`.'
+  base="$(git -C "$repo" rev-parse dev)"
   failed_attempt .test-build/app/hybridEdge.js
   [[ -z "$(st .wip_commit)" ]] || die "an attempt with only build output was pinned as '$(committed "$(st .wip_commit)")'"
+  [[ "$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)' refs/heads)" == \
+     "refs/heads/autometta/$id $base"$'\n'"refs/heads/dev $base" ]] \
+    || die "an attempt with only build output made a commit or ref: $(git -C "$repo" for-each-ref --format='%(refname) %(subject)' refs/heads | tr '\n' ';')"
+  git -C "$work" diff --cached --quiet || die "the build output was left staged"
+  [[ -f "$work/.test-build/app/hybridEdge.js" ]] || die "the build output was removed from the run worktree"
+  [[ "$(log_lines_naming .test-build/app/hybridEdge.js)" == 1 ]] \
+    || die "$(log_lines_naming .test-build/app/hybridEdge.js) log lines name the build output left out, not one"
 }
 
 case_declared_output_is_kept() {
@@ -197,8 +206,10 @@ collect() {
     || die "setup: commit_stage_work failed: $(tail -n 1 "$log_file")"
   git -C "$work" diff --name-only HEAD^ HEAD | sort | tr '\n' ' '
 }
-# grammar NAME EXPECTED LINE...: every row leaves out/a.png and out/b.png in
-# the worktree beside one ordinary new file.
+# grammar NAME EXPECTED LINE...: every row leaves out/a.png, out/b.png and an
+# ignored report.png in the worktree beside one ordinary new file. A path in
+# $staged was force-staged by the worker.
+staged=''
 grammar() {
   local row="$1" want="$2" got
   shift 2
@@ -206,7 +217,9 @@ grammar() {
   work="$repo"
   put out/a.png
   put out/b.png
+  put report.png
   put src/app/new.ts
+  [[ -z "$staged" ]] || git -C "$work" add -f -- "$staged"
   got="$(collect fixer)"
   [[ "$got" == "$want" ]] || die "row $row: the commit holds '$got', not '$want'"
 }
@@ -228,9 +241,19 @@ case_grammar_continuation() { grammar continuation "$none" '1. `src/app/new.ts` 
 case_grammar_bullet() { grammar bullet "$none" '- `out/a.png`: the frame.'; }
 case_grammar_prefixed() { grammar prefixed "$none" '1. Render `out/a.png`.'; }
 case_grammar_fenced() { grammar fenced "$none" '1. `src/app/new.ts`, for example:' '```text' '1. `out/a.png`' '```'; }
+# The tick decides what it force-adds. It does not undo the worker's own
+# force-add, and does not report that file as left out.
+case_grammar_worker_staged_mention() {
+  staged=out/a.png
+  grammar staged "$both" '1. `src/app/new.ts` writes `out/a.png` and `out/b.png`.'
+  [[ "$(log_lines_naming out/a.png)" == 0 ]] || die "row staged: the log says out/a.png was left out, but the worker staged it"
+  [[ "$(log_lines_naming out/b.png)" == 1 ]] || die "row staged: $(log_lines_naming out/b.png) log lines name out/b.png, not one"
+}
+# A name with no slash is not read as a path, in the tick or in card-lint.sh.
+case_grammar_root_level_name() { grammar root "$none" '1. `report.png`: the frame.'; }
 
-risks=(mentioned-build-output mention-alone-is-no-work grammar-mention grammar-second-path grammar-mentioned-directory grammar-continuation grammar-bullet grammar-prefixed grammar-fenced)
-controls=(declared-output-is-kept grammar-opens-an-item)
+risks=(mentioned-build-output mention-alone-is-no-work grammar-mention grammar-second-path grammar-mentioned-directory grammar-continuation grammar-bullet grammar-prefixed grammar-fenced grammar-worker-staged-mention)
+controls=(declared-output-is-kept grammar-opens-an-item grammar-root-level-name)
 selected=()
 for case_id in "${risks[@]}" "${controls[@]}"; do
   if [[ -z "$only" || "$case_id" == "$only" ]]; then selected+=("$case_id"); fi
