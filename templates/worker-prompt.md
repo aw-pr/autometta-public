@@ -36,6 +36,7 @@ Before returning, verify:
 - Every file listed under "Deliverables" exists at the stated path and is non-empty.
 - None of the style or format constraints in the card are violated.
 - No file listed under "Out of scope" has been modified.
+- If the card asks for raw records (e.g. case JSON lines), capture command output. Before writing the envelope, check each is present verbatim, never summarised, in `notes` unless the card names another place.
 - From the repository worktree named in "This dispatch", run `bash scripts/check-contract-test-gate.sh --verify-card "<stage card path>"`, substituting the stage card path from the same block. Before reporting `status` as `pass`, confirm the command exits 0 and ends with `contract-gate: combined card and worktree check PASS`. If the repository has no copy of the script, record that in `notes`. Its absence alone does not change `status`.
 
 ## Step 6: Write the dispatch envelope
