@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Frozen contract for stage card 381. The TUI shows a failed stage's attempt
 # figures when no run is current, keeps one row of content in every panel at
-# 80 by 24, hides the total of a run that has dispatched nothing and keeps the
+# 80 by 24, hides the total of a run with no recorded cost row and keeps the
 # queue phrase on one line. The test reads captured frames. No browser, no
 # terminal and no process table.
 #
@@ -130,6 +130,20 @@ for top, line in enumerate(lines):
 PY
 }
 
+# At 80 by 24 the panels hold 1, 3, 1, 1, 1 and 4 rows between their borders.
+allocation() { # frame label
+  local got
+  got="$(FRAME="$1" python3 -c 'import os
+rows = []
+for line in os.environ["FRAME"].splitlines():
+    if line.startswith("\u250c"):
+        rows.append(0)
+    elif line.startswith("\u2502"):
+        rows[-1] += 1
+print(" ".join(map(str, rows)))')"
+  [[ "$got" == '1 3 1 1 1 4' ]] || fail "($2) the 80 by 24 panels hold '$got' content rows, not '1 3 1 1 1 4'"
+}
+
 has() { [[ "$1" == *"$2"* ]] || fail "$3"; }
 hasnt() { [[ -n "$1" && "$1" != *"$2"* ]] || fail "$3"; }
 size() { # frame columns rows label
@@ -161,7 +175,7 @@ case_failed_e2e() {
   for s in "$st  V-FAILED" 'attempt 2/10' 'F F' '1,200k' '2 attempts' "# Stage card $st"; do
     has "$p" "$s" "(failed-e2e) the 119 by 40 pane lacks '$s' for a failed stage with no current run"
   done
-  f="$(shot "$scratch/e2e-polls.json" "$repo" 80 24)"; size "$f" 80 24 failed-e2e; p="$(panel "$f" 'Card detail')"
+  f="$(shot "$scratch/e2e-polls.json" "$repo" 80 24)"; size "$f" 80 24 failed-e2e; allocation "$f" failed-e2e; p="$(panel "$f" 'Card detail')"
   for s in "$st  V-FAILED" 'attempt 2/10' 'F F' '1,200k'; do
     has "$p" "$s" "(failed-e2e) the 80 by 24 pane lacks '$s' for a failed stage with no current run"
   done
@@ -214,8 +228,8 @@ case_zero_hidden() {
   local f g p size_now
   p="$(panel "$(frame zero 119 40)" 'This run')"
   has "$p" '71-live-stage' "(zero-hidden) the run panel was not found"
-  hasnt "$p" 'total 0' "(zero-hidden) a run with nothing dispatched shows a token total"
-  hasnt "$p" '0 attempts' "(zero-hidden) a run with nothing dispatched shows an attempt total"
+  hasnt "$p" 'total 0' "(zero-hidden) an in-progress stage with no recorded cost row gives its run a token total"
+  hasnt "$p" '0 attempts' "(zero-hidden) an in-progress stage with no recorded cost row gives its run an attempt total"
   for size_now in 80:24 80:60 119:40; do
     f="$(frame zero "${size_now%:*}" "${size_now#*:}")"; g="$(frame zero-absent "${size_now%:*}" "${size_now#*:}")"
     has "$g" 'This run  0 of 2' "(zero-hidden) the comparison frame did not render"
@@ -223,10 +237,10 @@ case_zero_hidden() {
   done
 }
 
-# Dispatched but unread is a lower bound, not an empty run.
+# A recorded cost row whose tokens were unread is a lower bound, not an empty run.
 case_zero_unread() {
   local p; p="$(panel "$(frame unread 119 40)" 'This run')"
-  has "$p" 'total 0+ tokens · 1 attempt' "(zero-unread) the total of a dispatched but unread run is hidden"
+  has "$p" 'total 0+ tokens · 1 attempt' "(zero-unread) the total of a run whose one cost row was unread is hidden"
 }
 
 case_queue_whole() {
@@ -244,26 +258,39 @@ case_queue_whole() {
 
 case_compact_panels() {
   local f p; f="$(frame busy 80 24)"; size "$f" 80 24 compact-panels
+  allocation "$f" compact-panels
   p="$(panel "$f" ']─Status─')"
   has "$p" '● fixture → dev  RUNNING' "(compact-panels) the Status panel lost its running line at 80 by 24"
   has "$p" '4 more' "(compact-panels) the Status panel does not say that four rows are hidden"
-  has "$(panel "$f" ']─Agents')" '● 71-live-stage' "(compact-panels) the Agents panel has no row at 80 by 24"
+  p="$(panel "$f" ']─Agents')"
+  has "$p" '● 71-live-stage' "(compact-panels) the Agents panel has no row at 80 by 24"
+  has "$p" '1 more' "(compact-panels) the Agents panel does not say that one row is hidden"
   p="$(panel "$f" ']─Escalations')"
   has "$p" 'verifier_failed  needs you' "(compact-panels) the Escalations panel has no row at 80 by 24"
   has "$p" '1 more' "(compact-panels) the Escalations panel does not say that one row is hidden"
-  has "$(panel "$f" ']─Status updates')" 'no tick log entries' "(compact-panels) the Status updates panel has no row at 80 by 24"
+  p="$(panel "$f" ']─Status updates')"
+  has "$p" 'no tick log entries' "(compact-panels) the Status updates panel has no row at 80 by 24"
+  has "$p" '1 more' "(compact-panels) the Status updates panel does not say that one row is hidden"
   p="$(panel "$f" ']─This run')"
   has "$p" 'total 5,500k+ tokens · $4.30+ · 4 attempts · 1 fixer round' "(compact-panels) the run total is gone at 80 by 24"
   has "$p" '72-failed-stage' "(compact-panels) the run panel has no stage row at 80 by 24"
+  has "$p" '3 more' "(compact-panels) the run panel does not say that three stages are hidden"
+  # The queue phrase may be among the pane's hidden rows, but never in pieces.
+  p="$(panel "$(frame busy 80 24 '2,j')" 'Card detail')"
+  has "$p" '71-live-stage  WORKER' "(compact-panels) the fixture did not pin the live stage"
+  grep -Eq '[0-9]+ more$' <<<"$p" || fail "(compact-panels) the pane does not say how many rows are hidden"
+  if [[ "$p" == *'running now'* || "$p" == *'waiting behind'* ]]; then
+    has "$p" 'running now (1 waiting behind)' "(compact-panels) the 80 by 24 pane shows part of the queue phrase"
+  fi
 }
 
 case_compact_halted() {
-  local f; f="$(frame halted 80 24)"; size "$f" 80 24 compact-halted
+  local f; f="$(frame halted 80 24)"; size "$f" 80 24 compact-halted; allocation "$f" compact-halted
   has "$(panel "$f" ']─Status─')" '● fixture → dev  HALTED' "(compact-halted) the Status panel lost its halt line at 80 by 24"
 }
 
 case_compact_pane() {
-  local f p s; f="$(frame busy 80 24 '2,j,j,j')"; size "$f" 80 24 compact-pane; p="$(panel "$f" 'Card detail')"
+  local f p s; f="$(frame busy 80 24 '2,j,j,j')"; size "$f" 80 24 compact-pane; allocation "$f" compact-pane; p="$(panel "$f" 'Card detail')"
   for s in '70-landed-stage  done' 'attempt 3/10' 'F F P' 'fix loops 1/7' 'verifier runs 2 of 3' 'total 4,200k+ tokens · $3.00+ · 3 attempts'; do
     has "$p" "$s" "(compact-pane) the 80 by 24 pane lacks '$s'"
   done
@@ -274,7 +301,7 @@ case_compact_pane() {
 
 # The widest figures: a stage that keeps failing is the one being read.
 case_compact_long() {
-  local f p s; f="$(frame long 80 24)"; size "$f" 80 24 compact-long; p="$(panel "$f" 'Card detail')"
+  local f p s; f="$(frame long 80 24)"; size "$f" 80 24 compact-long; allocation "$f" compact-long; p="$(panel "$f" 'Card detail')"
   for s in 'attempt 10/10' '… F F F F F F F F F F F F' 'fix loops 9/9' 'verifier runs 3 of 3' 'total 123,456k+ tokens · $1234.50+ · 14 attempts'; do
     has "$p" "$s" "(compact-long) the 80 by 24 pane of a stage with many verdicts lacks '$s'"
   done
@@ -287,13 +314,38 @@ case_one_row_box() {
   has "$p" '1 more' "(one-row-box) a one-row Escalations panel does not say that one row is hidden"
 }
 
+# Where both do not fit, the line is cut at its right-hand end and the count
+# stays whole.
+case_one_row_narrow() {
+  local f row; f="$(frame busy 40 24)"; size "$f" 40 24 one-row-narrow
+  row="$(panel "$f" ']─Agents' | sed -n 2p)"
+  [[ "$row" == '● 71-live-stage worker'* ]] || fail "(one-row-narrow) the 40-column Agents row does not keep the start of its first line: '$row'"
+  [[ "$row" == *' 1 more' ]] || fail "(one-row-narrow) the 40-column Agents row does not end in the whole hidden count: '$row'"
+}
+
+# The O key hands the card in the pane to the desktop. A stub stands in for it.
+case_failed_external() {
+  local f opener
+  mkdir -p "$scratch/bin" "$scratch/repo/stage-cards"
+  for opener in open xdg-open; do
+    printf '#!/bin/sh\nprintf "%%s\\n" "$@" >>"%s"\n' "$scratch/opened" >"$scratch/bin/$opener"
+    chmod +x "$scratch/bin/$opener"
+  done
+  printf '# Stage card 75-last-failure\n' >"$scratch/repo/stage-cards/75-last-failure.md"
+  f="$(PATH="$scratch/bin:$PATH" frame newest 119 40 O)"
+  [[ -n "$f" && -f "$scratch/opened" ]] || fail "(failed-external) the O key opened nothing for the failed stage in the pane"
+  # The TUI may pass the resolved form of the temporary path.
+  [[ "$(cat "$scratch/opened")" -ef "$scratch/repo/stage-cards/75-last-failure.md" ]] \
+    || fail "(failed-external) the O key opened '$(cat "$scratch/opened")', not the failed stage's card"
+}
+
 case_short_terminal() {
   local f; f="$(frame busy 80 18 '2,j,j,j')"; size "$f" 80 18 short-terminal
   has "$(panel "$f" 'Card detail')" 'attempt 3/10' "(short-terminal) the smallest supported frame lost the attempt figure"
 }
 
-cases=(failed-e2e failed-statuses failed-newest failed-history failed-scope failed-polls zero-hidden zero-unread
-  queue-whole compact-panels compact-halted compact-pane compact-long one-row-box short-terminal)
+cases=(failed-e2e failed-statuses failed-newest failed-history failed-scope failed-polls failed-external zero-hidden zero-unread
+  queue-whole compact-panels compact-halted compact-pane compact-long one-row-box one-row-narrow short-terminal)
 # AUTOMETTA-CONTRACT-END
 
 selected=("${cases[@]}")
