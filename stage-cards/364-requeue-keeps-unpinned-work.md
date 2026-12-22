@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 for one guard in one shell script. Opus 5.6 independently checks that nothing is lost and that ordinary requeues still pass.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at b40a03f; one blocker, decided by the orchestrator: a pin is a ref that survives the requeue. Folded in with full SHAs, two unpinned commits, another worktree's HEAD, unreadable history and what a refusal is checked to leave alone.
 
 ## Surfacing concern
 
@@ -28,7 +28,7 @@
 
 ## Objective
 
-A requeue refuses, before it changes anything, while the stage's run worktree or run branch holds work that no other ref carries.
+A requeue refuses, before it changes anything, while the stage's run worktree or run branch holds work that no surviving ref carries.
 
 ## Inputs (read these in your own context)
 
@@ -58,19 +58,26 @@ A requeue refuses, before it changes anything, while the stage's run worktree or
 | Found | Result |
 | --- | --- |
 | Modified, staged or untracked files in the run worktree, outside `state`, whether or not a `wip_commit` is recorded | Refuse |
-| A commit reachable from the run worktree's HEAD or the run branch, and from no other ref | Refuse |
+| A commit reachable from the run worktree's HEAD or the run branch, and from no surviving ref | Refuse, naming every such commit by its full SHA |
 | The worktree directory exists but git cannot read its status | Refuse, naming the directory |
+| Git cannot list the refs or walk the history | Refuse, naming the run branch |
 | Ignored files | The existing check, unchanged |
-| The same commit on the base branch, a `wip/` ref, `refs/autometta/` or any other ref | Pinned |
+| The same commit on a surviving ref: the base branch, a `wip/` ref, any other ref | Pinned |
 | No worktree and no run branch, or a clean worktree on the dispatch base | Nothing to lose |
 
-"No other ref" excludes the run branch itself and every worktree's HEAD. `git rev-list --all` includes worktree HEADs unless told otherwise.
+A surviving ref is one the requeue does not delete. `remove_worktree_and_branch` deletes three things, and none of them is a pin:
+
+- the run worktree, with its HEAD;
+- the run branch, `refs/heads/autometta/<stage>`;
+- the stage's stacked snapshot, `refs/autometta/stacked/<stage>`. Another stage's snapshot survives and counts.
+
+No worktree's HEAD is a pin either, the main checkout's included: the next checkout there drops the commit. `git rev-list --all` counts HEADs, and `--glob=refs/` does not.
 
 ## Constraints
 
 - `--force` and `--keep-budget` do not lift the refusal. Only `--discard` does.
 - `--worktree-only` keeps its behaviour: its callers have already settled the work.
-- A refusal leaves the state file, envelopes, refs and worktree as they were.
+- A refusal leaves the state file, every envelope, the bytes of every file in the run worktree, its index and status, all refs and the worktree list as they were. That is what "before it changes anything" means here.
 - Refuse, never pin: pinning stays with `preserve`. No change to `scripts/tick.sh` or `scripts/phat-controller.sh`.
 - Nothing else in the frozen block of card 161, 194 or 228 changes.
 
@@ -89,7 +96,7 @@ A requeue refuses, before it changes anything, while the stage's run worktree or
 
 The worker and the verifier run all eight Checks from the checkout root. Named cases belong to Check 1.
 
-1. **Unpinned work is kept (P-20261222-b0ee).** `tracked`, `staged`, `untracked`, `after_pin`, `commits` and `unreadable` exit 5, name what they found and change nothing.
+1. **Unpinned work is kept (P-20261222-b0ee).** `tracked`, `staged`, `untracked`, `after_pin`, `commits`, `stacked_ref`, `other_head`, `unwalkable` and `unreadable` exit 5, name what they found and change nothing.
 2. **The operator can still drop it.** `discard` requeues and lists what it dropped.
 3. **Ordinary requeues pass.** Check 2: `clean`, `absent`, `preserved`, `other_ref`, `landed`, `removal_only` and `ignored`. Checks 3 to 8 stay green.
 4. **Guidance.** `guidance` finds the refusal in the skill's Procedure and no claim that the work is discarded.
@@ -99,8 +106,8 @@ The worker and the verifier run all eight Checks from the checkout root. Named c
 ## Contract test
 
 - **Test file:** `scripts/requeue-keeps-unpinned-work-contract-smoke.sh`
-- **Assertions digest:** `sha256:83e6d37c7472d76e621b24b757d045ab015062f16cdaf2a1e8e5009301a63996`
-- **Oracle proof:** At `6d9fa90d`, Check 1 exits 1. First failure, `tracked: requeue exited 0, not 5, over unpinned work`. `staged`, `untracked`, `after_pin` and `commits` fail the same way, `unreadable` exits 128 with no message, `discard` lists nothing, `guidance` finds no such passage and `owners` finds case (m) not amended. The other seven cases are controls and pass on the base. All 16 pass on a disposable stand-in. Twenty-six altered stand-ins each turned their named case red, covering every row of the table, both flags, each control and each amendment.
+- **Assertions digest:** `sha256:a965abab4b8d64dc0534e24915839228cc2e4910c5f8d5c386f0c116fffd84e6`
+- **Oracle proof:** At `6d9fa90d`, Check 1 exits 1. First failure, `tracked: requeue exited 0, not 5, over unpinned work`. `staged`, `untracked`, `after_pin`, `commits`, `stacked_ref`, `other_head` and `unwalkable` fail the same way, `unreadable` exits 128 with no message, `discard` lists nothing, `guidance` finds no such passage and `owners` finds case (m) not amended. The other seven cases are controls and pass on the base. All 19 pass on a disposable stand-in. Thirty altered stand-ins each turned their named case red, covering every row of the table, both flags, each ref the requeue deletes, each control and each amendment.
 - **Residual risk:** `retry-after-reap-smoke.sh` and `budget-fail-closed-smoke.sh` stop early on the base, so their later requeue calls were read, not run. A file git cannot stage stays in the worktree after `preserve`, so the tick's one automatic retry of that stage is refused, and logged, on each fire until somebody acts. Before, the file was deleted. A run worktree whose `state` is a real directory is not detected.
 - **Preparation receipt:** Harness card. Seats checked, claims closed over every caller of the script, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 

@@ -52,8 +52,12 @@ field() { yq -r ".stages[0].$1" "$yaml"; }
 set_field() { yq -i ".stages[0] |= ($1)" "$yaml"; }
 requeue() { rc=0; "$root/scripts/requeue-stage.sh" "$@" "$repo" "$stage" >"$out" 2>&1 || rc=$?; }
 commit_run() { git -C "$work" add tracked.txt; git -C "$work" commit -qm "$1"; tip="$(git -C "$work" rev-parse HEAD)"; }
+# What a refusal must leave alone: the state file, every envelope, the bytes of
+# every file in the run worktree, refs, worktrees and the index.
 picture() {
-  shasum -a 256 "$yaml" "$repo/state/envelopes/$stage.json" "$work/tracked.txt" 2>&1
+  shasum -a 256 "$yaml"
+  find "$repo/state/envelopes" -type f -exec shasum -a 256 {} + | sort
+  [[ ! -d "$work" ]] || find "$work" -type f -exec shasum -a 256 {} + | sort
   git -C "$repo" for-each-ref
   git -C "$repo" worktree list --porcelain
   git -C "$work" status --porcelain --ignored 2>&1 || true
@@ -92,24 +96,54 @@ case_after_pin() {
   printf 'later\n' >"$work/tracked.txt"
   refused tracked.txt
 }
+# Two commits, so that one named tip does not pass for all of them.
+two_commits() {
+  fixture; printf 'edited\n' >"$work/tracked.txt"; commit_run one; first="$tip"
+  printf 'again\n' >"$work/tracked.txt"; commit_run two
+}
+both_refused() { refused "$first"; refused "$tip"; }
 case_commits() {
-  fixture; printf 'edited\n' >"$work/tracked.txt"; commit_run attempt
-  refused "${tip:0:7}"
-  # The same commit on a detached worktree head, with the branch left behind.
+  two_commits; both_refused
+  # The same commits on a detached worktree head, with the branch left behind.
   git -C "$work" checkout -q --detach
   git -C "$repo" update-ref "refs/heads/autometta/$stage" "$base"
-  refused "${tip:0:7}"
+  both_refused
   # The branch alone, once somebody has removed the worktree.
   git -C "$repo" worktree remove --force "$work"
   git -C "$repo" update-ref "refs/heads/autometta/$stage" "$tip"
-  refused "${tip:0:7}"
+  both_refused
+}
+# The requeue deletes the stage's own stacked snapshot ref, so it pins nothing.
+# Another stage's snapshot ref stays and does.
+case_stacked_ref() {
+  two_commits
+  git -C "$repo" update-ref "refs/autometta/stacked/$stage" "$tip"
+  both_refused
+  git -C "$repo" update-ref "refs/autometta/stacked/70-other" "$tip"
+  requeue; requeued
+}
+# A HEAD is not a ref: the next checkout there drops the commits.
+case_other_head() {
+  two_commits
+  git -C "$repo" worktree add -q --detach "$scratch/$case_name/elsewhere" "$tip"
+  both_refused
+  git -C "$repo" worktree remove --force "$scratch/$case_name/elsewhere"
+  git -C "$repo" checkout -q --detach "$tip"
+  both_refused
+}
+# Status still reads, but the history below the tip does not.
+case_unwalkable() {
+  two_commits
+  rm -f "$repo/.git/objects/${first:0:2}/${first:2}"
+  git -C "$work" status --porcelain >/dev/null || die "fixture: status no longer reads"
+  refused "autometta/$stage"
 }
 case_unreadable() { fixture; printf 'gitdir: %s/nowhere\n' "$scratch" >"$work/.git"; refused "$work"; }
 case_discard() {
   fixture; printf 'edited\n' >"$work/tracked.txt"; commit_run attempt; printf 'new\n' >"$work/fresh.txt"
   requeue --discard
   requeued
-  grep -qF fresh.txt "$out" && grep -qF "${tip:0:7}" "$out" || die "--discard does not list what it dropped"
+  grep -qF fresh.txt "$out" && grep -qF "$tip" "$out" || die "--discard does not list what it dropped"
 }
 case_guidance() {
   python3 - "$root/skills/autometta-requeue/SKILL.md" <<'PY' || die "the requeue skill does not describe the refusal"
@@ -185,7 +219,7 @@ case_ignored() {
   requeue; requeued
 }
 
-changed=(tracked staged untracked after_pin commits unreadable discard guidance owners)
+changed=(tracked staged untracked after_pin commits stacked_ref other_head unwalkable unreadable discard guidance owners)
 controls=(clean absent preserved other_ref landed removal_only ignored)
 case "${1:-}" in
   "") selected=("${changed[@]}" "${controls[@]}") ;;
