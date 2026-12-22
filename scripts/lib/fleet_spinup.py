@@ -16,9 +16,9 @@ import subprocess
 import sys
 import time
 
-from fleet_watch import flat_yaml
+from fleet_watch import escalations, flat_yaml, repo_row
 from lifecycle_events import home
-from wakeups import load as wake_state
+from wakeups import live as wake_live, load as wake_state, run_slots
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 FAMILIES = ("claude", "codex")
@@ -96,6 +96,26 @@ def tmux_has(session):
         return False
 
 
+def waiting_for_trust(session):
+    try:
+        done = subprocess.run(["tmux", "capture-pane", "-p", "-t", f"={session}:"],
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if done.returncode != 0:
+        return False
+    pane = " ".join(done.stdout.lower().split())
+    marks = (("one you trust?", "yes, i trust this folder"),
+             ("trust this folder?", "codex can read, edit, and run files here"))
+    return any(question in pane and answer in pane for question, answer in marks)
+
+
+def run_chats_attend(name, repo, owners, now):
+    signals = []
+    repo_row(name, repo, owners, escalations(home()), now, signals)
+    return not any(signal["signal"] == "no-live-owner" for signal in signals)
+
+
 def plan(args):
     known = subscribers()
     owners = wake_state()["owners"]
@@ -135,6 +155,9 @@ def plan(args):
             continue
         owner = owners.get(physical) or owners.get(repo)
         label, live = owner_state(owner, now)
+        run_count = sum(wake_live(slot, now) for slot in run_slots(owners, physical).values())
+        if run_count:
+            label += f" +{run_count} run"
         # The operator's launchers name a session <name>-<launcher minus its leading t>.
         session = f"{name}-orch-{launcher[1:]}"
         if owner and owner.get("pending"):
@@ -143,6 +166,8 @@ def plan(args):
             action, why = "exists", f"tmux session {session} is already there; inspect it"
         elif live and name not in args.replace:
             action, why = "keep", "live owner; pass --replace to start a successor"
+        elif run_count and name not in args.replace and run_chats_attend(name, physical, owners, now):
+            action, why = "keep", "live run chat; pass --replace to start a chat for the repo"
         else:
             action, why = "launch", ""
         rows.append(dict(name=name, repo=physical, enabled=enabled, owner=label, family=family,
@@ -231,7 +256,12 @@ def main():
         time.sleep(float(os.environ.get("AUTOMETTA_FLEET_SETTLE_SECONDS", "8")))
     for row in started:
         if tmux_has(row["session"]):
-            print(f'started\t{row["name"]}\t{row["session"]}\tbrief {row["brief"]}')
+            if waiting_for_trust(row["session"]):
+                failed = True
+                print(f'waiting for trust\t{row["name"]}\t{row["session"]}\t'
+                      f'tmux attach -t {row["session"]}\tbrief {row["brief"]}')
+            else:
+                print(f'started\t{row["name"]}\t{row["session"]}\tbrief {row["brief"]}')
         else:
             failed = True
             print(f'died\t{row["name"]}\t{row["session"]} exited after launch', file=sys.stderr)
