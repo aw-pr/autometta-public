@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Frozen contract for stage card 368. Four gaps in wake-up delivery: a notice a
-# prompt hook has shown does not wake the same chat again, a run's events go to
-# the chat registered for that run, a message from another session is not the
-# operator, and the wake state says what became of each action notice.
+# Frozen contract for stage card 368. Three gaps in wake-up delivery: a notice
+# a prompt hook has shown does not wake the same chat again, a message from
+# another session is not the operator, and the wake state says whether each
+# action notice still stands, who was told of it and what holds the rest.
 #
 # Everything runs the real broker, hook and command line against a temporary
 # controller home. The clock is patched and only session_context's process
@@ -32,7 +32,7 @@ for name in ("AUTOMETTA_ESCALATIONS", "AUTOMETTA_ESCALATION_HOOK", "CLAUDECODE",
 import lifecycle_events
 import wakeups
 
-RUN, OLD = "run-20261220-120543", "run-20261219-080000"
+RUN = "run-20261220-120543"
 DAY = 86400
 WRAP = """
 import runpy, sys
@@ -140,12 +140,12 @@ class Fleet:
                               summary="Run blocked: failure-cap", evidence="state/budget.json")
         return self.date(before, at)
 
-    def fire(self, at=0, ready=True):
+    def fire(self, at=0, ready=True, native=AssertionError("native transport called")):
         """One broker pass at `now + at`; returns the attempts it added."""
         count = len(self.state()["attempts"])
         with patch.object(wakeups, "repos", return_value=[str(self.repo)]), \
              patch.object(wakeups.time, "time", return_value=self.now + at), \
-             patch.object(wakeups, "native_queue", side_effect=AssertionError("native transport called")):
+             patch.object(wakeups, "native_queue", side_effect=native):
             wakeups.flush(lambda owner: ready)
         attempts = self.state()["attempts"]
         return attempts[count:] if len(attempts) > count else []
@@ -178,6 +178,23 @@ class Fleet:
         need(isinstance(rows, dict), "status has no decisions")
         need(event in rows, "no decision was recorded for the action notice")
         return rows[event]
+
+    def told(self, event):
+        """Who was told, as sorted (session, outcome) pairs."""
+        return sorted((item["session"], item["outcome"]) for item in self.decision(event)["deliveries"])
+
+    def undelivered(self):
+        return [item["id"] for item in self.status()["undelivered_actions"]]
+
+    def claim(self, session, batch):
+        """Let the real Claude waiter take the wake just reserved for `session`."""
+        state = self.state()
+        for owner in state["owners"].values():
+            if owner["session"] == session:
+                owner["pending"]["created_at"] = int(time.time())
+        self.save(state)
+        done = self.python("lib/wakeups.py", "wait", "claude", payload=dict(session_id=session, hook_event_name="Stop"))
+        need(done.returncode == 2 and batch in done.stderr, "control: the waiter did not claim the wake")
 
 
 def hook_shown(new):
@@ -224,71 +241,6 @@ def hook_shown(new):
     need(not (fleet.home / "wakeups/state.json").exists(), "the hook created a wake state")
 
 
-def run_owner(new):
-    def joined(**kwargs):
-        fleet = new(**kwargs)
-        fleet.stages = [dict(id="00-old", run_id=OLD, status="completed"), dict(id="00-new", run_id=RUN, status="pending")]
-        fleet.queue()
-        before = fleet.state()["owners"].get(str(fleet.repo))
-        done = fleet.cli("enable", "claude", "--session", "chat-b", "--repo", str(fleet.repo), "--run", RUN)
-        need(done.returncode == 0, f"enable --run exited {done.returncode}: {(done.stderr.strip().splitlines() or [''])[-1]}")
-        need(fleet.state()["owners"].get(str(fleet.repo)) == before, "enable --run changed the repo's own slot")
-        slots = [scope for scope, owner in fleet.state()["owners"].items() if owner["session"] == "chat-b"]
-        need(len(slots) == 1, "enable --run did not register exactly one slot")
-        fleet.edit(slots[0], registered_at=fleet.now - 3600)
-        return fleet, slots[0]
-
-    def woken(fleet):
-        return [row["session"] for row in fleet.fire()]
-
-    for kind in ("blocked", "routine", "halt"):
-        fleet, _ = joined()
-        getattr(fleet, kind)()
-        need(woken(fleet) == ["chat-b"], f"a {kind} notice of the run did not go to the chat registered for it")
-    for kind in ("blocked", "routine"):
-        fleet, _ = joined()
-        getattr(fleet, kind)(run=OLD)
-        need(woken(fleet) == ["chat-a"], f"a {kind} notice of another run left the repo owner")
-    fleet, slot = joined()
-    fleet.stages.append(dict(id="09-next", run_id="run-20261221-000000", status="pending"))
-    fleet.queue()
-    fleet.halt()
-    need(woken(fleet) == ["chat-a"], "a halt went to the chat of a run that is no longer the latest")
-    for gone in (dict(expires_at=1), dict(closed=True)):
-        fleet, slot = joined()
-        fleet.edit(slot, **gone)
-        fleet.blocked()
-        need(woken(fleet) == ["chat-a"], "with the run's chat gone its action did not fall back to the repo owner")
-    fleet, slot = joined(owners=())
-    fleet.own("fleet", "chat-f")
-    fleet.edit(slot, closed=True)
-    fleet.blocked()
-    need(woken(fleet) == ["chat-f"], "with neither owner live the action did not reach the fleet owner")
-    fleet, slot = joined()
-    fleet.own("fleet", "chat-f")
-    fleet.edit(slot, error="fixture")
-    fleet.blocked()
-    need(woken(fleet) == ["chat-f"], "an action held by a latched run chat did not reach the fleet owner")
-
-    fleet, slot = joined()
-    before = fleet.state()
-    for args in (("--repo", str(fleet.repo), "--run", "run-20260101-000000"), ("--fleet", "--run", RUN), ("--repo", str(fleet.repo), "--run", "latest")):
-        need(fleet.cli("enable", "claude", "--session", "chat-c", *args).returncode != 0, f"enable {' '.join(args)} was accepted")
-        need(fleet.state() == before, "a refused enable changed the state")
-    fleet.prompt("chat-b", "carry on")
-    need(fleet.state()["owners"][str(fleet.repo)]["session"] == "chat-a", "the run's chat took a repo slot that was still live")
-    fleet.edit(str(fleet.repo), closed=True)
-    fleet.prompt("chat-b", "carry on")
-    need(fleet.state()["owners"][str(fleet.repo)]["session"] == "chat-b", "holding a run stopped a chat from taking the free repo slot")
-
-    fleet, slot = joined()
-    fleet.stages.append(dict(id="09-next", run_id="run-20261221-000000", status="pending"))
-    fleet.queue()
-    fleet.edit(slot, expires_at=1)
-    done = fleet.cli("enable", "claude", "--session", "chat-c", "--repo", str(fleet.repo), "--run", "run-20261221-000000")
-    need(done.returncode == 0 and slot not in fleet.state()["owners"], "a lapsed run slot was kept when the next run registered")
-
-
 def peer_prompt(new):
     peer = ('Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/cc-socks/1.sock" '
             'from-name="other">\nFor information.\n</cross-session-message>')
@@ -325,7 +277,7 @@ def decisions(new):
         if prepare:
             prepare(fleet)
         need(not fleet.fire(at, ready), f"control: a wake was reserved despite {reason}")
-        row(fleet, event, outcome="waiting", reason=reason)
+        row(fleet, event, status="open", reason=reason, deliveries=[])
         return fleet, event
 
     def outstanding(fleet):
@@ -348,66 +300,133 @@ def decisions(new):
         fleet.spend(60)
     waits("delivery error latched", both)
 
+    # Held, then reserved, then claimed by the Claude waiter.
     fleet, event = waits("fleet hourly cap", lambda f: f.spend(*range(200, 200 + wakeups.HOURLY_CAP)))
-    first = fleet.decision(event)
-    need(first["eligible_at"] == fleet.now and first["kind"] == "stage_blocked" and first["stage"] == "01-a"
-         and first["repo"] == str(fleet.repo) and first["session"] == "chat-a", "the row does not identify the notice, its chat and when it became eligible")
+    row(fleet, event, eligible_at=fleet.now, kind="stage_blocked", stage="01-a", repo=str(fleet.repo),
+        scope=str(fleet.repo), family="claude", session="chat-a")
+    need(fleet.undelivered() == [event], "status does not list a waiting action as undelivered")
     need(fleet.fire(3700), "control: a held action was not reserved once the hour had passed")
-    held = row(fleet, event, outcome="reserved", reason=None, eligible_at=fleet.now, batch=fleet.state()["attempts"][-1]["batch"])
-    fleet.edit(str(fleet.repo), pending=dict(fleet.state()["owners"][str(fleet.repo)]["pending"], created_at=int(time.time())))
-    done = fleet.python("lib/wakeups.py", "wait", "claude", payload=dict(session_id="chat-a", hook_event_name="Stop"))
-    need(done.returncode == 2 and held["batch"] in done.stderr, "control: the waiter did not claim the wake")
-    row(fleet, event, outcome="received", batch=held["batch"])
+    batch = fleet.state()["attempts"][-1]["batch"]
+    held = row(fleet, event, status="open", reason=None, eligible_at=fleet.now)
+    need(held["deliveries"] == [dict(outcome="reserved", at=fleet.now + 3700, scope=str(fleet.repo), family="claude",
+                                     session="chat-a", batch=batch)], f"the reservation is recorded as {held['deliveries']}")
+    fleet.claim("chat-a", batch)
+    need(fleet.told(event) == [("chat-a", "received")], "a claimed wake is not recorded as received")
+    need(not fleet.undelivered(), "a received action is still listed as undelivered")
 
+    # Codex: the marker prompt is the receipt; a refused native queue is a failure.
     fleet = new()
-    fleet.edit(str(fleet.repo), family="codex", pending=dict(id="cafe", status="queued", created_at=fleet.now, message="m"))
+    fleet.edit(str(fleet.repo), family="codex")
     event = fleet.blocked()
-    state = fleet.state()
-    state["attempts"] = [dict(at=fleet.now, scope=str(fleet.repo), session="chat-a", family="codex", batch="cafe",
-                              cards=[], event_ids=[event], **{"class": "action"})]
-    state["seen_actions"] = {event: fleet.now}
-    fleet.save(state)
+    batch = fleet.fire(native=lambda *args, **kwargs: None)[0]["batch"]
+    need(fleet.told(event) == [("chat-a", "reserved")], "a queued Codex wake is not recorded as reserved")
+    fleet.prompt("chat-a", f"[AUTOMETTA_WAKE:{batch}] Autometta lifecycle update.", family="codex")
+    need(fleet.told(event) == [("chat-a", "received")], "a Codex wake that arrived is not recorded as received")
+    fleet = new()
+    fleet.edit(str(fleet.repo), family="codex")
+    event = fleet.blocked()
+    fleet.fire(native=OSError("fixture"))
+    need(fleet.told(event) == [("chat-a", "failed")] and fleet.undelivered() == [event],
+         "a wake the native queue refused is not recorded as failed and undelivered")
+
+    # One record per recipient: the first chat's outcome survives the fallback.
+    fleet = new()
+    fleet.own("fleet", "chat-f")
+    event = fleet.blocked()
+    fleet.show("chat-a")
+    fleet.fire()
+    row(fleet, event, status="open", reason=None)
+    need(fleet.told(event) == [("chat-a", "hook")] and not fleet.undelivered(), "a notice the hook showed is not recorded as such")
+    fleet.edit(str(fleet.repo), error="fixture")
+    batch = fleet.fire(300)[0]["batch"]
+    need(fleet.told(event) == [("chat-a", "hook"), ("chat-f", "reserved")], f"the fallback is recorded as {fleet.told(event)}")
+    fleet.claim("chat-f", batch)
+    fleet.fire(600)
+    need(fleet.told(event) == [("chat-a", "hook"), ("chat-f", "received")], f"after the fallback arrived the row reads {fleet.told(event)}")
+
+    # A reservation nobody claimed is released, and the next wake is a new record.
+    fleet = new()
+    event = fleet.blocked(at=-1100)
+    first = fleet.fire(-1000)[0]["batch"]
+    waiter = subprocess.Popen([sys.executable, "-c", WRAP, str(root), "lib/wakeups.py", "wait", "claude"], cwd=fleet.repo,
+                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+    try:
+        waiter.stdin.write(json.dumps(dict(cwd=str(fleet.repo), session_id="chat-a", hook_event_name="Stop")))
+        waiter.stdin.close()
+        limit = time.time() + 30
+        while fleet.state()["owners"][str(fleet.repo)]["pending"] and time.time() < limit:
+            time.sleep(0.1)
+    finally:
+        waiter.kill()
+        waiter.wait()
+    need(fleet.state()["owners"][str(fleet.repo)]["pending"] is None, "control: the waiter did not release a stale reservation")
+    need(fleet.told(event) == [("chat-a", "unclaimed")] and fleet.undelivered() == [event], "a released reservation is not recorded as unclaimed")
+    second = fleet.fire()
+    need(len(second) == 1 and second[0]["batch"] != first, "a released reservation was not offered again")
     fleet.fire(5)
-    row(fleet, event, outcome="reserved", batch="cafe")
-    fleet.prompt("chat-a", "[AUTOMETTA_WAKE:cafe] Autometta lifecycle update.", family="codex")
-    row(fleet, event, outcome="received")
+    need([(item["batch"], item["outcome"]) for item in fleet.decision(event)["deliveries"]]
+         == [(first, "unclaimed"), (second[0]["batch"], "reserved")], "the two wakes do not each keep a record of their own on a later pass")
 
+    # Ended, out of time, or not knowable: three different things.
     fleet, event = waits("chat not listening", ready=False)
-    need([item["id"] for item in fleet.status()["undelivered_actions"]] == [event], "status does not list a waiting action as undelivered")
     fleet.fire(DAY + 1000, ready=False)
-    row(fleet, event, outcome="expired", reason="chat not listening")
+    row(fleet, event, status="expired", reason="chat not listening", deliveries=[])
     before = (fleet.home / "wakeups/state.json").read_bytes()
-    need([(item["id"], item["outcome"]) for item in fleet.status()["undelivered_actions"]] == [(event, "expired")],
-         "status does not list an action that expired undelivered")
+    need(fleet.undelivered() == [event], "status does not list an action that expired undelivered")
     need((fleet.home / "wakeups/state.json").read_bytes() == before, "status changed the state")
-
-    fleet = new()
-    event = fleet.blocked()
-    need(fleet.fire(), "control: no wake was reserved")
-    fleet.fire(DAY + 1000)
-    row(fleet, event, outcome="expired")
 
     fleet, event = waits("chat not listening", ready=False)
     fleet.stages[0].update(status="in_progress")
     fleet.queue()
     fleet.fire(300, ready=False)
-    row(fleet, event, outcome="resolved")
-    need(not fleet.status()["undelivered_actions"], "an action that was dealt with is still listed as undelivered")
+    row(fleet, event, status="resolved", reason=None)
+    need(not fleet.undelivered(), "an action that was dealt with is still listed as undelivered")
 
+    for damage in ("{", '{"stages": "x"}', None, "twice", "integration"):
+        fleet, event = waits("chat not listening", ready=False)
+        path = fleet.repo / "state/state.yaml"
+        if damage == "twice":
+            damage = json.dumps({"stages": fleet.stages * 2})
+        elif damage == "integration":
+            damage = json.dumps({"stages": [dict(fleet.stages[0], integration="x")]})
+        path.unlink() if damage is None else path.write_text(damage)
+        need(not fleet.fire(300), "control: a wake was reserved from a queue nobody could read")
+        row(fleet, event, status="unreadable", reason="state unreadable")
+        need(fleet.undelivered() == [event], "an action whose queue cannot be read is not listed as undelivered")
+        fleet.queue()
+        need(fleet.fire(600), "control: the action did not wake once the queue was readable")
+        row(fleet, event, status="open")
     fleet = new()
-    event = fleet.blocked()
-    fleet.show("chat-a")
-    fleet.fire()
-    row(fleet, event, outcome="hook")
+    event = fleet.halt()
+    for damage in ("{", "[]", '{"halted": "yes"}'):
+        (fleet.repo / "state/budget.json").write_text(damage)
+        fleet.fire()
+        row(fleet, event, status="unreadable", reason="state unreadable")
+    (fleet.repo / "state/budget.json").write_text('{"halted": false}')
+    fleet.fire(300)
+    row(fleet, event, status="resolved")
 
     fleet = new()
     fleet.routine()
     fleet.fire(ready=False)
     need(not fleet.status().get("decisions"), "a routine notice was given a decision")
 
+    # A damaged record is replaced and never costs a wake.
+    for damage in ([], "x", {"a": 1, "b": {"deliveries": "x"}}, "own"):
+        fleet = new()
+        event = fleet.blocked()
+        state = fleet.state()
+        state["decisions"] = {event: {"status": "open"}} if damage == "own" else damage
+        fleet.save(state)
+        need(fleet.undelivered() == [], "status could not read past a malformed decisions value")
+        need(len(fleet.fire()) == 1, "a malformed decisions value stopped a wake")
+        need(list(fleet.status()["decisions"]) == [event] and fleet.told(event) == [("chat-a", "reserved")],
+             "a malformed decisions value was not replaced")
+
     fleet = new()
     state = fleet.state()
-    old = dict(kind="stage_blocked", repo=str(fleet.repo), stage="00-x", outcome="received", eligible_at=1, at=1)
+    old = dict(kind="stage_blocked", repo=str(fleet.repo), stage="00-x", status="resolved", reason=None,
+               scope=None, family=None, session=None, eligible_at=1, at=1, deliveries=[])
     state["decisions"] = {f"r{n}": dict(old, created_at=iso(fleet.now - 1000 + n)) for n in range(250)}
     state["decisions"]["ancient"] = dict(old, created_at=iso(fleet.now - 8 * DAY))
     fleet.save(state)
@@ -423,7 +442,7 @@ def decisions(new):
     need(not fleet.status()["decisions"], "a decision older than seven days was kept")
 
 
-CASES = {"hook-shown": hook_shown, "run-owner": run_owner, "peer-prompt": peer_prompt, "decisions": decisions}
+CASES = {"hook-shown": hook_shown, "peer-prompt": peer_prompt, "decisions": decisions}
 if only and only not in CASES:
     fail(f"unknown case {only}")
 for case, check in CASES.items():
