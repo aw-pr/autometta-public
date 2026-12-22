@@ -75,6 +75,9 @@ exemption for a card with executable acceptance.
    `AUTOMETTA-CONTRACT-NONE` line, remove it in the same commit: the gate
    rejects a file carrying both markers.
 
+   If approved behaviour contradicts an assertion frozen by an earlier
+   card, follow [Superseding frozen assertions](#superseding-frozen-assertions).
+
 4. **Write the frozen block.** The BEGIN marker names the card
    (`card=stage-cards/NN-slug.md`, or `docs/stages/...` in repos that use
    that layout). Rules:
@@ -110,6 +113,33 @@ exemption for a card with executable acceptance.
    - For a checker (a lint, a gate), assert precision as well as recall:
      each bad fixture trips exactly one check, and a good fixture trips
      none.
+   - When a report supplies the wording that triggered a fault, freeze it
+     verbatim as the negative case alongside a real accepted example.
+   - For a constraint that one path never affects another, name the paths
+     allowed to carry out the work and inject a delay and then a failure
+     into each command on those paths. Assert that the protected outputs
+     equal those of an uninjected control.
+   - Before freezing a banned-word pattern, grep the card's own enums,
+     names and literals against it. Resolve any hit by narrowing the pattern
+     or specifying where the literal may live.
+   - Validate representative fixture records against the production schema
+     or with the existing writer before freezing. An early base red can
+     conceal a fixture that no implementation could accept.
+   - Calibrate a numeric band on the reference at the precision, seeds and
+     units received by the tested interface before freezing it.
+   - For a retention window or age limit, date the fixture relative to the
+     run or control the clock the code reads. A fixed date ages out.
+   - A frozen case depends on no file outside the repository. A sibling
+     checkout is absent from the card-test replay copy.
+   - A fake process opener covers every production launch form (script,
+     module, installed command) and fails closed on anything else. For each
+     form, show that the matching launch passes and a wrong one fails.
+   - For a snapshot that compares file identity (such as inode and mtime),
+     first prove a fixture-only round trip that restores the originals by
+     rename, with a same-byte replacement as the control that must fail.
+   - For a case asserting that a directory is untouched, first run an empty
+     program through the same loader in the same child environment, because
+     the loader may write a cache. Show that a deliberate extra write fails.
    - Output is terse: one `FAIL: <<card>>: <<reason>>` line, non-zero exit.
    - Portable to this machine: BSD `sed` does not expand `\n` in a
      replacement; on macOS `mktemp -d` lives under `/var`, which git
@@ -129,6 +159,10 @@ exemption for a card with executable acceptance.
    separate navigation or control probe and record its command and observed
    result. When an earlier red prevents later cases from running, collect those
    witnesses separately. Keep the witnesses with the oracle proof evidence.
+
+   Run each control or negative case against a stub that skips the gate it
+   guards, and confirm that the case goes red there. The base red alone
+   cannot establish this.
 
 6. **Scale positive proof to the recorded risk.** Base red and assertion review
    are the default proof. When the card names a risk that needs a positive
@@ -190,6 +224,24 @@ An orchestrator may re-freeze a demonstrated test defect within the agreed
 criteria. A new tolerance, narrower coverage, changed reference behaviour or
 a decision between two plausible meanings goes to the operator. If the card
 also has implementation defects, account for each before independent acceptance.
+
+## Superseding frozen assertions
+
+- The orchestrator supersedes assertions before queueing the new card. A
+  worker never edits the frozen block.
+- Quote the operator's written words naming the new behaviour on the new
+  card. Those words constitute approval and cover only the assertions that
+  the new behaviour contradicts.
+- Superseding is an authorised change of requirements. Loosening, narrowing
+  or dropping an assertion because a candidate fails it, without those
+  words, would weaken a historical frozen test and remains forbidden.
+- Grep every frozen test for the old literals. For the cold reader, list each
+  assertion in each affected block as `moves` or `carried forward`, with
+  its old and new expectation.
+- Change only the assertions that move in the earlier test. Record the date,
+  reason, new card and old and new digests in an amendment on the earlier card.
+- The amended test stays red until the new card lands. Declare it as a red
+  Check on that card and do not include it as a green Check on any other card.
 
 ## Done when
 
