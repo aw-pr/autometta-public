@@ -189,6 +189,42 @@ def case_claude(s):
     require(seen[0] == seen[1], f"the line changed a Claude verifier's flags: {seen}")
 
 
+def codex_home(path, auth_mode):
+    path.mkdir()
+    (path / "auth.json").write_text(json.dumps({"auth_mode": auth_mode}))
+    return str(path)
+
+
+def case_routes(s):
+    card = s.write("34-routes", GRANT)
+    s.tool(s.work / "bin/ollama", 'echo "fixture:latest 1 GB"\n')
+    for route, env in (
+        ("api", dict(AUTOMETTA_CODEX_MODE="api", OP_REF_OPENAI_API_KEY="fixture",
+                     AUTOMETTA_CODEX_HOME=codex_home(s.work / "api-home", "apikey"))),
+        ("local", dict(AUTOMETTA_CODEX_MODE="local", AUTOMETTA_MODEL_CODEX_LOCAL_VERIFIER="fixture:latest")),
+    ):
+        _, calls = s.dispatch("spawn-verifier.sh", card, s.repo, **env)
+        require(mode(calls[0]) == FULL and ("--oss" in calls[0]) == (route == "local"),
+                f"the {route} route got {calls[0][:30]}")
+    # The SDK route has its own program, which takes no sandbox flag.
+    _, calls = s.dispatch("spawn-verifier.sh", card, s.repo, AUTOMETTA_CODEX_TRANSPORT="sdk",
+                          AUTOMETTA_CODEX_SUBSCRIPTION_HOME=codex_home(s.work / "sdk-home", "chatgpt"))
+    require(any(arg.endswith("/verify-sdk-openai.py") for arg in calls[0]) and "--sandbox" not in calls[0]
+            and FULL not in calls[0], f"the line reached the SDK route: {calls[0][:30]}")
+
+
+def without_yq(work, path):
+    """A PATH that holds every program on this one except yq."""
+    mirror = work / "no-yq"
+    mirror.mkdir()
+    for directory in path.split(":"):
+        for program in Path(directory).iterdir() if Path(directory).is_dir() else ():
+            link = mirror / program.name
+            if program.name != "yq" and not link.is_symlink():
+                link.symlink_to(program)
+    return str(mirror)
+
+
 def case_precedence(s):
     plain, line = s.write("30-plain"), s.write("31-line", GRANT)
     gui, both = s.write("32-gui", "- **Requires GUI:** true\n"), s.write("33-both", GRANT + "- **Requires GUI:** true\n")
@@ -276,6 +312,36 @@ def case_card_test(s):
         label = f"{stopped.stem} with manifest {setting} and {env}"
         require(status(rows, "criterion-1-command-1") == "FAIL" and set(used) == {":workspace"},
                 f"{label} still replayed with full access: {used}")
+    # The transport is dispatch's own choice: the manifest's, else the SDK where its packages and
+    # its sign-in are present, else codex exec. An empty variable counts as unset.
+    chosen = s.repo / ".autometta.local.yaml"
+    packages, broken = s.work / "packages", s.work / "no-packages"
+    for directory, body in ((packages, ""), (broken, None)):
+        directory.mkdir()
+        for name in ("openai_codex", "jsonschema"):
+            if body is not None:
+                (directory / f"{name}.py").write_text(body)
+    (broken / "sitecustomize.py").write_text(
+        "import importlib.util\nfind = importlib.util.find_spec\n"
+        "importlib.util.find_spec = lambda name, *rest: None if name == 'openai_codex' else find(name, *rest)\n")
+    signed_in = codex_home(s.work / "signed-in", "chatgpt")
+    auto = dict(AUTOMETTA_CODEX_TRANSPORT="", AUTOMETTA_CODEX_SUBSCRIPTION_HOME=signed_in)
+    for label, transport, env, want in (
+        ("manifest SDK", "sdk", dict(auto, PYTHONPATH=str(broken)), ":workspace"),
+        ("automatic SDK", None, dict(auto, PYTHONPATH=str(packages)), ":workspace"),
+        ("manifest CLI over automatic SDK", "cli", dict(auto, PYTHONPATH=str(packages)), ":danger-full-access"),
+        ("CLI fallback", None, dict(auto, PYTHONPATH=str(broken)), ":danger-full-access"),
+    ):
+        if transport:
+            chosen.write_text(f"verifier:\n  codex:\n    transport: {transport}\n")
+        _, rows, used = s.replay(card, **env)
+        chosen.unlink(missing_ok=True)
+        require(set(used) == {want}, f"{label}: replayed under {used}, not {want}")
+    # Without yq nobody can tell what the manifest says.
+    manifest(s, WORKSPACE)
+    _, rows, used = s.replay(card, PATH=without_yq(s.work, s.env["PATH"]))
+    manifest(s, None)
+    require(set(used) == {":workspace"}, f"a manifest nobody could read did not stop the line: {used}")
     # An empty variable does not.
     _, rows, used = s.replay(card, AUTOMETTA_CODEX_SANDBOX="")
     require(set(used) == {":danger-full-access"}, f"an empty environment value overruled the line: {used}")
@@ -300,7 +366,7 @@ def case_docs(s):
 
 cases = dict(verifier=case_verifier, next_stage=case_next_stage, other_values=case_other_values, worker=case_worker,
              fixer=case_fixer, referee=case_referee, classify=case_classify, panel=case_panel, claude=case_claude,
-             precedence=case_precedence, lint=case_lint, card_test=case_card_test, docs=case_docs)
+             routes=case_routes, precedence=case_precedence, lint=case_lint, card_test=case_card_test, docs=case_docs)
 if only and only not in cases:
     sys.exit(f"FAIL: {STAGE}: unknown case: {only}")
 for name, run_case in cases.items():
