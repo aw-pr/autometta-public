@@ -121,3 +121,7 @@ Record revision, command, exit and the printed result line for each Check. The v
 ## Family-specific notes
 
 Use Bash, Git with history, jq, yq and Python 3 with jsonschema and yaml. Subscribers, homes and agents are disposable stubs. No network or live credentials.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-22T22:41:44Z on base d6661031d511af6e83c7ab48662b8c7fffc7b56d. Fixed from addac328c6806afdb6898643811200f17477d4be (wip/366-operator-accept-and-referee-readiness-attempt-1) in 49edb1fb92c0522ddf1f540e779f8e4bbff67bd3. The waiver treated the report as a unique list restricted to PASS, FAIL and NOT JUDGED instead of a set of IDs open if any row fails or is not judged. Panel aggregation preserves repeated rows, and OPERATOR rows are supported by verifier intake. Reused reassessment.py operator-criteria and the tick's declared-operator predicate; only valid Metadata declarations exempt OPERATOR rows. Undeclared OPERATOR rows require waiver. Deduplicated the open ID set while retaining duplicate/extra waiver refusal. rg confirmed pc_accept_criteria has only the pc_accept caller, through pc_main accept and bin/autometta phat-controller; both probes exercise the public CLI. The tick and reassessment already distinguish declared OPERATOR rows.. Evidence in state/uat/366-operator-accept-and-referee-readiness/fix/1/evidence.md.
