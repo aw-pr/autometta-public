@@ -4,7 +4,7 @@ Signals are observations, never actions: a chat decides what, if anything,
 follows. The digest covers only the signals that wait for someone, so two
 readings with the same digest need no second look. A signal that resolves
 itself (a pause, a session window at its line, a dispatch between two ticks)
-is listed and left out of the digest.
+or reports past activity is listed and left out of the digest.
 """
 
 import argparse
@@ -12,9 +12,11 @@ from bisect import bisect_right
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -37,6 +39,8 @@ PENDING_WAKE_WAIT = env_seconds("FLEET_WATCH_PENDING_WAKE_SECONDS", 15 * 60)
 TICK_STALE = env_seconds("FLEET_WATCH_TICK_STALE_SECONDS", 15 * 60)
 QUOTA_STALE = env_seconds("FLEET_WATCH_QUOTA_STALE_SECONDS", 15 * 60)
 DRAIN_WARN = env_seconds("FLEET_WATCH_DRAIN_WARN_SECONDS", 2 * 3600)
+PARKED_WAIT = env_seconds("FLEET_WATCH_PARKED_SECONDS", 3600)
+QUESTION_WAIT = env_seconds("FLEET_WATCH_QUESTION_SECONDS", 300)
 CAP_WARN_PERCENT = 85
 SESSION_WINDOWS_SHOWN = 4
 QUOTA_LINE = re.compile(r"^(\S+Z) quota claude: 5-hour ([0-9.]+)% used, resets (\S+?Z)")
@@ -54,7 +58,7 @@ def controller_home():
 def read_json(path):
     try:
         return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
@@ -80,12 +84,30 @@ def flat_yaml(path):
 
 
 def epoch(stamp):
-    if isinstance(stamp, (int, float)):
-        return float(stamp)
     try:
-        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
-    except ValueError:
+        if isinstance(stamp, bool) or not isinstance(stamp, (int, float, str)):
+            return None
+        if isinstance(stamp, str):
+            stamp.encode("utf-8")
+            seconds = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+        else:
+            seconds = float(stamp)
+        datetime.fromtimestamp(seconds, timezone.utc)
+        return seconds
+    except (ValueError, OverflowError, OSError):
         return None
+
+
+def blocked_since(stage):
+    for field in ("blocked_at", "verifier_started_at", "started_at"):
+        at = epoch(stage.get(field))
+        if at is not None:
+            return at
+    return None
+
+
+def iso_time(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def span(seconds):
@@ -165,24 +187,56 @@ def admit_percent(home):
     return 100 - int(value) if value.isdigit() and 0 <= int(value) < 100 else 90
 
 
-def session_windows(home, now, admit):
-    """What each recent Claude session window reached, from the tick's own log lines."""
-    logs = sorted((home / "log").glob("tick-*.log"), key=lambda path: path.stat().st_mtime)[-3:]
+def recent_tick_logs(home):
+    logs = []
+    try:
+        paths = list((home / "log").glob("tick-*.log"))
+    except OSError:
+        return logs
+    for path in paths:
+        try:
+            info = path.stat()
+            if stat.S_ISREG(info.st_mode):
+                logs.append((info.st_mtime, path))
+        except OSError:
+            continue
+    return sorted(logs)[-3:]
+
+
+def tick_gaps(timestamps, now):
+    times = sorted(timestamps)
+    return [dict(start=iso_time(start), end=iso_time(end), seconds=int(end - start))
+            for start, end in zip(times, times[1:])
+            if end - start >= TICK_STALE and now - 86400 <= end <= now]
+
+
+def session_windows(logs, now, admit):
+    """Recent Claude session windows and gaps in the tick's own log lines."""
     windows, readings, holds, exits = {}, [], [], []
-    for path in logs:
+    timestamps = set()
+    for _, path in logs:
         try:
             lines = path.read_text(errors="replace").splitlines()
         except OSError:
             continue
         for line in lines:
+            fields = line.split(maxsplit=1)
+            at = epoch(fields[0]) if fields and "T" in fields[0] else None
+            if at is not None:
+                timestamps.add(at)
             found = QUOTA_LINE.match(line)
             if found:
-                at, reset = epoch(found.group(1)), epoch(found.group(3))
+                reset = epoch(found.group(3))
                 if at is None or reset is None:
                     continue
                 # Readings of one window can differ by a second or two in the reset they name.
                 key = round(reset / 600) * 600
-                used = float(found.group(2))
+                try:
+                    used = float(found.group(2))
+                except ValueError:
+                    continue
+                if not math.isfinite(used):
+                    continue
                 window = windows.setdefault(key, dict(resets_at=reset, peak=used, over_since=None, last_at=at))
                 window["peak"] = max(window["peak"], used)
                 window["last_at"] = max(window["last_at"], at)
@@ -192,8 +246,8 @@ def session_windows(home, now, admit):
                 continue
             for pattern, bucket in ((HOLD_LINE, holds), (LIMIT_LINE, exits)):
                 found = pattern.match(line)
-                if found and epoch(found.group(1)) is not None:
-                    bucket.append(epoch(found.group(1)))
+                if found and at is not None:
+                    bucket.append(at)
     # An event belongs to the window the latest reading before it named: after an early reset the
     # nominal five hours of two windows overlap.
     readings.sort()
@@ -211,7 +265,105 @@ def session_windows(home, now, admit):
         shown.append(dict(resets_at=datetime.fromtimestamp(end, timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
                           current=end > now, peak=window["peak"], seconds_at_or_over_line=over,
                           holds=tally(holds, key), limit_exits=tally(exits, key)))
-    return shown
+    return shown, tick_gaps(timestamps, now)
+
+
+def hold_view(hold, now):
+    if not isinstance(hold, dict):
+        return None
+    state = hold.get("state")
+    if state == "armed":
+        return dict(state=state, text="armed for the next pause")
+    if state == "scheduled":
+        cutoff = hold.get("at")
+        at = epoch(cutoff) if isinstance(cutoff, str) else None
+        if at is None:
+            return None
+        if at <= now:
+            return dict(state="held", text=f"held since {cutoff}")
+        return dict(state=state, text=f"cutoff at {cutoff}")
+    if state == "held":
+        since = hold.get("held_at")
+        if isinstance(since, str) and epoch(since) is not None:
+            return dict(state=state, text=f"held since {since}")
+    return None
+
+
+def transcript_tail(session):
+    if not isinstance(session, str) or not session or Path(session).name != session:
+        return b""
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    projects = Path(os.environ.get("AUTOMETTA_CLAUDE_PROJECTS_DIR") or config / "projects")
+    try:
+        for project in sorted(projects.iterdir()):
+            path = project / (session + ".jsonl")
+            if path.is_file():
+                with path.open("rb") as stream:
+                    size = stream.seek(0, os.SEEK_END)
+                    stream.seek(max(0, size - 1024 ** 2))
+                    return stream.read(1024 ** 2)
+    except (OSError, ValueError):
+        pass
+    return b""
+
+
+def open_question(session, now):
+    questions_open = {}
+    answered = set()
+    message_id = None
+    for line in transcript_tail(session).splitlines():
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(entry, dict) or entry.get("isSidechain"):
+            continue
+        message = entry.get("message")
+        if not isinstance(message, dict):
+            continue
+        assistant = entry.get("type") == "assistant"
+        current_id = message.get("id")
+        if assistant and isinstance(current_id, str) and current_id != message_id:
+            questions_open.clear()
+            message_id = current_id
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_result":
+                answered_id = block.get("tool_use_id")
+                if isinstance(answered_id, str):
+                    answered.add(answered_id)
+                    questions_open.pop(answered_id, None)
+            if (not assistant or block.get("type") != "tool_use"
+                    or block.get("name") != "AskUserQuestion"):
+                continue
+            tool_id = block.get("id")
+            if not isinstance(current_id, str) or not isinstance(tool_id, str) or tool_id in answered:
+                continue
+            questions_open.pop(tool_id, None)
+            details = block.get("input")
+            questions = details.get("questions") if isinstance(details, dict) else None
+            at = epoch(entry.get("timestamp"))
+            if at is None:
+                continue
+            if not isinstance(questions, list) or not questions or not isinstance(questions[0], dict):
+                continue
+            first = questions[0].get("question")
+            if not isinstance(first, str):
+                continue
+            text = " ".join(first.split())[:200]
+            text = text.encode("utf-8", errors="replace").decode("utf-8")
+            if len(questions) > 1:
+                text += f" (+{len(questions) - 1} more)"
+            questions_open[tool_id] = dict(text=text, seconds=int(now - at))
+    if questions_open:
+        question = next(reversed(questions_open.values()))
+        if question["seconds"] >= QUESTION_WAIT:
+            return question
+    return None
 
 
 def owner_view(owner, now):
@@ -228,21 +380,45 @@ def owner_view(owner, now):
                 pending=bool(pending))
 
 
+def repair_view(repo, stage, now):
+    try:
+        activity = current_view(repo, stage, now)
+        if activity and "owner" in activity:
+            if not isinstance(activity["owner"], str) or any(
+                    epoch(activity[field]) is None for field in ("started_at", "updated_at", "expires_at")):
+                raise ValueError("unreadable repair claim")
+            activity["owner"].encode("utf-8")
+        return activity
+    except (ValueError, OverflowError, RecursionError, AttributeError):
+        return dict(phase="unknown", label="Repair ownership unreadable")
+
+
+def settled_escalation(item, stage):
+    integration = stage.get("integration")
+    if stage.get("status") != "completed" or (isinstance(integration, dict) and integration.get("state") == "awaiting"):
+        return False
+    completed = epoch(stage.get("completed_at"))
+    return completed is not None and completed >= item["created"]
+
+
 def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
     def signal(kind, subject="", watch=True):
         signals.append(dict(scope=name, signal=kind, subject=str(subject), watch=watch))
 
     row = dict(name=name, repo=repo)
     listed = stages(repo)
-    if listed is None:
+    readable = listed is not None
+    if not readable:
         signal("state-unreadable")
         listed = []
     by_status = {}
+    by_id = {}
     for stage in listed:
         by_status.setdefault(stage.get("status"), []).append(stage.get("id"))
+        by_id[stage.get("id")] = stage
     repairs = {}
     for stage in listed:
-        activity = current_view(Path(repo), stage, now)
+        activity = repair_view(Path(repo), stage, now)
         if activity:
             repairs[stage["id"]] = dict(status=stage["status"], **activity)
             if activity["phase"] == "unattended":
@@ -255,14 +431,13 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
     row["blocked"] = sum(len(by_status.get(status, [])) for status in BLOCKED)
     active = Path(repo) / "state" / "active-agents"
     row["agents"] = len(list(active.glob("*.json"))) if active.is_dir() else 0
-    attended = any(activity["phase"] in ("investigating", "fixing") for activity in repairs.values())
-    if not row["in_flight"] and not row["pending"] and not attended:
-        signal("queue-empty")
     if row["in_flight"] and not row["agents"]:
         signal("in-flight-without-agent", row["in_flight"][0], watch=False)
 
-    budget = read_json(Path(repo) / "state" / "budget.json") or {}
-    row["halted"] = budget.get("halt_reason") if budget.get("halted") else None
+    budget = read_json(Path(repo) / "state" / "budget.json")
+    if not isinstance(budget, dict):
+        budget = {}
+    row["halted"] = (budget.get("halt_reason") or "unknown") if budget.get("halted") else None
     if budget.get("halted"):
         signal("halted", budget.get("halt_reason") or "unknown")
     paused_until = budget.get("paused_until")
@@ -272,6 +447,10 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
         row["paused_reason"] = budget.get("paused_reason")
         signal("paused", "quota reserve" if "quota reserve" in str(budget.get("paused_reason")) else "provider limit",
                watch=False)
+    hold = hold_view(budget.get("operator_hold"), now)
+    row["hold"] = hold
+    if hold:
+        signal("operator-hold", hold["text"], watch=hold["state"] == "held")
     fails, fail_cap = budget.get("consecutive_failures") or 0, budget.get("consecutive_failure_cap") or 0
     row["failures"] = f"{fails}/{fail_cap}"
     if fail_cap and not budget.get("halted") and fails == fail_cap - 1:
@@ -290,21 +469,48 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
         for flag in entry.get("flags") or []:
             signal("agent-flagged", flag, watch=False)
 
-    waiting = [item for item in pending_escalations if item["repo"] == os.path.realpath(repo)]
+    waiting = []
+    row["settled_escalations"] = []
+    for item in pending_escalations:
+        if item["repo"] != os.path.realpath(repo):
+            continue
+        stage = by_id.get(item.get("stage"), {}) if item.get("stage") else {}
+        if settled_escalation(item, stage):
+            row["settled_escalations"].append(item["id"])
+        else:
+            waiting.append(item)
     row["escalations"] = len(waiting)
     row["oldest_escalation_seconds"] = int(now - min(item["created"] for item in waiting)) if waiting else None
     for item in waiting:
-        stage = next((s for s in listed if s["id"] == item.get("stage")), {})
+        stage = by_id.get(item.get("stage"), {})
         repair = repairs.get(item.get("stage"), {})
-        blocked_since = epoch(stage.get("blocked_at") or stage.get("verifier_started_at") or stage.get("started_at"))
+        since = blocked_since(stage)
         claimed = (repair.get("phase") in ("investigating", "fixing") and stage.get("status") == item.get("kind")
-                   and blocked_since is not None and item["created"] >= int(blocked_since))
+                   and since is not None and item["created"] >= int(since))
         if not claimed and now - item["created"] >= ESCALATION_WAIT:
             signal("escalation-waiting", item["id"])
 
-    owner = owner_view(wake_owners.get(repo) or wake_owners.get(os.path.realpath(repo)), now)
+    waiting_stages = {item.get("stage") for item in waiting}
+    row["parked"] = []
+    for stage in listed:
+        stage_id = stage.get("id")
+        if stage.get("status") not in BLOCKED or stage_id in repairs or stage_id in waiting_stages:
+            continue
+        fix_loop = stage.get("fix_loop")
+        if isinstance(fix_loop, dict) and fix_loop.get("state") == "open":
+            continue
+        since = blocked_since(stage)
+        seconds = None if since is None else int(now - since)
+        if seconds is None or seconds >= PARKED_WAIT:
+            row["parked"].append(dict(stage=stage_id, seconds=seconds))
+            signal("stage-parked", stage_id)
+
+    registered_owner = wake_owners.get(repo) or wake_owners.get(os.path.realpath(repo))
+    owner = owner_view(registered_owner, now)
     row["owner"] = owner
-    has_work = bool(row["in_flight"] or row["pending"] or waiting)
+    has_work = bool(row["in_flight"] or row["pending"] or row["blocked"] or waiting)
+    if readable and not has_work:
+        signal("queue-empty")
     if owner["state"] != "live" and has_work:
         signal("no-live-owner")
     if owner["state"] == "live":
@@ -314,6 +520,11 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals):
             signal("delivery-latched")
         elif (owner["pending_seconds"] or 0) >= PENDING_WAKE_WAIT:
             signal("wake-unclaimed")
+        if owner["family"] == "claude" and has_work:
+            question = open_question(registered_owner.get("session"), now)
+            if question:
+                owner["question"] = question
+                signal("chat-waiting-on-operator", question["text"])
     return row
 
 
@@ -364,8 +575,8 @@ def fleet_picture(args):
             or wake_use["hour"] * 5 >= wake_use["limits"]["hourly_cap"] * 4):
         signal("wake-allowance-low", watch=False)
 
-    logs = sorted((home / "log").glob("tick-*.log"), key=lambda path: path.stat().st_mtime)
-    tick_age = int(now - logs[-1].stat().st_mtime) if logs else None
+    logs = recent_tick_logs(home)
+    tick_age = int(now - logs[-1][0]) if logs else None
     if tick_age is None or tick_age >= TICK_STALE:
         signal("tick-stale")
 
@@ -375,6 +586,10 @@ def fleet_picture(args):
         signal("drain-ending")
 
     admit = admit_percent(home)
+    sessions, gaps = session_windows(logs, now, admit)
+    if gaps:
+        total = sum(gap["seconds"] for gap in gaps)
+        signal("tick-gap", f"{span(total)} across {len(gaps)} gaps, last ended {gaps[-1]['end']}", watch=False)
     reading = quota(args.quota_json)
     windows = []
     if not reading:
@@ -399,7 +614,7 @@ def fleet_picture(args):
                 digest=digest, repos=rows, signals=signals, quota=windows, wakeups=wake_use,
                 fleet_owner=fleet_owner, tick_age_seconds=tick_age, drain_seconds_left=drain_left,
                 disabled_subscribers=len(disabled), admit_percent=admit,
-                session_windows=session_windows(home, now, admit))
+                session_windows=sessions, tick_gaps=gaps)
 
 
 def owner_text(owner):
@@ -449,9 +664,14 @@ def render(picture):
                   if row["in_flight"] else "-")
         cap = "?" if row["token_cap"] is None else count(row["token_cap"])
         state = ("HALT " + str(row["halted"]) if row["halted"]
-                 else "paused " + span(row["paused_seconds"]) if row["paused_seconds"] else "ok")
+                 else "paused " + span(row["paused_seconds"]) if row["paused_seconds"] is not None
+                 else "held" if (row["hold"] or {}).get("state") == "held" else "ok")
         waiting = (f"{row['escalations']} ({span(row['oldest_escalation_seconds'])})" if row["escalations"] else "0")
-        table.append((row["name"], flight, str(row["pending"]), str(row["blocked"]), row["failures"],
+        blocked = str(row["blocked"])
+        ages = [entry["seconds"] for entry in row["parked"] if entry["seconds"] is not None]
+        if ages:
+            blocked += f" ({span(max(ages))})"
+        table.append((row["name"], flight, str(row["pending"]), blocked, row["failures"],
                       f"{count(row['tokens_spent'])}/{cap}", row["ticks"], state, owner_text(row["owner"]), waiting))
     widths = [max(len(line[i]) for line in table) for i in range(len(header))]
     out += ["  ".join(cell.ljust(width) for cell, width in zip(line, widths)).rstrip() for line in table]
@@ -461,9 +681,13 @@ def render(picture):
             out.append(f"  {row['name']} / {stage} · {activity['status']} · "
                        + activity_text(activity, epoch(picture["generated_at"])))
     watched = sum(s["watch"] for s in picture["signals"])
-    out.append(f"signals ({watched} in the digest, {len(picture['signals']) - watched} that resolve themselves, marked ~)")
+    out.append(f"signals ({watched} in the digest, {len(picture['signals']) - watched} outside the digest, marked ~)")
     out += [("- " if s["watch"] else "~ ") + f"{s['scope']}: {s['signal']}" + (f" {s['subject']}" if s["subject"] else "")
-            for s in sorted(picture["signals"], key=lambda s: (s["scope"] != "fleet", s["scope"], s["signal"]))]
+            for s in sorted(picture["signals"], key=lambda s: (s["scope"] != "fleet", s["scope"], s["signal"]))
+            if s["signal"] != "queue-empty"]
+    idle = sorted(s["scope"] for s in picture["signals"] if s["signal"] == "queue-empty")
+    if idle:
+        out.append("- queue-empty: " + ", ".join(idle))
     return "\n".join(out)
 
 
