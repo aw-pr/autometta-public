@@ -4,7 +4,8 @@
 # the tick lock and prints each before and after. `hold`, `release` and `caps`
 # accept a subscriber's registry name. The yolo skill uses the caps verb only
 # while the operator is present, reads the power log and lid state before
-# admission, and repeats a dependant's red check once its head has landed.
+# admission, repeats a dependant's red check once its head has landed, and
+# registers for its own run where another live chat owns the repo.
 #
 # Offline. Every case runs in temporary directories and starts no agent.
 #
@@ -21,7 +22,7 @@ fail() { printf 'FAIL: 369-cap-and-hold-verbs: %s\n' "$1" >&2; exit 1; }
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/369-cap-and-hold-verbs.md
 case "$only" in
-  ""|path-kept|caps-set|caps-refused|caps-narrow|caps-lock|registry-name|surfaces|yolo-caps|yolo-power|yolo-red-repeat) ;;
+  ""|path-kept|caps-set|caps-refused|caps-narrow|caps-lock|registry-name|surfaces|yolo-caps|yolo-power|yolo-red-repeat|yolo-run) ;;
   *) fail "unknown case: $only" ;;
 esac
 export HOME="$scratch/user" AUTOMETTA_HOME="$scratch/controller" PHAT_CONTROLLER_HOME="$scratch/controller"
@@ -256,9 +257,23 @@ def repeat(doc):
         ("the repeat before dispatch", r"(repeat|again|re-?run)[^.]*before[^.]*dispatch"),
         ("reading each red case", r"each (red )?case"),
         ("the hold set while the head is running", r"hold the repo while the head|hold[^.]*while[^.]*head[^.]*running"),
+        ("the release when the head fails", r"head[^.]*\bfails?\b[^.]*release the hold|release the hold[^.]*head[^.]*\bfails?\b"),
         ("an armed or scheduled hold", r"armed or scheduled hold"),
         ("skipping it then", r"\bskip[^.]*\blog"),
     ])
+
+
+def run_slot(doc):
+    check = step(doc, 4)
+    lost = missing(check, [
+        ("another live chat owning the repo", r"another live chat owns the repo"),
+        ("the run registration", r"wakeups\.sh enable <family> --session <id> --repo <repo> --run <run id>"),
+        ("the agreed end on that registration", r"--run <run id> --lease-until <stop time utc>"),
+        ("the run slot confirmed in status", r"run slot[^.]*wakeups\.sh status|wakeups\.sh status[^.]*run slot"),
+    ])
+    if doc.count("--run <run id>") != check.count("--run <run id>"):
+        lost.append("no run registration outside step 4")
+    return lost
 
 
 GOOD = f"""## {BEFORE}
@@ -268,13 +283,16 @@ GOOD = f"""## {BEFORE}
 4. **Check.** At admission and before the first `add-stage` read `pmset -g log` and
    AppleClamshellState. Without a full wake queue nothing, tell the operator and wait.
    `pmset -g` says sleep is prevented between dark wakes. A slow wall-clock time is a sign of sleep.
+   If another live chat owns the repo, register for your run with `scripts/wakeups.sh enable <family>
+   --session <id> --repo <repo> --run <run id> --lease-until <stop time UTC>` and find the run slot in
+   `scripts/wakeups.sh status`.
 
 ## {ALONE}
 
 - **Keep red checks clear of dispatch.** Never run a card's oracle or red
   check while the tick could dispatch that card. For a dependant, hold the repo while the head
   is running, repeat the check once the head has landed and before it dispatches, and read
-  each red case. With an armed or scheduled hold, skip it and log that.
+  each red case. If the head fails, release the hold so its fixer can start. With an armed or scheduled hold, skip it and log that.
 - **Other.** Text.
 """
 CHECKS = {
@@ -288,9 +306,16 @@ CHECKS = {
         ("the guidance in another step", "4. **Check.**", "5. **Check.**"),
         ("sleep prevented taken as proof", " between dark wakes", ""),
     ]),
+    "yolo-run": (run_slot, [
+        ("a registration without the run", " --run <run id>", ""),
+        ("a registration without its end", " --lease-until <stop time UTC>", ""),
+        ("the condition dropped", "If another live chat owns the repo, register", "Register"),
+        ("the registration offered while deciding alone", "- **Other.** Text.", "- **Other.** Use `--run <run id>`."),
+    ]),
     "yolo-red-repeat": (repeat, [
         ("the guidance in another bullet", " For a dependant,", "\n- **Later.** For a dependant,"),
         ("the operator's hold ignored", " With an armed or scheduled hold, skip it and log that.", ""),
+        ("a hold that blocks the head's own repair", " If the head fails, release the hold so its fixer can start.", ""),
         ("no hold for the repeat", "hold the repo while the head\n  is running, ", ""),
     ]),
 }
@@ -306,7 +331,12 @@ if lost:
 PY
   printf 'PASS %s\n' "$1"
 }
-for skill_case in yolo-caps yolo-power yolo-red-repeat; do
+if run_case yolo-run; then
+  help="$("$cli" --help 2>&1 || true)"
+  grep -E '^ +autometta wake <' <<<"$help" | grep -qF -- '--run RUN_ID' \
+    || fail "yolo-run: the wake usage line does not name --run RUN_ID"
+fi
+for skill_case in yolo-caps yolo-power yolo-red-repeat yolo-run; do
   if run_case "$skill_case"; then skill_check "$skill_case"; fi
 done
 # AUTOMETTA-CONTRACT-END
