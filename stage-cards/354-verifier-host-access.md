@@ -12,16 +12,17 @@
 - **Proposal:** P-20261222-0f4c
 - **Capabilities:** orchestration
 - **Dispatch:** serial
+- **Depends on:** 380-card-test-group-teardown
 - **Worker effort:** high
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
 - **Amendment authority:** park
-- **Path claims:** scripts/models.sh, scripts/spawn-verifier.sh, scripts/card-lint.sh, scripts/card-test.sh, docs/dispatch-contract.md, templates/stage-card.md, scripts/verifier-host-access-contract-smoke.sh
+- **Scope:** scripts/models.sh, scripts/spawn-verifier.sh, scripts/card-lint.sh, scripts/card-test.sh, docs/dispatch-contract.md, templates/stage-card.md, scripts/verifier-host-access-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 implements a small change to the sandbox resolver and its two readers. Opus 5.6 verifies from the other family, because a Codex verifier should not judge a change that widens its own sandbox. Its host seat can start the real Codex launcher for criterion 3. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 93d9769; findings folded in at the commit that adds this line: empty and unreadable settings defined and frozen, panel and SDK routes excluded from the replay grant, the network and agent-home consequence allowed by name, consent for Checks stated, and the documentation phrase made the same in both places.
 
 ## Surfacing concern
 
@@ -29,7 +30,9 @@ Cat Herdr's test suite reads the process table through `/bin/ps`, and the Codex 
 
 Measured with codex-cli 0.179.0 on macOS 27.4: `/bin/ps` and `pgrep` are denied under `codex sandbox -P :workspace` and under `codex exec --sandbox workspace-write`, and both work with `danger-full-access`. No Codex permission key for process information was found. `Requires GUI: true` already lifts the sandbox, but for the worker, the fixer and the panel as well.
 
-On 22 December 2026 the operator approved full host access for the Codex verifier only, bound to one stage and one role.
+The approval is P-20261222-0f4c. Its recurrence note of 22 December 2026 (15:16 UTC) records the operator's words, "okay gow with your recomednations and can yuo please fix all the issues", and the scope agreed: full host access for the Codex verifier only, bound to one stage and role, granted by a card line. It is not process-table access by default.
+
+This card waits for card 380 because both change `scripts/card-test.sh`, and 380 repairs a fault that makes card-test's smokes fail at random.
 
 ## Objective
 
@@ -52,10 +55,10 @@ Read only: `scripts/spawn-worker.sh` and `scripts/spawn-verifier-panel.sh` call 
 1. `scripts/models.sh`, `scripts/spawn-verifier.sh`: the grant, per the precedence and reach tables.
 2. `scripts/card-lint.sh`: the `host-access` finding, per the lint table.
 3. `scripts/card-test.sh`: replay in the sandbox the verifier will get, per the replay table.
-4. `docs/dispatch-contract.md`: a metadata table row for the two lines, the precedence, the roles not reached, and corrected text on criterion command replay. Say that a sandboxed Codex role cannot read the process table, that this line is the only way to allow it for one stage's verifier alone, and that `Requires GUI` also lifts the sandbox but for other roles too. Say that the sandbox stays the role boundary for workers.
+4. `docs/dispatch-contract.md`: a metadata table row for the two lines, the precedence, the roles not reached, and corrected text on criterion command replay. Say that a sandboxed Codex role cannot read the process table, that this line is the only way for one stage's verifier alone, and that `Requires GUI` also lifts the sandbox but for other roles too. Say that the sandbox stays the role boundary for workers.
 5. `templates/stage-card.md`: the two optional lines beside `Requires GUI`, with a `<<...>>` placeholder in each, naming the process table as the use.
 
-`scripts/verifier-host-access-contract-smoke.sh` is the frozen contract test. It is in Path claims only so that it lands with the card. Do not edit it.
+`scripts/verifier-host-access-contract-smoke.sh` is the frozen contract test. It is in Scope only so that it lands with the card. Do not edit it.
 
 ## Constraints
 
@@ -73,9 +76,9 @@ The first row that applies decides.
 | Order | Source | Result |
 |---|---|---|
 | 1 | `Requires GUI` is on | `danger-full-access`, as now |
-| 2 | `AUTOMETTA_CODEX_SANDBOX` is set | Its value, as now. An invalid value gives `workspace-write` with the present warning. |
-| 3 | `codex.sandbox` is set in the repository's `.autometta.local.yaml` | Its value, on the same terms |
-| 4 | The manifest exists but cannot be read | `workspace-write`, because it may hold a restriction |
+| 2 | `AUTOMETTA_CODEX_SANDBOX` is set and not empty | Its value, as now. An invalid value gives `workspace-write` with the present warning. An empty value counts as absent, as now, and does not beat the line. |
+| 3 | `codex.sandbox` is set and not empty in the repository's `.autometta.local.yaml` | Its value, on the same terms |
+| 4 | That manifest is a file but gives no answer: no read permission, invalid YAML, or no `yq` on `PATH` | `workspace-write`, as now. It beats the line, because the file may hold a restriction. |
 | 5 | `Requires host access: verifier` | `danger-full-access` |
 | 6 | None of these | `workspace-write`, as now |
 
@@ -89,6 +92,7 @@ An explicit machine or repository setting beats the card, so an operator can for
 | Worker, fixer, referee | None |
 | Verifier panel, Codex member included | None. A panel vote is one of three, and the operator approved one role. |
 | `spawn-verifier.sh --classify` | None. It reads a report and a log and runs no acceptance command. |
+| The Codex SDK route | None. It starts no Codex sandbox. |
 | A Claude verifier | None. Its flags do not change and its log does not mention the line. |
 | The next stage | None. Nothing is stored outside the card. |
 
@@ -98,18 +102,24 @@ Under `--strict`, a card with a line starting `- **Requires host access:**` earn
 
 ### Card-test replay
 
+The line is in effect for card-test exactly when it would be at dispatch: a single Codex verifier on a `codex exec` route, `Requires GUI` off, and row 5 of the precedence table reached.
+
 | Card | Rows |
 |---|---|
 | No line, or a line that rows 2 to 4 overrule | As now, under `:workspace` |
-| Line in effect, Codex verifier: criterion commands | Replayed with `codex sandbox -P :danger-full-access`. The reason names `danger-full-access`, and a FAIL does not say `does not grant`. |
-| Line in effect, Codex verifier, Claude worker: `sandbox-check-N` | The same profile, because the verifier is the only Codex seat |
-| Line in effect, Codex worker: `sandbox-check-N` | As now, under `:workspace`, because the worker runs the Checks there |
+| Line on a panel card, or with `AUTOMETTA_VERIFIER_PANEL=1` | As now, under `:workspace`. No grant. |
+| Line, but the verifier's route is the Codex SDK | As now, under `:workspace`. No grant. |
+| Line in effect: criterion commands | Replayed with `codex sandbox -P :danger-full-access`. The reason names `danger-full-access`, and a FAIL does not say `does not grant`. |
+| Line in effect, Claude worker: `sandbox-check-N` | The same profile, with the same name in the reason |
+| Line in effect, Codex worker: `sandbox-check-N` | As now, under `:workspace` |
 | `Requires GUI` is on | As now: one `criterion-commands` WARN and no replay |
 | Claude verifier | As now |
 
-Use the resolver that dispatch uses; do not write the precedence twice. Card 353 kept criterion commands off the host because prose is not consent to a host run. The line and its reason are that consent, so this card changes the rule for a card that carries them and for no other.
+Use the decisions that dispatch uses for the sandbox, the panel and the transport; do not write them twice. Read the caller's environment for them: card-test's `env` for replayed commands drops every `AUTOMETTA_` variable.
 
-These stay as they are: `Requires GUI`, `Requires network` and `Requires agent home`; every existing receipt row and lint finding; and `scripts/tick.sh` and `scripts/lib/`. Do not change CLI flags other than the sandbox mode. Only the Path claims may change.
+This changes two rules from card 353, for a card whose line is in effect and for no other. First, 353 kept criterion commands off the host because prose is not consent to a host run. The line and its reason are that consent. Second, 353 left every `sandbox-check-N` row under `:workspace`. When the worker is Claude, the Codex verifier is the only seat those rows stand for, so card-test runs the Checks unsandboxed there too. A `:workspace` row would report a denial that no seat will meet. The author already consents to a host run of each Check by listing it. When the worker is Codex, the rows stand for its sandbox and do not change.
+
+These stay as they are: `Requires GUI`, `Requires network` and `Requires agent home`; every existing receipt row and lint finding; and `scripts/tick.sh` and `scripts/lib/`. Do not change a CLI flag other than the sandbox mode, with one existing consequence: `codex_network_argv_for_card` and `codex_agent_home_argv_for_card` in `scripts/models.sh` already emit nothing unless the mode is `workspace-write`, so a card that also has `Requires network` or `Requires agent home` loses those arguments when the line takes effect. Leave both helpers as they are. Only the files in Scope may change.
 
 ## Checks
 
@@ -134,25 +144,25 @@ The verifier checks each criterion. Failure of any criterion is a failure of the
    - `next_stage`: a stage without the line, dispatched next, stays in `workspace-write`.
    - `other_values`: `true`, `worker`, `Verifier`, a trailing space and a list grant nothing.
    - `worker`, `fixer`, `referee`, `classify`, `panel` and `claude`: the reach table.
-   - `precedence`: seventeen combinations of card, environment and manifest.
+   - `precedence`: twenty-one combinations of card, environment and manifest, with an empty variable, invalid YAML and a manifest without read permission among them.
    - `lint`: one accepted pair and thirteen refused cards.
-   - `card_test`: each row of the replay table.
+   - `card_test`: each row of the replay table. The overruled row is tested with the environment, a manifest value, invalid YAML and a manifest without read permission.
    - `docs`: both files name the two lines and the process table, and neither holds a live grant.
 2. Both seats run the remaining Checks and observe exit 0 on each (all exit 0 on the base).
-3. The verifier, on its host seat with the real Codex launcher, builds a disposable Git subscriber holding `parent.sh` with the one line `/bin/ps -p $$ -o ppid=`, and two cards. Each has a Claude worker, a GPT-6.1 Sol verifier, no frozen test, the one Check `- green: true` and the one criterion "Run `bash parent.sh`." The second also has the two host access lines. It runs `scripts/card-test.sh SUBSCRIBER CARD` from the candidate on each and records the codex-cli and macOS versions. Expect `criterion-1-command-1` FAIL carrying `Operation not permitted` on the first, and PASS naming `danger-full-access` on the second. A launcher that cannot start is an environment gap and does not earn PASS.
-4. The verifier reads `git diff <dispatch-base-sha> --` for the Path claims with the recorded SHA and confirms: one resolver serves dispatch and card-test; the worker, fixer, referee, panel and classifier calls cannot pass the grant; all three `codex exec` routes in `spawn-verifier.sh` use the resolved mode; and deliverables 4 and 5 say what they are asked to say, with no claim that the line is the only way out of the sandbox. It rejects any other change to a sandbox mode or CLI flag, and any change outside the Path claims. Anything else the verifier finds goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
+3. The verifier, on its host seat with the real Codex launcher, builds a disposable Git subscriber holding `parent.sh` with the one line `/bin/ps -p $$ -o ppid=`, and two cards. Each has a Claude worker, a GPT-6.1 Sol verifier, no frozen test, the one Check `- green: true` and the one criterion "Run `bash parent.sh`." The second also has the two host access lines. With `AUTOMETTA_CODEX_TRANSPORT=cli` set, it runs `scripts/card-test.sh SUBSCRIBER CARD` from the candidate on each and records the codex-cli and macOS versions. Expect `criterion-1-command-1` FAIL carrying `Operation not permitted` on the first, and PASS naming `danger-full-access` on the second. A launcher that cannot start is an environment gap and does not earn PASS.
+4. The verifier reads `git diff <dispatch-base-sha> --` for the files in Scope with the recorded SHA and confirms: dispatch and card-test share the sandbox, panel and transport decisions; a manifest with no `yq` on `PATH` gives `workspace-write` and beats the line; the worker, fixer, referee, panel and classifier calls cannot pass the grant; all three `codex exec` routes in `spawn-verifier.sh` use the resolved mode; and deliverables 4 and 5 say what they are asked to say, and call the line "the only way for one stage's verifier alone", not the only way out of the sandbox. It rejects any other change to a sandbox mode or CLI flag, and any change outside Scope. The network and agent-home arguments that `codex_network_argv_for_card` and `codex_agent_home_argv_for_card` already drop under `danger-full-access` are the one allowed consequence. Anything else the verifier finds goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/verifier-host-access-contract-smoke.sh`
-- **Assertions digest:** `sha256:402a26d60aae125549dc0f80ab8a911653890cf67ad9ad7ceae5b727b430dc91`
-- **Oracle proof:** At `b7153139` the smoke exits 1 at `FAIL: 354-verifier-host-access: verifier: a Codex verifier with the line got workspace-write, not danger-full-access`. Run alone, `next_stage`, `precedence`, `lint`, `card_test` and `docs` are also red, each at its first missing piece. `other_values`, `worker`, `fixer`, `referee`, `classify`, `panel` and `claude` are controls: they pass on the base because nothing grants access there, and a mutant that leaks the grant to that role or value turns each one red.
-- **Residual risk:** This weakens the sandbox for one role. A Codex verifier with the line has full host access: it can read and write anything the operator's account can, reach the network, and change the tree it judges. The tick's existing tree check still applies, but nothing confines the process. The sandbox stays the role boundary for workers: a Codex worker, fixer or referee cannot get this access from the line, so a worker still cannot verify itself. Card-test also runs such a card's criterion commands unconfined on the machine that prepares it. That replay is true only when card-test itself runs on the host, because an outer sandbox still denies `ps`. The frozen cases use a stand-in agent and launcher, so criterion 3 is the only live evidence. The Codex SDK transport starts no Codex sandbox, so the line should do nothing there; that comes from reading the code and is not tested. A repository that sets `codex.sandbox: workspace-write` overrules the line until that setting goes. `seat-probe.sh` still probes the narrower sandbox.
-- **Preparation receipt:** Harness card. A scratch stand-in (not committed) passed the smoke on the host and under `codex sandbox -P :workspace`. Of 57 mutants of it, 56 failed the smoke; the other gives a Claude verifier's card a replay profile that no replay uses, so it changes nothing. Criterion 3 was rehearsed on the stand-in with codex-cli 0.179.0 on macOS 27.4 and gave the expected FAIL and PASS. Of 55 dispatch, panel, card-test and card-lint smokes run on the stand-in, `card-check-contract-smoke.sh`, `shared-preflight-contract-smoke.sh` and `panel-receipts-contract-smoke.sh` exit 1; they do so on the base too and are not Checks. The card-test smokes also fail at random on both trees when the machine is heavily loaded, with `[Errno 1] Operation not permitted` in a replay phase: `card-test.sh` does not expect the `PermissionError` that macOS sometimes returns from `killpg` for a group that has just gone. This smoke's `card_test` case can meet it too. Re-run such a failure alone. No preparation usage meter ran.
+- **Assertions digest:** `sha256:dbf313933ea0f23bf80af7cd914e538224065925f231f87e02da6972aab74bae`
+- **Oracle proof:** At `581ad996` the smoke exits 1 at `FAIL: 354-verifier-host-access: verifier: a Codex verifier with the line got workspace-write, not danger-full-access`. Run alone, `next_stage`, `precedence`, `lint`, `card_test` and `docs` are also red, each at its first missing piece. `other_values`, `worker`, `fixer`, `referee`, `classify`, `panel` and `claude` are controls: they pass on the base because nothing grants access there, and a mutant that leaks the grant to that role or value turns each one red.
+- **Residual risk:** This weakens the sandbox for one role. A Codex verifier with the line has full host access: it can read and write anything the operator's account can, reach the network, and change the tree it judges. The tick's existing tree check still applies, but nothing confines the process. The sandbox stays the role boundary for workers: a Codex worker, fixer or referee cannot get this access from the line, so a worker still cannot verify itself. Card-test also runs such a card's criterion commands, and its Checks when the worker is Claude, unconfined on the machine that prepares it. It decides from the author's environment, which can differ from the tick's. That replay is true only when card-test itself runs on the host, because an outer sandbox still denies `ps`. The frozen cases use a stand-in agent and launcher and the CLI subscription route, so criterion 3 is the only live evidence, and the API and local `codex exec` routes are read, not run. That the SDK route starts no Codex sandbox also comes from reading the code; only card-test's refusal to grant there is tested. With no transport set, the harness prefers the SDK route wherever its Python packages are installed. They are not on this machine, so Cat Herdr falls back to `codex exec` and the line works; installing them would make the line do nothing until the repository pins `verifier.codex.transport: cli`. A repository that sets `codex.sandbox: workspace-write` overrules the line until that setting goes. `seat-probe.sh` still probes the narrower sandbox.
+- **Preparation receipt:** Harness card. The files named here are author scratch, not committed. A stand-in of this card on top of a stand-in of card 380 passed the smoke on the host and under `codex sandbox -P :workspace` (`sb354b.log`). Each of 66 mutants of it failed the case that covers it (`mut354b.log`), and the base results are in `red354b.log`. Criterion 3 was rehearsed on the stand-in with codex-cli 0.179.0 on macOS 27.4 and gave the expected FAIL and PASS (`live354.log`). The first version of the stand-in, on `b7153139`, ran 55 dispatch, panel, card-test and card-lint smokes (`reg-s.log`, base in `reg-b.log`). `card-check-contract-smoke.sh`, `shared-preflight-contract-smoke.sh` and `panel-receipts-contract-smoke.sh` exit 1 there and on the base, and are not Checks. The other 52 passed on the stand-in; on the base, five card-test smokes also failed from the fault that card 380 repairs. The Checks that touch the changed files ran again on the final stand-in (`reg354b.log`). No preparation usage meter ran.
 
 ## Out of scope
 
-A narrower permission for process information, which Codex does not offer. Access for any other role. Replaying cards with a repository-wide `danger-full-access` setting in that mode. The `Requires GUI` log text when another setting lifted the sandbox. `scripts/seat-probe.sh`. Adding the line to any existing card. Card-time checks in `skills/`. The `killpg` fault named in the preparation receipt.
+A narrower permission for process information, which Codex does not offer. Access for any other role. Replaying cards with a repository-wide `danger-full-access` setting in that mode. The `Requires GUI` log text when another setting lifted the sandbox. `scripts/seat-probe.sh`. Adding the line to any existing card. Card-time checks in `skills/`. The process-group fault that card 380 repairs.
 
 ## Budget
 
@@ -163,7 +173,7 @@ A narrower permission for process information, which Codex does not offer. Acces
 
 ## Dispatch envelope
 
-Both seats run every Check from the checkout root and record revision, command, exit and the last output line. The verifier checks the frozen digest and reviews the full diff against the recorded dispatch base. Missing evidence, skipped criteria, an altered frozen block or changes outside Path claims fail acceptance. Record unrelated findings in `additional_findings`.
+Both seats run every Check from the checkout root and record revision, command, exit and the last output line. The verifier checks the frozen digest and reviews the full diff against the recorded dispatch base. Missing evidence, skipped criteria, an altered frozen block or changes outside Scope fail acceptance. Record unrelated findings in `additional_findings`.
 
 ## Family-specific notes
 

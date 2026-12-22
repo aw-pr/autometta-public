@@ -20,6 +20,7 @@ LINE = "- **Requires host access:** verifier\n"
 REASON = "- **Host access reason:** The suite reads the process table through ps.\n"
 GRANT = LINE + REASON
 FULL, WORKSPACE, READ = "danger-full-access", "workspace-write", "read-only"
+LOCKED, BROKEN = "no read permission", "["
 MESSAGE = "verifier runs codex unsandboxed: card declares Requires host access"
 
 
@@ -89,9 +90,11 @@ class Fixture(Subscriber):
         log, calls = self.dispatch(script, *args, **env)
         return log, mode(calls[0])
 
-    def replay(self, card):
+    def replay(self, card, **env):
         self.profiles.write_text("")
+        before, self.env = self.env, dict(self.env, **env)
         code, rows = self.card_test(card)
+        self.env = before
         require(status(rows, "lint") == "PASS", f"{card.name} fails strict lint: {rows['lint']}")
         return code, rows, self.profiles.read_text().splitlines()
 
@@ -103,7 +106,12 @@ def mode(argv):
 
 def manifest(s, value):
     path = s.repo / ".autometta.local.yaml"
-    path.write_text(f"codex:\n  sandbox: {value}\n") if value else path.unlink()
+    if value is None:
+        path.unlink()
+        return
+    path.write_text(f"codex:\n  sandbox: {READ if value == LOCKED else value}\n")
+    if value == LOCKED:
+        path.chmod(0)
 
 
 def case_verifier(s):
@@ -194,15 +202,17 @@ def case_precedence(s):
         (line, None, WORKSPACE, WORKSPACE), (line, None, READ, READ), (line, "bogus", None, WORKSPACE),
         # A manifest with no sandbox value restricts nothing; one that cannot be read may.
         (line, None, '""', FULL),
-        (line, None, "[", WORKSPACE),
+        (line, None, BROKEN, WORKSPACE), (line, None, LOCKED, WORKSPACE),
+        # An empty variable counts as absent.
+        (line, "", None, FULL), (line, "", READ, READ), (plain, "", None, WORKSPACE),
     ):
-        env = {"AUTOMETTA_CODEX_SANDBOX": variable} if variable else {}
+        env = {} if variable is None else {"AUTOMETTA_CODEX_SANDBOX": variable}
         if setting:
             manifest(s, setting)
         log, got = s.sandbox("spawn-verifier.sh", card, s.repo, **env)
         if setting:
             manifest(s, None)
-        label = f"{card.stem} with environment {variable} and manifest {setting}"
+        label = f"{card.stem} with environment {variable!r} and manifest {setting}"
         require(got == want, f"{label} got {got}, not {want}")
         if card == line and want != FULL:
             require(MESSAGE not in log and "Requires host access has no effect" in log,
@@ -249,12 +259,26 @@ def case_card_test(s):
             f"the Codex worker's Checks left its sandbox: {used}")
     require(status(rows, "sandbox-check-1") == "FAIL" and status(rows, "criterion-1-command-1") == "PASS",
             f"wrong seats: {rows}")
-    # A repository setting that overrules the line at dispatch overrules it here.
-    manifest(s, WORKSPACE)
-    _, rows, used = s.replay(s.write("53-overruled", GRANT, worker=CLAUDE, criteria=criteria))
-    manifest(s, None)
-    require(status(rows, "criterion-1-command-1") == "FAIL" and set(used) == {":workspace"},
-            f"an overruled line still replayed with full access: {used}")
+    # Whatever stops the grant at dispatch stops it here.
+    card, panel = (s.write("53-stopped", GRANT, worker=CLAUDE, criteria=criteria),
+                   s.write("56-panel", GRANT + "- **Verifier panel:** true\n", worker=CLAUDE, criteria=criteria))
+    for stopped, setting, env in (
+        (card, WORKSPACE, {}), (card, BROKEN, {}), (card, LOCKED, {}),
+        (card, None, {"AUTOMETTA_CODEX_SANDBOX": WORKSPACE}),
+        (panel, None, {}), (card, None, {"AUTOMETTA_VERIFIER_PANEL": "1"}),
+        (card, None, {"AUTOMETTA_CODEX_TRANSPORT": "sdk"}),
+    ):
+        if setting:
+            manifest(s, setting)
+        _, rows, used = s.replay(stopped, **env)
+        if setting:
+            manifest(s, None)
+        label = f"{stopped.stem} with manifest {setting} and {env}"
+        require(status(rows, "criterion-1-command-1") == "FAIL" and set(used) == {":workspace"},
+                f"{label} still replayed with full access: {used}")
+    # An empty variable does not.
+    _, rows, used = s.replay(card, AUTOMETTA_CODEX_SANDBOX="")
+    require(set(used) == {":danger-full-access"}, f"an empty environment value overruled the line: {used}")
     # Requires GUI still wins, with card 353's single warning and no replay.
     _, rows, used = s.replay(s.write("55-gui", GRANT + "- **Requires GUI:** true\n", worker=CLAUDE, criteria=criteria))
     require(status(rows, "criterion-commands") == "WARN" and "Requires GUI" in rows["criterion-commands"]["reason"]
