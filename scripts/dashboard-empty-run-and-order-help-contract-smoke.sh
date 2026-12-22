@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Frozen contract for stage card 403. The web dashboard hides the attempt
-# totals of a run that has dispatched nothing, and the Per stage heading's help
+# totals of a run with no recorded cost row, and the Per stage heading's help
 # text states when queued cards do not lead. Both are text: the run line is the
 # string dashboard.js returns and the title is an attribute in index.html.
 #
@@ -43,15 +43,15 @@ case_empty_run() {
   line="$(run_line '{"stages":0,"attempts":0,"fixer_rounds":0,"tokens":0,"cost_usd_est":null,"unread_rows":0,"unpriced_rows":0}')" \
     || fail "(empty-run) dashboard.js did not render the run line"
   [[ "$line" == 'fixture run-20261130-100000 0 of 2 stages done 0 processed tokens $0.00 settled' ]] \
-    || fail "(empty-run) the run line of a run with nothing dispatched reads '$line'"
+    || fail "(empty-run) the run line of an in-progress stage with no recorded cost row reads '$line'"
 }
 
-# Dispatched but unread is a lower bound, not an empty run.
+# A recorded cost row whose tokens were unread is a lower bound, not an empty run.
 case_unread_run() {
   local line
   line="$(run_line '{"stages":1,"attempts":1,"fixer_rounds":0,"tokens":0,"cost_usd_est":null,"unread_rows":1,"unpriced_rows":1}')" \
     || fail "(unread-run) dashboard.js did not render the run line"
-  [[ "$line" == *'settled 0+ tokens 1 attempt' ]] || fail "(unread-run) the totals of a dispatched but unread run are missing: '$line'"
+  [[ "$line" == *'settled 0+ tokens 1 attempt' ]] || fail "(unread-run) the totals of a run whose one cost row was unread are missing: '$line'"
 }
 
 case_spent_run() {
