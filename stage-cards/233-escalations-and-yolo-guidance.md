@@ -99,7 +99,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/escalations-and-yolo-guidance-contract-smoke.sh`
-- **Assertions digest:** `sha256:98cda712778ca003866ff8b16a5b2810233293077893e8f88fd736526a927cf9`
+- **Assertions digest:** `sha256:79692c946b28b5a342e3381a204cd6d5f79023e7af697861642f425e4ea04626`
 - **Oracle proof:** Base `584e397` returned exit 1. FAIL: 233: 1: missing own branch
 
 **Cold-read disposition.** Qualify the preservation-ref check for first reassessment. Subsequent checks bind to the archived episode. The verifier must judge the new sentences and their placement, since existing words alone do not establish the new instructions.
@@ -125,3 +125,10 @@ Worker writes `state/envelopes/233-escalations-and-yolo-guidance.json`. Verifier
 ## Family-specific notes
 
 The Sol worker uses Codex workspace-write with the network off; the Claude verifier runs through `claude -p` outside the worker sandbox, and judges with the same offline commands. The frozen test, the regressions and the criterion 3 (a) fixtures need no network, no GUI and no write outside a temporary directory.
+
+## Orchestrator amendment for stage 359
+
+Stage 244 moved the Recovery log instructions below the diagnosis table. The test now checks the repair row for the appendix reference and the passage it points to for the full rule.
+
+- Previous digest `sha256:98cda712778ca003866ff8b16a5b2810233293077893e8f88fd736526a927cf9`
+- Amended digest `sha256:79692c946b28b5a342e3381a204cd6d5f79023e7af697861642f425e4ea04626`

@@ -51,9 +51,13 @@ requeue_and_rounds() (
   sed -i.bak 's/Recovery attempt:\*\* 1$/Recovery attempt:** 2/' "$card"
   rm "$card.bak"
   git -C "$repo" commit -qam 'record attempt two'
+  base="$(git -C "$repo" rev-parse HEAD)"
+  git -C "$work" merge -q --ff-only "$base"
+  state_apply_json "$yaml" '.stages[0].dispatch_base_tip = $base' --arg base "$base"
   drive 50
   ev_is fix_loop_opened 'length == 1 and .[0].rounds_limit == 8'
   stopped cumulative rounds-spent 5
+  ev_is fix_collected 'map(.round) == [4,5,6,7,8] and all(.[]; .outcome == "fixed")'
 )
 round_checks() (
   load_fixture fix-collect
@@ -85,6 +89,7 @@ round_checks() (
   done
 )
 archive_cases() (
+  export AUTOMETTA_REPAIR_SESSION=ceiling-archive
   local dir="$root/scripts"
   local setup
   setup="$(mktemp)"
