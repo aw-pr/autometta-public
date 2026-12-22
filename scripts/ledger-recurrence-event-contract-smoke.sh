@@ -3,10 +3,24 @@
 # recurrence against an open proposal as a counted evidence event that never
 # changes the proposal's status, and the learning-log skill shows the run id
 # form in its add template. Offline; every ledger it writes lives in a
-# temporary directory, and the checkout's memory/proposals.jsonl is checked
+# temporary directory, and the fixture checkout's memory/proposals.jsonl is checked
 # unchanged at the end. Run one case with: $0 <case-name>.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
+
+# Copy the working files without the live ledger or runtime state. Keep the
+# cleanup trap outside the subshell whose frozen block sets its own trap.
+fixture_tree="$(mktemp -d)"
+trap 'rm -rf "$fixture_tree"' EXIT
+(
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+cp -R "$root/bin" "$root/docs" "$root/schemas" "$root/scripts" "$root/skills" \
+  "$root/templates" "$root/CLAUDE.md" "$root/MANUAL.md" "$root/README.md" "$fixture_tree/"
+root="$(cd "$fixture_tree" && pwd -P)"
+mkdir "$root/memory"
+: >"$root/memory/proposals.jsonl"
+git init -q "$root"
+cd "$root" || exit 1
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/336-ledger-recurrence-event.md
 fail() { echo "FAIL: 336-ledger-recurrence-event: $1: $2" >&2; exit 1; }
 
@@ -351,3 +365,4 @@ fi
 for c in "${cases[@]}"; do "case_$c"; done
 # AUTOMETTA-CONTRACT-END
 echo "PASS: 336-ledger-recurrence-event"
+)

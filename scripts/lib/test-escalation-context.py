@@ -38,8 +38,10 @@ class EscalationContextTests(unittest.TestCase):
             (self.home / "subscribers" / (repo.name + ".yaml")).write_text(
                 f'repo_path: "{repo}"\nweight: 1\nenabled: true\n'
             )
+        ledger = self.root / "proposals.jsonl"
+        ledger.write_text("")
         self.env = dict(os.environ, AUTOMETTA_HOME=str(self.home), PHAT_CONTROLLER_HOME=str(self.home),
-                        AUTOMETTA_ESCALATIONS=str(self.pending.parent))
+                        AUTOMETTA_ESCALATIONS=str(self.pending.parent), PROPOSALS_LEDGER_PATH=str(ledger))
         self.env.pop("AUTOMETTA_ESCALATION_HOOK", None)
 
     def write(self, name="001", repo=None, summary="needs review"):
