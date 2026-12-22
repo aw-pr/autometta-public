@@ -78,6 +78,30 @@ if run_case parked; then
   repo asked "$(blocked verifier_failed "\"$(iso -7200)\"")"
   repo looping "[{\"id\":\"01-a\",\"status\":\"verifier_failed\",\"blocked_at\":\"$(iso -7200)\",\"fix_loop\":{\"state\":\"open\"}}]"
   repo done '[{"id":"01-a","status":"completed"}]'
+  bad_time() { printf '[{"id":"01-a","status":"failed","blocked_at":"not a time","verifier_started_at":null,"started_at":"%s"}]' "$(iso "-$1")"; }
+  repo garbled "$(bad_time 7200)"
+  repo garbled-recent "$(bad_time 600)"
+  for name in fixing lapsed-claim torn-claim; do
+    repo "$name" "$(blocked verifier_failed "\"$(iso -7200)\"")"
+    mkdir -p "$base/repos/$name/state/repair-claims"
+  done
+  # claim REPO EXPIRES-IN: a repair claim on the stage's present failure
+  claim() {
+    python3 -IB - "$root" "$base/repos/$1" "$now" "$2" <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/scripts/lib")
+from reassessment import receipt_path
+repo, now = Path(sys.argv[2]), int(sys.argv[3])
+row = json.loads((repo / "state/state.yaml").read_text())["stages"][0]
+(repo / "state/repair-claims/01-a.json").write_text(json.dumps(dict(
+    episode=receipt_path(repo, "01-a", row).name, status=row["status"], phase="fixing", owner="fixture",
+    started_at=now - 600, updated_at=now - 600, expires_at=now + int(sys.argv[4]))))
+PY
+  }
+  claim fixing 600
+  claim lapsed-claim -60
+  printf '{' >"$base/repos/torn-claim/state/repair-claims/01-a.json"
   escalation asked 01-a 7100 asked-a
   look parked
   has failed stage-parked 01-a true || fail "parked: a stage blocked for two hours with no pending escalation raised no stage-parked signal in the digest"
@@ -87,6 +111,12 @@ if run_case parked; then
   ! has asked stage-parked || fail "parked: a stage whose escalation is still pending was signalled twice"
   has asked escalation-waiting asked-a || fail "parked: the pending escalation is no longer signalled"
   ! has looping stage-parked || fail "parked: a stage in an open fix loop was called parked"
+  [[ "$(row garbled '.parked | tojson')" == '[{"stage":"01-a","seconds":7200}]' ]] || fail "parked: an unreadable blocked_at hid the readable started_at beside it: $(row garbled .parked)"
+  ! has garbled-recent stage-parked || fail "parked: an unreadable blocked_at made a ten-minute-old failure count as parked"
+  has lapsed-claim repair-unattended 01-a && has torn-claim repair-ownership-unreadable 01-a || fail "parked: control: the repair signals are missing"
+  for name in fixing lapsed-claim torn-claim; do
+    ! has "$name" stage-parked || fail "parked: $name has repair activity on its stage and was also called parked"
+  done
   ! has done stage-parked || fail "parked: a completed stage was called parked"
   for name in failed undated recent asked looping; do
     ! has "$name" queue-empty || fail "parked: $name has a blocked stage and still reads queue-empty"
@@ -132,11 +162,13 @@ if run_case holds; then
   repo later "$pending" "$(hold scheduled "$ahead" '')"
   repo armed "$pending" "$(hold armed '' '')"
   repo free "$pending"
+  repo odd "$pending" '"yes"'
   look holds
   has held operator-hold "held since $past" true || fail "holds: a hold in force is not in the digest with the time it began"
   has due operator-hold "held since $past" true || fail "holds: a cutoff that has passed is not reported as in force"
   has later operator-hold "cutoff at $ahead" false || fail "holds: a cutoff still ahead is not listed outside the digest"
   has armed operator-hold 'armed for the next pause' false || fail "holds: an armed hold is not listed outside the digest"
+  ! has odd operator-hold || fail "holds: a hold that cannot be read was reported as one"
   ! has free operator-hold || fail "holds: a repo with no hold raised one"
   [[ "$(row due '.hold | tojson')" == "{\"state\":\"held\",\"text\":\"held since $past\"}" ]] || fail "holds: the row does not carry the hold: $(row due .hold)"
   [[ "$(row free .hold)" == null ]] || fail "holds: the row invents a hold"
@@ -183,7 +215,7 @@ if run_case question; then
   long="$(python3 -c 'print("x" * 500)')"
   projects="$HOME/.claude/projects/-fixture"
   work='[{"id":"01-a","status":"pending"}]'
-  for name in waiting parallel pair wordy answered moved fresh lapsed codex; do
+  for name in waiting parallel pair wordy answered moved fresh lapsed codex long buried branch beside noise folder shapeless; do
     repo "$name" "$work"
     owner "$name" claude "chat-$name" 36000
   done
@@ -199,6 +231,19 @@ if run_case question; then
   say "$projects/chat-moved.jsonl" "$(ask 600 q1 "$one")" "$(speak 400 msg-9)"
   say "$projects/chat-fresh.jsonl" "$(ask 60 q1 "$one")"
   for name in lapsed codex idle; do say "$projects/chat-$name.jsonl" "$(ask 600 q1 "$one")"; done
+  side() { jq -c '.isSidechain = true' <<<"$1"; }
+  # pad FILE: more than a mebibyte of rows that say nothing about the dialog
+  pad() { python3 -c 'print(("{\"type\":\"progress\",\"pad\":\"" + "x" * 1000 + "\"}\n") * 1100, end="")' >>"$1"; }
+  : >"$projects/chat-long.jsonl"
+  pad "$projects/chat-long.jsonl"
+  ask 600 q1 "$one" >>"$projects/chat-long.jsonl"
+  ask 600 q1 "$one" >"$projects/chat-buried.jsonl"
+  pad "$projects/chat-buried.jsonl"
+  say "$projects/chat-branch.jsonl" "$(side "$(ask 600 q1 "$one")")"
+  say "$projects/chat-beside.jsonl" "$(ask 600 q1 "$one")" "$(side "$(speak 400 msg-9)")"
+  { printf '{"type":"assistant"\n[1]\n"text"\n\377\376\n'; ask 600 q1 "$one"; printf '{"type":"user","message":"text"}\n{"cut'; } >"$projects/chat-noise.jsonl"
+  mkdir "$projects/chat-folder.jsonl"
+  say "$projects/chat-shapeless.jsonl" "$(ask 600 q1 '"not a list"')"
   look question
   text="Use today's one failure-cap clear?"
   has waiting chat-waiting-on-operator "$text" true || fail "question: a chat ten minutes into a question raised no chat-waiting-on-operator signal with the question text"
@@ -206,7 +251,12 @@ if run_case question; then
   has parallel chat-waiting-on-operator "$text" || fail "question: another tool's result was taken for the answer"
   has pair chat-waiting-on-operator 'Which route? (+1 more)' || fail "question: a dialog with two questions does not show the first and count the rest"
   has wordy chat-waiting-on-operator "${long:0:200}" || fail "question: a long question is not cut to 200 characters"
-  for name in answered moved fresh lapsed codex idle; do
+  has long chat-waiting-on-operator "$text" || fail "question: a question at the end of a transcript over a mebibyte long was missed"
+  ! has buried chat-waiting-on-operator || fail "question: more than the last mebibyte of a transcript was read"
+  has beside chat-waiting-on-operator "$text" || fail "question: a subagent's message was taken for the chat moving on"
+  ! has branch chat-waiting-on-operator || fail "question: a subagent's row was taken for the chat's own question"
+  has noise chat-waiting-on-operator "$text" || fail "question: lines that do not parse hid the question among them"
+  for name in answered moved fresh lapsed codex idle folder; do
     ! has "$name" chat-waiting-on-operator || fail "question: $name was reported as waiting on the operator"
   done
   before="$(jq -r .digest <<<"$picture")"
@@ -234,6 +284,15 @@ if run_case tick-gap; then
   want="$(jq -cn --arg a "$(iso -90000)" --arg b "$(iso -40000)" --arg c "$(iso -39700)" --arg d "$(iso -32500)" --arg e "$(iso -31600)" --arg f "$(iso -1200)" \
     '[{start:$a,end:$b,seconds:50000},{start:$c,end:$d,seconds:7200},{start:$e,end:$f,seconds:30400}]')"
   [[ "$(jq -c .tick_gaps <<<"$picture")" == "$want" ]] || fail "tick-gap: the gaps that ended in the last day are wrong: $(jq -c .tick_gaps <<<"$picture")"
+  # The same lines across two logs that overlap, the older by content written last.
+  { lines 100000 90000 40000 39700 900 300 60; } >"$AUTOMETTA_HOME/log/tick-fixture.log"
+  { lines 32500 32200 31600 1200 900 300; } >"$AUTOMETTA_HOME/log/tick-other.log"
+  touch -t 202601010000 "$AUTOMETTA_HOME/log/tick-other.log"
+  look tick-gap
+  [[ "$(jq -c .tick_gaps <<<"$picture")" == "$want" ]] || fail "tick-gap: two overlapping logs do not give the gaps of their lines in time order: $(jq -c .tick_gaps <<<"$picture")"
+  mkdir "$AUTOMETTA_HOME/log/tick-folder.log"
+  look tick-gap
+  [[ "$(jq -c .tick_gaps <<<"$picture")" == "$want" ]] || fail "tick-gap: a tick log that cannot be read changed the gaps in the others"
   setup tick-gap-none
   repo working '[{"id":"01-a","status":"pending"}]'
   lines 1500 900 300 60 >"$AUTOMETTA_HOME/log/tick-fixture.log"
