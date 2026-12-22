@@ -21,7 +21,7 @@ source "$outer/fixture.sh"
 trap 'cleanup; rm -rf "$outer"' EXIT
 fail() { printf 'FAIL: 366-operator-accept-and-role-routes: %s\n' "$1" >&2; exit 1; }
 unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID
-note='NOTE-operator: land it, the breach is mine to own'
+note='NOTE-operator, 22 December 19:05: "land it, the breach is mine to own"'
 opus='Claude Opus 5.5 <claude-opus-5-5@local>'
 
 # Criterion 1 passed, 2 failed and 3 was not judged. The base has moved on
@@ -31,17 +31,24 @@ failed() {
   jq '.criteria = [{id:1,verdict:"PASS",evidence:"seen"},
     {id:2,verdict:"FAIL",evidence:"process breach",failure_class:"card",defect_class:"breach",breaks:"criterion 2"},
     {id:3,verdict:"NOT JUDGED",evidence:"no seat"}]' "$verdict" >"$scratch/v" && mv "$scratch/v" "$verdict"
-  yq -i '.stages += [{"id":"100-next","status":"pending","depends_on":["99-ruled"]}]' "$yaml"
+  yq -i '.last_tick_at = "2026-01-01T00:02:00Z" | .tick_count = 2 | .clock_tick_budget_remaining = 98' "$yaml"
+  yq -i '.stages += [.stages[0] | {"id":"100-next","status":"pending","worker":.worker,"verifier":.verifier,"depends_on":["99-ruled"]}]' "$yaml"
+  mkdir -p "$AUTOMETTA_HOME/subscribers"
+  rm -rf "$AUTOMETTA_HOME"/subscribers/* "$AUTOMETTA_HOME/tick-requests/pending"
+  printf 'repo_path: "%s"\nenabled: true\n' "$repo" >"$AUTOMETTA_HOME/subscribers/fixture.yaml"
   if [[ "${1:-moved}" == moved ]]; then
     printf 'other\n' >"$repo/unrelated"; git -C "$repo" add unrelated; git -C "$repo" commit -qm unrelated
   fi
   tip="$(git -C "$repo" rev-parse dev)"
+  entry=new
 }
 accept() {
   rc=0
   ctl accept "$repo" "$stage" --waive "${1:-2,3}" --note "${2-$note}" >"$scratch/$case_name/accept.out" 2>"$scratch/$case_name/accept.err" || rc=$?
 }
 next_stage() { select_next_dispatchable_stage "$yaml" "$repo" dev 2>/dev/null; }
+# What a refusal must leave alone: the state file, verdict, card, budget gates,
+# refs, checkout, run worktree, repair claims and tick requests, and no agent.
 picture() {
   shasum -a 256 "$yaml" "$verdict" "$card" 2>&1 || true
   gates
@@ -51,26 +58,41 @@ picture() {
   git -C "$repo" worktree list --porcelain
   git -C "$work" status --porcelain 2>&1 || true
   [[ ! -e "$repo/.git/MERGE_HEAD" ]] || echo merging
+  find "$repo/state/repair-claims" -type f -exec shasum -a 256 {} + 2>/dev/null || true
+  ls -A "$AUTOMETTA_HOME/tick-requests"
   captures
 }
-state_errors() {
+# The state file has no schema error, and the schema does judge the waiver.
+schema() {
   local validator="" candidate
   for candidate in python3 "$(brew --prefix jupyterlab 2>/dev/null)/libexec/bin/python3"; do
     if "$candidate" -c 'import jsonschema, yaml' >/dev/null 2>&1; then validator="$candidate"; break; fi
   done
   [[ -n "$validator" ]] || die "no python with jsonschema and yaml to validate the state"
-  "$validator" - "$root/schemas/state.yaml.json" "$yaml" <<'PY'
-import json, sys, jsonschema, yaml
+  "$validator" - "$root/schemas/state.yaml.json" "$yaml" "${1:-}" <<'PY'
+import copy, json, sys, jsonschema, yaml
 schema = json.load(open(sys.argv[1]))
 state = yaml.safe_load(open(sys.argv[2]))
-rows = [r for r in state["stages"] if r["id"] == "99-ruled"]
-print(len(list(jsonschema.validators.validator_for(schema)(schema).iter_errors(dict(state, stages=rows)))))
+def errors(doc):
+    return [e.message for e in jsonschema.validators.validator_for(schema)(schema).iter_errors(doc)]
+if errors(state):
+    sys.exit("the state schema refuses the state: " + errors(state)[0])
+if sys.argv[3] == "waiver":
+    good = [s for s in state["stages"] if s["id"] == "99-ruled"][0]["integration"]["operator_accepted"]
+    for label, bad in {"no note": {k: v for k, v in good.items() if k != "note"}, "no time": {k: v for k, v in good.items() if k != "accepted_at"},
+                       "no criteria": {k: v for k, v in good.items() if k != "waived_criteria"}, "an empty list": dict(good, waived_criteria=[]),
+                       "a numeric id": dict(good, waived_criteria=[2]), "an empty note": dict(good, note=""), "an unknown field": dict(good, passed=True)}.items():
+        doc = copy.deepcopy(state)
+        [s for s in doc["stages"] if s["id"] == "99-ruled"][0]["integration"]["operator_accepted"] = bad
+        if not errors(doc):
+            sys.exit("the state schema accepts operator_accepted with " + label)
 PY
 }
 
 landed() {
-  local merge errors gate
-  errors="$(state_errors)"; gate="$(gates)"
+  local merge gate
+  schema || die "fixture: the state is not valid before the accept"
+  gate="$(gates)"
   cp "$card" "$scratch/$case_name/card.before"; cp "$verdict" "$scratch/$case_name/verdict.before"
   [[ -z "$(next_stage)" ]] || die "fixture: the dependent stage was already eligible"
   accept "$1"
@@ -82,21 +104,33 @@ landed() {
   [[ -z "$(git -C "$repo" status --porcelain)" && "$(git -C "$repo" symbolic-ref --short HEAD)" == dev ]] || die "the checkout was left dirty"
   [[ "$(git -C "$repo" show -s --format='%(trailers:key=Autometta-Operator-Waived,valueonly)' dev | tr -d ' \n' | tr ',' '\n' | sort | tr '\n' ' ')" == "2 3 " ]] ||
     die "the merge carries no Autometta-Operator-Waived trailer for criteria 2 and 3"
-  python3 - "$scratch/$case_name/card.before" "$card" "$note" "$wip" <<'PY' || die "the card is not the old card with one Recovery log entry"
+  python3 - "$scratch/$case_name/card.before" "$card" "$note" "$wip" "$entry" <<'PY' || die "the card is not the old card with one Recovery log entry"
 import re, sys
 before, after = (open(p).read() for p in sys.argv[1:3])
-tail = after[len(before):]
-if not after.startswith(before) or not tail.startswith("\n## Recovery log\n") or re.search(r"^#{1,2} ", tail[len("\n## Recovery log\n"):], re.M):
-    sys.exit("not an appended Recovery log")
-for want in (*sys.argv[3:], "2", "3", "waived"):
-    if want not in tail:
+# Everything outside the entry is untouched. ENTRY is where it goes: "new" for
+# a section of its own at the end, else the heading that follows the log.
+if sys.argv[5] == "new":
+    head, foot = before + "\n## Recovery log\n", ""
+else:
+    head, foot = before.split("\n" + sys.argv[5] + "\n")
+    foot = "\n" + sys.argv[5] + "\n" + foot
+if not (after.startswith(head) and after.endswith(foot)):
+    sys.exit("text outside the Recovery log changed")
+entry = after[len(head):len(after) - len(foot)]
+if re.search(r"^#{1,2} ", entry, re.M) or after.count("\n## Recovery log\n") != 1:
+    sys.exit("not one Recovery log")
+for want in (*sys.argv[3:5], "2", "3", "waived"):
+    if want not in entry:
         sys.exit("entry omits " + want)
+if not re.search(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", entry):
+    sys.exit("entry has no time")
 PY
   yq -o=json ".stages[] | select(.id == \"$stage\")" "$yaml" | jq -e --arg m "$merge" --arg w "$wip" --arg n "$note" '
     .status == "completed" and (.completed_at | type == "string") and .commit == $m and .integration.state == "merged"
     and .integration.base_branch == "dev" and .integration.head == $w and (.integration.operator_accepted
       | (.waived_criteria | sort) == ["2","3"] and .note == $n and (.accepted_at | type == "string"))' >/dev/null || die "the stage record does not show the waiver: $(field '.integration | to_json(0)')"
-  [[ "$(state_errors)" == "$errors" ]] || die "the state schema rejects the accepted stage"
+  schema waiver || die "$(schema waiver 2>&1 | tail -n 1)"
+  [[ -d "$AUTOMETTA_HOME/tick-requests/pending" ]] || die "no fleet tick was requested"
   cmp -s "$verdict" "$scratch/$case_name/verdict.before" || die "accept changed the FAIL verdict"
   [[ "$(gates)" == "$gate" && "$(captures)" == 0 ]] || die "accept changed a budget gate or started an agent"
   [[ ! -e "$work" ]] && ! git -C "$repo" show-ref --verify --quiet "refs/heads/autometta/$stage" || die "the run worktree or branch still stands"
@@ -117,10 +151,52 @@ case_land() {
 }
 # The base has not moved, so a fast-forward would hide the waiver.
 case_unmoved() { failed unmoved; landed 2,3; }
+# The card already has a log, with another section after it.
+case_log() {
+  failed
+  printf '\n## Recovery log\n\n- Attempt 1 failed.\n\n## Later section\n\nKept.\n' >>"$card"
+  git -C "$repo" commit -qam log; tip="$(git -C "$repo" rev-parse dev)"; entry='## Later section'
+  landed 2,3
+}
+# Only the preserved commit is left, and the stage lands behind a head that
+# has landed. The order check still reads what the commit changed.
+case_branchless() {
+  local before file
+  for file in output unrelated; do
+    case_name="branchless-$file"; mkdir -p "$scratch/$case_name"
+    failed unmoved
+    git -C "$repo" worktree remove --force "$work"; git -C "$repo" branch -qD "autometta/$stage"
+    git -C "$repo" checkout -qb head; printf 'implementation\n' >"$repo/$file"; git -C "$repo" add "$file"; git -C "$repo" commit -qm head
+    HEAD_TIP="$(git -C "$repo" rev-parse head)" BASE="$base" yq -i '.stages += [.stages[0] | {"id":"98-head","status":"completed","worker":.worker,"verifier":.verifier,"base_branch":"dev",
+      "dispatch_base_tip":strenv(BASE),"commit":strenv(HEAD_TIP),"integration":{"state":"merged","base_branch":"dev","head":strenv(HEAD_TIP)}}] | .stages[0].lands_after = "98-head"' "$yaml"
+    git -C "$repo" checkout -q dev; git -C "$repo" merge -q --ff-only head; tip="$(git -C "$repo" rev-parse dev)"
+    if [[ "$file" == unrelated ]]; then landed 2,3; continue; fi
+    before="$(picture)"; accept
+    [[ "$rc" == 3 && "$(picture)" == "$before" ]] || die "accept ignored a landed head that changed the same file (exit $rc)"
+    grep -qF 98-head "$scratch/$case_name/accept.err" || die "the refusal does not name the head: $(tail -n 1 "$scratch/$case_name/accept.err")"
+  done
+}
+# Landing succeeded and tidying did not: the landing stands and is reported.
+case_leftover() {
+  failed
+  ctl recovery-plan "$repo" "$stage" >"$scratch/form.json"
+  ctl repair-activity "$repo" "$stage" claim "$scratch/form.json" Alice >/dev/null
+  chmod 0555 "$repo/state/repair-claims"
+  : >"$repo/.git/refs/heads/autometta/$stage.lock"
+  accept
+  chmod 0755 "$repo/state/repair-claims"
+  [[ "$rc" == 1 ]] || die "accept exited $rc, not 1, with a branch and a claim it could not remove"
+  [[ "$(git -C "$repo" show -s --format=%P dev)" == "$tip $wip" && "$(field .status)" == completed && "$(field .commit)" == "$(git -C "$repo" rev-parse dev)" ]] ||
+    die "a failed clean-up undid the landing"
+  grep -qF "autometta/$stage" "$scratch/$case_name/accept.err" && grep -qF "repair-claims/$stage.json" "$scratch/$case_name/accept.err" || die "the leftovers are not named: $(tail -n 2 "$scratch/$case_name/accept.err")"
+  [[ "$(tail -n 1 "$scratch/$case_name/accept.out")" == "$(git -C "$repo" rev-parse dev)" ]] || die "the landed merge is not printed"
+  ctl journal "$repo" | jq -se 'map(select(.phase == "outcome")) | last | .result == "acted" and (.note | contains("repair-claims"))' >/dev/null || die "the journal does not record the leftovers"
+  [[ -d "$AUTOMETTA_HOME/tick-requests/pending" ]] || die "no fleet tick was requested after a landing with leftovers"
+}
 case_refuse() {
   local IFS=$' \n\t'
-  local i before waive n sleeper
-  for i in ${1:-omitted passed unknown note stalled open live claim worktree checkout branch gone verdict receipt conflict merged order}; do
+  local i before waive n sleeper why
+  for i in ${1:-omitted passed unknown note stalled open live claim worktree commit checkout branch gone verdict receipt conflict merged order snapshot}; do
     case_name="refuse-$i"; mkdir -p "$scratch/$case_name"; waive=2,3 n="$note"
     failed
     case "$i" in
@@ -134,6 +210,8 @@ case_refuse() {
       claim) ctl recovery-plan "$repo" "$stage" >"$scratch/form.json"
              AUTOMETTA_REPAIR_SESSION=bob ctl repair-activity "$repo" "$stage" claim "$scratch/form.json" Bob >/dev/null ;;
       worktree) printf 'later\n' >"$work/later" ;;
+      commit) git -C "$work" checkout -q --detach "$base" ;;
+      snapshot) set_field ".stacked = {\"cut_commit\":\"$base\"}" ;;
       checkout) printf 'draft\n' >"$repo/unrelated" ;;
       branch) git -C "$repo" checkout -qb elsewhere ;;
       gone) set_field '.wip_commit = "0123456789012345678901234567890123456789"' ;;
@@ -147,6 +225,12 @@ case_refuse() {
     accept "$waive" "$n"
     [[ "$rc" == "$([[ "$i" == note ]] && echo 2 || echo 3)" ]] || die "$i: accept exited $rc"
     [[ "$i" == note || -s "$scratch/$case_name/accept.err" ]] || die "$i: the refusal gives no reason"
+    case "$i" in
+      verdict) why='no FAIL report' ;;
+      gone) why='no preserved commit' ;;
+      *) why= ;;
+    esac
+    grep -qF "$why" "$scratch/$case_name/accept.err" || die "$i: refused for another reason: $(tail -n 1 "$scratch/$case_name/accept.err")"
     [[ "$(picture)" == "$before" ]] || die "$i: the refused accept changed something"
   done
 }
@@ -157,6 +241,18 @@ case_hook() {
   local before; before="$(picture)"
   accept
   [[ "$rc" != 0 && "$rc" != 2 && "$(picture)" == "$before" ]] || die "a failed commit left part of the acceptance behind (exit $rc)"
+}
+# The merge is committed and the state file then cannot be written.
+case_unsaved() {
+  failed
+  local before real; before="$(picture)"; real="$(command -v yq)"
+  printf '#!/bin/sh\n[ ! -e "%s" ] || exit 1\nexec "%s" "$@"\n' "$scratch/no-yq" "$real" >"$scratch/bin/yq"; chmod +x "$scratch/bin/yq"
+  mkdir -p "$repo/.git/hooks"
+  printf '#!/bin/sh\n: >"%s"\n' "$scratch/no-yq" >"$repo/.git/hooks/post-commit"; chmod +x "$repo/.git/hooks/post-commit"
+  accept
+  rm "$scratch/bin/yq" "$repo/.git/hooks/post-commit"; hash -r
+  [[ -e "$scratch/no-yq" ]] || die "fixture: accept never committed the merge"
+  [[ "$rc" != 0 && "$rc" != 2 && "$(picture)" == "$before" ]] || die "a failed state write left the landing behind (exit $rc)"
 }
 
 routes() { rc=0; ctl role-routes "$@" >"$scratch/$case_name/routes.out" 2>"$scratch/$case_name/routes.err" || rc=$?; }
@@ -210,6 +306,17 @@ case_parked() {
   [[ "$rc" == 3 && "$(captures)" == 0 && "$(row_without '^$')" == "$before" && ! -e "$repo/state/uat/$stage/referee" ]] || die "a card without a referee dispatched one (exit $rc)"
   result | jq -e '.status == "refused" and .next == "park" and (.reason | contains("Referee: none"))' >/dev/null || die "the refusal does not name the card line: $(result)"
 }
+case_schema() {
+  python3 - "$root/schemas/state.yaml.json" <<'PY' || die "the schema still describes integration as a PASS-only fast-forward"
+import json, sys
+record = json.load(open(sys.argv[1]))["properties"]["stages"]["items"]["properties"]["integration"]
+whole, state = record["description"], record["properties"]["state"]["description"]
+if "accept" not in whole or "Absent for a stage that has not passed" in whole:
+    sys.exit("integration's description leaves out an accepted FAIL")
+if "accept" not in state or "merge commit" not in state:
+    sys.exit("the description of merged leaves out an accepted stage's merge commit")
+PY
+}
 case_guidance() {
   python3 - "$root/skills/autometta-escalations/SKILL.md" <<'PY' || die "the escalations skill does not give both operator routes"
 import re, sys
@@ -220,12 +327,12 @@ def need(where, passage, *wants):
         if want not in flat:
             sys.exit(f"{where} omits {want}")
 park = re.search(r"^- \*\*A referee park\*\*.*?(?=^- \*\*)", text, re.M | re.S)
-need("A referee park", park[0], "phat-controller approve-amendment", "--note", "reassess", "yes")
+need("A referee park", park[0], "phat-controller approve-amendment", "--note", "reassess", "yes", "yolo", "never", "their words", "time")
 table = re.search(r"^\| Diagnosis \|.*?(?=\n\n)", text, re.M | re.S)[0]
 rows = [row for row in table.splitlines() if "phat-controller accept" in row]
 if len(rows) != 1:
     sys.exit("no accept row in the recovery route table")
-need("accept row", rows[0], "--waive", "--note", "operator", "standing authority")
+need("accept row", rows[0], "--waive", "--note", "operator", "standing authority", "yolo", "never", "their words", "time")
 PY
 }
 # A chat in a dialog hears nothing, and a fleet watcher cannot answer for it.
@@ -243,7 +350,7 @@ for want in ("question dialog", "wakes", "recommendation", "escalation", "ceilin
 PY
 }
 
-(( ${#wanted[@]} > 0 )) || wanted=(land unmoved refuse hook routes parked guidance attended)
+(( ${#wanted[@]} > 0 )) || wanted=(land unmoved log branchless leftover refuse hook unsaved routes parked schema guidance attended)
 reasons=()
 for name in "${wanted[@]}"; do
   only_one=""
