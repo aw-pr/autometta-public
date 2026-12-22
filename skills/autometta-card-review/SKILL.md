@@ -20,6 +20,11 @@ assigned lane worktree beside the repo, never in a session scratch or
 temporary folder, and return findings to the parent without delegating again.
 Commit each card and its test as soon as each is written.
 
+In the brief for delegated evidence work, require commits with `agent-whoami`.
+Never bypass a Git hook through `--no-verify`, `core.hooksPath` or any other
+means, and report refused work left uncommitted. Stop only processes the
+subagent started, by PID and never by pattern.
+
 Across this repo's history, more than half of the failed attempts with a
 known cause traced to the card, not the worker. In order: a criterion the
 judging seat could not satisfy or that was already red on the base,
@@ -176,6 +181,8 @@ Work through this list in order, and stop early when the card is small
 enough that its diff fits one sentence:
 
 1. **Outcome.** One observable outcome, and the command that shows it.
+   Read any existing helper named in the Objective against the card's own
+   Constraints before freezing, and resolve any conflict on the card.
 2. **Seat per criterion.** Who judges each criterion, with what command,
    and can that seat run it? Codex roles run under workspace-write: no
    socket unless `Requires network`, no browser unless `Requires GUI`. A
@@ -196,6 +203,26 @@ enough that its diff fits one sentence:
    the card. Cat-herdr card 38 required populated tmux rows without saying
    how to seed them.
 
+   When a card is reseated, probe the new worker's seat as well as the
+   judging seat for hardware, network and package access.
+   Assign any deliverable's Git index steps (`git rm --cached`, `git mv`,
+   `git update-index`) to the orchestrator before queueing, since the worker
+   may not change the index.
+
+   Name the port and check what is listening for every command that starts
+   or reuses a server, including Regression commands. Give a suite that
+   would reuse a running server its own port and config, and run it green once.
+   Trace each UI interaction named in a criterion to the oracle action or
+   worker capture that performs it. If the verifier can only inspect a
+   capture, name the evidence file and the role that produces it on the card.
+   For a UI card, ask which browser the operator uses for review and run the
+   rendered checks there as well as in Chromium.
+
+   For wall-clock or frame-time criteria, the verifier's run decides the
+   verdict and the worker records readings. Never require a pass from each
+   seat. The quiet check before a timed read names the processes using the
+   GPU, including any local training run.
+
 3. **Baseline.** Draft `## Checks` with each literal command and its expected
    red or green result. Before the cold read, commit the draft card and oracle
    on the planning base and run `autometta card-test REPO CARD`. Take the
@@ -213,8 +240,28 @@ enough that its diff fits one sentence:
    one that forbids what a tool does by design (card 122), is a card
    defect. Record environment gaps in the baseline evidence and give each
    replay GAP a disposition before the cold read.
+
+   Write baseline counts, `Oracle proof`, `Cold read` and preparation lines
+   only once the evidence exists, leaving them as `pending` until then.
+   Check each swept, preset or manual setting against the minimum, maximum
+   and clamps in the code it drives, including the renderer. Read back the
+   effective value for a manual setting.
+   For a promised literal command such as `node script.ts`, check that every
+   import, including those from landed prerequisites, resolves under that runtime.
+
+   Say whether preserving frozen contracts requires unchanged bytes or a
+   green run, and list each regression that must be green in `## Checks`.
+   For expensive validation, name the small iteration sample, the final
+   matrix by runtime and seat, and the changes that invalidate a result.
+   A repo holding the contract but lacking `state/state.yaml` may card its
+   first batch before subscribing. `card-test` skips its `red/green after`
+   rows, so rerun it after `autometta init` and before queueing.
+
 4. **Surfaces.** Every surface the change touches (CLI and TUI, table and
    detail pane, schema and fixtures) is a deliverable with an assertion.
+   When adding a mode or view to an existing UI, name the engine it reuses
+   and list the behaviours that carry over (motion, precision, controls,
+   charts), with an assertion for each.
 5. **Claims closure.** For every symbol, field or rule the card changes,
    grep its consumers and read them. Each file the worker must touch is a
    numbered Deliverable inside Path claims. Card 113's first attempt spent
@@ -233,6 +280,8 @@ enough that its diff fits one sentence:
 9. **Restore and re-brief steps.** If the card restores files from an
    earlier attempt (`git checkout <<sha>> -- .`), check what else that
    rewinds: the card file itself is usually in that tree.
+   When a source changes format, reread the manual evidence wording on
+   every dependent card and name the representation the verifier should expect.
 10. **A finish line for verifier judgement.** A criterion the verifier
    judges with fixtures of its own is a closed list of named cases. Say
    in the criterion that the list is the whole of it, and that anything
@@ -250,6 +299,24 @@ enough that its diff fits one sentence:
    suits a card with exact criteria. A card whose criteria are
    judgement-heavy, or whose oracle is thin, should park, so a human
    decides any change to what counts as done.
+12. **Criterion wording.** Frame an absence rule in terms of what the
+   change adds and name the files that retain existing references.
+   For a rule with no frozen case exercising it, list the triggers by name,
+   including display controls and kinds of failure, and say for each whether
+   the rule applies, falls back or is out of scope. A keyboard rule specifies
+   what happens with a modifier key held and with focus in a text or range input.
+
+   Check that the card's defaults and fixed ranges can avoid every look it
+   calls a failure. For a criterion judged from generated frames, open those
+   frames from the base and a passing build before queueing. Say in the
+   criterion what each named defect looks like and what is present on both
+   that could be mistaken for it.
+
+   Restate absolute non-interference rules by specifying which paths may
+   do the work and that a delay or failure there leaves the protected outputs
+   unchanged. Where the verifier reads prose for truth, require the worker
+   to list each changed sentence stating a number or rate beside the code line
+   it rests on.
 
 Once Inputs, Deliverables and Path claims are drafted, run
 `autometta lessons match "$repo" "$card" --role author`. Check the local
@@ -263,6 +330,10 @@ For a card that changes a card-text parser or governs work admission,
 state the grammar in a table on the card before queueing. Specify the
 section in scope, accepted fence forms and how to handle duplicate fields,
 whitespace and missing fields so the verifier has a rule for each case.
+
+For a state machine that more than one actor can move, add a grid of phase
+by actor showing who may move each phase and what the other actor must reread
+first.
 
 If the card earns a contract test, run `autometta-oracle` now; the answers
 above are its input.
@@ -317,6 +388,9 @@ Several cards can share one cold read. Reuse an existing review for unchanged sc
 follow-up should address only unresolved findings. Fold each material item into
 the card or assign it explicitly as evidence work for a bounded attempt. A same-family subagent reads the way the author reads; if one is
 all you can use, say so in the card's Surfacing concern.
+
+If a folded item changes what a criterion requires, freeze it again as an
+assertion or write it as a named verifier check.
 
 ## 4. Lint, then queue
 
