@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import stat
@@ -25,6 +26,7 @@ from session_context import codex_socket, interactive
 SCRIPTS = Path(__file__).resolve().parents[1]
 PREFIX = "[AUTOMETTA_WAKE:"
 CHECKIN_PREFIX = "[AUTOMETTA_CHECKIN]"
+PEER_PROMPT_PREFIX = "Another Claude session sent a message:\n<"
 LEASE = 48 * 3600
 MAX_AGE = CATCHUP_SECONDS
 ESCALATION_AGE = 30 * 60
@@ -107,7 +109,7 @@ def set_limits(pairs, clear):
 
 
 def initial():
-    return dict(version=1, enabled=False, owners={}, attempts=[], seen_actions={})
+    return dict(version=1, enabled=False, owners={}, attempts=[], seen_actions={}, decisions={})
 
 
 def load():
@@ -120,6 +122,7 @@ def load():
             or not isinstance(state.get("seen_actions", {}), dict)
             or not isinstance(state.get("fleet_actions", {}), dict)):
         raise ValueError("unreadable wake-up state; refusing to reset safety counters")
+    state["decisions"] = clean_decisions(state.get("decisions"), time.time())
     return state
 
 
@@ -213,7 +216,8 @@ def boundary(payload):
 def scheduled_checkin(payload):
     prompt = payload.get("prompt")
     return (payload.get("hook_event_name") == "UserPromptSubmit"
-            and isinstance(prompt, str) and prompt.startswith((CHECKIN_PREFIX, "<task-notification>")))
+            and isinstance(prompt, str)
+            and prompt.startswith((CHECKIN_PREFIX, "<task-notification>", PEER_PROMPT_PREFIX)))
 
 
 def observe(payload, family, blocking=False):
@@ -246,6 +250,7 @@ def observe(payload, family, blocking=False):
                     owner["socket"], owner["pid"] = transport
             elif pending and event == "UserPromptSubmit" and synthetic and prompt.startswith(f'{PREFIX}{pending["id"]}]'):
                 owner["last_received"] = dict(id=pending["id"], at=now)
+                finish_delivery(state, pending["id"], "received", now)
                 owner["pending"] = None
                 owner["error"] = None
             elif (pending and event == "Stop" and pending["status"] == "delivered"
@@ -271,6 +276,130 @@ def epoch(value):
 
 def timestamp(record):
     return epoch(record["created_at"])
+
+
+def action_candidate(record):
+    kind = record.get("kind")
+    return kind in ACTION_KINDS and (kind != "stage_landed" or record.get("landing_action") == QUEUE_SUCCESSOR)
+
+
+def numeric_time(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def valid_delivery(row):
+    return (isinstance(row, dict) and numeric_time(row.get("at"))
+            and row.get("outcome") in ("reserved", "received", "failed", "unclaimed", "hook")
+            and row.get("family") in ("claude", "codex")
+            and isinstance(row.get("scope"), str) and isinstance(row.get("session"), str)
+            and "batch" in row and (row["batch"] is None if row["outcome"] == "hook"
+                                    else isinstance(row["batch"], str)))
+
+
+def valid_decision(row):
+    return (isinstance(row, dict)
+            and isinstance(row.get("kind"), str) and row["kind"] in ACTION_KINDS
+            and isinstance(row.get("repo"), str)
+            and is_timestamp(row.get("created_at"))
+            and numeric_time(row.get("eligible_at")) and numeric_time(row.get("at"))
+            and row.get("status") in ("open", "unreadable", "resolved", "expired")
+            and row.get("family") in (None, "claude", "codex")
+            and all(key in row and (row[key] is None or isinstance(row[key], str))
+                    for key in ("stage", "scope", "session", "family", "reason"))
+            and isinstance(row.get("deliveries"), list) and all(map(valid_delivery, row["deliveries"])))
+
+
+def clean_decisions(value, now):
+    if not isinstance(value, dict):
+        return {}
+    rows = [(timestamp(row), key, row) for key, row in value.items()
+            if valid_decision(row) and now - timestamp(row) <= RETENTION_SECONDS]
+    return {key: row for _, key, row in sorted(rows)[-200:]}
+
+
+def delivery(outcome, at, scope, owner, batch=None):
+    return dict(outcome=outcome, at=at, scope=scope, family=owner["family"],
+                session=owner["session"], batch=batch)
+
+
+def remember_delivery(deliveries, item):
+    for previous in deliveries:
+        if item["batch"] is not None and previous["batch"] == item["batch"]:
+            return
+        if (item["outcome"] == previous["outcome"] == "hook"
+                and chat_key(item) == chat_key(previous)):
+            return
+    deliveries.append(dict(item))
+
+
+def carried(row):
+    return any(item["outcome"] in ("reserved", "received", "failed")
+               or (item["outcome"] == "hook" and chat_key(row) == chat_key(item))
+               for item in row["deliveries"])
+
+
+def finish_delivery(state, batch, outcome, now):
+    for row in state.get("decisions", {}).values():
+        for item in row["deliveries"]:
+            if item["batch"] == batch and item["outcome"] == "reserved":
+                item.update(outcome=outcome, at=now)
+                if row["status"] == "open":
+                    row.update(at=now, reason=None if carried(row) else "next flush")
+                break
+
+
+def hook_receipts(state, now):
+    pending = state.get("hook_receipts")
+    if not isinstance(pending, dict):
+        return {}
+    return {key: [item for item in items if valid_delivery(item) and item["outcome"] == "hook"
+                  and now - item["at"] <= RETENTION_SECONDS]
+            for key, items in pending.items() if isinstance(items, list)}
+
+
+def mark_hook_seen(family, session, notices):
+    """Share full hook deliveries without holding up the conversation boundary."""
+    try:
+        path = directory() / "state.json"
+        if not notices or not path.exists():
+            return
+        with locked() as state:
+            if not path.exists():
+                return
+            now = time.time()
+            owned = {scope: owner for scope, owner in state["owners"].items()
+                     if chat_key(owner) == (family, session) and live(owner, now)}
+            if not owned:
+                return
+            receipts = hook_receipts(state, now)
+            for owner in owned.values():
+                if not isinstance(owner.get("hook_seen"), dict):
+                    owner["hook_seen"] = {}
+                owner["hook_seen"].update({notice["id"]: now for notice in notices})
+            for notice in notices:
+                if not action_candidate(notice):
+                    continue
+                scope = next((scope for scope in (notice["repo"], "fleet") if scope in owned), next(iter(owned)))
+                item = delivery("hook", now, scope, owned[scope])
+                row = state["decisions"].get(notice["id"])
+                if row is None:
+                    # The broker decides whether the notice is still live. Keep
+                    # the receipt until then, even if the slot changes hands.
+                    remember_delivery(receipts.setdefault(notice["id"], []), item)
+                else:
+                    remember_delivery(row["deliveries"], item)
+                    if row["status"] == "open" and carried(row):
+                        row.update(at=now, reason=None)
+            state["hook_receipts"] = receipts
+            save(state)
+    except Exception:
+        pass
+
+
+def shown_by_hook(owner, record, now):
+    marks = owner.get("hook_seen")
+    seen = marks.get(record["id"]) if isinstance(marks, dict) else None
+    return numeric_time(seen) and now - seen <= ACTION_MAX_AGE
 
 
 def card_key(record):
@@ -342,6 +471,45 @@ def wake_state(authority, repo, kind):
     if key not in authority:
         authority[key] = read_wake_state(repo, kind)
     return authority[key]
+
+
+def queue_rows(state):
+    rows = state.get("stages") if isinstance(state, dict) else None
+    return rows if isinstance(rows, list) and all(isinstance(row, dict) for row in rows) else None
+
+
+def decision_episode(record, authority):
+    """Distinguish an ended decision from an unreadable authority."""
+    repo, kind = record["repo"], record["kind"]
+    state = wake_state(authority, repo, kind)
+    if kind == "run_blocked":
+        if not isinstance(state, dict) or type(state.get("halted")) is not bool:
+            return "unreadable", None
+        if state["halted"]:
+            halted_at, reason = halt_episode(state)
+            if not is_timestamp(halted_at) or not isinstance(reason, str) or not reason:
+                return "unreadable", None
+            if reason == "token-cap":
+                rows = queue_rows(wake_state(authority, repo, "stage_blocked"))
+                if rows is None:
+                    return "unreadable", None
+                if not any(row.get("status") in ("pending", "in_progress") for row in rows):
+                    return "resolved", None
+                # The ordinary episode check would read the queue again. Use
+                # this snapshot to decide whether the token-cap halt still stands.
+                stage = record.get("stage", "")
+                key = event_id(repo, kind, halt_episode(state), stage)
+                return ("open", key) if not stage and record["id"] == key else ("resolved", None)
+    else:
+        rows = queue_rows(state)
+        if rows is None:
+            return "unreadable", None
+        matches = [row for row in rows if row.get("id") == record.get("stage", "")]
+        if len(matches) > 1 or (matches and matches[0].get("integration") is not None
+                                and not isinstance(matches[0]["integration"], dict)):
+            return "unreadable", None
+    episode = live_wake_episode(record, state)
+    return ("open", episode) if episode else ("resolved", None)
 
 
 def escalation_episode(repo, stage_id, escalation_kind, state):
@@ -462,15 +630,17 @@ def eligible_events(events, owners, available, seen_actions, now, *, stuck=None,
             scope = repo if repo in owners else "fleet"
             scopes = owners if fleet_broadcast(record) else (scope,)
             targets = [scope for scope in scopes if scope in available
-                       and created > owners[scope]["registered_at"] and record["id"] not in owners[scope]["seen"]]
+                       and created > owners[scope]["registered_at"] and record["id"] not in owners[scope]["seen"]
+                       and not shown_by_hook(owners[scope], record, now)]
             fallback = (repo in stuck and "fleet" in available
-                        and created > owners[repo]["registered_at"])
+                        and created > owners[repo]["registered_at"]
+                        and not shown_by_hook(owners["fleet"], record, now))
             already_seen = record["id"] in seen_actions
             if not fallback and (already_seen or not targets):
                 continue
             marked = kind == "stage_landed" and record.get("landing_action") == QUEUE_SUCCESSOR
             episode = None
-            if kind in ACTION_KINDS and (kind != "stage_landed" or marked):
+            if action_candidate(record):
                 episode = live_wake_episode(record, wake_state(authority, repo, kind))
             seen = already_seen or episode in seen_actions
             if episode:
@@ -607,9 +777,112 @@ def stuck_actions(owners, chats, attempts, now):
             if scope != "fleet" and chat_key(owner) in stuck}
 
 
+def decision_route(record, episode, state, owners, stuck, now):
+    repo = record["repo"]
+    seen = state.get("seen_actions", {})
+    keys = {episode, record["id"]}
+    if (episode and repo in stuck and "fleet" in owners
+            and timestamp(record) > owners[repo]["registered_at"]
+            and episode not in state.get("fleet_actions", {})
+            and (not keys.intersection(seen) or keys.intersection(stuck[repo]))
+            and not shown_by_hook(owners["fleet"], record, now)):
+        return "fleet"
+    return repo if repo in owners else "fleet" if "fleet" in owners else None
+
+
+def action_hold(row, record, episode, state, owner, members, now, limit, ready):
+    if carried(row) or any(key in state.get("seen_actions", {}) for key in (record["id"], episode)):
+        return None
+    if owner is None:
+        return "no live owner"
+    # A stuck repo's fleet fallback uses the repo owner's registration boundary.
+    repo_owner = state["owners"].get(record["repo"])
+    registered = repo_owner if row["scope"] == "fleet" and repo_owner and live(repo_owner, now) else owner
+    if timestamp(record) <= registered["registered_at"]:
+        return "registered later"
+    if any(member.get("error") for member in members):
+        return "delivery error latched"
+    if any(member.get("pending") for member in members):
+        return "outstanding batch"
+    if not ready(owner):
+        return "chat not listening"
+    day = [attempt for attempt in state["attempts"] if now - attempt["at"] < DAY]
+    hour = [attempt for attempt in day if now - attempt["at"] < HOUR]
+    if any(now - attempt["at"] < limit["cooldown_seconds"] for attempt in day):
+        return "fleet cooldown"
+    if any(now - member["last_sent"] < limit["cooldown_seconds"] for member in members):
+        return "chat cooldown"
+    if len(hour) >= limit["hourly_cap"]:
+        return "fleet hourly cap"
+    if len(day) >= limit["daily_cap"]:
+        return "fleet daily cap"
+    return "debounce" if now - timestamp(record) < DEBOUNCE else "next flush"
+
+
+def record_decisions(state, events, now, limit, ready, reservations):
+    rows = clean_decisions(state.get("decisions"), now)
+    receipts = hook_receipts(state, now)
+    reserved = {}
+    for attempt in reservations:
+        item = delivery("reserved", attempt["at"], attempt["scope"], attempt, attempt["batch"])
+        for event_id in attempt.get("event_ids", []):
+            reserved.setdefault(event_id, []).append(item)
+
+    owners = {scope: owner for scope, owner in state["owners"].items() if live(owner, now)}
+    chats = {}
+    for owner in owners.values():
+        chats.setdefault(chat_key(owner), []).append(owner)
+    stuck = stuck_actions(owners, chats, state["attempts"], now)
+    authority = {}
+    for record in events:
+        if not action_candidate(record):
+            continue
+        try:
+            created = timestamp(record)
+            if not 0 <= now - created <= RETENTION_SECONDS:
+                continue
+            key = record["id"]
+            row = rows.get(key)
+            if row is None or row["status"] not in ("resolved", "expired"):
+                status, episode = decision_episode(record, authority)
+                if row is None and status == "resolved" and key not in reserved:
+                    receipts.pop(key, None)
+                    continue
+                if row is None:
+                    row = rows[key] = dict(kind=record["kind"], repo=record["repo"], stage=record.get("stage", ""),
+                                           created_at=record["created_at"], eligible_at=now, reason=None, deliveries=[])
+                scope = decision_route(record, episode, state, owners, stuck, now)
+                if key in reserved:
+                    scope = reserved[key][-1]["scope"]
+                owner = owners.get(scope)
+                row.update(at=now, scope=scope, family=owner["family"] if owner else None,
+                           session=owner["session"] if owner else None,
+                           status="expired" if now - created > ACTION_MAX_AGE else status)
+            else:
+                owner, episode = None, None
+            for item in receipts.pop(key, []) + reserved.get(key, []):
+                remember_delivery(row["deliveries"], item)
+            if row["status"] == "resolved":
+                row["reason"] = None
+            elif row["status"] == "unreadable":
+                row["reason"] = "state unreadable"
+            elif row["status"] == "open":
+                members = chats.get(chat_key(owner), []) if owner else []
+                row["reason"] = action_hold(row, record, episode, state, owner, members, now, limit, ready)
+        except (KeyError, TypeError, ValueError, OSError):
+            continue
+    for row in rows.values():
+        if row["status"] not in ("resolved", "expired") and now - timestamp(row) > ACTION_MAX_AGE:
+            row.update(status="expired", at=now)
+    state["decisions"] = clean_decisions(rows, now)
+    state["hook_receipts"] = {key: items for key, items in receipts.items() if items}
+
+
 def dispatch(state, events, now, ready=lambda owner: True, repo_paths=()):
     """Reserve up to per_flush wakes, each for a different chat."""
     limit, jobs = limits(), []
+    previous_batches = {attempt.get("batch") for attempt in state["attempts"]
+                        if isinstance(attempt.get("batch"), str)}
     for reserved in range(limit["per_flush"]):
         before = len(state["attempts"])
         found = reserve_next(state, events, now, limit, in_flush=reserved > 0,
@@ -617,6 +890,15 @@ def dispatch(state, events, now, ready=lambda owner: True, repo_paths=()):
         jobs += found
         if len(state["attempts"]) <= before:
             break
+    if state["enabled"]:
+        # The advisory ledger never determines whether a reservation is made.
+        try:
+            reservations = [attempt for attempt in state["attempts"]
+                            if attempt.get("class") == "action" and attempt.get("at") == now
+                            and attempt["batch"] not in previous_batches]
+            record_decisions(state, events, now, limit, ready, reservations)
+        except Exception:
+            pass
     return jobs
 
 
@@ -639,6 +921,9 @@ def reserve_next(state, events, now, limit, in_flush, ready, repo_paths=()):
     chats = {}
     for owner in owners.values():
         owner["seen"] = {key: seen_at for key, seen_at in owner["seen"].items() if now - seen_at <= MAX_AGE}
+        if isinstance(owner.get("hook_seen"), dict):
+            owner["hook_seen"] = {key: seen_at for key, seen_at in owner["hook_seen"].items()
+                                  if numeric_time(seen_at) and now - seen_at <= ACTION_MAX_AGE}
         chats.setdefault(chat_key(owner), []).append(owner)
     # Fixed registration order lets a busy owner consume every global slot.
     last_sent = {chat: max(o["last_sent"] for o in members) for chat, members in chats.items()}
@@ -748,7 +1033,7 @@ def flush(ready=lambda owner: True):
     if not (directory() / "state.json").exists() or os.environ.get("AUTOMETTA_WAKEUPS") == "0":
         return
     snapshot = load()
-    if not snapshot["enabled"] or not any(live(owner, time.time()) for owner in snapshot["owners"].values()):
+    if not snapshot["enabled"]:
         return
     repo_paths = repos()
     eligible = records(repo_paths)
@@ -765,6 +1050,7 @@ def flush(ready=lambda owner: True):
                 if pending and pending["id"] == job["batch_id"] and pending["status"] == "queued":
                     owner["error"] = type(exc).__name__
                     pending["status"] = "failed"
+                    finish_delivery(state, job["batch_id"], "failed", time.time())
                     save(state)
 
 
@@ -787,10 +1073,12 @@ def take_claude(state, session, now, armed_boundary=None):
                 for key in pending.get("action_keys", []):
                     if state["seen_actions"].get(key) == pending["created_at"]:
                         del state["seen_actions"][key]
+                finish_delivery(state, pending["id"], "unclaimed", now)
                 owner["pending"] = None
                 return None
             pending["status"] = "delivered"
             pending["armed_boundary"] = armed_boundary
+            finish_delivery(state, pending["id"], "received", now)
             return pending["message"]
     return None
 
@@ -922,7 +1210,11 @@ def main():
         return 0
     if args.command == "status":
         state = load()
-        print(json.dumps(dict(state, held_routine=read_held_routine(state, time.time())), indent=2))
+        undelivered = [dict(row, id=key) for key, row in state["decisions"].items()
+                       if row["status"] != "resolved" and not any(
+                           item["outcome"] in ("received", "hook") for item in row["deliveries"])]
+        print(json.dumps(dict(state, held_routine=read_held_routine(state, time.time()),
+                              undelivered_actions=undelivered), indent=2))
         return 0
     scope = None
     if args.command == "enable" and session and family:

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from lifecycle_events import (home as state_home, records as lifecycle_records,
                               actionable, completed_history, history_summary, read_wake_state)
 from session_context import headless_command, headless_ancestor
-from wakeups import observe
+from wakeups import mark_hook_seen, observe
 
 
 HISTORY_VERSION = 2
@@ -154,6 +154,8 @@ def deliver(payload, family):
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": event, "additionalContext": "\n".join(lines),
             }}), flush=True)
+            mark_hook_seen(family, session, [record for record in changed[:10]
+                                            if record.get("record_type") == "lifecycle"])
         state.update(checked_at=now, seen=seen, history_version=HISTORY_VERSION)
         fd, temporary = tempfile.mkstemp(dir=cache, prefix=".delivery-")
         try:
