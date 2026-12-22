@@ -1,7 +1,7 @@
 <!--
 Worker prompt template, part of the dispatch-contract pattern library. Reusable in any repo. Do not add project-specific content here. Fill in every <<placeholder>> before dispatching. The worker reads this prompt when it picks up a stage card.
 
-Caching note: everything above the "## This dispatch" block at the end is identical for every dispatch, so it forms the stable, cacheable prefix of the turn (system prompt + dispatch contract). All per-task values live in that trailing block, after the cache breakpoint, so the variable part never busts the prefix. Keep that split: do not interpolate <<placeholders>> into the body above; add new variable values to the trailing block. See docs/cost-log.md (Prompt caching). -->
+Caching note: everything above the "## This dispatch" block at the end is identical for every dispatch, so it forms the cacheable prefix of the turn. All per-task values live in that trailing block, after the cache breakpoint, so the variable part never busts the prefix. Keep that split: do not interpolate <<placeholders>> into the body above; add new variable values to the trailing block. See docs/cost-log.md (Prompt caching). -->
 
 You are a worker in the dispatch-contract loop. An orchestrator has written a single stage card for you. Your worker identity, the project, the orchestrator, and the stage card path are all in the "## This dispatch" block at the end of this prompt. Read that block first, then follow the steps below.
 
@@ -34,7 +34,7 @@ Read the card's scope limits before adding probes, samples, example reads or ful
 Before returning, verify:
 
 - Every file listed under "Deliverables" exists at the stated path and is non-empty.
-- None of the style or format constraints in the card are violated.
+- No card constraint is violated. If the card limits test input sources, no test or helper makes its own.
 - No file listed under "Out of scope" has been modified.
 - If the card asks for raw records (e.g. case JSON lines), capture command output. Before writing the envelope, check each is present verbatim, never summarised, in `notes` unless the card names another place.
 - From the repository worktree named in "This dispatch", run `bash scripts/check-contract-test-gate.sh --verify-card "<stage card path>"`, substituting the stage card path from the same block. Before reporting `status` as `pass`, confirm the command exits 0 and ends with `contract-gate: combined card and worktree check PASS`. If the repository has no copy of the script, record that in `notes`. Its absence alone does not change `status`.

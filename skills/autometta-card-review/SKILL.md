@@ -197,6 +197,10 @@ enough that its diff fits one sentence:
    Record an unavailable capability as an environment gap and preserve the
    cause separately from the result of any product assertion that ran.
 
+   For a check or regression pass that outlasts one tool call, the card must
+   tell the worker to run it in foreground groups and never wait on a
+   background job or use a sleep to wait for it.
+
    A criterion judged by observing a live terminal such as tmux with
    populated rows must name how the verifier seeds those rows. Specify a
    fixture collector, a harness path or a seeded replay script shipped with
@@ -241,6 +245,12 @@ enough that its diff fits one sentence:
    defect. Record environment gaps in the baseline evidence and give each
    replay GAP a disposition before the cold read.
 
+   Run every other command documented on the card, including fixture,
+   capture and reference setup, as written from the seat that will use it.
+   `card-test` replays only the Checks and literal criterion commands.
+   Test reference setup from a clean shell, and put the path resolution
+   and pin check before the commands that depend on them.
+
    Write baseline counts, `Oracle proof`, `Cold read` and preparation lines
    only once the evidence exists, leaving them as `pending` until then.
    Check each swept, preset or manual setting against the minimum, maximum
@@ -266,8 +276,25 @@ enough that its diff fits one sentence:
    grep its consumers and read them. Each file the worker must touch is a
    numbered Deliverable inside Path claims. Card 113's first attempt spent
    822k tokens finding one unclaimed schema.
-   For the candidate scope check, prefer the recorded dispatch SHA
-   (`git diff --name-only "$dispatch_base" HEAD`). Use the merge base of
+
+   For every function whose return value changes, grep the tests for
+   assertions on its exact output. Name them as permitted edits or keep
+   the old output as the default.
+   For each timestamp, uuid or random field added to stored rows, find tests
+   that compare whole output across runs and exempt them or name the permitted edit.
+   Check every field a card decision writes against its schema and list any
+   missing declaration as a deliverable.
+   Follow changed data into derived outputs such as a search index or graph
+   projection, and claim those consumers or state what must stay unchanged there.
+
+   A live candidate is uncommitted, so check the working tree against `HEAD`
+   (`git diff --name-only HEAD`) plus `git status --short --untracked-files=all`
+   and read each new file. Never tell the worker to commit.
+   Keep the run branch checked out and confirm the run worktree's `HEAD` is
+   an ancestor of the base branch before checking scope. After a pipeline
+   tail is rebased, the older dispatch base also includes the landed head's files.
+   Use `git diff --name-only "$dispatch_base" HEAD` only for committed work
+   being replayed. Use the merge base of
    `dev` and `HEAD` only as a fallback and only while it still identifies
    the original fork point. Strict lint flags a direct scope diff against
    the moving `dev` tip in Checks.
@@ -337,6 +364,11 @@ first.
 
 If the card earns a contract test, run `autometta-oracle` now; the answers
 above are its input.
+
+For browser, timed or reference-build cases, check the card against
+`Browser cases`, `Timed cases` and `Reference builds` in `autometta-oracle`.
+For a calibrated band or a case that might read outside the repository,
+check step 4 of its Procedure.
 
 Run every frozen contract in the repo on the baseline and record the
 full-suite result on the card at authoring time. Include every frozen
