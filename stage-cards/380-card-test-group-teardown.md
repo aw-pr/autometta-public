@@ -21,7 +21,7 @@
 - **Path claims:** scripts/card-test.sh, scripts/card-test-group-teardown-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 makes one small change to a Python function. Opus 5.6 verifies from the other family and judges whether a live process can still be hidden. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at bc2f860; findings folded in at the commit that adds this line: the time limit and pause given as numbers and frozen, a refusal in the sandbox seat frozen, each fault case made to fail when its stand-in is bypassed, the seat stand-in distinguished from the real Codex sandbox, and the same catch in the classifier named as a residual risk.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at bc2f860; findings folded in at 3d228170: the time limit and pause given as numbers and frozen, a refusal in the sandbox seat frozen, each fault case made to fail when its stand-in is bypassed, the seat stand-in distinguished from the real Codex sandbox, and the same catch in the classifier named as a residual risk.
 
 ## Surfacing concern
 
