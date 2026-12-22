@@ -124,6 +124,7 @@ for kind, dead in ((NEGATED, "! test -e /"), (BARE, "[[ -e /nowhere ]]")):
 offer("negated-dead-pipeline", "! echo a | grep -q a\necho done\n", [4])
 offer("bare-dead-two-tests", "[[ -e / ]] && [[ -e /nowhere ]]\necho done\n", [4], BARE)
 offer("bare-dead-with-a-comment", "[[ -e /nowhere ]]  # why\necho done\n", [4], BARE)
+offer("bare-dead-with-a-semicolon", "[[ -e /nowhere ]];\necho done\n", [4], BARE)
 offer("bare-live-guard", "[[ -e /nowhere ]] && echo found\necho done\n", [])
 
 # A ShellCheck configuration, in the repository or the home, changes nothing.
@@ -147,10 +148,21 @@ for case, rc in (("configuration-in-repository", Path(".shellcheckrc")),
     rc.unlink()
     expect(case, result, [4])
 
-# The other two modes see the same line.
+# The other two modes see the same line, and each mode reads its own content.
 fresh({})
 write({smoke: head + dead + "echo done\n"})
 expect("mode-worktree", run("--worktree"), [4])
+clean = head + "echo done\n"
+fresh({})
+write({smoke: clean})
+git("add", "-A")
+write({smoke: head + dead + "echo done\n"})
+expect("staged-clean-worktree-dead", run(), [])
+expect("worktree-dead-staged-clean", run("--worktree"), [4])
+git("add", "-A")
+write({smoke: clean})
+expect("staged-dead-worktree-clean", run(), [4])
+expect("worktree-clean-staged-dead", run("--worktree"), [])
 
 
 def sha(text):
@@ -199,6 +211,9 @@ for name, line, other, kind in (("negated", dead, "! test -e /elsewhere\n", NEGA
     write({smoke: head + line + other + "echo done\n"})
     git("add", "-A")
     expect(f"{name}-legacy-beside-new", run(), [5], kind=kind)
+    write({smoke: head + line + "  " + line.strip() + "\necho done\n"})
+    git("add", "-A")
+    expect(f"{name}-legacy-beside-other-indentation", run(), [5], kind=kind)
     renamed = "scripts/renamed-smoke.sh"
     fresh({smoke: legacy + "echo filler\n" * 20})
     git("mv", smoke, renamed)
@@ -276,6 +291,7 @@ if run(env=env).returncode != 1:
 
 # Every smoke in this repository, offered as new, beside two planted lines. The
 # negated class is empty today, and every bare finding is a line of its own.
+# Each copy opts out of its card, so a dead line is all the gate can refuse.
 planted = "scripts/zz-planted-smoke.sh"
 fresh({})
 Path("scripts").mkdir()
@@ -283,12 +299,14 @@ smokes = sorted((root / "scripts").glob("*-smoke.sh"))
 if len(smokes) < 100:
     fail("setup", f"only {len(smokes)} smokes found")
 for path in smokes:
-    shutil.copy(path, "scripts/")
+    Path("scripts", path.name).write_text(
+        path.read_text().replace(tag, "FIXTURE") + f"# {tag}-NONE reason=fixture\n")
 write({planted: head + dead + bare + "echo done\n"})
 git("add", "-A")
 result = run()
 found = [s for s in findings(result) if NEGATED in s]
-if result.returncode != 1 or len(found) != 1 or not found[0].startswith(f"contract-gate: {planted}:4: "):
+total = f"contract-gate: {len(findings(result))} contract-test freeze violation(s)"
+if result.returncode != 1 or total not in result.stderr or len(found) != 1 or not found[0].startswith(f"contract-gate: {planted}:4: "):
     fail("repository-sweep", (result.returncode, found))
 touched = set()
 for line in (s for s in findings(result) if BARE in s):
@@ -307,8 +325,8 @@ for path in touched:
         handle.write("# touched\n")
 git("add", "-A")
 result = run()
-if findings(result):
-    fail("repository-adopted", findings(result))
+if result.returncode != 0 or findings(result):
+    fail("repository-adopted", f"exit {result.returncode}: {result.stderr.strip()!r}")
 print("PASS 355 gate")
 PY
 }

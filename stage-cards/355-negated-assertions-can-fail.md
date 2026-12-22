@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol handles a bounded change to the gate. Opus checks it independently for false refusals and, from a host seat, runs the group that needs the process table. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only, on the first draft at `4222cc59`. It confirmed the five corrected lines and found gaps in the frozen test, all now closed: user configuration, a dead line inside a frozen block, other violations on the same file, the note without a shell candidate, base text that was not itself a finding, the unchanged oracle and the sweep's exit status. It asked for a ShellCheck version and whether the table binds; Constraints and the closing clause now answer both. The bare `[[ ]]` rule was added after that read.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 3178e03; findings folded in at FOLDSHA: the adopted-base case asserts exit 0, the `&&` forms are spelled out, indentation, the final semicolon and staged against unstaged content are frozen, the claim on the smoke is explained and the receipts are named. A first read at 4222cc5, before the bare `[[ ]]` rule was added, confirmed the five corrected lines and found gaps that are also closed. The read at 3178e03 covers that rule.
 - **Path claims:** scripts/check-contract-test-gate.sh, scripts/negated-assertions-contract-smoke.sh
 
 ## Surfacing concern
@@ -56,7 +56,7 @@ Nothing stops the next one of either kind.
 | Element | Rule |
 |---|---|
 | Detector | ShellCheck's SC2251, read as bash, with no user or repository configuration file. Do not write a parser. No version floor: tested with 0.11.0, and one that rejects these options exits above 1, which is the "failing" row. |
-| Bare test | A line that starts with `[[ ` and ends with ` ]]`, apart from indentation, a final `;` and a trailing comment. In the copy given to ShellCheck each such line reads `! :`, so ShellCheck decides whether its place is one errexit ignores. A line that continues with `||`, `&&` or `\` is not one. |
+| Bare test | A line that starts with `[[ ` and ends with ` ]]`, apart from indentation, a final `;` and a trailing comment. In the copy given to ShellCheck each such line reads `! :`, so ShellCheck decides whether its place is one errexit ignores. What stands between is not examined, so `[[ a ]] && [[ b ]]` and `[[ a ]] || [[ b ]]` are bare tests: bash 3.2 ignores a failure of either half. These are not: `[[ a ]] && cmd`, which is a guard, and whose `cmd` can fail the script; `cmd && [[ b ]]`, which is ignored too but is left alone; and a line that ends in `||`, `&&` or `\`, because the command goes on below. |
 | Text judged | The whole candidate, inside and outside the frozen block, from the content the mode already reads (index or working tree). |
 | Directives | A `# shellcheck` directive in the candidate does not silence the finding. Line numbers stay those of the file. |
 | Base side | A finding counts only when the same line of text, indentation included, is not itself a finding in the file at the comparison revision, read from the old path for a rename. Text that was there but could fail does not excuse it. A new file has no base side. The existing dead lines therefore stop nobody, and need no allowlist. |
@@ -66,7 +66,7 @@ Nothing stops the next one of either kind.
 | `print` | Unchanged: same digest, nothing on stderr. |
 | ShellCheck absent or failing | The verdict is as it was before this card. One note per run on stderr, starting `contract-gate: ` and naming shellcheck, and only when a `.sh` candidate was there to judge. Exit 1 from ShellCheck means findings, not failure. |
 
-Do not edit any smoke. The existing dead lines are for the orchestrator to correct, because many sit in other cards' frozen blocks. Leave `docs/dispatch-contract.md` alone: other cards in this batch claim it. Do not add the check to `scripts/card-lint.sh`, `scripts/card-test.sh` or a skill. The gate is vendored into subscriber repositories, so it must stay one self-contained file.
+Do not edit any smoke. The frozen smoke is under Path claims because this card brings it in: it stays byte for byte as committed. The existing dead lines are for the orchestrator to correct, because many sit in other cards' frozen blocks. Leave `docs/dispatch-contract.md` alone: other cards in this batch claim it. Do not add the check to `scripts/card-lint.sh`, `scripts/card-test.sh` or a skill. The gate is vendored into subscriber repositories, so it must stay one self-contained file.
 
 ## Checks
 
@@ -86,15 +86,15 @@ Do not edit any smoke. The existing dead lines are for the orchestrator to corre
 ## Acceptance criteria
 
 1. Both seats run `bash scripts/negated-assertions-contract-smoke.sh gate` and it exits 0. It takes about a minute and a half. It runs the production gate in temporary Git repositories:
-   - for each kind, five dead places, each alone in a new smoke, are refused at the right line: top level, a loop body, an `if` body, the middle of a function, and under a directive that disables SC2251. Also a negated pipeline, two bare tests joined by `&&`, and a bare test with a trailing comment;
+   - for each kind, five dead places, each alone in a new smoke, are refused at the right line: top level, a loop body, an `if` body, the middle of a function, and under a directive that disables SC2251. Also a negated pipeline, two bare tests joined by `&&`, and a bare test with a final semicolon or a trailing comment;
    - for each kind, ten live or non-command forms are accepted: a handler on the same line, a handler on the next line, a condition, a condition over two lines, a function's last command, a one-line function, the script's last command, a here-document, quoted text and a comment. Also a bare test that guards a command;
    - a `.shellcheckrc` that disables SC2251, in the repository or the home, changes nothing;
-   - `--worktree` on an untracked smoke and `--verify-card` on a committed one refuse the same line;
+   - `--worktree` on an untracked smoke and `--verify-card` on a committed one refuse the same line. The staged gate reads the index and `--worktree` the working tree when the two differ, either way round;
    - a dead line inside a frozen block with its digest recorded is refused, and one beside a stale digest is reported with the digest violation, two in all;
-   - for each kind, a line already dead on the base is accepted when it moves and when its file is renamed, a new dead line beside it is the only one reported, and a line that could fail on the base is refused once it no longer can;
+   - for each kind, a line already dead on the base is accepted when it moves and when its file is renamed, a new dead line beside it, or the same text at another indentation, is the only one reported, and a line that could fail on the base is refused once it no longer can;
    - `print` keeps its output, and a test that is not a `.sh` file is not judged;
    - with ShellCheck absent, and with one that exits 2, two dead smokes pass with a single note, a change with no shell candidate and an unchanged named oracle bring no note, and an unmarked smoke is still refused;
-   - every smoke in `scripts/`, offered as new beside a planted line of each kind, yields one negated finding, the planted one, and bare findings only on lines of that shape. Once committed, a later edit to the smokes that have them yields none.
+   - every smoke in `scripts/`, offered as new beside a planted line of each kind, yields one negated finding, the planted one, and bare findings only on lines of that shape. The copies opt out of their cards, so nothing else can be refused. Once they are committed, a later edit to the smokes that have such lines exits 0.
 2. The verifier runs `bash scripts/negated-assertions-contract-smoke.sh` with no argument, on the host, and it exits 0 with all three groups passing. The `dashboard` and `stall` groups plant each failure that the five corrected lines guard against and require the smoke to fail with that line's own message. The `stall` group needs the process table, so the Codex worker does not run it and says so in its envelope.
 3. Both seats run the remaining green Checks one at a time, and each exits 0.
 4. The verifier runs `git diff <dispatch-base-sha> -- scripts/check-contract-test-gate.sh` with the recorded SHA. It cites the lines that implement each row of the table and confirms the usage comment states the four points of deliverable 2. It runs `git diff --name-only <dispatch-base-sha>` and confirms that only that file changed, apart from the harness's own records.
@@ -104,8 +104,8 @@ The listed cases are the whole of criterion 1, and the rows of the Constraints t
 ## Contract test
 
 - **Test file:** `scripts/negated-assertions-contract-smoke.sh`
-- **Assertions digest:** `sha256:caa2a6f86290ac9f7d8fb7ded32c0fd963a8d46567ace5df439554b45c6d5b8f`
-- **Oracle proof:** At `b7153139` on the host, the `gate` group exits 1 at `negated-dead-top-level: wanted negated command at [4] of 1, got exit 0`: the gate accepts a new smoke with a dead line. The `dashboard` and `stall` groups exit 0 there, because the five lines are already corrected; against those two smokes as they were before `fd7c0b35` both groups fail with "the smoke passes with the failure planted". The `gate` group passes against a scratch stand-in. Twenty-six faulty stand-ins, at least one for each rule, each fail at the case for that rule. For the bare kind alone, a stand-in without that rule fails at `bare-dead-top-level`.
+- **Assertions digest:** `sha256:74df446ae00fbf7f03b1088c73513505c451fc240ed0678d2263f0295d46bb73`
+- **Oracle proof:** At base `9344718b07b5c3d18eb76f948e3a3d88c8acb15e` on the host, the `gate` group exits 1 at `negated-dead-top-level: wanted negated command at [4] of 1, got exit 0`: the gate accepts a new smoke with a dead line. The `dashboard` and `stall` groups exit 0 there, because the five lines are already corrected; against those two smokes as they were before `fd7c0b35` both groups fail with "the smoke passes with the failure planted". The `gate` group passes against a scratch stand-in. Thirty-one faulty stand-ins, at least one for each rule, each fail at the case for that rule. Receipts: `mut2.log`, `equiv.py` (the 29 positions), `audit.out` and `live.log` (the audit). They are author scratch, not committed. For the bare kind alone, a stand-in without that rule fails at `bare-dead-top-level`.
 - **Residual risk:** ShellCheck does not judge `case` arms, the inside of a command substitution, a list such as `a && ! b`, or a script that never sets errexit, so a dead line there is not refused. Seven of the 142 are in `case` arms and one is in an `if` with a handler after `fi`. It does refuse a test that ends an `if` or loop body at the end of a function or script, which can fail, at least on the last pass: one of the 134 today. The author adds `|| fail` or `|| return 1`. A bare `(( ... ))` line is ignored in the same way and is not covered, because the same shape is ordinary arithmetic; five exist, in `usage-error-smoke.sh` and `verifier-attempt-cap-smoke.sh`. A second copy of a line that is already dead on the base is not reported.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, stand-in and regression rehearsal done. The parent records the cold read, both seat replays and usage before queueing.
 
