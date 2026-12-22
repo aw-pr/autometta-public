@@ -141,6 +141,25 @@ Aligned to the `auth-route-security` skill. Every dispatch goes through `op-fetc
 
 `scripts/auth-route.sh <family>` emits the `NAME=$OP_REF_NAME` pair (empty in subscription). `scripts/spawn-worker.sh` and `scripts/spawn-verifier.sh` source `op-refs.sh`, call the resolver, then `op-fetch <pairs> -- codex exec ...` / `op-fetch <pairs> -- claude -p ...`. Subscription mode still goes through `op-fetch`, so any stray `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` in the parent shell is stripped rather than silently redirecting billing. Full surface in `docs/setup.md` section 7 and `MANUAL.md` section 5.
 
+## Before starting a new batch in a build clone
+
+Before creating worktrees or freezing cards, check that the build clone is
+on a clean `dev` with no queued or active work, open fix loop, pending
+integration, live agent or tick lock. Wait for any model refresh to land
+and reach private `origin/dev`. Check that the canonical checkout agrees
+with that ref and has no pending runtime edits.
+
+In each clone being used, run `git fetch --no-tags origin dev`, then
+`git merge --ff-only origin/dev`. Verify that `git rev-parse HEAD` equals
+`git rev-parse origin/dev`. A clone with local commits can report that it
+is up to date while still pointing at a different commit. If the clone
+is ahead or has diverged, stop and account for its work. Preserve local
+refs, worktrees, holds and the clone's restricted push destination.
+
+Before cutover, compare the merged candidate's `scripts/models.sh` and
+`scripts/rates.sh` with current canonical `dev`. Investigate any change
+outside the approved batch, including changes to explicit model pins.
+
 ## Upgrading the local install (agents: read this when picking up a session)
 
 Use `autometta check-build` to check for a stale Homebrew build. It compares
