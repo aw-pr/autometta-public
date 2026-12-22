@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes a bounded shell and guidance change. Opus 5.6 checks the budget write and the unattended rule independently. Both use subscriptions.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 3673a43; findings folded in: an awake host with a quiet log passes the power check, the red-check hold starts only once the head has dispatched, the skill cases and criterion 8 cover the conditions they missed, and a cap at or below its counter draws a warning.
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at 3673a43; findings folded in at 1aeb55b5: an awake host with a quiet log passes the power check, the red-check hold starts only once the head has dispatched, the skill cases and criterion 8 cover the conditions they missed, and a cap at or below its counter draws a warning.
 - **Dispatch:** serial
 - **Depends on:** 368-wake-delivery-gaps
 - **Scope:** bin/autometta, scripts/budget.sh, scripts/hold.sh, skills/yolo/SKILL.md, MANUAL.md, scripts/cap-and-hold-verbs-contract-smoke.sh
