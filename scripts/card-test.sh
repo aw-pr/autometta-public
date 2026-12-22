@@ -346,7 +346,20 @@ def matches_gap(cause, command, witness):
     return not separator or re.fullmatch(panel_failure, followup) is not None
 
 
-def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_cause=None, host_pass=False):
+def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_cause=None, host_pass=False,
+           grants=(), record_result=record):
+    criterion = colour is None
+
+    def report(status, reason, *, dependency_failure=False):
+        if criterion:
+            reason = f"{command}: {reason}"
+            if status == "FAIL":
+                if not dependency_failure:
+                    reason += "; add this command to Checks"
+                for field in grants:
+                    reason += f"; replay sandbox does not grant {field}"
+        record_result(status, check, reason)
+
     try:
         with checkout() as (clone, local_env):
             deadline = time.monotonic() + args.timeout
@@ -377,8 +390,7 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
                 elif os.access(path, os.X_OK):
                     argv = [str(path)]
                 else:
-                    record("WARN", check,
-                           f"{test_file} has no replay runner (only .sh, .py or an executable file are run); "
+                    report("WARN", f"{test_file} has no replay runner (only .sh, .py or an executable file are run); "
                            "its red proof rests on the card's red Checks")
                     return
             else:
@@ -408,40 +420,41 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
         if rc == 127 and absence:
             executable, marker = absence
             if marker in detail.splitlines():
-                record("GAP", check, f"top-level executable {executable} absent "
+                report("GAP", f"top-level executable {executable} absent "
                        f"(exit 127, declared seat gap: {gap_cause})")
                 return
         if rc in (126, 127) or rc < 0:
             with replay_phase("wait", runner):
                 raise ReplayError(f"could not complete command (exit {rc}): {detail}")
-        matched = (rc == 0) == (colour == "green")
-        reason = f"expected {colour}, exit {rc}"
+        matched = (rc == 0) == (colour in ("green", None))
+        reason = f"exit {rc}" if criterion else f"expected {colour}, exit {rc}"
         if not matched and detail:
             reason += f": {detail}"
         if sandbox and not matched and rc == 1 and matches_tmux_refusal(witness):
             reason += " (sandbox red is the tmux socket refusal, not the assertion)"
         if matched:
-            record("PASS", check, reason)
+            report("PASS", reason)
         elif sandbox and colour == "green" and host_pass and rc == 1 and matches_gap(gap_cause, command, witness):
-            record("GAP", check, f"{reason} (declared seat gap: {gap_cause})")
+            report("GAP", f"{reason} (declared seat gap: {gap_cause})")
         else:
-            record("FAIL", check, reason)
+            report("FAIL", reason)
     except ImplicitDependenciesUnavailable as exc:
-        record("WARN", check, str(exc))
+        report("WARN", str(exc))
     except (ReplayError, OSError) as exc:
         reason = str(exc)
+        phase = None
         if hasattr(exc, "replay_phase"):
             phase, executable = exc.replay_phase
             reason = f"{phase} phase, executable {executable}: {reason}"
-        record("FAIL", check, reason)
+        report("FAIL", reason, dependency_failure=phase == "dependencies")
 
 
-def codex_seat(plan):
+def seat_families(plan):
     families = subprocess.run(
         ["bash", "-c", 'source "$1"; agent_family_for_identity "$2"; agent_family_for_identity "$3"',
          "card-test", str(scripts / "models.sh"), plan["worker"] or "", plan["verifier"] or ""],
         check=True, capture_output=True, text=True, env=env)
-    return "codex" in families.stdout.splitlines()
+    return families.stdout.splitlines()
 
 
 def check_inputs(rows):
@@ -565,6 +578,29 @@ def run_checks(checks, *, sandbox=False, seat_gaps=(), host_passes=()):
                    host_pass=f"check-{number}" in host_passes)
 
 
+def run_criterion_commands(commands, grants):
+    if "Requires GUI" in grants:
+        record("WARN", "criterion-commands", "Requires GUI: verifier seat is unsandboxed; not replayed: "
+               + " | ".join(row["command"] for row in commands))
+        return
+
+    # Keep the criterion rows together so a launcher refusal leaves only the
+    # existing sandbox WARN, even if earlier spans were nonliteral.
+    rows = []
+
+    def collect(status, check, reason):
+        rows.append((status, check, reason))
+
+    for row in commands:
+        check, command = row["check"], row["command"]
+        if not row["literal"]:
+            collect("WARN", check, f"{command}: not replayed (nonliteral command)")
+        else:
+            replay(check, None, command, sandbox=True, grants=grants, record_result=collect)
+    for status, check, reason in rows:
+        record(status, check, reason)
+
+
 def check_card():
     blob = git(repo, "cat-file", "blob", f"{base}:{relative}") if base else None
     if not blob or blob.returncode or blob.stdout != card_bytes:
@@ -582,10 +618,15 @@ def check_card():
     else:
         record("WARN", "frozen-test", "no frozen test named")
     run_checks(checks, seat_gaps=plan["seat_gaps"])
-    if checks and codex_seat(plan):
-        host_passes = {row["check"] for row in results if row["status"] == "PASS"}
+    commands = plan["criterion_commands"]
+    if checks or commands:
+        worker_family, verifier_family = seat_families(plan)
         try:
-            run_checks(checks, sandbox=True, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
+            if checks and "codex" in (worker_family, verifier_family):
+                host_passes = {row["check"] for row in results if row["status"] == "PASS"}
+                run_checks(checks, sandbox=True, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
+            if commands and verifier_family == "codex":
+                run_criterion_commands(commands, plan["requires_fields"])
         except SandboxUnavailable as exc:
             record("WARN", "sandbox", str(exc))
     check_inputs(plan["inputs"])

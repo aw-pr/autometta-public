@@ -404,6 +404,44 @@ seat is Codex, the command also runs under the workspace sandbox. An
 unavailable sandbox earns a WARN. Each check has a 600-second timeout,
 adjustable with `--timeout SECS`.
 
+For a Codex verifier, card-test also replays commands named in the numbered
+acceptance criteria, after the Checks rows and before checking input symbols.
+It reads inline code spans, including wrapped spans and nested bullets, and
+skips the preamble, fenced blocks, HTML comments and declared Operator criteria.
+Assign operator criteria using a single Metadata line with comma-separated
+positive integers without leading zeroes.
+A command starts with a recognised runner (`bash`, `sh`, `zsh`, `python`,
+`python3`, `node`, `npm`, `npx`, `pnpm`, `yarn`, `pytest`, `make`, `swift`,
+`cargo`, `go`, `uv`, `deno`, `bun`, `ruby` or `perl`) followed by another word,
+or a relative path containing `/` to an executable inside the repository, with
+an additional word unless the path starts with `./`. Leading environment
+assignments are allowed. Commands already named in Checks or picked from
+another span are skipped after trimming and normalising wrapped spans.
+
+Each picked command runs once in its own disposable clone under the same
+`:workspace` sandbox as the sandbox Checks, with the same dependency preparation
+and timeout. Only a Checks row authorises a host run. The receipt names the
+extra rows `criterion-N-command-M`, with N the criterion number and M the
+command's position among the picked commands of that criterion. Exit zero is
+PASS. Placeholders (angle-bracket words, `…` or `...` without a preceding `/`)
+and shell expansions of named variables other than `HOME`, `PWD`,
+`TMPDIR` and `PATH` earn WARN and are skipped. Single-quoted or escaped literal
+variables and command substitutions such as `$(mktemp -d)` are allowed.
+An unavailable implicit dependency copy earns WARN. A declared dependency
+copy failure, a command failure or a timeout earns FAIL. Criterion commands
+have no declared colour and cannot earn GAP. Answer a command FAIL by adding
+the command to Checks with its expected colour, including red for a command
+expected to fail on the base.
+
+A non-Codex verifier has no criterion rows. If the card requires GUI access,
+the unsandboxed verifier seat earns a single `criterion-commands` WARN listing
+the commands that were skipped. Requires network and Requires agent home still
+use the workspace replay sandbox and any FAIL names the requested grants that
+the replay does not provide. These three fields use the dispatch truth values
+`true`, `True`, `TRUE`, `yes` and `1` exactly, taking the untrimmed value from
+the first line matching each field's label. An unavailable launcher earns the
+existing `sandbox` WARN and skips the criterion rows.
+
 Read the results in order. A FAIL gives exit 1. The receipt at
 `state/card-tests/<stage-id>.json` records the card hash and base commit.
 Queue insertion warns when the receipt is missing, unreadable, stale or

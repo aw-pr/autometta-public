@@ -23,7 +23,9 @@ python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$sc
 import importlib.util
 import json
 import os
+from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 
@@ -150,7 +152,7 @@ def outside_fences(lines):
     return result
 
 
-def inline_code_spans(text):
+def inline_code_spans(text, *, skip_unmatched=False):
     spans = []
     position = 0
     while position < len(text):
@@ -173,8 +175,166 @@ def inline_code_spans(text):
                 break
             cursor = close_end
         if cursor >= len(text) and (not spans or spans[-1][0] != start):
-            break
+            if not skip_unmatched:
+                break
+            position = start + len(delimiter)
     return spans
+
+
+def criterion_items(lines):
+    in_criteria = False
+    fence = ""
+    comment = False
+    number = None
+    body = []
+    for line in lines:
+        if fence:
+            if re.fullmatch(rf"{fence[0]}{{{len(fence)},}}", line.strip()):
+                fence = ""
+            continue
+        if not comment and (marker := re.match(r"[ \t]*(`{3,}|~{3,})", line)):
+            fence = marker[1]
+            continue
+        visible = []
+        while line:
+            marker = "-->" if comment else "<!--"
+            before, found, line = line.partition(marker)
+            if not comment:
+                visible.append(before)
+            if found:
+                comment = not comment
+        line = "".join(visible)
+        if line.startswith(("# ", "## ")):
+            if number is not None:
+                yield number, "\n".join(body)
+                number = None
+                body = []
+            in_criteria = line.startswith("## Acceptance criteria")
+        elif in_criteria:
+            item = re.match(r"^([0-9]+)\. (.*)", line)
+            if item:
+                if number is not None:
+                    yield number, "\n".join(body)
+                number, first_line = item.groups()
+                body = [first_line]
+            elif number is not None:
+                body.append(line)
+    if number is not None:
+        yield number, "\n".join(body)
+
+
+shell_operators = set(";|&<>()")
+named_variable = re.compile(r"\$(?:\{[#!]?)?([A-Za-z_][A-Za-z0-9_]*)")
+criterion_runners = set("bash sh zsh python python3 node npm npx pnpm yarn pytest make swift cargo go uv deno bun ruby perl".split())
+replay_variables = {"HOME", "PWD", "TMPDIR", "PATH"}
+
+
+def shell_tokens(command):
+    # Keep assignment words intact, including substitutions nested inside quotes.
+    # Only lexical inspection is needed; nothing is expanded here.
+    position = 0
+    while position < len(command):
+        character = command[position]
+        if character.isspace():
+            position += 1
+            continue
+        if character == "#":
+            break
+        if character in shell_operators:
+            yield character, set()
+            position += 1
+            continue
+        start = position
+        quote = ""
+        substitutions = []
+        variables = set()
+        while position < len(command):
+            character = command[position]
+            if not quote and not substitutions and (character.isspace() or character in shell_operators):
+                break
+            if quote == "'":
+                if character == quote:
+                    quote = ""
+            elif character == "\\":
+                position += 2
+                continue
+            elif command.startswith("$(", position):
+                substitutions.append((")", quote))
+                quote = ""
+                position += 2
+                continue
+            elif character == "$" and (variable := named_variable.match(command, position)):
+                variables.add(variable[1])
+            elif not quote and substitutions and character == substitutions[-1][0]:
+                _, quote = substitutions.pop()
+            elif character == "`":
+                substitutions.append(("`", quote))
+                quote = ""
+            elif not quote and substitutions and character == "(":
+                substitutions.append((")", quote))
+            elif character == quote:
+                quote = ""
+            elif not quote and character in "'\"":
+                quote = character
+            position += 1
+        yield command[start:position], variables
+
+
+def is_criterion_command(tokens, root):
+    words = iter(tokens)
+    for word, _ in words:
+        if not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word):
+            break
+    else:
+        return False
+    try:
+        first, = shlex.split(word)
+    except ValueError:
+        return False
+    has_following_word = any(word not in shell_operators for word, _ in words)
+    if first in criterion_runners:
+        return has_following_word
+    if "/" not in first or first.startswith(("/", "~")):
+        return False
+    if not has_following_word and not first.startswith("./"):
+        return False
+    try:
+        path = os.path.realpath(os.path.join(root, first))
+        return inside(root, path) and os.path.isfile(path) and os.access(path, os.X_OK)
+    except (OSError, ValueError):
+        return False
+
+
+def criterion_commands(lines, checks, root, card_path):
+    seen = {command.strip() for _, command, *_ in checks}
+    operator = set(reassessment.operator_criteria(Path(card_path)))
+    counts = {}
+    for number, body in criterion_items(lines):
+        if number in operator:
+            continue
+        for _, _, _, content in inline_code_spans(body, skip_unmatched=True):
+            command = re.sub(r"\s*\n\s*", " ", content).strip()
+            if command in seen:
+                continue
+            tokens = list(shell_tokens(command))
+            if not is_criterion_command(tokens, root):
+                continue
+            seen.add(command)
+            counts[number] = counts.get(number, 0) + 1
+            placeholder = re.search(r"<[^<>\s]+>|\u2026|(?<!/)\.\.\.", command)
+            literal = not placeholder and all(variables <= replay_variables for _, variables in tokens)
+            yield dict(check=f"criterion-{number}-command-{counts[number]}", command=command,
+                       literal=literal)
+
+
+def requires_fields(lines):
+    enabled = []
+    for field in ("Requires GUI", "Requires network", "Requires agent home"):
+        label = f"- **{field}:** "
+        value = next((line[len(label):] for line in lines if line.startswith(label)), "")
+        if value in ("true", "True", "TRUE", "yes", "1"):
+            enabled.append(field)
+    return enabled
 
 
 def without_inline_code(text):
@@ -638,7 +798,7 @@ def lint_card(argument):
         findings.append(("contract-test", contract_finding))
     findings.extend(claimed_owner_findings(claims_value, root, test_file))
 
-    return findings, {
+    plan = {
         "checks": checks,
         "seat_gaps": seat_gaps,
         "worker": metadata_value(metadata, "Worker"),
@@ -646,6 +806,10 @@ def lint_card(argument):
         "test_file": test_file,
         "inputs": outside_fences(inputs or []),
     }
+    if json_output:
+        plan["criterion_commands"] = list(criterion_commands(lines, checks, root, card_path))
+        plan["requires_fields"] = requires_fields(lines)
+    return findings, plan
 
 
 any_findings = False
