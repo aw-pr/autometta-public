@@ -95,6 +95,19 @@ def side(repo, name, subject):
     git(repo, "checkout", "-q", "dev")
 
 
+BORN = {}
+
+
+def files(repo):
+    return {str(path): path.read_bytes() for path in Path(repo).rglob("*") if path.is_file()}
+
+
+def card(repo, stage, rebriefs=0):
+    path = Path(repo) / "stage-cards" / f"{stage}.md"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f"# Stage card: {stage}\n" + "\n## Re-brief\n\nAmended.\n" * rebriefs)
+
+
 def clones():
     here, there = scratch / "here", scratch / "there"
     if here.exists():
@@ -115,6 +128,11 @@ def clones():
     commit(here, "25-amended: referee round 1 (amend)", "Autometta-Referee: Referee <referee@local>")
     commit(here, "25-amended: referee round 2 (amend)", "Autometta-Referee: Referee <referee@local>")
     land(here, "25-amended", "2 attempts, 2 fixer rounds")
+    card(here, "20-clean")
+    card(here, "26-rebriefed", rebriefs=1)
+    git(here, "add", "stage-cards")
+    commit(here, "26-rebriefed: phat-controller re-brief citing abc123")
+    land(here, "26-rebriefed", "1 attempt")
     git(scratch, "clone", "-q", str(here), str(there))
     # What only the clone that ran the stages holds.
     side(here, "wip/19-legacy-attempt-1", "wip(19-legacy): attempt 1, verifier FAIL")
@@ -122,12 +140,16 @@ def clones():
     side(here, "wip/23-reverified-attempt-1", "wip(23-reverified): attempt 1, verifier FAIL")
     side(here, "side/20", "20-clean: referee round 1 (correct)")
     side(here, "side/25", "25-amended: referee round 3 (correct)")
+    side(here, "side/20-again", "20-clean: phat-controller re-brief citing abc123")
+    card(here, "20-clean", rebriefs=2)
+    card(there, "26-rebriefed")
     ledger(here, "20-clean", *started("worker", "verifier", "verifier"), verdict("PASS"))
     ledger(here, "21-fixed", *started("worker", "verifier"), verdict("FAIL", "implementation"),
            dict(event="fixer_round", round=1), *started("verifier"), verdict("PASS"))
     ledger(here, "22-again", *started("worker", "verifier"), verdict("PASS"))
     ledger(here, "23-reverified", *started("worker", "verifier"), verdict("FAIL", "environment"),
            dict(event="referee_dispatched", round=1), *started("verifier"), verdict("PASS"))
+    BORN.update({here: files(here), there: files(there)})
     return here, there
 
 
@@ -139,7 +161,8 @@ def stages(repo):
     return {row["stage_id"]: row for row in json.loads(first(repo, "--json"))["stages"]}
 
 
-LANDING = ("20-clean", "21-fixed", "22-again", "23-reverified", "24-corrected", "25-amended")
+LANDING = ("20-clean", "21-fixed", "22-again", "23-reverified", "24-corrected", "25-amended",
+           "26-rebriefed")
 
 
 def agree():
@@ -160,7 +183,11 @@ def from_landing():
         "23-reverified": (0, 0, 0, True),
         "24-corrected": (0, 0, 1, False),
         "25-amended": (1, 2, 2, False),
+        "26-rebriefed": (0, 0, 0, False),
     }
+    for stage, expected in (("20-clean", (0, 0)), ("26-rebriefed", (1, 1))):
+        got = (rows[stage]["rebriefs"], rows[stage]["controller_rebriefs"])
+        check(got == expected, f"{stage} re-briefs read {got} at its landing, expected {expected}")
     for stage, expected in want.items():
         row = rows[stage]
         got = tuple(row.get(k) for k in ("wip_attempts", "fixer_rounds", "referee_changes", "first_attempt_clean"))
@@ -197,7 +224,7 @@ def table():
     ours, theirs = first(here).splitlines(), first(there).splitlines()
     check(ours[0] == "stage_id\tlanded_commit\twip_attempts\trebriefs\tcontroller_rebriefs\tfirst_attempt_clean",
           "the column header changed")
-    common = "judged from the landing commit: 2 of 6 clean (33%)"
+    common = "judged from the landing commit: 2 of 7 clean (29%)"
     counts = "landing commits record: 2 stages with a fixer round, 2 with a referee change, 2 with a further worker attempt"
     for lines in (ours, theirs):
         for line in (common, counts):
@@ -209,7 +236,7 @@ def table():
     check(theirs.count("this checkout only: 0 stages with an attempt ledger, 0 needed another verifier, 0 a referee") == 1,
           "a clone with no ledgers does not say so")
     since = first(here, "--since", "24").splitlines()
-    check("judged from the landing commit: 0 of 2 clean (0%)" in since, "--since does not restrict the landing line")
+    check("judged from the landing commit: 0 of 3 clean (0%)" in since, "--since does not restrict the landing line")
     check("judged from local wip/ refs: 0 of 0 clean (n/a)" in since, "--since does not restrict the wip line")
 
 
@@ -237,6 +264,7 @@ def subscriber(name, statuses, rows, ledgers=(), enabled=True):
     (repo / "state" / "cost-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
     for stage, *events in ledgers:
         ledger(repo, stage, *events)
+    BORN[repo] = files(repo)
     return repo
 
 
@@ -249,8 +277,10 @@ def batch():
     return subscriber("batch", {
         "30-fixed": done, "31-reverified": done, "32-aborted": done, "33-clean": done, "34-old": done,
         "35-open": "verifier_failed", "36-mixed": done, "37-bare": done, "38-unrecorded": done,
-        "39-refused": done, "40-edge": done,
+        "39-refused": done, "40-edge": done, "41-mismatched": done,
     }, [
+        cost("41-mismatched", "worker", 29, 1000), cost("41-mismatched", "verifier", 30, 2, "fail"),
+        cost("41-mismatched", "verifier", 31, 8000),
         cost("34-old", "worker", 0, 1, base=OLD), cost("34-old", "verifier", 1, 1, "fail", base=OLD),
         cost("34-old", "verifier", 2, 1, base=OLD),
         cost("40-edge", "worker", 0, 1, base=OLD), cost("40-edge", "verifier", 0, 5, "fail", base=EDGE),
@@ -279,6 +309,7 @@ def batch():
         ("36-mixed", verdict("FAIL", "oracle", "card"), verdict("FAIL", "card"), verdict("PASS")),
         ("37-bare", verdict("FAIL", failed=None), verdict("PASS")),
         ("40-edge", verdict("FAIL", "implementation"), verdict("PASS")),
+        ("41-mismatched", verdict("FAIL", "implementation"), verdict("FAIL", "implementation"), verdict("PASS")),
     ])
 
 
@@ -318,6 +349,10 @@ def classes():
     check(rows["36-mixed"]["extra_tokens"] == 1030, "36-mixed does not count its first worker attempt")
     check(rows["37-bare"]["failures"] == [fail("unclassified")], "a FAIL with no class is not unclassified")
     check(rows["38-unrecorded"]["failures"] == [fail("unrecorded")], "a FAIL with no ledger is not unrecorded")
+    check(rows["41-mismatched"]["failures"] == [fail("unrecorded")],
+          "a ledger with more FAIL verdicts than failed rows is matched anyway")
+    unread = {stage: row.get("unread_rows") for stage, row in rows.items()}
+    check(unread == {stage: int(stage == "38-unrecorded") for stage in rows}, f"unread_rows reads {unread}")
 
 
 def scope():
@@ -327,7 +362,7 @@ def scope():
         check(stage not in rows, f"{stage} {why} and is listed as recovered")
     check("40-edge" in rows, "a failure at the first second of the window is left out")
     order = [row["id"] for row in payload["recovered_stages"]]
-    check(order == ["39-refused", "38-unrecorded", "37-bare", "36-mixed", "32-aborted", "31-reverified",
+    check(order == ["41-mismatched", "39-refused", "38-unrecorded", "37-bare", "36-mixed", "32-aborted", "31-reverified",
                     "30-fixed", "40-edge"], f"not newest first: {order}")
     check(rows["30-fixed"]["event_at"] == stamp(2), "event_at is not the last extra dispatch")
     check([row["id"] for row in payload["stage_failures"]] == ["35-open"], "stage_failures changed")
@@ -351,9 +386,9 @@ def text():
     }
     for stage, expected in want.items():
         check(row.get(stage) == expected, f"{stage} prints {row.get(stage)!r}, expected {expected!r}")
-    check("Failed verdicts by cause: card 1, card+oracle 1, environment 1, implementation 2, unclassified 1, unrecorded 1" in lines,
+    check("Failed verdicts by cause: card 1, card+oracle 1, environment 1, implementation 2, unclassified 1, unrecorded 2" in lines,
           "the causes are not totalled")
-    check("Total tokens spent on recovered failures (6d): 1649+" in lines, "the extra spend is not totalled")
+    check("Total tokens spent on recovered failures (6d): 1651+" in lines, "the extra spend is not totalled")
     check("Total tokens lost (6d): 500" in lines, "the lost total changed")
 
 
@@ -370,8 +405,8 @@ def none():
 
 def fleet():
     batch()
-    rows = [cost("60-fixed", "worker", 0, 10), cost("60-fixed", "verifier", 30, 5, "fail"),
-            cost("60-fixed", "verifier", 31, 10)]
+    rows = [cost("60-fixed", "worker", 0, 10), cost("60-fixed", "verifier", 40, 5, "fail"),
+            cost("60-fixed", "verifier", 41, 10)]
     events = [("60-fixed", verdict("FAIL", "oracle"), verdict("PASS"))]
     subscriber("second", {"60-fixed": "completed"}, rows, events)
     subscriber("disabled", {"60-fixed": "completed"}, rows, events, enabled=False)
@@ -380,12 +415,27 @@ def fleet():
     check(("second", "60-fixed") in got and ("batch", "30-fixed") in got, f"the fleet view lacks a repo: {got}")
     check(not any(repo == "disabled" for repo, _ in got), "the fleet view reads a disabled repo")
     check(got[0] == ("second", "60-fixed"), "the fleet view is not newest first across repos")
-    line = f"  second 60-fixed verifier fail (oracle) fixer:0 referee:0 tokens:5 {stamp(30)}"
+    line = f"  second 60-fixed verifier fail (oracle) fixer:0 referee:0 tokens:5 {stamp(40)}"
     check(line.split() in [text.split() for text in failures("--fleet").splitlines()], "the fleet row has no repo column")
 
 
+def read_only():
+    fleet()
+    for repo in clones():
+        first(repo, "--json")
+        first(repo)
+    recovered(batch())
+    failures(batch())
+    check(len(BORN) == 5 + ("quiet" in {repo.name for repo in BORN}), "the fixture lost a repo")
+    for repo, before in BORN.items():
+        after = files(repo)
+        changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+        check(not changed, f"a report wrote in a repo: {changed}")
+
+
 CASES = dict(agree=agree, from_landing=from_landing, legacy=legacy, local=local, table=table, shapes=shapes,
-             classes=classes, scope=scope, text=text, none=none, fleet=fleet)
+             classes=classes, scope=scope, text=text, none=none, fleet=fleet,
+             read_only=read_only)
 wrong = 0
 for name in chosen or CASES:
     try:
