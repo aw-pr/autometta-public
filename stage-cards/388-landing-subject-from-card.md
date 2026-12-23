@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium for one removed read, three sentences and listed test lines. Opus 5.6 independently checks that no other subject moves.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at 7749133f; findings folded in at 7a025867: both amendment notes are given word for word and `owners` checks all of each, and card 216's note supersedes that card's own definition of the landing subject.
 
 ## Surfacing concern
 
