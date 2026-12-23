@@ -66,6 +66,24 @@ def case_claude_launch():
             f"{DOC}: the Claude launch lost its form: {line}")
 
 
+def case_each_family_resolves_its_own_pairs():
+    """Each launch in the manual block uses pairs resolved for its own family."""
+    blocks = [block for block in re.findall(r"(?ms)^```sh\n(.*?)^```", read(DOC)) if "op-fetch" in block and re.search(r"\bclaude -p\b", block)]
+    require(len(blocks) == 1, f"{DOC}: expected one block with the manual launches, found {len(blocks)}")
+    resolved, launched = None, []
+    for line in blocks[0].replace("\\\n", " ").splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        pairs = re.match(r'\s*auth_pairs="\$\(REPO_ROOT="?\$repo"? scripts/auth-route\.sh (codex|claude)\)"', line)
+        if pairs:
+            resolved = pairs[1]
+        launch = re.search(r"\bop-fetch \$auth_pairs\b.*?-- +(codex exec|claude -p)\b", line)
+        if launch:
+            launched.append(launch[1])
+            require(resolved == launch[1].split()[0], f"{DOC}: the {launch[1]} launch uses auth pairs resolved for {resolved}")
+    require(launched == ["codex exec", "claude -p"], f"{DOC}: the manual block launches {launched}")
+
+
 def case_graph_reset():
     row = line_with(GRAPH, "| Nothing dispatches at all |")
     scoped(GRAPH, row)
