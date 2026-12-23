@@ -48,7 +48,7 @@ class Repo:
         if owner != CARD:
             self.put(owner, f"## Contract test\n\n- **Test file:** {path}\n- **Assertions digest:** `{self.digest[path]}`\n")
 
-    def lint(self, claims, checks, field="Path claims", own="test 2 = 2"):
+    def lint(self, claims, checks, field="Path claims", own="test 2 = 2", plain=False):
         self.frozen(OWN, CARD, own)
         depends = "- **Depends on:** 40-before\n" if field == "Scope" else ""
         rows = "".join(f"- green: {check}\n" for check in checks)
@@ -102,12 +102,15 @@ None.
 - **Worker wall-clock:** 10 minutes
 - **Verifier wall-clock:** 10 minutes
 """)
+        if plain:
+            return subprocess.run([lint, CARD], cwd=self.path, env=self.env, capture_output=True, text=True)
         result = subprocess.run([lint, "--strict", "--json", CARD], cwd=self.path, env=self.env,
                                 capture_output=True, text=True)
         if (self.path.parent / "executed").exists():
             fail("lint ran a test it was reading")
         try:
-            findings = json.loads(result.stdout)["findings"]
+            self.plan = json.loads(result.stdout)
+            findings = self.plan["findings"]
         except (ValueError, KeyError):
             fail(f"no plan from lint: {result.stderr.strip()[:200]}")
         if (result.returncode == 0) != (not findings):
@@ -132,6 +135,21 @@ RUN = [f"bash {AMENDED}"]
 def missed(repo):
     # Card 364: neither its author, its cold reader nor its verifier looked.
     refused("a pin the card does not mention", repo.lint(AMEND, RUN), (PIN, AMENDED, PIN_CARD, "Checks"))
+    clean("the complete card", repo.lint(AMEND + [PIN, PIN_CARD], RUN + [f"bash {PIN}"]))
+
+def shared(repo):
+    # One file pins two amended tests: one finding that names both and all it lacks.
+    repo.frozen(FAR, FAR_CARD, "test 4 = 4")
+    repo.frozen(PIN, PIN_CARD, f"expected={repo.digest[AMENDED]}", outside=f"other={repo.digest[FAR]}")
+    both, run = AMEND + [FAR, FAR_CARD], RUN + [f"bash {FAR}"]
+    refused("one pin of two amended tests", repo.lint(both, run), (PIN, AMENDED, FAR, PIN_CARD, "Checks"))
+    clean("the complete card", repo.lint(both + [PIN, PIN_CARD], run + [f"bash {PIN}"]))
+
+def advisory(repo):
+    done = repo.lint(AMEND, RUN, plain=True)
+    lines = [line for line in (done.stdout + done.stderr).splitlines() if "digest-pins" in line]
+    if done.returncode or len(lines) != 1 or "WARN" not in lines[0] or PIN not in lines[0]:
+        fail(f"without --strict: exit {done.returncode}, want 0 and one WARN naming {PIN}: {lines}")
 
 def half(repo):
     pin = [PIN, PIN_CARD]
@@ -163,10 +181,26 @@ def helper(repo):
     repo.put(HELPER, repo.digest[AMENDED] + "\n")
     refused("a pin in a file that is no test", repo.lint(AMEND, RUN), (HELPER, AMENDED))
     clean("claimed through its directory", repo.lint(AMEND + ["scripts/lib/"], RUN))
+    repo.frozen(PIN, PIN_CARD, f"expected={repo.digest[AMENDED]}")
+    (repo.path / HELPER).unlink()
+    clean("a test and its owner claimed through theirs",
+          repo.lint([AMENDED, "scripts", "stage-cards/"], RUN + [f"bash {PIN}"]))
 
 def not_amending(repo):
     clean("the smoke is claimed, its owner card is not", repo.lint([AMENDED], RUN))
     clean("the owner card is claimed, its smoke is not", repo.lint([AMENDED_CARD], []))
+
+def skipped(repo):
+    (repo.path / PIN).unlink()
+    repo.put("docs/note.md", repo.digest[AMENDED] + "\n")
+    (repo.path / "scripts/link.txt").symlink_to("../docs/note.md")
+    repo.put("scripts/locked.txt", repo.digest[AMENDED] + "\n")
+    (repo.path / "scripts/locked.txt").chmod(0)
+    clean("a symlink and an unreadable file", repo.lint(AMEND, RUN))
+    want = {"checks", "criterion_commands", "findings", "host_access", "inputs", "notes", "requires_fields",
+            "seat_gaps", "test_file", "verifier", "worker"}
+    if not want <= set(repo.plan):
+        fail(f"the plan lost a key: {sorted(repo.plan)}")
 
 def records(repo):
     (repo.path / PIN).unlink()
@@ -175,7 +209,7 @@ def records(repo):
     clean("a card and a document that record the digest", repo.lint(AMEND, RUN))
     clean("the card's own test", repo.lint(AMEND, RUN, own=f"before={repo.digest[AMENDED]}"))
 
-cases = [missed, half, scope_line, in_turn, outside_block, helper, not_amending, records]
+cases = [missed, shared, advisory, half, scope_line, in_turn, outside_block, helper, not_amending, skipped, records]
 chosen = sys.argv[2:] or [entry.__name__ for entry in cases]
 for name in chosen:
     case = name
