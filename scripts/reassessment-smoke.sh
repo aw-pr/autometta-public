@@ -29,7 +29,7 @@ fixture() {
   git -C "$repo" config user.email fixture@local
   mkdir -p "$repo"/{stage-cards,state/{verifiers,envelopes,logs}} "$repo/state/uat/$stage"
   printf '/state\n' >"$repo/.gitignore"
-  printf '# Successor fixture\n' >"$repo/stage-cards/$next.md"
+  printf '# Successor fixture\n\n- **Worker:** Claude Opus 5 <claude-opus-5@local>\n- **Verifier:** Claude Opus 5 <claude-opus-5@local>\n' >"$repo/stage-cards/$next.md"
   printf '# Stage card 99\n\n## Metadata\n\n- **Orchestrator:** Fixture <owner@local>\n- **Recovery attempt:** 1\n- **Recovery attempts:** 3\n\n## Acceptance criteria\n\n1. Show the result.\n' >"$card"
   if [[ "${1:-}" == oracle ]]; then
     local marker=AUTOMETTA-CONTRACT-
@@ -61,9 +61,9 @@ fixture() {
 }
 assert_landing() {
   local candidate="$1"
-  [[ "$(git -C "$repo" rev-parse dev)" != "$candidate" ]]
-  [[ "$(git -C "$repo" show -s --format=%P dev)" == "$base" ]]
-  [[ "$(git -C "$repo" rev-parse "wip/$stage-attempt-1")" == "$wip" ]]
+  [[ "$(git -C "$repo" rev-parse dev)" != "$candidate" ]] || { echo "FAIL: the candidate itself became dev's head" >&2; exit 1; }
+  [[ "$(git -C "$repo" show -s --format=%P dev)" == "$base" ]] || { echo "FAIL: the landing is not one commit on the base" >&2; exit 1; }
+  [[ "$(git -C "$repo" rev-parse "wip/$stage-attempt-1")" == "$wip" ]] || { echo "FAIL: the landing moved the preserved branch" >&2; exit 1; }
   git -C "$repo" diff --exit-code "$candidate" dev -- . ':(exclude)memory/facts.jsonl'
 }
 plan() {
@@ -87,7 +87,7 @@ jq -e --arg report "state/verifiers/$stage.json" '
   .verifier_report == $report and .failed_criteria[0].evidence == "missing evidence"
 ' "$decision" >/dev/null
 claim="$repo/state/repair-claims/$stage.json"
-[[ ! -e "$claim" ]]
+[[ ! -e "$claim" ]] || { echo "FAIL: a claim exists before anyone made one" >&2; exit 1; }
 activity() {
   local action="$1"
   shift
@@ -115,7 +115,7 @@ refuse "$dir/requeue-stage.sh" --worktree-only "$repo" "$stage"
 export AUTOMETTA_REPAIR_SESSION="$winner"
 activity fixing
 mkdir -p "$AUTOMETTA_HOME/escalations/pending"
-[[ ! -e "$queue/pending" ]]
+[[ ! -e "$queue/pending" ]] || { echo "FAIL: a repair activity asked for a tick" >&2; exit 1; }
 printf 'repo: "%s"\nstage: "%s"\nkind: "verifier_failed"\ncreated: "2026-01-01T00:01:01Z"\n' "$repo" "$stage" >"$AUTOMETTA_HOME/escalations/pending/episode.md"
 printf '{"families":{}}\n' >"$tmp/quota.json"
 fleet() { "$dir/fleet-watch.sh" --json --quota-json "$tmp/quota.json"; }
@@ -126,7 +126,7 @@ fleet | jq -e --arg id "$stage" '.repos[0].repair_activity[$id].phase=="fixing" 
 "$dir/aggregate-dashboard.sh" --only "$repo" --out-dir "$tmp/dash" >/dev/null
 jq -e '.repos[0].stages[0] | .status=="verifier_failed" and .repair_activity.phase=="fixing"' "$tmp/dash/data.json" >/dev/null
 "$dir/reap-worktrees.sh" "$repo" >/dev/null
-[[ -f "$work/output" ]]
+[[ -f "$work/output" ]] || { echo "FAIL: the reaper removed a worktree under repair" >&2; exit 1; }
 yq -i -o=json '.expires_at=1' "$claim"
 fleet | jq -e 'any(.signals[]; .signal=="repair-unattended")' >/dev/null
 refuse activity fixing
@@ -134,8 +134,8 @@ export AUTOMETTA_REPAIR_SESSION="$other"
 activity takeover Successor
 AUTOMETTA_REPAIR_SESSION="$winner" refuse activity release
 activity release
-[[ ! -e "$claim" && -f "$AUTOMETTA_HOME/escalations/pending/episode.md" ]]
-[[ "$(shasum "$yaml" "$report" "$repo/state/budget.json")" == "$before" ]]
+[[ ! -e "$claim" && -f "$AUTOMETTA_HOME/escalations/pending/episode.md" ]] || { echo "FAIL: releasing a claim left it, or removed the escalation" >&2; exit 1; }
+[[ "$(shasum "$yaml" "$report" "$repo/state/budget.json")" == "$before" ]] || { echo "FAIL: claiming and releasing changed state, report or budget" >&2; exit 1; }
 activity claim Successor
 activity fixing
 yq -i '.stages[0].verifier_attempts=3' "$yaml"
@@ -155,7 +155,7 @@ refuse arm
 cp "$tmp/original" "$report"
 git -C "$repo" worktree remove "$work"
 git -C "$repo" branch -D "autometta/$stage" >/dev/null
-[[ ! -e "$queue/pending" ]]
+[[ ! -e "$queue/pending" ]] || { echo "FAIL: a refused arm asked for a tick" >&2; exit 1; }
 mkdir "$tmp/bin"
 cat >"$tmp/bin/mkdir" <<'STUB'
 #!/usr/bin/env bash
@@ -167,18 +167,18 @@ exec /bin/mkdir "$@"
 STUB
 chmod +x "$tmp/bin/mkdir"
 PATH="$tmp/bin:$PATH" REASSESSMENT_REPO="$repo" arm
-[[ -d "$queue/pending" ]]
+[[ -d "$queue/pending" ]] || { echo "FAIL: arming did not ask for a tick" >&2; exit 1; }
 rmdir "$queue/pending"
 refuse arm
-[[ ! -e "$queue/pending" ]]
-[[ ! -e "$claim" ]]
+[[ ! -e "$queue/pending" ]] || { echo "FAIL: a second arm asked for a tick" >&2; exit 1; }
+[[ ! -e "$claim" ]] || { echo "FAIL: arming left the repair claim" >&2; exit 1; }
 "$dir/status.sh" --repo "$repo" >"$tmp/status"
 grep -F 'Waiting for verifier' "$tmp/status"
 archive="$(yq -r '.stages[0].reassessment.archive' "$yaml")"
 cmp "$tmp/original" "$repo/$archive/verifier.json"
-[[ ! -e "$report" && -L "$work/state" && "$(git -C "$work" rev-parse HEAD)" == "$wip" ]]
-[[ "$(yq -r '.stages[0].verifier_attempts' "$yaml")" == 1 ]]
-[[ "$(jq -r '.consecutive_failures' "$repo/state/budget.json")" == 1 ]]
+[[ ! -e "$report" && -L "$work/state" && "$(git -C "$work" rev-parse HEAD)" == "$wip" ]] || { echo "FAIL: arming left the report, or did not restore the preserved worktree" >&2; exit 1; }
+[[ "$(yq -r '.stages[0].verifier_attempts' "$yaml")" == 1 ]] || { echo "FAIL: arming changed the verifier attempts" >&2; exit 1; }
+[[ "$(jq -r '.consecutive_failures' "$repo/state/budget.json")" == 1 ]] || { echo "FAIL: arming changed the failure count" >&2; exit 1; }
 (cd "$work" && python3 "$dir/verify-sdk.py" --contract-context "$card") >"$tmp/prompt"
 grep -F 'independently execute the prescribed fallback' "$tmp/prompt"
 grep -F 'Repeat the measurement' "$tmp/prompt"
@@ -196,7 +196,7 @@ spawn_verifier_for_stage() {
   state_apply_json "$yaml" '.stages[0] |= (.verifier_artefact=$p | .verifier_pid=99999999)' --arg p "state/verifiers/$stage.json"
 }
 _process_repo_locked "$repo" ""
-[[ "$(cat "$tmp/spawns")" == verifier && "$(yq '.stages[0].verifier_attempts' "$yaml")" == 2 ]]
+[[ "$(cat "$tmp/spawns")" == verifier && "$(yq '.stages[0].verifier_attempts' "$yaml")" == 2 ]] || { echo "FAIL: the first tick did not dispatch one verifier as attempt 2" >&2; exit 1; }
 "$dir/status.sh" --repo "$repo" >"$tmp/status"
 grep -F 'Verifying' "$tmp/status"
 add_successor
@@ -206,12 +206,12 @@ state_apply_json "$yaml" '.stages[0].verifier_pid = $pid' --argjson pid "$live_v
 _process_repo_locked "$repo" ""
 kill "$live_verifier"
 wait "$live_verifier" 2>/dev/null || true
-[[ "$(yq -r '.stages[0].status' "$yaml")" == in_progress ]]
-[[ "$(yq -r '.stages[1].status' "$yaml")" == pending ]]
+[[ "$(yq -r '.stages[0].status' "$yaml")" == in_progress ]] || { echo "FAIL: a live verifier's stage left in_progress" >&2; exit 1; }
+[[ "$(yq -r '.stages[1].status' "$yaml")" == pending ]] || { echo "FAIL: a successor started before its dependency landed" >&2; exit 1; }
 _process_repo_locked "$repo" ""
-[[ "$(yq -r '.stages[0].status' "$yaml")" == completed && "$(yq -r '.stages[0].integration.state' "$yaml")" == merged ]]
+[[ "$(yq -r '.stages[0].status' "$yaml")" == completed && "$(yq -r '.stages[0].integration.state' "$yaml")" == merged ]] || { echo "FAIL: the PASS did not complete and merge the stage" >&2; exit 1; }
 assert_landing "$wip"
-[[ "$(tail -n1 "$tmp/spawns")" == successor && "$(yq -r '.stages[1].status' "$yaml")" == in_progress ]]
+[[ "$(tail -n1 "$tmp/spawns")" == successor && "$(yq -r '.stages[1].status' "$yaml")" == in_progress ]] || { echo "FAIL: the landing did not start the successor" >&2; exit 1; }
 ctl recovery-report "$repo" --since 2026-01-01 | jq -e '
   length == 1 and .[0].route == "evidence" and .[0].next_verdict == "PASS" and
   .[0].acceptance_integration == "merged" and .[0].role_receipts.worker == 0 and
@@ -227,12 +227,12 @@ refuse arm
 sed -i.bak 's/Recovery attempt:\*\* 1/Recovery attempt:** 2/' "$card"
 : >"$queue/pending"
 arm
-[[ -f "$queue/pending" ]]
+[[ -f "$queue/pending" ]] || { echo "FAIL: arming lost a tick request already waiting" >&2; exit 1; }
 rm "$queue/pending"
-[[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 2 ]]
+[[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 2 ]] || { echo "FAIL: a repair on attempt 2 was not recorded as attempt 2" >&2; exit 1; }
 _process_repo_locked "$repo" ""
 _process_repo_locked "$repo" ""
-[[ "$(yq '.stages[0].integration.state' "$yaml")" == merged ]]
+[[ "$(yq '.stages[0].integration.state' "$yaml")" == merged ]] || { echo "FAIL: the repaired candidate did not merge" >&2; exit 1; }
 assert_landing "$candidate"
 fixture
 git -C "$repo" worktree remove "$work"
@@ -242,12 +242,12 @@ plan
 jq '.dispatch_before="2000-01-01T00:00:00Z"' "$decision" >"$tmp/expired"
 refuse ctl reassess "$repo" "$stage" "$tmp/expired"
 arm
-[[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 1 ]]
+[[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 1 ]] || { echo "FAIL: evidence with no report was not recorded as attempt 1" >&2; exit 1; }
 _process_repo_locked "$repo" ""
 echo drift >>"$work/output"
 _process_repo_locked "$repo" ""
-[[ "$(yq '.stages[0].status' "$yaml")" == stalled ]]
-[[ "$(git -C "$repo" rev-parse dev)" == "$base" ]]
+[[ "$(yq '.stages[0].status' "$yaml")" == stalled ]] || { echo "FAIL: drift after dispatch did not stall the stage" >&2; exit 1; }
+[[ "$(git -C "$repo" rev-parse dev)" == "$base" ]] || { echo "FAIL: drift after dispatch moved dev" >&2; exit 1; }
 fixture
 mkdir -p "$work/scripts"
 echo 'echo missing-contract' >"$work/scripts/other-smoke.sh"
@@ -258,7 +258,7 @@ git -C "$repo" branch "wip/$stage-attempt-2" "$bad"
 WIP="$bad" BRANCH="wip/$stage-attempt-2" yq -i '.stages[0].wip_commit=strenv(WIP) | .stages[0].wip_branch=strenv(BRANCH)' "$yaml"
 plan
 refuse arm
-[[ -f "$report" && "$(yq '.stages[0].status' "$yaml")" == verifier_failed ]]
+[[ -f "$report" && "$(yq '.stages[0].status' "$yaml")" == verifier_failed ]] || { echo "FAIL: a refused candidate lost the report or changed the status" >&2; exit 1; }
 fixture oracle
 plan
 refuse bash "$work/check.sh" valid
@@ -281,16 +281,16 @@ sed -i.bak 's/Show the result./Skip this requirement./' "$card"
 refuse arm
 cp "$tmp/right-card" "$card"
 arm
-[[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 1 ]]
+[[ "$(yq '.stages[0].reassessment.implementation_attempt' "$yaml")" == 1 ]] || { echo "FAIL: an oracle correction was not recorded as attempt 1" >&2; exit 1; }
 archive="$(yq -r '.stages[0].reassessment.archive' "$yaml")"
 echo tampered >>"$repo/$archive/evidence.md"
 refuse guard_reassessment "$repo" "$yaml" "$stage" "$card" dispatch
-[[ "$(yq '.stages[0].status' "$yaml")" == stalled ]]
+[[ "$(yq '.stages[0].status' "$yaml")" == stalled ]] || { echo "FAIL: tampered evidence did not stall the stage" >&2; exit 1; }
 fixture
 plan
 activity claim Successor
 "$dir/requeue-stage.sh" --keep-budget "$repo" "$stage" >/dev/null
-[[ ! -e "$claim" && "$(yq '.stages[0].status' "$yaml")" == pending ]]
+[[ ! -e "$claim" && "$(yq '.stages[0].status' "$yaml")" == pending ]] || { echo "FAIL: a requeue left the claim, or did not return the stage to pending" >&2; exit 1; }
 
 for verdict in PASS FAIL; do
   fixture
@@ -306,14 +306,14 @@ for verdict in PASS FAIL; do
   before="$(shasum "$yaml" "$report" "$repo/state/budget.json")"
   consume_fleet_tick_request
   request_fleet_tick "$repo"
-  [[ -d "$queue/pending" && "$(shasum "$yaml" "$report" "$repo/state/budget.json")" == "$before" ]]
+  [[ -d "$queue/pending" && "$(shasum "$yaml" "$report" "$repo/state/budget.json")" == "$before" ]] || { echo "FAIL: $verdict: the tick request is missing, or making it changed state" >&2; exit 1; }
   consume_fleet_tick_request
   _process_repo_locked "$repo" ""
-  [[ ! -s "$tmp/spawns" && "$(yq -r '.stages[1].status' "$yaml")" == pending ]]
+  [[ ! -s "$tmp/spawns" && "$(yq -r '.stages[1].status' "$yaml")" == pending ]] || { echo "FAIL: $verdict: a successor started without its dependency landing" >&2; exit 1; }
   if [[ "$verdict" == PASS ]]; then
-    [[ "$(yq -r '.stages[0].integration.state' "$yaml")" == awaiting ]]
+    [[ "$(yq -r '.stages[0].integration.state' "$yaml")" == awaiting ]] || { echo "FAIL: $verdict: a conflicted landing is not awaiting integration" >&2; exit 1; }
   else
-    [[ "$(yq -r '.stages[0].status' "$yaml")" == verifier_failed ]]
+    [[ "$(yq -r '.stages[0].status' "$yaml")" == verifier_failed ]] || { echo "FAIL: $verdict: a failed verdict did not end at verifier_failed" >&2; exit 1; }
   fi
 done
 printf 'PASS reassessment: repair ownership, after-unlock wake, refusal, dispatch, landing, dependency gates, caps and drift\n'
