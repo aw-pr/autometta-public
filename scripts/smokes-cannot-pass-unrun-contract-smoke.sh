@@ -22,6 +22,7 @@ case_no_node() {
     [[ "$rc" == 77 ]] || fail "no_node: $name-smoke.sh exits $rc without node, want 77"
     [[ "$(cat "$scratch/out")" == "SKIP: node is not on PATH" ]] || fail "no_node: $name-smoke.sh prints '$(head -1 "$scratch/out")', want only the SKIP line"
   done
+  grep -Eq '^# Exit .*\b77\b' "$root/scripts/dashboard-liveness-smoke.sh" || fail "no_node: the header of dashboard-liveness-smoke.sh lists its exits without 77"
 }
 
 case_with_node() {
@@ -130,7 +131,7 @@ case_bad_stage_id() {
 # A finished worker whose run worktree has gone: no verifier reads the main
 # checkout in its place.
 case_missing_worktree() {
-  local tree
+  local tree n
   for tree in absent present; do
     fixture "worktree-$tree"
     printf '{"stage_id":"41-sample","status":"pass","summary":"done"}\n' >"$repo/state/envelopes/41-sample.json"
@@ -153,6 +154,9 @@ YAML
       ln -s "$repo/state" "$repo-run-41-sample/state"
       tick
       [[ "$(yq -r '.stages[0].verifier_attempts // 0' "$repo/state/state.yaml")" == 1 ]] || fail "missing_worktree: the control with a worktree reached no verifier: $(tail -1 "${home%/home}/log")"
+      # The attempt is reserved before the spawn, so wait for the launcher too.
+      for (( n = 0; n < 100; n++ )); do [[ ! -s "$calls" ]] || break; sleep 0.1; done
+      [[ -s "$calls" ]] || fail "missing_worktree: the control with a worktree reserved an attempt and started no verifier: $(tail -1 "${home%/home}/log")"
     else
       tick
       halted_for missing_worktree dispatch-configuration-fault
