@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/428-dispatched-claude-roles-pin-settings
-- **Source:** Weekly backlog, 23 December 2026. The operator's words of that day: "I'l take you recomednatios on what to run and you can run it /yolo if anything does noeed approval, cardit and i'll approve when i return." This card is held for that approval.
+- **Source:** Weekly backlog, 23 December 2026. The operator's words of that day: "I'l take you recomednatios on what to run and you can run it /yolo if anything does noeed approval, cardit and i'll approve when i return." The operator approved this card on 23 December 2026, as relayed by the coordinator: "yes to 428 and take your reconmednations", and earlier: "I;ve disabled the advisor."
 - **Proposal:** P-20261223-11fd
 - **Capabilities:** orchestration
 - **Path claims:** scripts/spawn-worker.sh, scripts/spawn-verifier.sh, scripts/models.sh, docs/dispatch-contract.md, scripts/dispatched-claude-roles-pin-settings-contract-smoke.sh
@@ -19,24 +19,24 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 adds two fixed settings to three launch lines. Opus 5.6 checks every launch from the other family. Both use subscription routes.
-- **Open decisions:** 1. May a dispatched Claude role consult the advisor? Recommended: no, as written here. 2. Should its tool calls run one at a time? Recommended: yes, as written here. Both are set out below. Held: not queued until the operator answers both and both build clones of batch 407 have merged.
+- **Open decisions:** none
 - **Cold read:** pending, parent
 
-## Decisions for the operator
+## Decisions the operator made
+
+On 23 December 2026 the operator took both recommendations: option a for the advisor, and one tool call at a time.
 
 **1. The advisor.** It changes who judges, so it is not the harness's choice.
 
 | Option | Effect |
 | --- | --- |
-| a. Off for every dispatched Claude role (recommended) | The model named on the card does the judging alone. In cards 350 to 405 the advisor added about 73 USD at list price to 112 USD logged. Whether verdicts get worse without it has not been measured |
+| a. Off for every dispatched Claude role (recommended, chosen) | The model named on the card does the judging alone. In cards 350 to 405 the advisor added about 73 USD at list price to 112 USD logged. Whether verdicts get worse without it has not been measured |
 | b. On, and named on the card and in the landing trailer | A second opinion stays, on the record. Needs a new card field, a trailer and lint, so this card would be rewritten |
 | c. Leave it as it is | Card 421 records the cost. A change to the operator's own settings still changes who judges |
 
 Claude Code's documentation says that the advisor is deprecated and turns off for subscriptions on 5 January 2027 unless it is switched back on. Option b therefore builds on something that is going away.
 
 **2. One tool call at a time.** Claude Code tells a session with a slow command to run its commands together. That overrode the cards' "one at a time" on 362 and fed the failure on 380. No documented setting removes the reminder, but a documented one limits how many tool calls of one reply run at once. Set to 1 it makes such a reply run in turn. The cost is that file reads are no longer parallel, and that a role's subagents run in turn. The alternative is prompt wording alone (card 424).
-
-If the answer to 1 is not a, or the answer to 2 is no, the frozen test and its digest change before this card is queued.
 
 ## Surfacing concern
 
