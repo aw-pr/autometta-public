@@ -37,6 +37,7 @@ card_arguments = sys.argv[5:]
 started_from = os.path.realpath(os.getcwd())
 stage_id_pattern = r"[0-9]{2,}[a-z]*-[a-z0-9-]+"
 depends_pattern = re.compile(r"- \*\*Depends on:\*\* (.+)")
+check_row_pattern = re.compile(rf"- (red|green)(?:/(red|green) after ({stage_id_pattern}))?: (.+)")
 
 for argument in card_arguments:
     if not os.path.isfile(argument):
@@ -101,9 +102,7 @@ def declared_checks(sections, dependencies):
     for line in bodies[0] if bodies else []:
         if not line.strip():
             continue
-        row = re.fullmatch(
-            rf"- (red|green)(?:/(red|green) after ({stage_id_pattern}))?: (.+)", line
-        )
+        row = check_row_pattern.fullmatch(line)
         if not row or not row[4].strip() or re.fullmatch(r"`+.*`+", row[4].strip()):
             return [], (
                 "expected '- red: COMMAND', '- green: COMMAND' or "
@@ -813,6 +812,94 @@ def read_card(argument):
         sys.exit(2)
 
 
+def check_row_commands(sections):
+    for body in sections.get("Checks", []):
+        for line in body:
+            row = check_row_pattern.fullmatch(line)
+            if row and row[4].strip():
+                yield row[4]
+
+
+def check_test_files(command):
+    return {os.path.normpath(word) for words in shell_commands(command) for word in words
+            if re.search(r"(?:smoke|test).*\.(?:sh|py|[cm]?[jt]s|[jt]sx)$", os.path.basename(word))}
+
+
+def neighbour_cards(root, card_path, claim):
+    try:
+        history = subprocess.run(
+            ["git", "-C", root, "--literal-pathspecs", "log", "--format=%s", "--", claim],
+            capture_output=True, text=True, errors="replace",
+        )
+    except OSError:
+        return
+    if history.returncode != 0:
+        return
+
+    seen = {Path(card_path).stem}
+    count = 0
+    for subject in history.stdout.splitlines():
+        match = re.match(rf"({stage_id_pattern}): ", subject)
+        if match is None or match[1] in seen:
+            continue
+        stage = match[1]
+        neighbour = Path(card_path).with_name(f"{stage}.md")
+        if not neighbour.is_file():
+            continue
+        seen.add(stage)
+        count += 1
+        try:
+            yield stage.split("-", 1)[0], neighbour.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            pass
+        if count == 5:
+            break
+
+
+def neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sections, test_file):
+    claims = dict.fromkeys(os.path.normpath(claim.strip())
+                           for value in (claims_value, scope_value)
+                           for claim in (value or "").split(",") if claim.strip())
+    own_test = os.path.normpath(test_file) if test_file is not None else None
+    commands = list(check_row_commands(sections))
+    named_commands = {" ".join(command.split()) for command in commands}
+    named_tests = {test for command in commands for test in check_test_files(command)}
+
+    def test_named(test):
+        if test in named_tests:
+            return True
+        name = re.escape(os.path.basename(test))
+        # A full stop may end a sentence, or start another filename extension.
+        return re.search(rf"(?<![\w.+-]){name}(?![\w+-]|\.+[\w+-])", card) is not None
+
+    def tree_file(path):
+        resolved = os.path.realpath(os.path.join(root, path))
+        return inside(root, resolved) and os.path.isfile(resolved)
+
+    for claim in claims:
+        if claim == own_test or not tree_file(claim):
+            continue
+        carried = {}
+        for number, text in neighbour_cards(root, card_path, claim):
+            neighbour_sections, _ = sections_from(text.splitlines())
+            missing = set()
+            for command in check_row_commands(neighbour_sections):
+                tests = check_test_files(command)
+                if tests:
+                    missing.update(test for test in tests if tree_file(test) and not test_named(test))
+                else:
+                    whole = " ".join(command.split())
+                    if whole not in named_commands:
+                        missing.add(whole)
+            for test in missing:
+                carried.setdefault(test, []).append(number)
+
+        if carried:
+            ordered = sorted(carried, key=lambda test: (-len(carried[test]), test))
+            listed = ", ".join(f"{test} ({', '.join(carried[test])})" for test in ordered)
+            yield ("neighbour-checks", f"{claim}: {listed}. Add to Checks, or name on the card with the reason for leaving out.")
+
+
 notes = {}
 
 
@@ -1050,7 +1137,11 @@ def lint_card(argument):
     if contract_finding is not None:
         findings.append(("contract-test", contract_finding))
     findings.extend(claimed_owner_findings(claims_value, root, test_file))
-    findings.extend(digest_pin_findings(claims_value, metadata_value(lines, "Scope"), checks, root, test_file))
+    scope_value = metadata_value(lines, "Scope")
+    findings.extend(digest_pin_findings(claims_value, scope_value, checks, root, test_file))
+    neighbour_notes = list(neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sections, test_file))
+    if neighbour_notes:
+        notes.setdefault(argument, []).extend(neighbour_notes)
 
     plan = {
         "checks": checks,
