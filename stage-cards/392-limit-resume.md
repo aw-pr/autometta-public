@@ -179,3 +179,7 @@ Run every command from the checkout root, in the foreground, one at a time. Reco
 ## Family-specific notes
 
 None. Both seats work on throwaway repositories in temporary homes. Stubs stand in for `claude`, `codex` and `op-fetch`. No network or provider access is needed.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-23T11:30:02Z on base 751d238ce75faa8ec41b8282ab21e7d2e0a6e9d3. Fixed from 218fce4bed46535fccf7e82ba97456130f517cf2 (wip/392-limit-resume-attempt-1) in 502fa2aae6fc7d21c67df247d729eefae92a19b3. Missing fresh-start reason when a non-serial worker dispatch replaces an existing limit-resume record.. Evidence in state/uat/392-limit-resume/fix/1/evidence.md.
