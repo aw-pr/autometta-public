@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 adds four small readers to one script whose helpers already parse criteria, code spans and shell words. Opus 5.6 checks from the other family that good cards stay unreported.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at c1e02881; findings folded in at the commit titled "card(375): fold in the cold read".
 
 ## Surfacing concern
 
@@ -56,7 +56,7 @@ What each reader reads. None of the new readers reads an HTML comment.
 | Key | Level | Reads | Reports |
 | --- | --- | --- | --- |
 | `scope-base` | finding | Code spans in each numbered criterion that is not in `Operator criteria`. Fenced blocks are not read. | Once per criterion that has a commits-only listing and no working-tree reading. Names the criterion number and gives both commands above. |
-| `inputs` | finding | The start of each list item under Inputs, outside fences. | The existing message, once per missing path, whether the path is bare, in backticks or both. |
+| `inputs` | finding | Under Inputs, outside fences: every path in single backticks wherever it stands, as now, and in addition bare paths at the start of a list item. | The existing message, once per missing path, whether the path is bare, in backticks or both. |
 | `index-step` | finding | Code spans and fenced lines under Deliverables. | Once per card. Quotes the command and says that the orchestrator runs it before queueing. |
 | `local-copy` | note | Commands in Checks and in the criteria's code spans. | Once per card. Quotes the command, gives the exact metadata line and names EPERM. |
 
@@ -68,6 +68,7 @@ How each decides:
 - **Index step:** `git rm`, `git mv` or `git update-index` anywhere in the span or line, also after a pipe. A span that holds only the command name and options is a mention and is not reported. Nor is `git -C DIR`, which works on another repository.
 - **Node tool:** a command whose first word, after assignments, is `npx`, `vitest`, `vite` or `tsc`, by name or by path. Each command between shell operators counts. In a criterion the tool must have an argument, since a bare name is prose.
 - **Who needs the copy:** the note applies when a Codex worker or verifier runs in the sandbox and the card has no `Worktree dependencies` line. `Requires GUI` lifts the sandbox for both. `Requires host access: verifier` lifts it for the verifier only.
+- **Declared seats only:** the note reads the card, never `AUTOMETTA_CODEX_SANDBOX` or a repository's `codex.sandbox` setting, although `resolve_codex_sandbox_decision` lets both override the host access line. A card is linted on one host and may run on another, so its lint result must not depend on local settings. `autometta card-test` replays in the effective sandbox and reports a denial there, and a missed note blocks nothing.
 
 Also:
 
@@ -99,15 +100,15 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 2. **The older scope message and the template point at the working tree (P-20261219-be81, P-20261214-8dc9).** `scope-message` and `template`.
 3. **A bare Input path is checked (P-20261219-48af).** `bare-inputs`.
 4. **A Deliverable cannot ask for an index change (P-20261115-0221).** `index-step`.
-5. **A Codex seat without a private dependency copy is noted (P-20261218-1b76).** `local-copy`, `local-copy-not-needed` and `template`.
+5. **A Codex seat without a private dependency copy is noted (P-20261218-1b76).** `local-copy`, `local-copy-not-needed`, `local-copy-reads-the-card-only` and `template`.
 6. **Nothing else about lint changes.** Every Check after the first exits 0.
-7. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work. Only claimed paths changed. It reads the diff for two rules that no case covers: nothing new depends on `Authored`, and `path_token`, `criterion_items` and `inline_code_spans` return what they did. This list is the whole of the criterion. Put anything further in `additional_findings`.
+7. **Scope.** The verifier runs `git diff --name-only HEAD` and `git status --short --untracked-files=all` in the run worktree, and `git diff --name-only <dispatch-base-sha> HEAD` for anything already committed. Only claimed paths changed. It reads the content of the change with `git diff HEAD` for two rules that no case covers: nothing new depends on `Authored`, and `path_token`, `criterion_items` and `inline_code_spans` return what they did. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/card-lint-checks-contract-smoke.sh`
-- **Assertions digest:** `sha256:0fd6440deffa135568b98da049491ca0dd3944b94e509f92d8376c1eb7ab6a40`
-- **Oracle proof:** At `7c1cc006` Check 1 exits 1. First failure, `scope-commits-only: reported card: expected one scope-base finding, got []`. `scope-message`, `bare-inputs`, `index-step`, `local-copy` and `template` are red too, each at its first missing piece. `scope-accepted` and `local-copy-not-needed` are controls and pass on the base. All eight pass on a disposable stand-in, on the host and in the Codex sandbox. Forty-five altered stand-ins, each without one rule, turned their named case red (`mut375.log`). Of the 36 existing smokes that run lint or card-test or read the template, 33 exit 0 on the base and on the stand-in (`reg375.tsv`). Three exit 1 on both with the same last line, and are not Checks: `card-check-contract`, `shared-preflight-contract` and `verifier-host-access-contract`. Over about 1,200 real cards in 15 repositories, the stand-in added 81 `local-copy` notes, 49 `scope-base`, 18 `inputs` and 4 `index-step` findings; the one false report found, a `git -C` line for a fixture, is now an accepted form (`corpus-new.txt`). The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:c64b660543c217b5b57f54dff9a8a714e413ad62ac67470e31c4eeae40878fbd`
+- **Oracle proof:** At `7c1cc006` Check 1 exits 1. First failure, `scope-commits-only: reported card: expected one scope-base finding, got []`. `scope-message`, `bare-inputs`, `index-step`, `local-copy`, `local-copy-reads-the-card-only` and `template` are red too, each at its first missing piece. `scope-accepted` and `local-copy-not-needed` are controls and pass on the base. All nine pass on a disposable stand-in, on the host and in the Codex sandbox. Fifty-five altered stand-ins, each without one rule, turned their named case red (`mut375.log`). Of the 36 existing smokes that run lint or card-test or read the template, 33 exit 0 on the base and on the stand-in (`reg375.tsv`). Three exit 1 on both with the same last line, and are not Checks: `card-check-contract`, `shared-preflight-contract` and `verifier-host-access-contract`. Over about 1,200 real cards in 15 repositories, the stand-in added 81 `local-copy` notes, 49 `scope-base`, 18 `inputs` and 4 `index-step` findings; the one false report found, a `git -C` line for a fixture, is now an accepted form (`corpus-new.txt`). The logs are author scratch, not committed.
 - **Residual risk:** The readers see fixed forms. An index command written without backticks, a Node tool behind `npm run`, `timeout` or `env`, and a scope listing against a commit other than `HEAD` stay unreported. A criterion about a replay of committed work must also name a working-tree reading, which costs it one harmless command. `npx tsc --noEmit` writes nothing and often works through the link, so its note can be unneeded; the proposal names it, and a note blocks nothing.
 - **Preparation receipt:** Harness card. Seats checked: no Check needs the process table, the network or a browser. Consumers of the lint output and of the template searched for. Base red, stand-in green, altered stand-ins and existing smokes recorded above. Usage recorded by the parent.
 

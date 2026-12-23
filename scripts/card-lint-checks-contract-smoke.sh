@@ -132,11 +132,13 @@ def case_scope_commits_only():
         ("placeholder", "Verifier: `git diff --name-only <dispatch-base-sha> HEAD` lists only claimed paths."),
         ("two dots", "Verifier: `git diff --name-only <base>..HEAD` lists only claimed paths."),
         ("three dots", "Verifier: `git diff --name-only dev...HEAD` lists only claimed paths."),
+        ("open range", "Verifier: `git diff --name-only <base>..` lists only claimed paths."),
         ("name-status", "Verifier: `git diff --name-status $dispatch_base HEAD` lists only claimed paths."),
         ("option order", "Verifier: `git diff $dispatch_base HEAD --name-only` lists only claimed paths."),
         ("pathspec", 'Verifier: `git diff --name-only "$dispatch_base" HEAD -- src` lists one file.'),
         ("second line", "Verifier: only claimed paths changed, by\n   `git diff --name-only\n   $dispatch_base HEAD`."),
         ("index reading", "Verifier: `git diff --name-only $base HEAD` and `git diff --cached --name-only` list claimed paths."),
+        ("staged reading", "Verifier: `git diff --name-only $base HEAD` and `git diff --staged --name-only` list claimed paths."),
         ("two committed diffs", "Verifier: `git diff $base HEAD -- src` is right and `git diff --name-only $base HEAD` lists src."),
     ]:
         criteria = f"1. Verifier: the count is right.\n2. {text}\n3. Verifier: `{STATUS}` is read here only."
@@ -178,7 +180,10 @@ def case_bare_inputs():
         ("one path", "- src/absent.css", ["src/absent.css"]),
         ("joined by and", "- src/present.txt and src/gone.tsx", ["src/gone.tsx"]),
         ("comma list", "- src/a.ts, src/b.ts and src/present.txt.", ["src/a.ts", "src/b.ts"]),
+        ("joined by or", "- src/present.txt or src/gone.tsx", ["src/gone.tsx"]),
         ("described", "- src/a.ts: the parser", ["src/a.ts"]),
+        ("backticks after prose, as before", "- See `src/gone.tsx` for the parser", ["src/gone.tsx"]),
+        ("backticks outside a list, as before", "The parser is `src/gone.tsx`.", ["src/gone.tsx"]),
         ("line numbers", "* src/a.ts:12-20", ["src/a.ts"]),
         ("numbered", "1. vendor/kernel/ (the copied library)", ["vendor/kernel/"]),
         ("both forms once", "- src/a.ts\n- `src/a.ts`", ["src/a.ts"]),
@@ -189,6 +194,7 @@ def case_bare_inputs():
     for label, inputs in [
         ("present", "- src/present.txt and src/present.txt:3."),
         ("prose first", "- Optional reference via git show 8744fbd3:src/gone/Reverse.tsx. Do not merge src/gone.tsx."),
+        ("the same prose with a bare path", "- See src/gone.tsx for the parser"),
         ("prose after a path", "- src/present.txt replaces src/gone.tsx, src/older.tsx"),
         ("not a list item", "The worker may later want src/gone.tsx."),
         ("web address", "- https://example.org/guide/page.html"),
@@ -259,8 +265,28 @@ def case_local_copy_not_needed():
     clean("host access, Claude worker", checks=check, worker=SONNET, verifier=SOL_VERIFIER,
           meta="- **Requires host access:** verifier\n- **Host access reason:** reads the process table")
     clean("other tools", checks="- green: npm test\n- green: node vite.config.js\n- green: grep vitest package.json")
+    clean("HTML comment", criteria=f"1. Verifier: the count is right.\n<!-- `{VITEST}` -->")
     clean("a tool named in prose", criteria="1. Verifier: the `vite` settings and `vitest` stay as they are.")
     clean("another section", constraints=f"Never run `{VITEST}` twice.")
+
+
+def case_local_copy_reads_the_card_only():
+    # The host's own sandbox settings, either way, change nothing: the note is about what the card declares.
+    host = dict(checks=f"- red: {VITEST}", worker=SONNET, verifier=SOL_VERIFIER,
+                meta="- **Requires host access:** verifier\n- **Host access reason:** reads the process table")
+    manifest = Path(".autometta.local.yaml")
+    for mode in ("workspace-write", "read-only", "danger-full-access"):
+        for source in ("manifest", "environment"):
+            if source == "manifest":
+                manifest.write_text(f"codex:\n  sandbox: {mode}\n")
+            else:
+                os.environ["AUTOMETTA_CODEX_SANDBOX"] = mode
+            try:
+                clean(f"declared host access, {source} says {mode}", **host)
+                noted(f"no declaration, {source} says {mode}", VITEST, checks=f"- red: {VITEST}")
+            finally:
+                manifest.unlink(missing_ok=True)
+                os.environ.pop("AUTOMETTA_CODEX_SANDBOX", None)
 
 
 def case_template():
@@ -288,6 +314,7 @@ with tempfile.TemporaryDirectory() as temp:
     (repo / "src/present.txt").write_text("one\n")
     os.environ.update(HOME=temp, AUTOMETTA_HOME=temp + "/controller", PHAT_CONTROLLER_HOME=temp + "/controller",
                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    os.environ.pop("AUTOMETTA_CODEX_SANDBOX", None)
     os.chdir(repo)
     subprocess.run(["git", "init", "-q", "-b", "dev"], check=True)
     for name in wanted or cases:
