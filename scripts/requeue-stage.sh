@@ -347,6 +347,9 @@ fi
 mv "$tmp_yaml" "$state_yaml"
 rm -f "$tmp_json"
 
+bash -ec 'source "$1"; warn_if_fleet_tick_unloaded "$2" "$3"' requeue-warning \
+  "$script_dir/subscribers.sh" "$repo_root" "$stage_id" || true
+
 python3 -B "$script_dir/lib/attempt_ledger.py" requeued "$repo_root" "$stage_id" "$$" "${AUTOMETTA_ACTOR:-unknown}" ||
   printf 'requeue: could not record the reset of %s in the attempt ledger\n' "$stage_id" >&2
 

@@ -401,6 +401,7 @@ main() {
     release_repo_lock "$repo_root"
     trap - EXIT
     request_fleet_tick "$repo_root"
+    warn_if_fleet_tick_unloaded "$repo_root" "$stage_id"
   fi
 }
 

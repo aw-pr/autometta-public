@@ -184,6 +184,18 @@ Find the reason in `state/budget.json` and the tick log first.
 | `dispatch-configuration-fault` | A credential or network fault that has passed: requeue the stage plainly, once. A standing fault: park the repo. |
 | `state-corrupt`, `yq-missing`, `invalid-stage-id`, `controller-escalation`, `operator` | Park the repo and tell the operator. Never hand-edit state. |
 
+## Pausing the fleet
+
+Only when the operator asks, as before an upgrade that needs an idle fleet.
+
+1. Run `autometta uninstall-launchagent --dry-run` immediately before the
+   pause. It lists the pending and in-progress stages of every enabled repo
+   and changes nothing. Name them to the operator before you go on. An
+   earlier picture does not count: a stage can be requeued in between.
+2. Run `autometta uninstall-launchagent --keep-plist`. It unloads the tick,
+   keeps its settings and leaves a lifecycle notice for each repo with a
+   stage on the list. A bare `launchctl bootout` tells no chat.
+
 ## Idle seats
 
 A repo with nothing pending, blocked, escalated or in flight has an empty

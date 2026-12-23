@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 
 RETENTION_SECONDS = 7 * 86400
@@ -470,6 +471,19 @@ def main():
                  evidence=str(Path(repo) / "state/budget.json"))
         elif mode == "dispatch-pause":
             publish_dispatch_pause(repo, json.load(sys.stdin))
+        elif mode == "fleet-tick-unloaded":
+            stamp, = args
+            waiting = json.load(sys.stdin)
+            pending, in_progress = waiting["pending"], waiting["in_progress"]
+            parts = [f"Fleet tick was unloaded at {stamp}."]
+            if pending:
+                parts.append(f"Pending: {', '.join(pending)}.")
+            if in_progress:
+                parts.append(f"In progress: {', '.join(in_progress)}.")
+            parts.append("Run autometta status to see whether the tick is loaded now.")
+            emit(repo, "fleet_tick_unloaded", uuid.uuid4().hex,
+                 pending=pending, in_progress=in_progress, wake_action=False,
+                 summary=" ".join(parts))
         elif mode == "fixer-collected":
             stage, round_number, started, claimed, collected, reason, evidence = args
             round_number = int(round_number)

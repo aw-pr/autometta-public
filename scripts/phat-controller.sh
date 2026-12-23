@@ -756,6 +756,7 @@ pc_requeue() {
     pc_journal_outcome "$repo_root" "$decision_id" acted "requeue-stage.sh returned clean"
     log "requeue: ${repo_root} ${stage_id} requeued"
     release_repo_lock "$repo_root"
+    warn_if_fleet_tick_unloaded "$repo_root" "$stage_id"
     return 0
   fi
   pc_journal_outcome "$repo_root" "$decision_id" failed "requeue-stage.sh returned non-zero"
@@ -2492,6 +2493,7 @@ pc_queue_card() {
   release_repo_lock "$repo_root"
   if (( add_rc == 0 )); then
     request_fleet_tick "$repo_root"
+    warn_if_fleet_tick_unloaded "$repo_root" "$stage_id"
     pc_journal_outcome "$repo_root" "$decision_id" acted "queued ${stage_id}"
     log "queue-card: ${repo_root} queued ${stage_id}"
     return 0

@@ -671,6 +671,10 @@ The same hooks deliver routine lifecycle notices after pending escalations:
   verifier, fixer or referee launch after the pause clears. It names the
   dispatched stage and role. Several pauses can clear before that first launch
   and share one resume notice. Both notices arrive through the lifecycle hooks.
+- A repo-scoped `fleet_tick_unloaded` notice for each enabled repo with pending
+  or in-progress stages after a successful `autometta uninstall-launchagent`
+  (including `--keep-plist`). It records the UTC time and the waiting stages
+  and wakes no chat for action. A bare `launchctl bootout` records nothing.
 - A fleet-wide `quota_window_cleared` notice when Claude's five-hour session
   was observed at 100% or above and a later reading falls below 100% at or
   after that window's advertised reset. The tick uses the existing Claude quota

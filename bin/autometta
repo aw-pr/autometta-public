@@ -77,7 +77,7 @@ Usage:
   autometta lessons match REPO --role orchestrator [--json]
   autometta lessons outcomes REPO [--id ID] [--json]
   autometta install-launchagent [<repo-path>] [--interval N]
-  autometta uninstall-launchagent [<repo-path>]
+  autometta uninstall-launchagent [--dry-run|--keep-plist|<repo-path>]
   autometta uninstall-launchagent-phat-controller
   autometta install-homebrew-local [--dry-run]
   autometta auth status
@@ -270,7 +270,7 @@ case "$command_name" in
     ;;
   uninstall-launchagent)
     if [[ $# -gt 1 ]]; then
-      printf 'usage: autometta uninstall-launchagent [<repo-path>]\n' >&2
+      printf 'usage: autometta uninstall-launchagent [--dry-run|--keep-plist|<repo-path>]\n' >&2
       exit 1
     fi
     run_script uninstall-launchagent.sh "$@"
