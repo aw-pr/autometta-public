@@ -209,6 +209,15 @@ validate_contract_test() {
 }
 
 main() {
+  local lock_wait_setting="${AUTOMETTA_ADD_STAGE_LOCK_WAIT_SECONDS:-60}" lock_wait_seconds
+  # Strip leading zeroes before arithmetic so even very long values cannot wrap.
+  lock_wait_seconds="${lock_wait_setting#"${lock_wait_setting%%[!0]*}"}"
+  lock_wait_seconds="${lock_wait_seconds:-0}"
+  if [[ ! "$lock_wait_setting" =~ ^[0-9]+$ || ${#lock_wait_seconds} -gt 4 ]] || (( lock_wait_seconds > 3600 )); then
+    log_msg "Invalid AUTOMETTA_ADD_STAGE_LOCK_WAIT_SECONDS: $lock_wait_setting"
+    exit 1
+  fi
+
   local locked_by_controller=false
   if [[ "${1:-}" == --locked && $# -eq 3 ]]; then
     locked_by_controller=true
@@ -243,8 +252,6 @@ main() {
   local stage_id worker_identity verifier_identity gate_type gate_stage_id gate_json path_claims_json path_claims_state_json depends_on_json dispatch_line landing_action exists_count run_id candidate_json
   local queued_card_sha256 queued_assertions_digest serial_pair_notices=""
   stage_id="$(extract_stage_id "$stage_card_path")"
-  queued_assertions_digest="$(validate_contract_test "$stage_card_path")"
-  queued_card_sha256="$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' <"$stage_card_path")"
   local readiness_rc=0
   "$script_dir/worktree-readiness.sh" "$repo_root" "$stage_card_path" || readiness_rc=$?
   case "$readiness_rc" in
@@ -259,13 +266,23 @@ main() {
       exit 1
     fi
   else
-    if ! acquire_repo_lock "$repo_root"; then
-      log_msg "cannot queue ${stage_id}: repository is locked; retry after the lock clears"
-      exit 1
-    fi
+    local lock_deadline=""
+    while ! acquire_repo_lock "$repo_root"; do
+      if [[ -z "$lock_deadline" ]] && (( lock_wait_seconds > 0 )); then
+        log_msg "waiting up to ${lock_wait_seconds} seconds for the repository lock"
+        lock_deadline=$((SECONDS + lock_wait_seconds))
+      fi
+      if (( lock_wait_seconds == 0 || SECONDS >= lock_deadline )); then
+        log_msg "cannot queue ${stage_id}: repository is locked; retry after the lock clears"
+        exit 1
+      fi
+      sleep 1
+    done
     locked_repo="$repo_root"
     trap 'release_repo_lock "$locked_repo"' EXIT
   fi
+  queued_assertions_digest="$(validate_contract_test "$stage_card_path")"
+  queued_card_sha256="$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' <"$stage_card_path")"
   exists_count="$(STAGE_ID="$stage_id" yq -r '.stages | map(select(.id == strenv(STAGE_ID))) | length' "$state_path")"
   if [[ "$exists_count" != "0" ]]; then
     log_msg "exists: ${stage_id}"
