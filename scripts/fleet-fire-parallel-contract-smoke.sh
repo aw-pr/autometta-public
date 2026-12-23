@@ -147,6 +147,8 @@ HOOK
 0|4
 -1|4
 two|4
+99|6
+100|4
 ROWS
 }
 
@@ -162,12 +164,14 @@ case_lines_name_their_repo() {
   ! tick_log | grep 'Z quota claude: ' | grep -q '(repo: ' || die "a fleet-wide line names a subscriber"
 }
 
-# Both families meet a new slot at the same moment. Reading is slowed so that
-# an unguarded read, change and write always overlap.
+# Both families, and two repos on one family, meet a new slot at the same
+# moment. Reading is slowed so that an unguarded read, change and write always
+# overlap. The two on one family must be measured from the same base.
 case_pace_record_keeps_both_families() {
-  local family pids=() pid
-  for family in claude codex; do
-    AUTOMETTA_PACE_STATE="$scratch/pace/quota-pace.json" python3 -B - "$root/scripts/quota-window.py" "$family" <<'PY' &
+  local row family candidate pids=() pid
+  for row in claude:21.5 codex:21.5 kimi:21.5 kimi:30.5; do
+    family="${row%%:*}" candidate="${row#*:}"
+    AUTOMETTA_PACE_STATE="$scratch/pace/quota-pace.json" python3 -B - "$root/scripts/quota-window.py" "$family" "$candidate" >"$scratch/pace-$candidate-$family" <<'PY' &
 import importlib.util, pathlib, sys, time
 spec = importlib.util.spec_from_file_location("quota_window", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
@@ -180,13 +184,16 @@ def slow(self, *args, **kwargs):
         if self.name == "quota-pace.json":
             time.sleep(2)
 pathlib.Path.read_text = slow
-assert module.pace_slot_base(sys.argv[2], "2026-12-28T00:00:00Z", 3, 21.5) == 21.5
+print(module.pace_slot_base(sys.argv[2], "2026-12-28T00:00:00Z", 3, float(sys.argv[3])))
 PY
     pids+=("$!")
   done
   for pid in "${pids[@]}"; do wait "$pid" || die "recording a pace base failed"; done
   [[ "$(jq -c '[.claude.base, .codex.base]' "$scratch/pace/quota-pace.json")" == '[21.5,21.5]' ]] \
     || die "one family's pace base was lost: $(cat "$scratch/pace/quota-pace.json")"
+  [[ "$(cat "$scratch/pace-21.5-kimi")" == "$(cat "$scratch/pace-30.5-kimi")" \
+     && "$(cat "$scratch/pace-21.5-kimi")" == "$(jq -r .kimi.base "$scratch/pace/quota-pace.json")" ]] \
+    || die "two repos on one family were measured from different bases: $(cat "$scratch/pace-21.5-kimi") and $(cat "$scratch/pace-30.5-kimi")"
 }
 
 case_docs_name_the_setting() {
