@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at high effort for one new script that holds child processes and a resumable file. Opus 5.6 checks from the other family that it cannot report a stale or missing result as a pass.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `46037187`. Findings folded in at the commit titled `card(424): fold in the cold read`.
 
 ## Surfacing concern
 
@@ -49,14 +49,15 @@ One command runs a card's Checks one at a time, over as many calls as it takes, 
 | Rule | Behaviour |
 | --- | --- |
 | What runs | Every row of `## Checks`, qualified rows included, in card order. With several cards, a command that repeats runs once, under the first card that has it. |
-| Where | In the root of the checkout that holds the card, through `bash -c`, with no standard input and the caller's environment. |
+| Where | In the root of the checkout that holds the cards, which is one checkout: cards from two are refused. It runs them through `bash -c`, with no standard input and the caller's environment. |
 | Colours | Not judged. They describe the base; the exit is recorded as it is. |
 | `--timeout` | Seconds for one Check, 600 when absent. A Check past it is recorded as 124 and its process group is killed. |
 | `--stop-after` | Seconds after which this call starts no further Check, 300 when absent. |
 | Next call | Runs the Checks that have no result yet. When all have one, it reports them and runs nothing. |
-| Changed checkout | If `HEAD`, or the content or executable bit of any tracked or untracked file that is not ignored, differs from what it was after the last recorded Check, every result is dropped and the run starts again. FILE itself does not count. A change made by a Check while it ran marks its row and does not restart the run. |
+| What FILE belongs to | One checkout, by its path, and one list of Checks: the cards, their order and their commands. With any of these changed, every result is dropped and the run starts again. Other limits do not restart it, so a recorded 124 stays: use a new FILE to run it again. |
+| Changed checkout | If `HEAD`, or the content or executable bit of any tracked or untracked file that is not ignored, differs from what it was after the last recorded Check, every result is dropped and the run starts again. A deleted file counts, and a link counts by its target. FILE itself does not count. A change made while a Check ran, whoever made it, marks that Check's row and does not restart the run: the results before it stand. |
 | Second run | While one is live in a checkout, another there is refused, whatever its FILE. |
-| Cut off | On SIGTERM or SIGINT the running Check's process group is killed and gets no result. A half-written line does not spoil the next call. |
+| Cut off | On SIGTERM or SIGINT sent to its process group or to it alone, the running Check's process group is killed and gets no result. If that Check had changed the checkout, the next call starts again. A last line without its newline is dropped by the next call. |
 
 | Exit | Meaning |
 | --- | --- |
@@ -65,7 +66,7 @@ One command runs a card's Checks one at a time, over as many calls as it takes, 
 | 2 | Refused, with the reason on standard error. Nothing ran. FILE was neither created nor changed. |
 | 3 | Checks are left. Run the same command again. |
 
-It refuses an absent card, a card whose Checks are missing or malformed (also beside a good card), a bad option, and a FILE that holds anything this command did not write.
+It refuses an absent card, a card whose Checks are missing or malformed (also beside a good card), a bad option, and a FILE that holds anything this command did not write, apart from such an unfinished last line after its own first line. Lint findings about anything but the Checks do not matter to it.
 
 FILE is JSON Lines. After a first line of the worker's own design there is one line for each Check: `card` (the stage id), `check` (its number on that card), `command`, `exit`, `seconds`, `load_before` and `load_after` (the one-minute load average), `output` (at least the last 1,000 bytes) and `changed_tree`. Standard output has one line for each Check, the last lines of a failed Check's output, and a summary such as `3 of 3`.
 
@@ -93,10 +94,10 @@ FILE is JSON Lines. After a first line of the worker's own design there is one l
 
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **The Checks run one at a time into one file (P-20261223-f82e).** `one_file`, `all_pass` and `several_cards`.
-2. **A long list is finished over several calls, and no result is lost or run twice.** `goes_on` and `interrupted`.
-3. **A result never outlives the tree it was measured on.** `changed_tree` and `check_writes`.
-4. **It ends what it started, and is the only run in its checkout.** `times_out`, `interrupted` and `one_at_a_time`.
+1. **The Checks run one at a time into one file (P-20261223-f82e).** `one_file`, `all_pass`, `output` and `several_cards`.
+2. **A long list is finished over several calls, and no result is lost or run twice.** `goes_on` and `interrupted`. `interrupted_alone` gives the one exception.
+3. **A result is used only for the checkout and Checks it was measured on.** `changed_tree` and `bound`. A change that a Check itself makes is the exception, and is marked: `check_writes`.
+4. **It ends what it started, and is the only run in its checkout.** `times_out`, `interrupted`, `interrupted_alone` and `one_at_a_time`.
 5. **It refuses rather than guesses.** `refuses`.
 6. **Both roles are told.** `skill`. The verifier quotes the passage and confirms that it promises nothing the script does not do.
 7. **It works on a real card.** The verifier runs `scripts/run-checks.sh` with this card and a FILE in its evidence directory, repeating the call while it exits 3, and cites FILE for the exits of all nine Checks.
@@ -105,9 +106,9 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/run-checks-contract-smoke.sh`
-- **Assertions digest:** `sha256:f95e503b4ae68a7f1653674cdbb6253edb471ade5a366ed661ac210f2f8722d5`
-- **Oracle proof:** At `7c1cc006` Check 1 exits 1: `one_file: scripts/run-checks.sh is missing`. Every other case is red the same way, `skill` on its missing passage. All eleven pass on a disposable stand-in, on the host and in the Codex worker sandbox. Thirty-four altered stand-ins each turned their named case red, among them a runner that stops at the first red, one that keeps a half-written row, one that drops the lock and the passage in a comment (`mut424.log`, `mut424b.log`, `mut424c.log`). A thirty-fifth changed nothing observable and is not counted. Seventeen existing smokes that read the run-design skill or run the linter exit 0 on the base and on the stand-in (`reg424.log`). The logs and the stand-in are author scratch, not committed.
-- **Residual risk:** A role can still start Checks by hand. The client's advice to run slow commands together stays, and the prompts do not name this command, so only the card's envelope does. A Check that needs longer than one tool call may last is cut off at every call and never gets a result; its card must then say how to run it. If the client kills this command with SIGKILL, the running Check survives it.
+- **Assertions digest:** `sha256:75dbd439fee67b29eb3bc69447b92d0ea1efee242d9f50c4e097a1b5be4391fa`
+- **Oracle proof:** At `7c1cc006`, and again on the build clone's dev at `d4fe8df9` with cards 375, 414 and 417 landed, Check 1 exits 1: `one_file: scripts/run-checks.sh is missing`. Every other case is red the same way or on its own first line, `skill` on its missing passage. All fourteen pass on a disposable stand-in built on `d4fe8df9`, on the host and in the Codex worker sandbox (`n424.log`). Forty-seven altered stand-ins each turned their named case red, among them a runner that stops at the first red, one that keeps a half-written row, one that drops the lock, one that takes the results of another card or checkout and the passage in a comment (`mut424d.log`). One more changed nothing observable and is not counted. The other eight Checks exit 0 on that stand-in, run through its own `scripts/run-checks.sh` (`self424.jsonl`). The seventeen existing smokes that read the run-design skill or run the linter gave the same exits on the base and on an earlier form of the stand-in (`reg424.log`). The logs and the stand-in are author scratch, not committed.
+- **Residual risk:** A role can still start Checks by hand. The client's advice to run slow commands together stays, and the prompts do not name this command, so only the card's envelope does. A Check that needs longer than one tool call may last is cut off at every call and never gets a result; its card must then say how to run it. A Check that is cut off each time after changing the checkout restarts the run each time. If the client kills this command with SIGKILL, the running Check survives it.
 - **Preparation receipt:** Harness card. Seats checked: no Check needs the process table, the network or a browser. Readers of the skill searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. Usage recorded by the parent.
 
 ## Out of scope
@@ -122,6 +123,8 @@ The wording of both role prompts. What a dispatched Claude role inherits from it
 - **Spend basis:** 4.5M cache-inclusive tokens per worker/verifier pair, from 6.0M measured for card 378 (a new script of this kind with the same pairing, one fixer round and two verifiers included). Initial attempt plus at most nine diagnosed repairs within existing caps.
 
 ## Dispatch envelope
+
+Run Check 1 directly until the new script passes it. Then the worker and the verifier each run all the Checks with `bash scripts/run-checks.sh --out FILE stage-cards/424-run-checks.md`, and repeat the same call while it exits 3. The worker's FILE is in its temporary directory and the verifier's in its evidence directory.
 
 Record revision, command, exit and the printed result line for each Check. The verifier checks the frozen digest and the diff independently. Missing evidence, an edited frozen test or a change outside Path claims fails acceptance.
 

@@ -101,6 +101,35 @@ def case_all_pass():
     expect(call(repo, scratch / "pass.jsonl", path), 0, "every Check exits 0")
 
 
+def case_output():
+    out = scratch / "output.jsonl"
+    require(TOOL.is_file() and os.access(TOOL, os.X_OK), "scripts/run-checks.sh is missing or not executable")
+    repo, path = fixture("output", "- green: printf '%04d.' $(seq 1 2000); printf %s \"$RUN_CHECKS_FIXTURE\"")
+    os.environ["RUN_CHECKS_FIXTURE"] = "from-the-caller"
+    expect(call(repo, out, path), 0, "a Check with 10,000 bytes of output")
+    want = ("".join(f"{n:04d}." for n in range(1, 2001)) + "from-the-caller")[-1000:]
+    require(rows(out)[0]["output"].endswith(want), "the row does not hold the last 1,000 bytes, or the Check lost the caller's environment")
+
+
+def case_bound():
+    log, out = scratch / "bound.log", scratch / "bound.jsonl"
+    one, two = step(log, "a"), step(log, "b")
+    repo, path = fixture("bound", f"- green: {one}\n- green: {two}")
+    same = card(repo, "51-same", f"- green: {one}\n- green: {two}")
+    turned = card(repo, "52-turned", f"- green: {two}\n- green: {one}")
+    other = scratch / "bound-two"
+    git(scratch, "clone", "-q", str(repo), str(other))
+    for name in ("51-same", "52-turned"):
+        card(other, name, (repo / f"stage-cards/{name}.md").read_text().split("## Checks\n\n")[1].split("\n\n")[0])
+    for label, where, args, want in (("the first run", repo, (path,), "ab"), ("another card with the same Checks", repo, (same,), "ab"),
+                                     ("another order", repo, (turned,), "ba"), ("another limit", repo, ("--timeout", 500, turned), ""),
+                                     ("another checkout", other, (other / "stage-cards/52-turned.md",), "ba")):
+        log.unlink(missing_ok=True)
+        expect(call(where, out, *args), 0, label)
+        require(ran(log) == list(want), f"{label}: ran {ran(log)}, expected {list(want)}")
+        require({r["card"] for r in rows(out)} == {args[-1].stem} and len(rows(out)) == 2, f"{label}: rows {rows(out)}")
+
+
 def case_goes_on():
     log, out = scratch / "on.log", scratch / "on.jsonl"
     repo, path = fixture("on", "\n".join("- green: " + step(log, name, f"sleep 1; exit {code}")
@@ -129,7 +158,22 @@ def case_changed_tree():
         (repo / "source.txt").chmod(0o755)
     def commit():
         git(repo, "commit", "-q", "--allow-empty", "-m", "moved")
-    for change in (edit, add, change_new, mode, commit):
+    def link():
+        (repo / "link").symlink_to("source.txt")
+    def relink():
+        (repo / "link").unlink()
+        (repo / "link").symlink_to("new.txt")
+    def delete():
+        (repo / "source.txt").unlink()
+    def ignored():
+        (repo / "cache.tmp").write_text("x\n")
+    (repo / ".git/info/exclude").write_text("*.tmp\n")
+    expect(call(repo, out, "--stop-after", 1, path), 3, "ignored: before")
+    ignored()
+    expect(call(repo, out, path), 0, "ignored: after")
+    require(ran(log) == ["a", "b"], f"an ignored file restarted the run: {ran(log)}")
+    out.unlink()
+    for change in (edit, add, change_new, mode, commit, link, relink, delete):
         log.unlink(missing_ok=True)
         expect(call(repo, out, "--stop-after", 1, path), 3, f"{change.__name__}: before")
         change()
@@ -215,6 +259,26 @@ def case_interrupted():
         require(not late.exists(), f"{name}: the Check's child survived")
 
 
+def case_interrupted_alone():
+    log, out, seen = scratch / "alone.log", scratch / "alone.jsonl", scratch / "alone.seen"
+    late = scratch / "alone.late"
+    hang = f'test -e "{seen}" || {{ echo x >left.txt; touch "{seen}"; (sleep 5; echo late >"{late}") & wait; }}'
+    repo, path = fixture("alone", f"- green: {step(log, 'a')}\n- green: {step(log, 'b', hang)}")
+    run = start(repo, out, path)
+    wait_for(seen)
+    began = time.monotonic()
+    os.kill(run.pid, signal.SIGTERM)
+    try:
+        run.communicate(timeout=4)
+    except subprocess.TimeoutExpired:
+        os.killpg(run.pid, signal.SIGKILL)
+        raise AssertionError("a signal to the command alone did not stop it") from None
+    expect(call(repo, out, path), 0, "the next call")
+    require(ran(log) == ["a", "b", "a", "b"], f"a Check that was cut off after it changed the checkout: ran {ran(log)}")
+    time.sleep(max(0.0, 7 - (time.monotonic() - began)))
+    require(not late.exists(), "a signal to the command alone left the Check's child running")
+
+
 def case_several_cards():
     log, out = scratch / "many.log", scratch / "many.jsonl"
     shared, extra = step(log, "a"), step(log, "b")
@@ -239,6 +303,9 @@ def case_refuses():
         require(result.stderr.strip() and not ran(log), f"{label}: a refusal gives its reason and runs nothing")
         require(not out.exists(), f"{label}: a refusal wrote a result file")
     expect(call(repo, None, path), 2, "no --out")
+    elsewhere, _ = fixture("refuse-two", "- green: true")
+    expect(call(repo, out, path, elsewhere / "stage-cards/50-subject.md"), 2, "cards in two checkouts")
+    require(not out.exists() and not ran(log), "cards in two checkouts: something ran")
     foreign = scratch / "notes.txt"
     for text in ("my notes\n", '{"exit": 0}\n', '["a"]\n', "no newline"):
         foreign.write_text(text)
