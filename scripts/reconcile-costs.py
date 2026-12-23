@@ -11,7 +11,7 @@ import sys
 
 PROVIDERS = ("openai", "anthropic")
 CHARGE_KINDS = ("subscription_fee", "overage", "api")
-UTC_SECOND = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+UTC_SECOND = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-9]{2}:[0-9]{2}Z")
 
 
 def timestamp(value, field):

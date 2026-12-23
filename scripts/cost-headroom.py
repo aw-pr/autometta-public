@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Report one UTC day's dispatch economics from local records."""
+"""Report one UTC day's dispatch economics from local records.
+
+Completed cards count on the UTC day of their latest passing verifier row,
+or of their latest row of any role if no passing verifier row exists.
+"""
 
 import argparse
 from collections import defaultdict
@@ -58,16 +62,16 @@ def read_json(text):
     return value
 
 
-def reap_day(timestamp):
+def reap_instant(timestamp):
     if not isinstance(timestamp, str) or not REAP_TIMESTAMP.fullmatch(timestamp):
         raise ValueError("ts must be an ISO 8601 timestamp with a UTC offset or Z")
     return datetime.fromisoformat(timestamp.replace("Z", "+00:00")).astimezone(
         timezone.utc
-    ).date()
+    )
 
 
 def validate_row(row):
-    day = reap_day(row.get("ts"))
+    stamp = reap_instant(row.get("ts"))
     for field in ("dispatch_id", "stage_id", "role", "model", "auth_route", "result"):
         value = row.get(field)
         if value is not None and not isinstance(value, str):
@@ -85,7 +89,7 @@ def validate_row(row):
     for field, value in (row.get("pricing") or {}).items():
         if field.endswith("_usd"):
             amount(value, f"pricing.{field}")
-    return day
+    return stamp
 
 
 def same_json(left, right):
@@ -103,22 +107,21 @@ def same_json(left, right):
     return left == right
 
 
-def selected_rows(path, day):
+def ledger_rows(path, day):
     seen = {}
     with path.open(encoding="utf-8") as ledger:
         for line_number, line in enumerate(ledger, 1):
             try:
                 row = read_json(line)
-                if validate_row(row) != day:
-                    continue
+                stamp = validate_row(row)
                 dispatch_id = row.get("dispatch_id")
-                if dispatch_id:
+                if stamp.date() == day and dispatch_id:
                     if dispatch_id in seen:
                         if not same_json(row, seen[dispatch_id]):
                             raise ValueError(f"conflicting dispatch_id {dispatch_id!r}")
                         continue
                     seen[dispatch_id] = row
-                yield row
+                yield row, stamp
             except (ValueError, InvalidOperation, OverflowError) as exc:
                 raise ValueError(f"{path}:{line_number}: {exc}") from exc
 
@@ -163,7 +166,7 @@ def report(repo, day, cap, prep_path):
     state = repo / "state"
     completed = completed_stages(state / "state.yaml")
     prep = prep_equivalent(prep_path)
-    landed = set()
+    landing_rows = {}
     breakdowns = {
         field: defaultdict(Decimal) for field in ("model", "role", "stage_id")
     }
@@ -171,10 +174,15 @@ def report(repo, day, cap, prep_path):
     equivalent = metered = failed = ZERO
     cap_complete = equivalent_complete = True
 
-    for row in selected_rows(state / "cost-log.jsonl", day):
+    for row, stamp in ledger_rows(state / "cost-log.jsonl", day):
         stage_id = row.get("stage_id")
         if stage_id in completed:
-            landed.add(stage_id)
+            passing_verifier = row.get("role") == "verifier" and row.get("result") == "pass"
+            candidate = (passing_verifier, stamp)
+            if stage_id not in landing_rows or candidate > landing_rows[stage_id]:
+                landing_rows[stage_id] = candidate
+        if stamp.date() != day:
+            continue
         total_tokens += row.get("total_tokens") or 0
 
         cost = row.get("total_cost_usd_est")
@@ -210,18 +218,19 @@ def report(repo, day, cap, prep_path):
         cap_complete &= row_cap_complete
         equivalent_complete &= row_equivalent_complete
 
+    landed = sum(stamp.date() == day for _, stamp in landing_rows.values())
     headroom = cap - metered if cap_complete else None
     status = "unknown" if headroom is None else ("within" if headroom > 0 else "reached")
     per_landed = None
     if landed and equivalent_complete and prep is not None:
-        per_landed = (equivalent + prep) / len(landed)
+        per_landed = (equivalent + prep) / landed
     return {
         "total_tokens": total_tokens,
         "equivalent_usd": equivalent,
         "metered_api_usd_est": metered,
         "headroom_usd": headroom,
         "status": status,
-        "landed_cards": len(landed),
+        "landed_cards": landed,
         "per_landed_usd": per_landed,
         "failed_usd": failed,
         "by_model": breakdowns["model"],
