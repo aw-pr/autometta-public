@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/439-stalled-head-hands-over-to-its-tail
-- **Source:** Weekly backlog, 23 December 2026. Approved on 22 December 2026 under the operator's words "Approve non-policy, report after (Recommended)". That approval covers the behaviour. The amendment below is asked separately.
+- **Source:** Weekly backlog, 23 December 2026. Approved on 22 December 2026 under the operator's words "Approve non-policy, report after (Recommended)". That approval covers the behaviour. On 23 December 2026 the operator was asked whether the one assertion of `guard-after-fault` in card 340's frozen test may change as set out under Amendment, and answered "yes to both amendments and yes the author can write scratch tests".
 - **Proposal:** P-20261219-fd56
 - **Capabilities:** orchestration
 - **Dispatch:** serial
@@ -21,7 +21,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 for a small change at two named places in the tick. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
-- **Open decisions:** May card 340's frozen test change the one assertion set out under Amendment? Recommended: yes, as written here.
+- **Open decisions:** none
 - **Cold read:** pending, parent
 
 ## Surfacing concern
@@ -85,7 +85,7 @@ The assertion on `held_lines 03-c 02-b` becomes these two lines:
 
 - The pair is resolved once per fault: one tick-log line says that it dropped to serial.
 - The repo still halts as `dispatch-configuration-fault`, and nothing moves until the operator resets it. The stopped stage is not started again, and no attempt or failure count changes.
-- Dispatch this card only from a base that carries card 432, which is on the other build clone, so not before the clones merge. Until then the worker prompt forbids any edit to a frozen block.
+- Dispatch this card only from a base that carries card 432, which landed on the other build clone at `afbdb9c6`, so not before the clones merge. Until then the worker prompt forbids any edit to a frozen block.
 - Nothing else in card 340's frozen block changes, and nothing in card 340 but the digest line and the new note.
 - Card 407 changes how an open fix loop waits for its tail. It does not touch these two paths, because a stage in an open loop keeps its place. Leave its rules alone.
 
@@ -123,7 +123,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 - **Test file:** `scripts/stalled-head-hands-over-contract-smoke.sh`
 - **Assertions digest:** `sha256:5bab01be7010e9913ced32be716df1df9b396a3c82f6d582eeb66be69fd11c84`
-- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites 390, 407, 408, 409, 391 and 435. First failing assertion: `lost_verdict: a verifier that ended without a verdict: the stopped head did not hand over: current stage '', 02-b in_progress`. `refused_start`, `stopped_tail` and `owners` are red as well; the two controls pass. All six cases pass on a disposable stand-in that adds one call to each path and carries the amendment. Eleven altered stand-ins each turned their named case red. With the stand-in, card 340's `guard-after-fault` fails in its old form and passes as amended. Neighbouring smokes are compared between base and stand-in before queueing. Logs are author scratch, not committed.
+- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites 390, 407, 408, 409, 391 and 435. First failing assertion: `lost_verdict: a verifier that ended without a verdict: the stopped head did not hand over: current stage '', 02-b in_progress`. `refused_start`, `stopped_tail` and `owners` are red as well; the two controls pass. All six cases pass on a disposable stand-in that adds one call to each path and carries the amendment. Eleven altered stand-ins each turned their named case red. With the stand-in, card 340's `guard-after-fault` fails in its old form and passes as amended. Twenty neighbouring smokes, among them those of the last cards to change the tick, gave the same status on base and stand-in. On `e9cd1141` card-test matched every Check in the sandbox and all but Check 6 on the host, which ran out of its ten minutes on a loaded machine and exited 0 when run alone. The stand-in passes in the sandbox too. Logs are author scratch, not committed.
 - **Residual risk:** The agents are stand-ins, and `refused_start` clears the head's verifier PID by hand to reach the second path. A stacked dependant was already handed over on these paths and is covered by `scripts/stacked-start-contract-smoke.sh` only. The stopped head's work stays in its run worktree, unpinned, as today.
 - **Preparation receipt:** Harness card. Seats checked, the callers of the dispatch-fault halt closed over, collision with card 407 read, base red and stand-in green recorded. Usage recorded by the parent.
 
