@@ -7,14 +7,13 @@ trap 'rm -rf "$scratch"' EXIT
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/430-timed-checks-hold-on-the-base.md
 export HOME="$scratch/home" AUTOMETTA_HOME="$scratch/controller" PHAT_CONTROLLER_HOME="$scratch/controller"
-export PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$HOME" "$AUTOMETTA_HOME"
 python3 -I - "$root" "$scratch" "${1:-}" <<'PY'
+import ast
 import re
-import shutil
-import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 root, scratch, only = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 REVIEW = root / "skills/autometta-card-review/SKILL.md"
@@ -25,46 +24,55 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def tui_smoke(seconds):
-    """Run tui-smoke.sh on a copy whose TUI needs this many more seconds to end after q."""
-    tree = scratch / "tree"
-    shutil.rmtree(tree, ignore_errors=True)
-    tree.mkdir()
-    subprocess.run(["git", "init", "-q", str(tree)], check=True)
-    for part in ("scripts", "bin", "schemas", "templates", "dashboard", "docs", "stage-cards"):
-        if (root / part).is_dir():
-            shutil.copytree(root / part, tree / part, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
-    app = tree / "scripts/lib/tui/app.py"
-    text = app.read_text()
-    main = 'if __name__ == "__main__":\n'
-    require(text.count(main) == 1, "the TUI has no single entry point to slow down")
-    app.write_text(text.replace(main, main + f"    import atexit\n    atexit.register(time.sleep, {seconds})\n"))
-    require(re.search(r"^import time$", text, re.M), "the TUI no longer imports time")
-    return subprocess.run(["bash", str(tree / "scripts/tui-smoke.sh")], cwd=tree, stdin=subprocess.DEVNULL, text=True,
-                          capture_output=True, timeout=400)
+class Clock:
+    now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
 
 
-def tail(result):
-    return " ".join((result.stdout + result.stderr).split())[-200:]
+def quit_after(seconds):
+    """Call the smoke's own RunningApp.quit on a clock that only its waiting moves. None if it passes, else its message."""
+    source = re.search(r"^class RunningApp:\n(?:[ ].*\n|\n)+", (root / "scripts/tui-smoke.sh").read_text(), re.M)
+    require(source, "tui-smoke.sh lost its RunningApp class")
+    clock = Clock()
+    names = dict(time=clock, termios=SimpleNamespace(ECHO=8, ICANON=2, tcgetattr=lambda terminal: [10] * 7),
+                 os=SimpleNamespace(write=lambda *_: 1, close=lambda *_: None, waitstatus_to_exitcode=lambda status: status))
+    exec(source[0], names)
+
+    class App(names["RunningApp"]):
+        def __init__(self):
+            self.status, self.terminal, self.before = None, 0, [10] * 7
+
+        def pump(self):
+            if clock.now >= seconds:
+                self.status = 0
+
+    try:
+        App().quit()
+    except AssertionError as error:
+        return str(error)
+    return None
 
 
-def verdict_on_quit(seconds):
-    """Repeat a run that fails at another step, at most twice: it says nothing about the quit."""
-    for _ in range(3):
-        result = tui_smoke(seconds)
-        if result.returncode == 0:
-            return "passes"
-        if "q did not exit" in result.stdout + result.stderr:
-            return "fails"
-    raise AssertionError(f"three runs failed before the quit was judged: {tail(result)}")
+def case_limit():
+    for seconds in (0.5, 2.5, 2.9):
+        message = quit_after(seconds)
+        require(message is None, f"a quit that takes {seconds} seconds fails tui-smoke.sh: {message}")
+    for seconds in (3.1, 4, 30):
+        message = quit_after(seconds)
+        require(message is not None, f"a quit that takes {seconds} seconds passes tui-smoke.sh")
+        require(re.search(r"\b(?:three|3) seconds\b", message), f"the failure does not name the limit: {message}")
 
 
-def case_slow_host_passes():
-    require(verdict_on_quit(1.2) == "passes", "a quit that takes 1.2 seconds longer fails tui-smoke.sh")
-
-
-def case_waiting_quit_fails():
-    require(verdict_on_quit(4) == "fails", "a quit that takes four seconds longer passes tui-smoke.sh")
+def case_poll_outlasts_the_limit():
+    plan = re.search(r"^primary = RunningApp\((\[.*?^\]), ", (root / "scripts/tui-smoke.sh").read_text(), re.M | re.S)
+    require(plan, "tui-smoke.sh lost the plan of its primary app")
+    delays = {row["marker"]: row["delay"] for row in ast.literal_eval(plan[1])}
+    require(delays.get("mid-poll", 0) >= 10, f"the poll that q interrupts takes {delays.get('mid-poll')} seconds, too close to the limit")
 
 
 def case_skill():
@@ -73,7 +81,8 @@ def case_skill():
     require(step, "card-review lost its Baseline step")
     sentences = re.split(r"(?<=\.)\s+", " ".join(re.sub(r"[*`]", "", step[1]).split()))
     windows = [" ".join(sentences[n:n + 3]) for n in range(len(sentences))]
-    want = (r"time limit", r"ten times", r"on the base", r"uptime", r"\bmiss", r"leave the Check out|do not list")
+    want = (r"time limit", r"ten times (?:in a row|running|consecutively)|ten consecutive", r"on the base", r"record", r"uptime", r"\bmiss",
+            r"leave the Check out|do not list", r"limit (?:\w+ )?repaired|repair (?:its|the) limit")
     require(any(all(re.search(p, w) for p in want) for w in windows),
             "card-review step 3 does not run a timed Check ten times on the base before a card lists it")
 
@@ -86,7 +95,7 @@ for name, run_case in cases.items():
         continue
     try:
         run_case()
-    except (AssertionError, OSError, subprocess.SubprocessError) as error:
+    except (AssertionError, AttributeError, KeyError, OSError, SyntaxError, TypeError, ValueError) as error:
         sys.exit(f"FAIL: 430-timed-checks-hold-on-the-base: {name}: {' '.join(str(error).split())}")
     print("PASS", name)
 PY

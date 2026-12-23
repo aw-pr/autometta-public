@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for one limit in a smoke and one passage. Opus 5.6 checks from the other family that the smoke still catches a quit that waits. The TUI itself does not change, so no display verifier is needed.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `bc8e688a`. Findings folded in at the commit titled `card(430): fold in the cold read`.
 
 ## Surfacing concern
 
@@ -64,7 +64,6 @@ A card does not list a timed Check that the base itself misses, and this smoke f
 ## Checks
 
 - red: bash scripts/timed-checks-hold-on-the-base-contract-smoke.sh
-- green: bash scripts/timed-checks-hold-on-the-base-contract-smoke.sh waiting_quit_fails
 - green: bash scripts/oracle-and-card-review-guidance-contract-smoke.sh
 - green: bash scripts/card-review-interview-guidance-contract-smoke.sh
 - green: bash scripts/card-review-claims-scope-and-replay-contract-smoke.sh
@@ -75,19 +74,19 @@ A card does not list a timed Check that the base itself misses, and this smoke f
 
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **A slow quit on a busy host passes (P-20261223-cc15).** `slow_host_passes` runs the smoke on a copy whose TUI takes 1.2 seconds longer to end.
-2. **A quit that waits still fails.** `waiting_quit_fails` does the same with four seconds. The verifier confirms in the diff that the limit is three seconds and that the poll `primary` quits during takes ten.
-3. **The rule is where a card's Checks are drafted.** `skill`. The verifier quotes it.
-4. **The smoke itself.** The verifier runs `bash scripts/tui-smoke.sh` and records the quit time from its `non-blocking evidence` line. A miss on another of its limits is recorded, not a failure of this card.
-5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work, new files included. Only files under Scope changed, and in the skill only the added passage. This list is the whole of the criterion. Put anything further in `additional_findings`.
+1. **`q` has three seconds, no more and no less (P-20261223-cc15).** `limit` calls the smoke's own `RunningApp.quit` on a clock of its own, so the load of the host cannot decide it: 2.9 seconds passes and 3.1 fails.
+2. **A quit that waits for the poll still fails.** `poll_outlasts_the_limit`: the poll that `q` interrupts takes at least ten seconds. The verifier confirms in the diff that nothing else in the smoke changed.
+3. **The rule is where a card's Checks are drafted.** `skill`. The verifier quotes it, and confirms that the ten runs are in a row, that misses are recorded with the load, and that a Check with a miss is left out until its limit is repaired.
+4. **The smoke itself, by the verifier alone.** The verifier runs `bash scripts/tui-smoke.sh` and records the quit time from its `non-blocking evidence` line. That line is printed only when everything passes. If another of its limits is missed, it runs the smoke again, up to three times in all. If none prints the line, that goes in `additional_findings` with the load and does not fail this card. A quit that misses three seconds does.
+5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work, new files included. Only files under Scope changed. `git diff <dispatch-base-sha> -- skills/autometta-card-review/SKILL.md`, which includes uncommitted work, shows only the added passage. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/timed-checks-hold-on-the-base-contract-smoke.sh`
-- **Assertions digest:** `sha256:378bf97075243a94fc16aed2de2bde2da680e935e60f8dde8b7827513559ad91`
-- **Oracle proof:** Red was proved on `7c1cc006`, and again on the build clone's dev at `23c9418b` with cards 414 and 426 landed: Check 1 exits 1 with `slow_host_passes: a quit that takes 1.2 seconds longer fails tui-smoke.sh`. `skill` is red on its missing passage. `waiting_quit_fails` is a control and passes on the base. All three pass on a disposable stand-in built on that dev, on the host and in the Codex worker sandbox (`n430.log`). Six altered stand-ins each turned their named case red, among them the old limit, limits of six and sixty seconds and a rule with no consequence (`mut430d.log`). Run ten times each at load averages of 9 to 18, `slow_host_passes` on an earlier stand-in and `waiting_quit_fails` on the base missed none (`ten430.log`). No run was made at a higher load. A seventh altered stand-in, a limit of two seconds, passes: the test bounds the limit and does not fix it, so criterion 2 reads the diff for three. Every other Check passes on the stand-in, and so does `scripts/tui-smoke.sh` (`reg430d.log`). The logs and the stand-in are author scratch, not committed.
-- **Residual risk:** The smoke has other one-second limits, for frames, which card 73 also set. None has been seen to miss, so they stay. The frozen test repeats a run that fails at one of them, at most twice. Ten runs find a Check that misses 3 runs in 10 with a probability of 97%, and one that misses 1 in 20 with only 40%.
-- **Preparation receipt:** Harness card. Seats checked: the timing cases need a pseudo-terminal and Python's `curses`, no network and no browser. Readers of the skill searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. Cards 414 and 426 have landed, and red was proved again on a base that holds them. Usage recorded by the parent.
+- **Assertions digest:** `sha256:f226591dd8bcace6f3f9f55d72653e223c4d74ea811545fe21d5172879c383a3`
+- **Oracle proof:** Red was proved on `7c1cc006`, and again on the build clone's dev at `b8cafc4f` with cards 414 and 426 landed: Check 1 exits 1 with `limit: a quit that takes 2.5 seconds fails tui-smoke.sh: q did not exit within one second during a poll`. `poll_outlasts_the_limit` is red on the poll of three seconds and `skill` on its missing passage. All three pass on a disposable stand-in built on that dev, on the host and in the Codex worker sandbox (`k10.log`). Twelve altered stand-ins each turned their named case red, among them limits of one, two, four and sixty seconds, the old message, the short poll, and a rule without the runs in a row, the record, the load or the repair (`mut430e.log`). Every other Check passes on the stand-in. `scripts/tui-smoke.sh` passed three times there at load averages of 59 to 81, with quits of 0.20 to 0.22 seconds. An earlier form of this test ran the whole smoke against a slowed TUI. It was dropped because it depended on the load, and could hang on macOS when the quit missed its limit. The logs and the stand-in are author scratch, not committed.
+- **Residual risk:** The smoke has other one-second limits, for frames, which card 73 also set. None has been seen to miss, so they stay. On macOS a missed quit can also hang the smoke instead of failing it, because `RunningApp.stop` stops reading the terminal that the TUI is still writing to. This card makes a miss rarer and leaves that alone. Ten runs find a Check that misses 3 runs in 10 with a probability of 97%, and one that misses 1 in 20 with only 40%.
+- **Preparation receipt:** Harness card. Seats checked: no Check needs a pseudo-terminal, the process table, the network or a browser, and none is timed. Criterion 4 needs a pseudo-terminal and Python's `curses`, on the verifier's seat. Readers of the skill searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. Cards 414 and 426 have landed, and red was proved again on a base that holds them. Usage recorded by the parent.
 
 ## Out of scope
 
@@ -106,4 +105,4 @@ Record revision, command, exit and the printed result line for each Check. The v
 
 ## Family-specific notes
 
-Use Bash, Git and Python 3. Check 1 takes a minute or more: do not run it beside another Check.
+Use Bash, Git and Python 3. The worker need not run `scripts/tui-smoke.sh`.
