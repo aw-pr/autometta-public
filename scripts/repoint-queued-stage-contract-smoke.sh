@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Frozen contract for stage card 395. `phat-controller.sh repoint` takes a
 # queued stage's Depends on from its committed card and changes nothing else.
+# The repository is on operator hold meanwhile, so no tick can start the stage.
 #
 # Usage: repoint-queued-stage-contract-smoke.sh [case ...]
 set -euo pipefail
@@ -64,7 +65,11 @@ class Subscriber:
         self.journal = self.repo / "state/phat-controller-journal.jsonl"
         self.request = self.home / "tick-requests/pending"
         self.card = self.repo / f"stage-cards/{STAGE}.md"
-        (self.repo / ".gitignore").write_text("state/\n")
+        self.budget = self.repo / "state/budget.json"
+        self.budget.write_text(json.dumps(dict(version=1, token_cap_total=1000000, tokens_spent=0, clock_tick_cap=1000,
+                                               clock_ticks_used=0, consecutive_failure_cap=3, consecutive_failures=0,
+                                               halted=False, window_started_at="2026-01-01")) + "\n")
+        (self.repo / ".gitignore").write_text("state/\n.autometta.local.yaml\n")
         self.yaml.write_text("version: 1\ncurrent_stage: null\nstages: []\n")
         for stage in (LANDED, PARKED):
             (self.repo / f"stage-cards/{stage}.md").write_text(card_text(stage))
@@ -81,7 +86,12 @@ class Subscriber:
         landed = self.git("rev-parse", "HEAD").strip()
         self.set(f'(.stages[] | select(.id == "{LANDED}")) |= (.status = "completed" | .commit = "{landed}")'
                  f' | (.stages[] | select(.id == "{PARKED}")).status = "verifier_failed"')
+        self.hold()
         self.clear()
+
+    def hold(self, verb="hold", *options):
+        result = self.run(root / "scripts/hold.sh", verb, self.repo, *options)
+        require(result.returncode == 0, f"fixture: {verb}: {said(result)}")
 
     def clear(self):
         self.bak.unlink(missing_ok=True)
@@ -130,25 +140,34 @@ class Subscriber:
         return self.run(root / "scripts/phat-controller.sh", "repoint", self.repo, stage, env=env)
 
     def picture(self):
-        return dict(state=self.yaml.read_bytes(), backup=self.bak.exists(), tick=self.request.exists(),
-                    lock=sorted(p.name for p in (self.repo / "state/.tick.lock").glob("*")),
+        def read(path):
+            return path.read_bytes() if path.exists() else None
+        return dict(state=read(self.yaml), backup=read(self.bak), budget=read(self.budget), journal=read(self.journal),
+                    tick=self.request.exists(), lock=sorted(p.name for p in (self.repo / "state/.tick.lock").glob("*")),
                     cards={p.name: p.read_bytes() for p in (self.repo / "stage-cards").glob("*")},
-                    head=self.git("rev-parse", "HEAD"), status=self.git("status", "--porcelain"))
+                    head=self.git("rev-parse", "HEAD"), branch=self.git("rev-parse", "--symbolic-full-name", "HEAD"),
+                    status=self.git("status", "--porcelain"))
+
+    def entries(self, after=0):
+        text = self.journal.read_text() if self.journal.exists() else ""
+        return [json.loads(line) for line in text.splitlines()[after:]]
+
+    def moved(self, before):
+        after = self.picture()
+        return [key for key in before if before[key] != after[key]]
 
     def refused(self, label, reason, stage=STAGE, code=3):
         before = self.picture()
         result = self.repoint(stage)
         require(result.returncode == code, f"{label}: repoint exited {result.returncode}, not {code}: {said(result)}")
         require(re.search(reason, result.stderr), f"{label}: no reason matching {reason!r}: {said(result)}")
-        after = self.picture()
-        require(after == before, f"{label}: the refusal changed {[k for k in before if before[k] != after[k]]}")
+        require(not self.moved(before), f"{label}: the refusal changed {self.moved(before)}")
 
     def accepted(self, label, depends):
         """The stage waits for `depends` and nothing else in the state moved."""
         self.clear()
-        raw, before = self.yaml.read_bytes(), self.state()
-        was = self.row(before)["depends_on"]
-        lines = len(self.journal.read_text().splitlines()) if self.journal.exists() else 0
+        picture, before, lines = self.picture(), self.state(), len(self.entries())
+        change = f"{', '.join(self.row(before)['depends_on'])} -> {', '.join(depends)}"
         result = self.repoint()
         require(result.returncode == 0, f"{label}: repoint exited {result.returncode}: {said(result)}")
         after = self.state()
@@ -157,17 +176,16 @@ class Subscriber:
                 f"{label}: queued_card_sha256 is not the committed card's")
         self.row(before).update(depends_on=depends, queued_card_sha256=self.row(after)["queued_card_sha256"])
         require(after == before, f"{label}: something else in the state changed")
-        require(self.bak.exists() and self.bak.read_bytes() == raw, f"{label}: no backup of the state it replaced")
-        require(self.request.is_dir(), f"{label}: no fleet tick requested")
+        require(self.bak.exists() and self.bak.read_bytes() == picture["state"], f"{label}: no backup of the state it replaced")
+        require(self.moved(picture) == ["state", "backup", "journal"], f"{label}: what changed is {self.moved(picture)}")
         require(not (self.repo / "state/.tick.lock").exists(), f"{label}: the lock was left behind")
-        entries = [json.loads(line) for line in self.journal.read_text().splitlines()[lines:]]
+        entries = self.entries(lines)
         require([e["phase"] for e in entries] == ["decision", "outcome"] and entries[0]["verb"] == "repoint"
                 and entries[0]["stage_id"] == STAGE and entries[1]["result"] == "acted",
                 f"{label}: the journal has {[(e['phase'], e.get('verb'), e.get('result')) for e in entries]}")
-        require(all(i in json.dumps(entries[0]) for i in was + depends), f"{label}: the decision does not name the old and new prerequisites")
-        last = result.stdout.strip().splitlines()[-1:]
-        require(last and last[0].startswith(f"repointed: {STAGE}: ") and all(i in last[0] for i in was + depends),
-                f"{label}: the last line of output is {last}")
+        require(entries[0]["evidence"] == change, f"{label}: the decision's evidence is {entries[0]['evidence']!r}, not {change!r}")
+        last = result.stdout.splitlines()[-1:]
+        require(last == [f"repointed: {STAGE}: {change}"], f"{label}: the last line of output is {last}")
 
 
 def case_repoint(work):
@@ -180,6 +198,42 @@ def case_repoint(work):
     s.accepted("two without a space", [PARKED, LANDED])
     s.point(LANDED)
     s.accepted("back to one", [LANDED])
+
+
+def case_held(work):
+    """Between the commit and the verb a tick would start the stage on the old
+    prerequisites with the new card. Only a hold in force prevents that."""
+    s = Subscriber(work)
+    s.point(LANDED)
+    s.hold("release")
+    s.refused("no hold", "is not held")
+    s.hold("hold", "--on-next-pause")
+    s.refused("armed for the next pause", "is not held")
+    s.hold("release")
+    s.hold("hold", "--at", "2099-01-01T00:00Z")
+    s.refused("cutoff to come", "is not held")
+    good = s.budget.read_text()
+    s.budget.write_text("{")
+    s.refused("unreadable budget", "is not held")
+    s.budget.unlink()
+    s.refused("no budget", "is not held")
+    s.budget.write_text(good.replace("2099-01-01", "2026-01-01"))
+    s.accepted("cutoff passed", [LANDED])
+    s.hold("release")
+    s.refused("nothing to change and no hold", "is not held")
+
+
+def case_branch(work):
+    """The graph is judged on the branch checked out, as add-stage does."""
+    s = Subscriber(work)
+    s.point(LANDED)
+    s.git("branch", "-m", "trunk")
+    (s.repo / ".autometta.local.yaml").write_text("base_branch: absent\n")
+    s.accepted("another branch checked out", [LANDED])
+    s.point(PARKED)
+    s.git("branch", "dev")
+    s.git("checkout", "-q", "--detach")
+    s.refused("no branch checked out", "base branch")
 
 
 def case_requeued(work):
@@ -282,18 +336,24 @@ def case_locked(work):
 
 
 def case_unsaved(work):
-    s = Subscriber(work)
-    s.point(LANDED)
-    real = s.run("sh", "-c", "command -v yq").stdout.strip()
-    shim = work / "bin"
-    shim.mkdir()
-    (shim / "yq").write_text(f'#!/bin/sh\ncase " $* " in *" -P "*|*" -i "*) echo "yq: no space" >&2; exit 1;; esac\nexec "{real}" "$@"\n')
-    (shim / "yq").chmod(0o755)
-    before = s.picture()
-    result = s.repoint(env=dict(s.env, PATH=f"{shim}:{s.env['PATH']}"))
-    require(result.returncode == 1, f"a failed state write exited {result.returncode}, not 1")
-    require(s.picture() == before, "a failed state write left something behind")
-    require(json.loads(s.journal.read_text().splitlines()[-1])["result"] == "failed", "the journal does not record the failure")
+    """The new state cannot be rendered, or cannot replace the old one."""
+    for name, match, backup in (("yq", '*" -P "*|*" -i "*', False), ("mv", '*"/state/state.yaml "', True)):
+        s = Subscriber(work / name)
+        s.point(LANDED)
+        real = s.run("sh", "-c", f"command -v {name}").stdout.strip()
+        shim = work / name / "bin"
+        shim.mkdir()
+        (shim / name).write_text(f'#!/bin/sh\ncase " $* " in {match}) echo "{name}: no space" >&2; exit 1;; esac\nexec "{real}" "$@"\n')
+        (shim / name).chmod(0o755)
+        before = s.picture()
+        result = s.repoint(env=dict(s.env, PATH=f"{shim}:{s.env['PATH']}"))
+        require(result.returncode == 1, f"{name}: a failed state write exited {result.returncode}, not 1")
+        require("repointed:" not in result.stdout, f"{name}: a failed state write was reported as done")
+        left = ["backup", "journal"] if backup else ["journal"]
+        require(s.moved(before) == left, f"{name}: a failed state write changed {s.moved(before)}, not {left}")
+        require(not backup or s.bak.read_bytes() == before["state"], f"{name}: the backup is not the state as it was")
+        require([e.get("result") for e in s.entries()] == [None, "failed"], f"{name}: the journal does not record one failure")
+        s.accepted(f"{name}: run again", [LANDED])
 
 
 def case_usage(work):
@@ -310,9 +370,12 @@ def case_guide(work):
     text = (root / "docs/dependency-graph.md").read_text()
     guide = text[text.index("### Queue in topological order"):text.index("### How the tick executes it")]
     require("autometta phat-controller repoint" in guide, "the operator guide does not give the command after queueing")
-    added = guide[guide.index("autometta graph --repo"):]
-    for word in ("commit", "Depends on", "refuses"):
-        require(re.search(rf"\b{word}\b", added), f"the operator guide does not say {word!r}")
+    added = " ".join(guide[guide.index("autometta graph --repo"):].split())
+    steps = ["autometta hold <repo-path>", "commit -m", "autometta phat-controller repoint <repo-path>", "autometta release <repo-path>"]
+    places = [added.find(step) for step in steps]
+    require(-1 not in places and places == sorted(places), f"the operator guide does not give {steps} in that order")
+    for words in ("only the `Depends on` line", "not held", "whose current attempt has started", "already in force", "before the release"):
+        require(words in added, f"the operator guide does not say {words!r}")
 
 
 cases = {name[5:]: run for name, run in list(globals().items()) if name.startswith("case_")}
