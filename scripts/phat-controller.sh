@@ -2506,6 +2506,157 @@ pc_queue_card() {
   return 1
 }
 
+# --- Verb: repoint -----------------------------------------------------------
+
+# Return the new prerequisites and digest only if the committed card differs
+# from its queued version solely in the value of its Depends on line. Compare
+# blobs as bytes so even changes to whitespace elsewhere are refused.
+pc_repoint_card() {
+  python3 -I - "$@" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+repo, card, queued_digest = sys.argv[1:]
+
+
+def refuse(reason):
+    print(f"repoint: {reason}", file=sys.stderr)
+    sys.exit(3)
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", repo, "--literal-pathspecs", *args],
+                          capture_output=True)
+
+
+def digest(blob):
+    return hashlib.sha256(blob).hexdigest()
+
+
+try:
+    relative = Path(card).absolute().relative_to(repo).as_posix()
+    current = Path(card).read_bytes()
+except (OSError, ValueError):
+    refuse("card is not committed")
+
+head = git("show", f"HEAD:{relative}")
+if (head.returncode or head.stdout != current
+        or git("diff", "--cached", "--quiet", "HEAD", "--", relative).returncode):
+    refuse("card is not committed")
+
+current_digest = digest(current)
+queued = current if current_digest == queued_digest else None
+if queued is None:
+    history = git("log", "--full-history", "--format=%H", "HEAD", "--", relative)
+    if history.returncode == 0:
+        for commit in history.stdout.decode("ascii").splitlines():
+            blob = git("show", f"{commit}:{relative}")
+            if blob.returncode == 0 and digest(blob.stdout) == queued_digest:
+                queued = blob.stdout
+                break
+if queued is None:
+    refuse("queued card digest is not in its history")
+
+prefix = b"- **Depends on:** "
+
+
+def dependency_line(blob):
+    lines = list(re.finditer(rb"^- \*\*Depends on:[^\r\n]*", blob, re.M))
+    if len(lines) != 1 or not lines[0].group().startswith(prefix):
+        refuse("expected exactly one Depends on line")
+    line = lines[0]
+    value_start = line.start() + len(prefix)
+    return blob[value_start:line.end()], blob[:value_start] + blob[line.end():]
+
+
+value, current_rest = dependency_line(current)
+_, queued_rest = dependency_line(queued)
+if current_rest != queued_rest:
+    refuse("card differs from the queued version")
+
+depends = [entry.strip(b" \t") for entry in value.split(b",")]
+if any(not re.fullmatch(rb"[0-9]{2,}[a-z]*-[a-z0-9-]+", entry) for entry in depends):
+    refuse("invalid Depends on line")
+
+print(json.dumps({"depends_on": [entry.decode("ascii") for entry in depends],
+                  "sha256": current_digest}))
+PY
+}
+
+pc_repoint_locked() {
+  local repo="$1" stage="$2" yaml="$1/state/state.yaml"
+  local state row card queued_digest base metadata depends digest prospective report change decision_id
+  export GIT_OPTIONAL_LOCKS=0
+
+  if ! budget_readable "$repo" || ! budget_hold_in_force "$repo"; then
+    echo "repoint: $repo is not held" >&2
+    return 3
+  fi
+  state="$(state_json "$yaml")" || return 3
+  if ! row="$(jq -ec --arg id "$stage" '[.stages[] | select(.id == $id)][0]' <<<"$state")"; then
+    echo "repoint: $stage is not in the queue" >&2
+    return 3
+  fi
+  if ! jq -e '.status == "pending" and .started_at == null and .worker_pid == null' <<<"$row" >/dev/null; then
+    echo "repoint: $stage is not waiting in the queue" >&2
+    return 3
+  fi
+  if ! jq -e '(.depends_on // []) | length > 0' <<<"$row" >/dev/null; then
+    echo "repoint: $stage was queued without Depends on" >&2
+    return 3
+  fi
+  card="$(stage_card_for_id "$repo" "$stage")"
+  if [[ -z "$card" ]]; then
+    echo "repoint: card is not committed" >&2
+    return 3
+  fi
+  queued_digest="$(jq -r '.queued_card_sha256 // empty' <<<"$row")"
+  if [[ -z "$queued_digest" ]]; then
+    echo "repoint: $stage has no queued card digest" >&2
+    return 3
+  fi
+  metadata="$(pc_repoint_card "$repo" "$card" "$queued_digest")" || return 3
+  depends="$(jq -c '.depends_on' <<<"$metadata")"
+  digest="$(jq -r '.sha256' <<<"$metadata")"
+  if ! base="$(git -C "$repo" symbolic-ref --quiet --short HEAD)"; then
+    echo "repoint: cannot resolve the base branch" >&2
+    return 3
+  fi
+
+  local update='(.stages[] | select(.id == $id)) |= (.depends_on = $depends | .queued_card_sha256 = $digest)'
+  prospective="$(mktemp)" || return 1
+  if ! jq --arg id "$stage" --argjson depends "$depends" --arg digest "$digest" "$update" <<<"$state" >"$prospective"; then
+    rm -f "$prospective"
+    echo "repoint: cannot build prospective dependency graph" >&2
+    return 3
+  fi
+  if ! report="$(dependency_graph_report "$repo" "$prospective" "$base")"; then
+    rm -f "$prospective"
+    echo "repoint: prospective dependency graph is invalid" >&2
+    if [[ -n "$report" ]]; then jq -r '.errors[]' <<<"$report" >&2; fi
+    return 3
+  fi
+  rm -f "$prospective"
+
+  if jq -e --argjson depends "$depends" --arg digest "$digest" \
+      '.depends_on == $depends and .queued_card_sha256 == $digest' <<<"$row" >/dev/null; then
+    return 0
+  fi
+  change="$(jq -r --argjson depends "$depends" '(.depends_on | join(", ")) + " -> " + ($depends | join(", "))' <<<"$row")"
+  decision_id="$(pc_journal_decision "$repo" repoint "$stage" \
+    "the committed card changes its prerequisites" "$change" "update queued prerequisites and card digest")" || return 1
+  if ! state_apply_json "$yaml" "$update" --arg id "$stage" --argjson depends "$depends" --arg digest "$digest"; then
+    pc_journal_outcome "$repo" "$decision_id" failed "could not write the updated queue"
+    return 1
+  fi
+  pc_journal_outcome "$repo" "$decision_id" acted "$change"
+  printf 'repointed: %s: %s\n' "$stage" "$change"
+}
+
 # --- CLI ---------------------------------------------------------------------
 
 usage() {
@@ -2550,6 +2701,7 @@ exactly what it is asked for.
   smokes <repo> [<log-path>]            run the repo's offline smokes
   push <repo> <remote> <refspec>        push per git-push-check's verdict
   queue-card <repo> <card-path>         add a stage to the queue
+  repoint <repo> <stage-id>             update a held queued stage's prerequisites
   escalate <repo> <reason> [--blocking] record an escalation
   journal <repo>                        print the decision journal
   --print-mandate                       print the resolved mandate
@@ -2643,6 +2795,13 @@ pc_main() {
     smokes)         [[ $# -ge 1 ]] || { usage >&2; exit 2; }; pc_smokes "$(cd "$1" && pwd)" "${2:-}" ;;
     push)           [[ $# -eq 3 ]] || { usage >&2; exit 2; }; pc_push "$(cd "$1" && pwd)" "$2" "$3" ;;
     queue-card)     [[ $# -eq 2 ]] || { usage >&2; exit 2; }; pc_queue_card "$(cd "$1" && pwd)" "$2" ;;
+    repoint)
+      [[ $# -eq 2 ]] || { usage >&2; return 2; }
+      validate_stage_id "$2" || return 2
+      local repoint_repo
+      repoint_repo="$(cd "$1" && pwd -P)" || return 2
+      pc_with_repair_lock pc_repoint_locked "$repoint_repo" "$2"
+      ;;
     escalate)
       [[ $# -ge 2 ]] || { usage >&2; exit 2; }
       local repo="$(cd "$1" && pwd)" reason="$2"

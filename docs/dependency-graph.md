@@ -87,6 +87,28 @@ autometta add-stage <repo-path> stage-cards/23-wire-up.md
 autometta graph --repo <repo-path>
 ```
 
+### Change what a queued card waits for
+
+Hold the repository first. Without a hold, a tick can start the card between
+your commit and the update of the queue, on the old prerequisites. Then edit
+only the `Depends on` line of the card, commit it and update the queue:
+
+```sh
+autometta hold <repo-path>
+git -C <repo-path> commit -m "card(23): wait for 21" -- stage-cards/23-wire-up.md
+autometta phat-controller repoint <repo-path> 23-wire-up
+autometta release <repo-path>
+```
+
+`repoint` updates the queued stage from the committed card. It refuses a
+repository that is not held, a stage whose current attempt has started, a card
+with any other change since it was queued, and an invalid graph. After a
+refusal, correct or revert the card before the release.
+
+If `hold` answers that a hold is already in force, leave out the release: that
+hold was there before you. A cutoff or an armed hold is replaced by yours, so
+set it again after the release.
+
 ### How the tick executes it
 
 The graph is executed by the existing tick, nothing else. Each fire the tick
