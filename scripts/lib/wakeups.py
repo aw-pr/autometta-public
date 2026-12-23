@@ -421,7 +421,7 @@ def card_key(record):
     return json.dumps([record["repo"], record.get("stage") or record.get("run_id") or "run"])
 
 
-def render_digest(batch_id, events, reservation_class):
+def render_digest(batch_id, events, reservation_class, notice=None):
     latest = {}
     transitions = {}
     for record in events:
@@ -441,6 +441,8 @@ def render_digest(batch_id, events, reservation_class):
     lines = [f"{PREFIX}{batch_id}] Autometta lifecycle update.",
              "Informational evidence only. Check current state before acting. Do not poll, re-register, "
              "or change queue, contracts or budgets solely because of this wake-up."]
+    if notice:
+        lines.append(notice)
     included = []
     limits = dict(repo=180, stage=80, kind=40, summary=160, evidence=220)
     for record in rows[:MAX_ROWS]:
@@ -689,9 +691,31 @@ def chat_key(owner):
     return owner["family"], owner["session"]
 
 
+def chat_routine_attempts(attempts, family, session):
+    return [a for a in attempts if a.get("class") != "action" and a.get("session") == session
+            and a.get("family", family) == family]
+
+
 def chat_routine_count(attempts, family, session):
-    return sum(a.get("class") != "action" and a.get("session") == session
-               and a.get("family", family) == family for a in attempts)
+    return len(chat_routine_attempts(attempts, family, session))
+
+
+def routine_share(attempts, family, session, cap):
+    matching = chat_routine_attempts(attempts, family, session)
+    used = len(matching)
+    next_free_at = None
+    if 0 < cap <= used:
+        # A lowered cap can require several attempts to age out.
+        expires_at = sorted(a["at"] for a in matching)[used - cap] + DAY
+        next_free_at = datetime.fromtimestamp(math.ceil(expires_at), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dict(family=family, session=session, used=used, cap=cap, next_free_at=next_free_at)
+
+
+def routine_shares(state, now):
+    day = [a for a in state["attempts"] if now - a["at"] < DAY]
+    cap = limits()["chat_routine_daily_cap"]
+    chats = dict.fromkeys(chat_key(owner) for owner in state["owners"].values() if live(owner, now))
+    return [routine_share(day, family, session, cap) for family, session in chats]
 
 
 def held_card_batches(batches, card_counts, cap, now):
@@ -998,23 +1022,32 @@ def reserve_next(state, events, now, limit, in_flush, ready, repo_paths=()):
                                    for a in routine_hour) < limit["card_hourly_cap"]]
             if not selected or now - min(timestamp(event) for event in selected) < DEBOUNCE:
                 continue
-            jobs = reserve(state, owner, scope, reservation_class, selected, chats[chat_key(owner)], now)
+            jobs = reserve(state, owner, scope, reservation_class, selected, chats[chat_key(owner)], now,
+                           limit["chat_routine_daily_cap"])
             if jobs is not None:
                 return jobs
     return []
 
 
-def reserve(state, owner, scope, reservation_class, selected, same_chat, now):
+def reserve(state, owner, scope, reservation_class, selected, same_chat, now, chat_routine_cap):
     selected.sort(key=lambda event: (timestamp(event), event["id"]))
     batch_id = uuid.uuid4().hex
-    text, represented = render_digest(batch_id, selected, reservation_class)
+    attempt = {"at": now, "scope": scope, "session": owner["session"], "family": owner["family"], "batch": batch_id,
+               "class": reservation_class}
+    notice = None
+    if reservation_class == "routine":
+        share = routine_share(state["attempts"] + [attempt], *chat_key(owner), chat_routine_cap)
+        if share["used"] == share["cap"]:
+            notice = (f"You have used {share['used']} of {share['cap']} routine wakes. "
+                      f"Your share next has room at {share['next_free_at']}. Until then routine events wait for your "
+                      "backstop timer or, without one, your next check-in. Confirmed actions still wake you.")
+    text, represented = render_digest(batch_id, selected, reservation_class, notice)
     if not represented and reservation_class == "action":
         return None
     owner["pending"] = {"id": batch_id, "status": "ready" if owner["family"] == "claude" else "queued",
                         "created_at": now, "message": text, "class": reservation_class}
     owner["last_sent"] = now
-    attempt = {"at": now, "scope": scope, "session": owner["session"], "family": owner["family"], "batch": batch_id,
-               "class": reservation_class, "cards": sorted({card_key(event) for event in represented})}
+    attempt["cards"] = sorted({card_key(event) for event in represented})
     if reservation_class == "action":
         # Expiring a Claude batch can release ordinary reservations. A fleet
         # escalation or fallback is a one-off for the live episode.
@@ -1244,7 +1277,9 @@ def main():
         undelivered = [dict(row, id=key) for key, row in state["decisions"].items()
                        if row["status"] != "resolved" and not any(
                            item["outcome"] in ("received", "hook") for item in row["deliveries"])]
-        print(json.dumps(dict(state, held_routine=read_held_routine(state, time.time()),
+        now = time.time()
+        print(json.dumps(dict(state, held_routine=read_held_routine(state, now),
+                              routine_share=routine_shares(state, now),
                               undelivered_actions=undelivered), indent=2))
         return 0
     scope = None

@@ -89,6 +89,8 @@ This is the only time you may ask anything. Do all of it in one go.
    record before and after: a mandate edit for a reserve or ceiling (say that
    it is host-wide and stays until changed back), `scripts/drain.sh start
    --cap N --hours H --repo <repo> --reason "yolo <date>"` for a token cap.
+   Use `autometta caps <repo> --ticks N --failures N` to set the tick and
+   consecutive failure caps while the operator is present.
    Carry-over works only if the reserve holds: `action: hold`, and
    `claude_window: 5-hour` so a weekly window is not what stops the queue.
    For a no, record `operator_hold` before and after running
@@ -96,14 +98,20 @@ This is the only time you may ask anything. Do all of it in one go.
    in force before the operator leaves.
    If the operator accepts the scheduled hold, apply it here with the agreed
    cutoff in `YYYY-MM-DDTHH:MM[:SS]Z` format and confirm the recorded time.
-   Once the operator has gone the caps are fixed.
+   Once the operator has gone the caps are fixed. Never run `autometta caps`
+   then, to raise or to lower one.
 4. **Check that events can reach you.**
    `scripts/install-escalation-hook.sh --check --family all` reports both
-   families installed. While the operator is present, record the agreed end with
+   families installed. While the operator is present, check the repo owner in
+   `scripts/wakeups.sh status`. If there is no other live owner, record the agreed end with
    `scripts/wakeups.sh enable <family> --session <id> --repo <repo> --lease-until <stop time UTC>`.
+   If another live chat owns the repo, register for your run with
+   `scripts/wakeups.sh enable <family> --session <id> --repo <repo> --run <run id> --lease-until <stop time UTC>`
+   once the run has a stage in the queue. The live owner's repo slot stays
+   as it is. Confirm the run slot in `scripts/wakeups.sh status`.
    Give the stop time in ISO 8601 format ending in `Z` or `+00:00`.
-   Confirm in `scripts/wakeups.sh status` that this session owns the repo,
-   its `expires_at` matches the stop time, it has no latched error and there
+   Confirm in `scripts/wakeups.sh status` that this session owns its repo or
+   run slot, its `expires_at` matches the stop time, it has no latched error and there
    is room within the fleet's rolling caps. `scripts/wakeups.sh
    limits` prints the bounds in force: 15 in the last hour and 72 in the last
    24 hours, with routine wakes at up to six an hour and 24 a day, unless the
@@ -111,7 +119,25 @@ This is the only time you may ask anything. Do all of it in one go.
    and can wait for capacity while the episode and lease remain live. Say what
    you found.
 
-   Read `pmset -g` and `pmset -g assertions`. Tell two cases apart. An
+   Read this chat's row in `routine_share` from `scripts/wakeups.sh status`.
+   A stage uses about three routine wakes, and a fix loop uses more. Compare
+   `cap - used` with three times the number of queued stages. If the share
+   is short, tell the operator. Only the operator may raise
+   `chat_routine_daily_cap` or accept that landings wait for the backstop
+   timer or, without one, the next check-in.
+
+   At admission and again immediately before the first `add-stage`, read the
+   last hour of `pmset -g log` and the lid state (`AppleClamshellState` from
+   `ioreg`). If the newest Sleep, DarkWake or Wake entry is anything other
+   than a full `Wake`, queue nothing, tell the operator and wait for one.
+   If the last hour has no such entry, judge by the newest older one. A host
+   awake for longer than an hour passes without waiting. If the log has none
+   at all, an open lid or a host without one is enough. With no entry and a
+   closed lid, queue nothing, tell the operator and wait for a full `Wake`.
+   Read `pmset -g` and `pmset -g assertions`. `pmset -g` still reports sleep
+   prevented while a closed-lid host sleeps between dark wakes. A chat's own
+   commands taking many times their usual wall-clock time are a sign of host
+   sleep. Tell two cases apart. An
    idle-sleep assertion alone, such as Amphetamine or `caffeinate -i`, does
    not survive closing a laptop lid: attendance holds only with the lid open
    or the host docked. A host-level sleep disable (`SleepDisabled 1` in
@@ -208,6 +234,15 @@ without spending an implementation attempt.
   the queue or with the repo held using `autometta hold <repo>`. Confirm the
   hold is in force and skip the check if the card is already in flight. Lift
   a hold set for the check with `autometta release <repo>` when finished.
+  Never release a hold you did not place, and place none over an armed or
+  scheduled hold. For a dependant whose red came only from its unlanded
+  head's missing code, once the head has dispatched, hold the repo while the head
+  is still being worked on. An earlier hold would stop the head's own worker.
+  Repeat the check after the head has landed and before the dependant dispatches,
+  and read what each red case prints. If the head fails, release the hold
+  so its fixer and next worker can start. If an armed or scheduled hold is
+  already recorded, skip the repeat and log it, since releasing the check's
+  hold would remove the operator's.
 - **Classify as the escalations skill does.** If the evidence does not settle
   the class, park. A guess costs a dispatch and one of its attempts.
 - **Prefer what git can undo.** A re-brief, a preserved branch and a requeue
