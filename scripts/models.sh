@@ -457,49 +457,67 @@ codex_agent_home_argv_for_card() {
 }
 
 resolve_codex_sandbox_for_card() {
-  local repo_root="$1"
-  local requires_gui="$2"
-  case "$requires_gui" in
-    true|True|TRUE|yes|1)
-      printf 'danger-full-access\n'
-      return 0
-      ;;
-  esac
-  resolve_codex_sandbox "$repo_root"
+  local decision
+  decision="$(resolve_codex_sandbox_decision "$1" "$2")"
+  printf '%s\n' "${decision%% *}"
 }
 
 # Resolve the codex CLI sandbox mode for dispatches into a repo. The default
 # (workspace-write) exposes no Metal/GPU device on macOS, so repos whose
 # acceptance criteria require GPU work (Metal renderers, CUDA, etc.) can widen
-# it. Resolution order (most specific wins):
-#   1. AUTOMETTA_CODEX_SANDBOX env var override
-#   2. codex.sandbox in <repo>/.autometta.local.yaml
-#   3. default: workspace-write
-# Prints the mode; invalid values fall back to workspace-write with a warning
-# on stderr (fail-closed to the narrower sandbox, never the wider one).
+# it.
 resolve_codex_sandbox() {
+  resolve_codex_sandbox_for_card "$1" ""
+}
+
+# Print the mode and its source. Only the single Codex verifier CLI path
+# supplies the third argument. A manifest we cannot read may restrict it.
+resolve_codex_sandbox_decision() {
   local repo_root="$1"
+  local requires_gui="$2" requires_host_access="${3:-}"
   local manifest="$repo_root/.autometta.local.yaml"
-  local mode=""
+  local mode="" source=default
+
+  case "$requires_gui" in
+    true|True|TRUE|yes|1)
+      printf 'danger-full-access gui\n'
+      return 0
+      ;;
+  esac
 
   if [[ -n "${AUTOMETTA_CODEX_SANDBOX:-}" ]]; then
     mode="${AUTOMETTA_CODEX_SANDBOX}"
-  elif [[ -f "$manifest" ]] && command -v yq >/dev/null 2>&1; then
-    mode="$(yq -r '.codex.sandbox // ""' "$manifest" 2>/dev/null || true)"
+    source=env
+  elif [[ -f "$manifest" ]]; then
+    # Preserve the existing manifest resolution for dispatches without a
+    # host access request. The grant must distinguish absent from unreadable.
+    if [[ "$requires_host_access" != verifier ]]; then
+      if command -v yq >/dev/null 2>&1; then
+        mode="$(yq -r '.codex.sandbox // ""' "$manifest" 2>/dev/null || true)"
+      fi
+    elif [[ ! -r "$manifest" ]] || ! command -v yq >/dev/null 2>&1 \
+      || ! mode="$(yq -r '.codex.sandbox | select(. != null)' "$manifest" 2>/dev/null)"; then
+      mode=workspace-write
+    fi
+    [[ -z "$mode" ]] || source=manifest
+  fi
+
+  if [[ -z "$mode" && "$requires_host_access" == verifier ]]; then
+    printf 'danger-full-access host-access\n'
+    return 0
   fi
 
   case "$mode" in
-    read-only|workspace-write|danger-full-access)
-      printf '%s\n' "$mode"
-      ;;
+    read-only|workspace-write|danger-full-access) ;;
     "")
-      printf 'workspace-write\n'
+      mode=workspace-write
       ;;
     *)
       printf 'codex-sandbox: invalid mode %s; using workspace-write\n' "$mode" >&2
-      printf 'workspace-write\n'
+      mode=workspace-write
       ;;
   esac
+  printf '%s %s\n' "$mode" "$source"
 }
 
 # codex_local_preflight: fail closed, before spawning anything, when the

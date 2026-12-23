@@ -140,6 +140,21 @@ def declared_seat_gaps(metadata_rows, check_count, findings):
     return [dict(check=number, cause=cause) for number, cause in gaps.items()]
 
 
+def declared_host_access(lines, metadata_rows, findings):
+    label = "- **Requires host access:**"
+    accepted = label + " verifier"
+    declarations = [line for line in lines if line.startswith(label)]
+    if not declarations:
+        return False
+    reason_label = "- **Host access reason:**"
+    has_reason = any(line.startswith(reason_label) and line[len(reason_label):].strip()
+                     for line in metadata_rows)
+    if declarations == [accepted] and accepted in metadata_rows and has_reason:
+        return True
+    findings.append(("host-access", f"declare exactly one '{accepted}' line in Metadata with a nonblank Host access reason"))
+    return False
+
+
 def outside_fences(lines):
     result = []
     fenced = False
@@ -604,6 +619,7 @@ def lint_card(argument):
             "use the recorded dispatch SHA as the scope diff base, or the dev/HEAD merge base if it still identifies the fork point",
         ))
     seat_gaps = declared_seat_gaps(metadata_rows, len(checks), findings)
+    host_access = declared_host_access(lines, metadata_rows, findings)
     optional_field = re.compile(r"^- \*\*(Fixer|Referee|Referee effort|Fixer effort|Amendment authority):\*\*.*<<.*>>")
     role_lines = lines.copy()
     in_metadata = False
@@ -809,6 +825,7 @@ def lint_card(argument):
     if json_output:
         plan["criterion_commands"] = list(criterion_commands(lines, checks, root, card_path))
         plan["requires_fields"] = requires_fields(lines)
+        plan["host_access"] = host_access
     return findings, plan
 
 

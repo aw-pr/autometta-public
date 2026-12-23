@@ -89,6 +89,8 @@ them; the template itself writes `Recovery attempts`, `Recovery attempt`,
 | `Proposal` | None | The `P-YYYYMMDD-xxxx` id from `memory/proposals.jsonl` when the card lands an approved harness proposal. |
 | `Capabilities` | None | Exact comma-separated tags for live lesson matching. |
 | `Requires GUI` | Sandboxed | `true` when a role must reach the window server. Grants that agent full machine access. |
+| `Requires host access` | Sandboxed | `verifier` grants full host access to the single Codex CLI verifier of this stage, subject to the operator's sandbox settings. Use when the acceptance command needs the process table. |
+| `Host access reason` | None | A nonblank reason in Metadata, required when declaring `Requires host access`. |
 | `Requires network` | Sandboxed | `true` when a role must reach the network from a shell command. Opens only the socket and keeps the filesystem sandbox. |
 | `Requires agent home` | Sandboxed | `true` when a role spawns an agent session that writes under the Claude home directory. Grants write access to its `session-env` directory only. |
 | `Worktree dependencies` | The usual worktree setup | `local-copy` gives worker and verifier a private copy of the subscriber's `node_modules`. |
@@ -126,6 +128,34 @@ A claude dispatch also does not inherit the operator's MCP servers. Left unconfi
 The verifier runs an acceptance command outside the worker's sandbox. The command is stated or directly implied by the card's acceptance criteria. For a docs-only stage this might be a set of structural checks (file exists, no forbidden string, round-trip fidelity); for a code stage it is the project's test command, the build command, or both.
 
 The acceptance command runs in the verifier's environment, not the worker's. A verifier inside the worker's sandbox is a verifier that cannot see what the sandbox prevented.
+
+A sandboxed Codex role cannot read the process table through `ps` or `pgrep`.
+`Requires host access: verifier`, with a `Host access reason`, is the only way
+for one stage's verifier alone to gain full host access. `Requires GUI` also
+lifts the sandbox but applies to other roles too. The host access line leaves
+the sandbox as the role boundary for workers, including fixers and referees.
+It has no effect on a verifier panel, a failure classifier, a Claude verifier,
+the Codex SDK verifier or the next stage. The Codex SDK selects its own
+read-only sandbox. Pin `verifier.codex.transport: cli` in the subscriber's
+manifest when this grant is required.
+
+The single Codex verifier on any `codex exec` route uses the first applicable
+setting below.
+
+1. `Requires GUI` enabled grants `danger-full-access`.
+2. A nonempty `AUTOMETTA_CODEX_SANDBOX` selects the mode.
+3. A nonempty `codex.sandbox` in `.autometta.local.yaml` selects the mode.
+4. An existing manifest whose sandbox setting cannot be read, including
+   invalid YAML, denied read permission or missing `yq`, selects `workspace-write`.
+5. `Requires host access: verifier` grants `danger-full-access`.
+6. The default is `workspace-write`.
+
+Invalid mode values fall back to `workspace-write` with a warning. The host
+access value is taken untrimmed from the first line starting with its label.
+Strict lint requires exactly one such line anywhere in the card, exactly as
+specified, in Metadata with a nonblank reason there. Full host access lets the
+verifier read and write everything accessible to the operator's account,
+including the candidate tree, and reach the network.
 
 ### Step 5: Verifier handoff
 
@@ -404,9 +434,11 @@ validation. An implicit copy that cannot be prepared safely earns a WARN on
 each affected Check. An explicit copy failure or invalid declaration earns a
 FAIL. A frozen test with no replay runner earns a WARN, and its red proof rests
 on the card's red Checks. Checks run as trusted host shell commands. When either
-seat is Codex, the command also runs under the workspace sandbox. An
-unavailable sandbox earns a WARN. Each check has a 600-second timeout,
-adjustable with `--timeout SECS`.
+seat is Codex, the command also runs under the workspace sandbox. When the
+worker is Claude and the host access line takes effect for the single Codex
+CLI verifier, that additional run uses `:danger-full-access` instead. Checks
+for a Codex worker still use `:workspace`. An unavailable sandbox earns a WARN.
+Each check has a 600-second timeout, adjustable with `--timeout SECS`.
 
 For a Codex verifier, card-test also replays commands named in the numbered
 acceptance criteria, after the Checks rows and before checking input symbols.
@@ -422,11 +454,16 @@ an additional word unless the path starts with `./`. Leading environment
 assignments are allowed. Commands already named in Checks or picked from
 another span are skipped after trimming and normalising wrapped spans.
 
-Each picked command runs once in its own disposable clone under the same
-`:workspace` sandbox as the sandbox Checks, with the same dependency preparation
-and timeout. Only a Checks row authorises a host run. The receipt names the
-extra rows `criterion-N-command-M`, with N the criterion number and M the
-command's position among the picked commands of that criterion. Exit zero is
+Each picked command runs once in its own disposable clone under `:workspace`,
+with the same dependency preparation and timeout as the sandbox Checks. When
+the host access line takes effect for the single Codex CLI verifier, criterion
+commands use `:danger-full-access`. The line and its reason authorise these
+host runs, with a Checks row already authorising its own host run. Card-test
+resolves the grant using the author's environment and the dispatch decisions
+for sandbox, panel and transport. An outer sandbox can still deny access to the
+process table. The receipt names the extra rows `criterion-N-command-M`, with
+N the criterion number and M the command's position among the picked commands
+of that criterion. Exit zero is
 PASS. Placeholders (angle-bracket words, `…` or `...` without a preceding `/`)
 and shell expansions of named variables other than `HOME`, `PWD`,
 `TMPDIR` and `PATH` earn WARN and are skipped. Single-quoted or escaped literal
@@ -441,10 +478,12 @@ A non-Codex verifier has no criterion rows. If the card requires GUI access,
 the unsandboxed verifier seat earns a single `criterion-commands` WARN listing
 the commands that were skipped. Requires network and Requires agent home still
 use the workspace replay sandbox and any FAIL names the requested grants that
-the replay does not provide. These three fields use the dispatch truth values
-`true`, `True`, `TRUE`, `yes` and `1` exactly, taking the untrimmed value from
-the first line matching each field's label. An unavailable launcher earns the
-existing `sandbox` WARN and skips the criterion rows.
+the replay does not provide, except when the host access line takes effect.
+Full-access replay rows name `danger-full-access` in their reason. These three
+fields use the dispatch truth values `true`, `True`, `TRUE`, `yes` and `1`
+exactly, taking the untrimmed value from the first line matching each field's
+label. An unavailable launcher earns the existing `sandbox` WARN and skips the
+criterion rows.
 
 Read the results in order. A FAIL gives exit 1. The receipt at
 `state/card-tests/<stage-id>.json` records the card hash and base commit.

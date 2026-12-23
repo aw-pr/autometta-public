@@ -42,6 +42,15 @@ extract_requires_gui() {
   sed -n 's/^- \*\*Requires GUI:\*\* //p' "$card_path" | head -n1
 }
 
+verifier_host_access_request() {
+  local card_path="$1" family="$2" transport="$3"
+  case "$family:$transport" in
+    codex:cli|codex:agent-sdk)
+      sed -n '/^- \*\*Requires host access:\*\*/{s/^- \*\*Requires host access:\*\* //;p;q;}' "$card_path"
+      ;;
+  esac
+}
+
 extract_requires_network() {
   local card_path="$1"
   sed -n 's/^- \*\*Requires network:\*\* //p' "$card_path" | head -n1
@@ -486,20 +495,25 @@ print_transport() {
       ;;
   esac
 
-  local autometta_root_local
+  local result transport provenance reason
+  result="$(probe_verifier_transport "$family" "$repo_root")"
+  IFS=' ' read -r transport provenance reason <<<"$result"
+  format_transport_resolution "$transport" "$provenance" "$reason"
+  printf '\n'
+  [[ "$transport" != "refused" ]]
+}
+
+probe_verifier_transport() {
+  local family="$1" repo_root="$2" autometta_root_local
   autometta_root_local="$(autometta_self_root "$script_dir")"
   if [[ -f "$autometta_root_local/op-refs.sh" ]]; then
     # shellcheck source=/dev/null
     source "$autometta_root_local/op-refs.sh"
   fi
 
-  local auth_pairs result transport provenance reason
+  local auth_pairs
   auth_pairs="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" "$family" --role verifier 2>/dev/null || true)"
-  result="$(resolve_verifier_transport "$family" "$repo_root" "$auth_pairs")"
-  IFS=' ' read -r transport provenance reason <<<"$result"
-  format_transport_resolution "$transport" "$provenance" "$reason"
-  printf '\n'
-  [[ "$transport" != "refused" ]]
+  resolve_verifier_transport "$family" "$repo_root" "$auth_pairs"
 }
 
 validate_codex_sdk_auth_home() {
@@ -609,6 +623,24 @@ is_panel_mode() {
     return 0
   fi
   return 1
+}
+
+# Card-test needs to distinguish a card grant from a machine-wide sandbox
+# setting. Inspect the subscriber's current settings without launching a role.
+print_verifier_host_access() {
+  local card_path="$1" repo_root="$2" family transport_result transport request decision
+  if is_panel_mode "$card_path"; then
+    return 0
+  fi
+  family="$(verifier_family "$(extract_verifier_identity "$card_path")")"
+  [[ "$family" == codex ]] || return 0
+  transport_result="$(probe_verifier_transport "$family" "$repo_root")"
+  transport="${transport_result%% *}"
+  request="$(verifier_host_access_request "$card_path" "$family" "$transport")"
+  decision="$(resolve_codex_sandbox_decision "$repo_root" "$(extract_requires_gui "$card_path")" "$request")"
+  if [[ "$decision" == 'danger-full-access host-access' ]]; then
+    printf 'danger-full-access\n'
+  fi
 }
 
 # Populate the caller's auth and transport variables for a single verifier.
@@ -934,10 +966,17 @@ main() {
     exit 0
   fi
 
+  if [[ "${1:-}" == "--print-host-access" ]]; then
+    [[ $# -eq 3 ]] || exit 2
+    print_verifier_host_access "$2" "$3"
+    exit 0
+  fi
+
   if [[ $# -lt 2 || $# -gt 3 ]]; then
     log_msg "usage: $0 <stage-card-path> <repo-root> [work-dir]"
     log_msg "       $0 --classify <stage-card-path> <repo-root> <work-dir> <verdict-path> <criteria-json>"
     log_msg "       $0 --print-transport <claude|codex> [repo-root]"
+    log_msg "       $0 --print-host-access <stage-card-path> <repo-root>"
     log_msg "       $0 --render-established-facts <work-dir> <stage-card-path> <stage-id>"
     log_msg "       $0 --check-template=<template-path>"
     exit 1
@@ -995,18 +1034,6 @@ main() {
   if [[ ${#AUTOMETTA_EFFORT_ARGV[@]} -gt 0 ]]; then
     log_msg "verifier effort: ${effort} (${stage_id})"
   fi
-  local requires_gui codex_sandbox requires_network
-  requires_gui="$(extract_requires_gui "$card_path")"
-  codex_sandbox="$(resolve_codex_sandbox_for_card "$repo_root" "$requires_gui")"
-  if [[ "$codex_sandbox" == "danger-full-access" ]]; then
-    log_msg "verifier runs codex unsandboxed: card declares Requires GUI (${stage_id})"
-  fi
-  requires_network="$(extract_requires_network "$card_path")"
-  codex_network_argv_for_card "$requires_network" "$codex_sandbox"
-  codex_approval_argv
-  if [[ ${#AUTOMETTA_CODEX_NETWORK_ARGV[@]} -gt 0 ]]; then
-    log_msg "verifier keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
-  fi
   log_path="$logs_dir/${stage_id}-verifier.log"
   artefact_path="state/verifiers/${stage_id}.json"
   local family_notes facts_section
@@ -1027,14 +1054,35 @@ main() {
   lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role verifier 2>/dev/null)" || lessons=""
   prompt+="$lessons"
 
+  local auth_pairs="" codex_mode="" codex_home_override="" claude_mode=""
+  local sdk_script agent_sdk_script
+  if [[ "${AUTOMETTA_DRY_RUN:-}" != "1" ]]; then
+    prepare_verifier_route "$family" "$repo_root" || exit "$?"
+  fi
+
+  local requires_gui codex_sandbox requires_network host_access sandbox_decision
+  requires_gui="$(extract_requires_gui "$card_path")"
+  host_access="$(verifier_host_access_request "$card_path" "$family" "$codex_transport")"
+  sandbox_decision="$(resolve_codex_sandbox_decision "$repo_root" "$requires_gui" "$host_access")"
+  codex_sandbox="${sandbox_decision%% *}"
+  if [[ "$sandbox_decision" == 'danger-full-access host-access' ]]; then
+    log_msg "verifier runs codex unsandboxed: card declares Requires host access (${stage_id})"
+  elif [[ "$codex_sandbox" == "danger-full-access" ]]; then
+    log_msg "verifier runs codex unsandboxed: card declares Requires GUI (${stage_id})"
+  elif [[ "$host_access" == verifier ]]; then
+    log_msg "Requires host access has no effect (${stage_id}): sandbox resolves to ${codex_sandbox}"
+  fi
+  requires_network="$(extract_requires_network "$card_path")"
+  codex_network_argv_for_card "$requires_network" "$codex_sandbox"
+  codex_approval_argv
+  if [[ ${#AUTOMETTA_CODEX_NETWORK_ARGV[@]} -gt 0 ]]; then
+    log_msg "verifier keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
+  fi
   if [[ "${AUTOMETTA_DRY_RUN:-}" == "1" ]]; then
     printf '%s\n' "$prompt"
     exit 0
   fi
 
-  local auth_pairs="" codex_mode="" codex_home_override="" claude_mode=""
-  local sdk_script agent_sdk_script
-  prepare_verifier_route "$family" "$repo_root" || exit "$?"
   mkdir -p "$logs_dir" "$verifiers_dir"
 
   local requires_agent_home

@@ -357,18 +357,21 @@ def matches_gap(cause, command, witness):
     return not separator or re.fullmatch(panel_failure, followup) is not None
 
 
-def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_cause=None, host_pass=False,
+def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cause=None, host_pass=False,
            grants=(), record_result=record):
     criterion = colour is None
 
     def report(status, reason, *, dependency_failure=False):
+        if sandbox == "danger-full-access":
+            reason = f"{reason} (danger-full-access)"
         if criterion:
             reason = f"{command}: {reason}"
             if status == "FAIL":
                 if not dependency_failure:
                     reason += "; add this command to Checks"
-                for field in grants:
-                    reason += f"; replay sandbox does not grant {field}"
+                if sandbox != "danger-full-access":
+                    for field in grants:
+                        reason += f"; replay sandbox does not grant {field}"
         record_result(status, check, reason)
 
     try:
@@ -418,7 +421,7 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_ca
                 with replay_phase("launch", codex):
                     marker = "card-test-started-" + os.urandom(16).hex()
                 wrapper = 'echo "$1"; shift; exec "$@"'
-                seat = [codex, "sandbox", "-P", ":workspace", "-C", str(clone), "--",
+                seat = [codex, "sandbox", "-P", f":{sandbox}", "-C", str(clone), "--",
                         "bash", "-c", wrapper, "card-test", marker, *argv]
                 try:
                     rc, detail, witness = run(seat, clone, local_env, start_marker=(marker + "\n").encode(),
@@ -466,6 +469,19 @@ def seat_families(plan):
          "card-test", str(scripts / "models.sh"), plan["worker"] or "", plan["verifier"] or ""],
         check=True, capture_output=True, text=True, env=env)
     return families.stdout.splitlines()
+
+
+def verifier_replay_profile(plan, verifier_family):
+    if not plan["host_access"] or verifier_family != "codex":
+        return "workspace"
+    # Resolve the grant in the author's environment, before the replay strips
+    # dispatch settings and replaces HOME with a disposable directory.
+    probe_env = {k: v for k, v in os.environ.items()
+                 if not k.startswith(("GIT_", "BASH_FUNC_"))
+                 and k not in ("BASH_ENV", "ENV", "CDPATH")}
+    result = subprocess.run([scripts / "spawn-verifier.sh", "--print-host-access", card, repo],
+                            cwd=repo, env=probe_env, check=True, capture_output=True, text=True)
+    return "danger-full-access" if result.stdout.strip() == "danger-full-access" else "workspace"
 
 
 def check_inputs(rows):
@@ -577,7 +593,7 @@ def replay_checks(checks):
             yield after if landed else before, command, None
 
 
-def run_checks(checks, *, sandbox=False, seat_gaps=(), host_passes=()):
+def run_checks(checks, *, sandbox=None, seat_gaps=(), host_passes=()):
     prefix = "sandbox-check-" if sandbox else "check-"
     gap_causes = {gap["check"]: gap["cause"] for gap in seat_gaps}
     for number, (colour, command, warning) in enumerate(checks, 1):
@@ -589,7 +605,7 @@ def run_checks(checks, *, sandbox=False, seat_gaps=(), host_passes=()):
                    host_pass=f"check-{number}" in host_passes)
 
 
-def run_criterion_commands(commands, grants):
+def run_criterion_commands(commands, grants, sandbox):
     if "Requires GUI" in grants:
         record("WARN", "criterion-commands", "Requires GUI: verifier seat is unsandboxed; not replayed: "
                + " | ".join(row["command"] for row in commands))
@@ -607,7 +623,7 @@ def run_criterion_commands(commands, grants):
         if not row["literal"]:
             collect("WARN", check, f"{command}: not replayed (nonliteral command)")
         else:
-            replay(check, None, command, sandbox=True, grants=grants, record_result=collect)
+            replay(check, None, command, sandbox=sandbox, grants=grants, record_result=collect)
     for status, check, reason in rows:
         record(status, check, reason)
 
@@ -632,12 +648,14 @@ def check_card():
     commands = plan["criterion_commands"]
     if checks or commands:
         worker_family, verifier_family = seat_families(plan)
+        verifier_profile = verifier_replay_profile(plan, verifier_family)
         try:
             if checks and "codex" in (worker_family, verifier_family):
                 host_passes = {row["check"] for row in results if row["status"] == "PASS"}
-                run_checks(checks, sandbox=True, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
+                check_profile = verifier_profile if worker_family == "claude" else "workspace"
+                run_checks(checks, sandbox=check_profile, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
             if commands and verifier_family == "codex":
-                run_criterion_commands(commands, plan["requires_fields"])
+                run_criterion_commands(commands, plan["requires_fields"], verifier_profile)
         except SandboxUnavailable as exc:
             record("WARN", "sandbox", str(exc))
     check_inputs(plan["inputs"])
