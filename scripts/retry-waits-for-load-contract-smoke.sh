@@ -40,11 +40,15 @@ def waits():
     wait = only(retry_rule(), "no sentence waits for a busy host", r"\bone-minute load\b", r"\bcores?\b|\bcore count\b",
                 r"\bexceeds\b|\babove\b", r"\bwait\b")
     require(re.search(r"\b(?:at most|up to|no more than) (?:ten|10) minutes\b", wait), "the wait has no ten-minute limit")
+    require(re.search(r"\buntil (?:it|the load)\b[^,]*\b(?:no longer (?:does|exceeds)|falls|drops|is at or below)", wait), "it does not wait until the load has fallen")
+    require("logical core" in wait, "it does not say which core count")
+    require(re.search(r"\bbudget\b.*\bretry\b.*\bthen\b", wait), "the wait may use the budget the retry needs")
     require(re.search(r"\bthen (?:retry|repeat)\b.*\b(?:either way|regardless|whatever)", wait), "it does not say to retry after the wait either way")
     require(not re.search(r"\b(?:not|never|without|unless)\b", wait), "the wait sentence is negated")
 
 def reports():
-    only(retry_rule(), "no sentence reports the load of both runs", r"\breport\b|\brecord\b", r"\bload\b", r"\bboth runs\b")
+    only(retry_rule(), "no sentence reports the load before and after the wait", r"\breport\b|\brecord\b", r"\bload\b",
+         r"\bfirst and last\b|\bbefore and after\b")
 
 def once():
     """The wait buys no second retry, no longer limit and no new excuse."""
