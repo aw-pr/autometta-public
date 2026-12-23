@@ -26,7 +26,7 @@
 
 Bash 3.2, the only bash on this host, does not stop a `set -e` script at a line that is only a `[[ ... ]]` test, unless it is the last command. Card 355 made the contract gate refuse new ones and left the old ones, of which its rule finds 134 at `7c1cc006`. This card repairs the 44 that sit in seven smokes outside every frozen block. The two reassessment smokes, with 53 more, and ten frozen blocks, with 37, are not here.
 
-One of the 44 is false today and nobody saw it. `scripts/fleet-lights-smoke.sh` compares the compact form of `data.json` with the text of `data.js` as written, which is not compact. The data agrees. The comparison is at fault, not the dashboard.
+One of the 44 is false today and nobody saw it. `scripts/fleet-lights-smoke.sh` compares the compact form of `data.json` with the text of `data.js` as written, which is not compact. `scripts/attach-card-text.py` rewrites both files after `aggregate-dashboard.sh`, and Python's writer puts spaces after separators. `docs/dashboard.md` promises the same object in both files, not the same bytes, and the objects agree. So the comparison is at fault, not the dashboard.
 
 ## Objective
 
