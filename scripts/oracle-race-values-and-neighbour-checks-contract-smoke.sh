@@ -75,12 +75,14 @@ def case_race_needs_two_orders():  # P-20261223-6d0c
 
 def case_values_are_listed():  # P-20261223-c69a
     rule(oracle_step(4), "oracle step 4", r"\b(?:every|each|all)\b[^.]*\bvalues?\b", r"\binput\b", r"\bschema\b",
-         r"\breal (?:record|report|output|file|example)", r"\bfreeze\b[^.]*\bcase\b|\bfrozen case\b|\bcase\b[^.]*\bfreeze\b", PROBE)
+         r"\breal (?:record|report|output|file|example)", r"\bfreeze\b[^.]*\bcase\b|\bfrozen case\b|\bcase\b[^.]*\bfreeze\b", PROBE,
+         r"\bbound(?:s|ary|aries)\b|\blimits?\b", r"\bpositions?\b", r"\brepeat\w*\b|\bduplicate\w*\b")
 
 
 def case_named_gap_is_closed():  # P-20261223-c69a
     rule(section(REVIEW, "3. Cold read"), "card review section 3", r"\bgaps?\b", r"\b(?:every|each)\b", r"\bfrozen case\b|\bfreeze\b[^.]*\bcase\b", PROBE,
-         r"\b(?:not|never)\b[^.]*\bread(?:ing|s)?\b|\bread(?:ing|s)?\b[^.]*\b(?:not|never)\b")
+         r"\b(?:not|never)\b[^.]*\bread(?:ing|s)?\b|\bread(?:ing|s)?\b[^.]*\b(?:not|never)\b",
+         r"\bprobes?\b[^.]*\binput\b[^.]*\bexpected\b", r"\bseat\b[^.]*\b(?:not|never|no)\b|\b(?:not|never|no)\b[^.]*\bseat\b")
 
 
 def case_checks_include_neighbours():  # P-20261223-b8e7
@@ -94,7 +96,8 @@ def case_checks_include_stubs():  # P-20261223-b8e7
 
 
 def case_left_out_is_named():  # P-20261223-b8e7
-    rule(oracle_step(7), "oracle step 7", r"\b(?:leave|leaves|left|leaving) out\b|\bomit\w*\b|\bexclu\w+\b", r"\brehears\w+", r"\breason\b|\bwhy\b")
+    rule(oracle_step(7), "oracle step 7", r"\b(?:leave|leaves|left|leaving) out\b|\bomit\w*\b|\bexclu\w+\b", r"\brun\b[^.]*\brehears\w+|\bresults?\b[^.]*\brehears\w+|\brehears\w+[^.]*\b(?:run|results?)\b",
+         r"\b(?:reason|why)\b[^.]*\bcard\b|\bcard\b[^.]*\b(?:reason|why)\b", r"\bexception\b")
 
 
 def case_neighbours_kept():
