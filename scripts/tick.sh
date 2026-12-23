@@ -77,12 +77,14 @@ profile_lap() {
 }
 
 # Print the number of recent Claude API errors only when the newest transcript
-# for this worktree contains no tool call in the same window. Missing or
+# for this worktree contains no tool call in the same window, bounded by the
+# current worker's start when known. Missing or
 # unreadable transcripts are neutral: they are not evidence of a stall.
 claude_api_error_stall_count() {
   local work_dir="$1"
   local window_min="${2:-10}"
   local now_epoch="${3:-$(date -u +%s)}"
+  local started_at="${4:-}"
   local projects_dir="${AUTOMETTA_CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
   local transcript_dir="$projects_dir/${work_dir//\//-}"
   local transcript="" newest_mtime=-1 candidate mtime activity errors tools
@@ -100,7 +102,12 @@ claude_api_error_stall_count() {
   done
   [[ -n "$transcript" ]] || { printf '0\n'; return 0; }
 
-  activity="$(jq -nr --argjson cutoff "$((now_epoch - window_min * 60))" '
+  local cutoff=$((now_epoch - window_min * 60)) started_epoch
+  started_epoch="$(stage_started_epoch "$started_at" 2>/dev/null || true)"
+  if [[ -n "$started_epoch" ]] && (( started_epoch > cutoff )); then
+    cutoff="$started_epoch"
+  fi
+  activity="$(jq -nr --argjson cutoff "$cutoff" '
     [inputs
       | select(.timestamp? != null)
       | select(((.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0) >= $cutoff)] as $recent
@@ -4536,7 +4543,8 @@ auto_retry_dead_workers() {
     fi
     reason="${marker:-worker ended without a usable envelope}"
     repair_worktree_available "$repo_root" "$stage_id" || continue
-    if ! preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "" "$reason" "stalled"; then
+    if [[ -d "$(worktree_path_for_stage "$repo_root" "$stage_id")" ]] \
+        && ! preserve_failed_work "$repo_root" "$state_yaml" "$stage_id" "" "$reason" "stalled"; then
       log "stage ${stage_id} automatic retry skipped: preservation failed (${reason})"
       continue
     fi
@@ -7576,7 +7584,7 @@ _process_repo_locked() {
     api_error_count=0
     if [[ "$worker_returned" != "true" && "$worker_family_for_stall" == "claude" ]]; then
       worker_work_dir_for_stall="$(worktree_path_for_stage "$repo_root" "$current_stage")"
-      api_error_count="$(claude_api_error_stall_count "$worker_work_dir_for_stall" "$api_error_window_min")"
+      api_error_count="$(claude_api_error_stall_count "$worker_work_dir_for_stall" "$api_error_window_min" "" "$started_at")"
     fi
     if (( api_error_count >= 5 )); then
       [[ -z "${worker_pid:-}" ]] || terminate_process_tree "$worker_pid"
