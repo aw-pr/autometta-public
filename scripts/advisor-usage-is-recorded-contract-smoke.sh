@@ -80,6 +80,13 @@ def without_advice(rows):
     return out
 
 
+def without_iterations(rows):
+    out = json.loads(json.dumps(rows))
+    for row in out:
+        del row["message"]["usage"]["iterations"]
+    return out
+
+
 def lines(rows):
     return "".join(json.dumps(row) + "\n" for row in rows)
 
@@ -205,6 +212,8 @@ def source():
     same(advisor(row)[:6], none, "a Codex log that only quotes an advisor line")
     row = Role({}, log="cache: write=1 read=2 input=3 output=4\n" + quoted).append()
     same(advisor(row)[:6], (FABLE, "T0", 70, 0, 7, 0.00084), "the SDK route's own advisor line")
+    row = Role({"a.jsonl": without_iterations(TYPICAL)}, log=quoted).append()
+    same(advisor(row)[:6], (FABLE, "T0", 70, 0, 7, 0.00084), "an advisor line beside a transcript with no iterations")
 
 
 def unreadable():
@@ -217,10 +226,7 @@ def unreadable():
     role = Role({"a.jsonl": TYPICAL})
     role.append()
     check("WARNING" not in role.stderr, "a readable advisor reply warns")
-    old = json.loads(json.dumps(without_advice(TYPICAL)))
-    for row in old:
-        del row["message"]["usage"]["iterations"]
-    role = Role({"a.jsonl": old})
+    role = Role({"a.jsonl": without_iterations(TYPICAL)})
     same(advisor(role.append())[:2], (None, None), "a transcript from before iterations")
     check("WARNING" not in role.stderr, "a transcript with no iterations warns")
 

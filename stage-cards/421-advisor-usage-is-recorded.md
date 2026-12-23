@@ -52,7 +52,8 @@ A shared reader in `scripts/lib/advisor_usage.py` is allowed, not required.
 
 | The row's token counts come from | Advisor source |
 | --- | --- |
-| A Claude transcript | Only that transcript. An `advisor:` line in the log is ignored: a session can quote one |
+| A Claude transcript in which at least one matched request has an `iterations` list | Only that transcript, even when it holds no advisor entry. An `advisor:` line in the log is ignored: a session can quote one |
+| A Claude transcript in which no matched request has one | The `advisor:` line, as now. Card 321's frozen test relies on it |
 | A Codex transcript | None |
 | The log, because no transcript was found | The `advisor:` line, as now |
 
@@ -79,7 +80,7 @@ An advisor entry is unusable when it names no model or when a count is not a non
 | --- | --- | --- |
 | Unusable entry | Not counted. One line on stderr holds `WARNING`, `advisor` and `STAGE/ROLE`. The row is still written | A diagnostic, `complete` false, figures null, exit 1. `known_subtotal` holds what was read |
 | Model with no list price | Tier rate, as above | Advisor cost and total cost null, a diagnostic names the model, exit 0. The session's own price stays exact |
-| Transcript with no `iterations` | Silent, no advisor | Silent, zeros |
+| Transcript with no `iterations` | Silent. The `advisor:` line if the log has one, else no advisor | Silent, zeros |
 
 ## Constraints
 
@@ -105,7 +106,7 @@ An advisor entry is unusable when it names no model or when a count is not a non
 The worker and the verifier run all nine Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
 1. **A Claude row records its advisor (P-20261223-4f2b).** `recorded`, `replay`, `scope`, `cached` and `models`: tokens, price, repeated records, the role's start, subagents and several models.
-2. **The source is the right one.** `source`: transcript before log line, and the SDK route's log line as before. `unreadable`: an unusable entry is reported and not counted. `metered`: an API route.
+2. **The source is the right one.** `source`: a transcript with `iterations` before the log line, the log line beside a transcript without them, and the SDK route's log line as before. `unreadable`: an unusable entry is reported and not counted. `metered`: an API route.
 3. **No cap moves.** `caps`, which Check 2 also runs: the same session with and without advisor entries charges the same tokens everywhere.
 4. **A preparation receipt records it (P-20261223-4f2b).** `prep` and `prep_unknown`. `prep_unchanged`: the existing keys keep their values. `headroom`: preparation cost per landed stage includes it.
 5. **The existing accounting stands.** Checks 3 to 9 are green.
@@ -115,8 +116,8 @@ The worker and the verifier run all nine Checks from the checkout root, one at a
 ## Contract test
 
 - **Test file:** `scripts/advisor-usage-is-recorded-contract-smoke.sh`
-- **Assertions digest:** `sha256:75fb57fffaf65fa61e9ec7fbd90d07474b804d9c6fac7f0d762275c30c66fdf7`
-- **Oracle proof:** At `c9e37d52` Check 1 exits 1 with eleven of its thirteen cases red. First failure, `recorded: the verifier row's advisor record is (None, None, 0, None, 0, 0.0)`. `caps` and `prep_unchanged` pass on the base: they hold what must not move. All pass on a disposable stand-in, on the host and in the Codex sandbox. Thirty-two altered stand-ins each turned their named case red. Checks 3 to 9 and seventeen more smokes that read the ledger, receipts or budgets exit 0 on the base and on the stand-in. On the real transcripts of cards 392 and 380 the stand-in's reader gives 4.37 and 3.94 USD, as the review found by hand. The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:c154068644893161b502bf0dea8e770312fa026eeb2968cd578534ae5a41247d`
+- **Oracle proof:** At `c9e37d52` Check 1 exits 1 with eleven of its thirteen cases red. First failure, `recorded: the verifier row's advisor record is (None, None, 0, None, 0, 0.0)`. `caps` and `prep_unchanged` pass on the base: they hold what must not move. All pass on a disposable stand-in, on the host and in the Codex sandbox. Thirty-five altered stand-ins each turned their named case red. Checks 3 to 9 and seventeen more smokes that read the ledger, receipts or budgets exit 0 on the base and on the stand-in. On the real transcripts of cards 392 and 380 the stand-in's reader gives 4.37 and 3.94 USD, as the review found. The receipts are author scratch, not committed: `m421.py` (the altered stand-ins), `reg421.list` and `reg.si421.*.log` (the existing smokes) and the stand-in `si421`, in `scratch-reports` beside the author lanes.
 - **Residual risk:** A Claude role whose transcript is missing still shows no advisor, because its log line gives the session's own total only. The landing trailer's `Autometta-Cost-Est` still leaves the advisor out. Claude Code's documentation says that the advisor is deprecated and turns off for subscriptions on 5 January 2027 unless it is switched back on, so after that date most rows will hold zeros. The transcript shape was read from Claude Code 2.1.357 and is not a documented format.
 - **Preparation receipt:** Harness card. Seats checked, readers of the ledger and of receipts searched for, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
