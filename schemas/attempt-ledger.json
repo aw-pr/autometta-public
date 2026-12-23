@@ -101,6 +101,24 @@
       }
     },
     {
+      "if": {"properties": {"event": {"const": "verifier_exited"}}},
+      "then": {
+        "required": ["pid", "identity", "started_at", "exit_status", "signal"],
+        "properties": {
+          "source": {"const": "live"},
+          "pid": {"type": "integer", "minimum": 1},
+          "identity": {"type": "string"},
+          "started_at": {"type": "string"},
+          "exit_status": {"type": ["integer", "null"], "minimum": 0, "maximum": 255},
+          "signal": {"type": ["integer", "null"], "minimum": 1}
+        },
+        "anyOf": [
+          {"properties": {"exit_status": {"type": "null"}}},
+          {"properties": {"signal": {"type": "null"}}}
+        ]
+      }
+    },
+    {
       "if": {"properties": {"event": {"const": "verdict"}}},
       "then": {
         "required": ["verdict", "verifier", "failed", "report_sha256"],

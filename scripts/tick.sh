@@ -7882,6 +7882,21 @@ _process_repo_locked() {
           verifier_stall_marker=verifier_content_refusal
         fi
 
+        if [[ -z "$verifier_stall_marker" && ! -f "$expected_verifier_artefact" ]]; then
+          local verifier_exit_detail
+          verifier_exit_detail="$(jq -Rrs --argjson pid "$verifier_pid" --arg since "$stale_verifier_started_at" '
+            [split("\n")[] | fromjson? | objects | select(.pid == $pid
+              and (.event == "verifier_started" or .event == "verifier_exited")
+              and (.started_at | type) == "string" and .started_at >= $since)]
+            | (map(.started_at) | max) as $start
+            | map(select(.event == "verifier_exited" and .started_at == $start)) | last
+            | if .exit_status != null then "exit status \(.exit_status)"
+              elif .signal != null then "signal \(.signal)"
+              else "exit not observed" end
+          ' "$repo_root/state/uat/$current_stage/attempts.jsonl" 2>/dev/null)" || verifier_exit_detail="exit not observed"
+          log "verifier ${verifier_pid} for ${current_stage} ended without a verdict: ${verifier_exit_detail} (state/logs/${current_stage}-verifier.log)"
+        fi
+
         local stale_work_dir_acct stale_start_epoch stale_verifier_identity_acct stale_verifier_family_acct
         stale_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$current_stage")"
         stale_start_epoch="$(role_started_epoch "$state_yaml" "$current_stage" verifier)"

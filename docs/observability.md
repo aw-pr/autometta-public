@@ -95,6 +95,7 @@ zero. Fixer rounds have their own count.
 | --- | --- |
 | `worker_started` | `register-agent.sh` after worker registration. Keyed by PID and registry start time. |
 | `verifier_started` | `register-agent.sh` after each verifier registration, including the panel parent and each member. Keyed by PID and registry start time. |
+| `verifier_exited` | The macOS exit observer when a single verifier ends without a report. Keyed by PID and registry start time, with `pid`, `identity` and `started_at` from the registration. `exit_status` holds the dispatch process's exit code and `signal` holds the terminating signal. Both are null when the end was seen without a status, and only one can be set. If no observer ran, there is no event. The tick reports the exit status, signal or `exit not observed` before re-dispatching, even if the observer has yet to append the event. |
 | `verdict` | `tick.sh` when it consumes the verifier artefact. Keyed by the report's SHA-256. |
 | `requeued` | `requeue-stage.sh` after the state reset. Keyed by UTC time and script PID. |
 | `reassessed` | `phat-controller reassess` after arming the stage. Keyed by the decision file's SHA-256. |
