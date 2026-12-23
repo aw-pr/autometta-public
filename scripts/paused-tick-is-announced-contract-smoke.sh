@@ -303,7 +303,7 @@ def case_guide(work):
     section = next((" ".join(s.split()) for s in sections if s.startswith("Pausing the fleet\n")), "")
     require(section, "the watcher skill has no section Pausing the fleet")
     steps = ["Only when the operator asks", "autometta uninstall-launchagent --dry-run", "Name them to the operator before",
-             "autometta uninstall-launchagent --keep-plist", "launchctl bootout", "launchctl bootstrap", "loop: loaded"]
+             "autometta uninstall-launchagent --keep-plist", "launchctl bootout"]
     places = [section.find(step) for step in steps]
     require(-1 not in places and places == sorted(places), f"the section does not give {steps} in that order: {places}")
     docs = (root / "docs/tick-loop.md").read_text()
@@ -317,6 +317,7 @@ def case_guide(work):
     for flag in ("--dry-run", "--keep-plist"):
         require(flag in manual, f"the MANUAL.md row lacks {flag}")
         require(flag in usage, f"the usage text lacks {flag}")
+    require("launchctl bootstrap" in manual, "the MANUAL.md row does not say how a kept plist is loaded again")
 
 
 cases = {name[5:]: run for name, run in list(globals().items()) if name.startswith("case_")}

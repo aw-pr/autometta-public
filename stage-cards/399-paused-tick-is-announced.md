@@ -24,7 +24,7 @@
 
 ## Surfacing concern
 
-On 20 December 2026 a repo chat requeued stage 212 of emergence-lab at 09:59:25Z. At 10:02:54Z the fleet chat, asked by the operator to pause the fleet, unloaded `com.autometta.tick.fleet` with `launchctl bootout` and reported that nothing was pending. It had not looked again. The stage sat pending with no signal, and the repo chat found out by polling and by reading the other chat's transcript.
+On 20 December 2026 a repo chat requeued a stage of its subscriber at 09:59:25Z. At 10:02:54Z the fleet chat, asked by the operator to pause the fleet, unloaded `com.autometta.tick.fleet` with `launchctl bootout` and reported that nothing was pending. It had not looked again. The stage sat pending with no signal, and the repo chat found out by polling and by reading the other chat's transcript.
 
 At `5994a536` the gap stands. The watcher skill has no pause procedure, unloading the tick records nothing, and neither `add-stage.sh` nor `requeue-stage.sh` looks at launchd. The queueing chat was first here, so a warning at queue time alone would not have helped it. The list and the notice at the pause would.
 
@@ -55,7 +55,6 @@ Whoever pauses the fleet tick sees every stage that will wait, the chats of thos
 ## Pausing the fleet
 
 Only when the operator asks, as before an upgrade that needs an idle fleet.
-Never pause or resume it on your own judgement.
 
 1. Run `autometta uninstall-launchagent --dry-run` immediately before the
    pause. It lists the pending and in-progress stages of every enabled repo
@@ -64,13 +63,9 @@ Never pause or resume it on your own judgement.
 2. Run `autometta uninstall-launchagent --keep-plist`. It unloads the tick,
    keeps its settings and leaves a lifecycle notice for each repo with a
    stage on the list. A bare `launchctl bootout` tells no chat.
-3. When the operator says to resume, run `launchctl bootstrap "gui/$(id -u)"
-   ~/Library/LaunchAgents/com.autometta.tick.fleet.plist` and check that
-   `autometta status` says `loop: loaded`. A host or readiness check made
-   before the pause is out of date.
 ````
 
-5. `docs/tick-loop.md`: one entry for the notice in the list under "Lifecycle notices". It names `--keep-plist` and says that a bare `launchctl bootout` records nothing. `MANUAL.md`: both options in the `uninstall-launchagent` row.
+5. `docs/tick-loop.md`: one entry for the notice in the list under "Lifecycle notices". It names `--keep-plist` and says that a bare `launchctl bootout` records nothing. `MANUAL.md`: both options in the `uninstall-launchagent` row, and that `launchctl bootstrap` loads a kept plist again.
 
 ## Constraints
 
@@ -130,8 +125,8 @@ The named cases and Checks settle criteria 1 to 5. Criteria 6 and 7 are the veri
 ## Contract test
 
 - **Test file:** `scripts/paused-tick-is-announced-contract-smoke.sh`
-- **Assertions digest:** `sha256:088991f7389582e187c2dafc0d5825c9d8bc0d3b94f22b907beebe275a83faab`
-- **Oracle proof:** Red on `5994a536`, exit 1, every case at its own assertion. The first line is `FAIL: 399-paused-tick-is-announced: queue: add-stage: 0 warnings that com.autometta.tick.fleet is not loaded, not 1`. An uncommitted stand-in passes all nine cases on the host and in the Codex sandbox, and each of 41 one-line mutants of it fails the case for its rule. Logs are author scratch, not committed.
+- **Assertions digest:** `sha256:2c35fd59aef4000ffe35ff946a9f73f085e73b824a1a93cffa05d128005660e7`
+- **Oracle proof:** Red on `5994a536`, exit 1, every case at its own assertion. The first line is `FAIL: 399-paused-tick-is-announced: queue: add-stage: 0 warnings that com.autometta.tick.fleet is not loaded, not 1`. An uncommitted stand-in passes all nine cases on the host and in the Codex sandbox, and each of 42 mutants of it fails the case for its rule. Logs are author scratch, not committed.
 - **Residual risk:** A bare `launchctl bootout` still tells nobody, and only the skill advises against it. The notice wakes no chat for action: an idle chat reads it at its next prompt or through its ordinary routine wake-up. It is delivered for seven days, so a chat opened after the resume can read it late, which is why it carries its time. With `--keep-plist` launchd loads the tick again at the next login. The warning looks at the label only, so a second controller home on the same host is not told apart. Hosts that run the tick from cron have no launchctl and get no warning.
 - **Preparation receipt:** Harness card. Seats checked, claims closed over the callers of the changed scripts and the readers of the notices, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
