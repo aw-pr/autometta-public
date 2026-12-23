@@ -367,6 +367,36 @@ the card and explain why it is red or irrelevant on the base.
 Before recording any claimed exit code for a checker or gate, verify it
 by running the installed checker or gate on the base.
 
+### Regression rehearsal
+
+See [Preparation by card tier](#preparation-by-card-tier) for when to rehearse.
+The rehearsal itself is reason enough for a stand-in. Make the smallest change
+that turns the card's own test green in a disposable copy of the base.
+
+Admit the card only after every existing test its change can break has been
+run against the stand-in, subject to the authorised exception below.
+Run every command in `## Checks` as written against the stand-in, including
+any regression loop. Beyond `## Checks`, run every other test that reads,
+runs or exercises what the card changes against the stand-in.
+
+For each frozen test the card amends, search the repo's tests and cards
+(`scripts/` and `stage-cards/` here) for its old digest. Run every test that
+pins that digest against the stand-in.
+
+Keep the stand-in uncommitted, as the worker's candidate will be. A check
+that compares the tree with `HEAD` can fail on an uncommitted change.
+
+If a test is green on the base and red on the stand-in, change the design
+or name the amendment on the card, following
+[Superseding frozen assertions](../autometta-oracle/SKILL.md#superseding-frozen-assertions).
+Run that test again. Record each command with its base and stand-in exits.
+
+If making a stand-in would take most of the worker's job, admission stays
+blocked unless a bounded attempt or coverage exception is authorised under
+[Keep proof proportional](../autometta-oracle/SKILL.md#keep-proof-proportional).
+With that authority, record each test left unrehearsed on the card as a gap
+with its reason.
+
 ## 3. Cold read by the other family
 
 Hand the card, and nothing else, to a fresh session in the other model
@@ -493,6 +523,10 @@ is a harness lesson: record it with `autometta-learning-log`.
 - Every criterion names a seat and a command; baseline results and any
   operator-approved coverage exception are recorded without implying PASS.
 - Claims closure done; its findings are in Deliverables and Path claims.
+- Where regression rehearsal applies, every existing test the change can break
+  has been run against the stand-in and each new red is designed out or named
+  as an amendment. Each test left unrehearsed is a recorded gap with its reason
+  under an authorised exception.
 - The cold read has no unassigned material findings, and the card says which
   family read it. Known evidence tasks have a judging seat and a fail-closed verdict.
 - Strict lint passes and the preparer has reviewed the card-test results.

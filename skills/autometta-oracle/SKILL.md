@@ -184,6 +184,10 @@ exemption for a card with executable acceptance.
    build or a stub, or require an explicit timeout sized to the loop.
    A red-only run can exit before exercising the green path's duration.
 
+   Where [Regression rehearsal](../autometta-card-review/SKILL.md#regression-rehearsal)
+   applies, a stand-in that passes only this card's test is not enough.
+   Run the existing tests against the stand-in as well.
+
 7. **Digest and record.** `scripts/check-contract-test-gate.sh print
    <<test-file>>` prints the digest. The card's Contract test section
    carries `Test file`, `Assertions digest` and an `Oracle proof` line:
@@ -322,6 +326,9 @@ also has implementation defects, account for each before independent acceptance.
 - Grep every frozen test for the old literals. For the cold reader, list each
   assertion in each affected block as `moves` or `carried forward`, with
   its old and new expectation.
+- Search the tests and cards for the old digest too. Another card's test can
+  pin it. Amend that test by name on the new card and repeat the search for
+  its own old digest.
 - Change only the assertions that move in the earlier test. Record the date,
   reason, new card and old and new digests in an amendment on the earlier card.
 - The amended test stays red until the new card lands. Declare it as a red
