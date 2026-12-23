@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/414-author-fixer-and-cutover-guidance
-- **Source:** Weekly backlog, 23 December 2026. Carded on the operator's words of 23 December 2026: "I'l take you recomednatios on what to run and you can run it /yolo if anything does noeed approval, cardit and i'll approve when i return."
+- **Source:** Weekly backlog, 23 December 2026. Carded on the operator's words of 23 December 2026: "I'l take you recomednatios on what to run and you can run it /yolo if anything does noeed approval, cardit and i'll approve when i return." The card first asked the operator two questions: whether a worker may edit an earlier card's frozen block under an amendment the new card names, and whether every card must show each frozen case passing once before its digest is recorded. The operator answered on 23 December 2026: "yes to both on 431, and run 402 and 413 as recommended". 431 was a working number for these two questions, which stay in this card.
 - **Proposal:** P-20261218-aa3e
 - **Also closes:** P-20261222-9b86, P-20261223-1afa, P-20261223-67e0, P-20261223-dc84
 - **Capabilities:** orchestration
@@ -19,10 +19,10 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Dispatch:** serial
-- **Depends on:** 375-card-lint-checks
+- **Depends on:** 419-routine-share-shows, 375-card-lint-checks
 - **Scope:** skills/autometta-oracle/SKILL.md, skills/autometta-card-review/SKILL.md, skills/yolo/SKILL.md, templates/stage-card.md, templates/fixer-prompt.md, scripts/author-fixer-and-cutover-guidance-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 adds a few sentences to three skills and two templates against a frozen test. Opus 5.6 reads them for meaning from the other family. Both use subscription routes.
-- **Open decisions:** 1. May a worker edit an earlier card's frozen block under an amendment that the new card names (criterion 2)? This settles an authority. The oracle skill says never; cards 359, 364 and 377 did it with the operator's approval. Recommended: yes, under the conditions in rule 3. 2. Must every card, ordinary ones included, show each frozen case passing once before its digest is recorded (criterion 1)? The skill now asks for that only when the card names a risk, and card 372 left this proposal out as waiting for the operator. Recommended: yes, with the smallest control that will do. The card is written for yes to both.
+- **Open decisions:** none
 - **Cold read:** pending, parent
 
 ## Surfacing concern
@@ -100,6 +100,8 @@ Three passages that would contradict rule 1 change with it, in case `old_default
 - green: bash scripts/prompt-scratch-and-scope-contract-smoke.sh
 - green: bash scripts/card-template-fields-smoke.sh
 - green: bash scripts/card-template-smoke.sh
+- red/green after 419-routine-share-shows: bash scripts/routine-share-shows-contract-smoke.sh
+- red/green after 375-card-lint-checks: bash scripts/card-lint-checks-contract-smoke.sh
 
 ## Acceptance criteria
 
@@ -110,7 +112,7 @@ Seat for criteria 1 to 6: worker and verifier, from the checkout root, one comma
 3. **A browser case removes its route handlers (P-20261223-1afa).** `route_teardown`.
 4. **A cutover conflict is known at the landing that causes it (P-20261223-67e0).** `cutover_rehearsal`.
 5. **A fixer can report a failure that does not reproduce (P-20261223-dc84).** `unreproduced_criterion`.
-6. **Nothing beside them is lost.** Every green Check exits 0. `exception_kept` and `form_is_collected` pass before and after.
+6. **Nothing beside them is lost.** Every other Check exits 0. `exception_kept` and `form_is_collected` pass before and after.
 7. **They say what the table says.** The verifier quotes each added or changed passage beside its row. Both sentences of Deliverable 8, and Deliverables 9 and 10, are among the passages to quote; the first paragraph of "Preparation must earn its cost" has no case of its own. A passage that carries the words and says something else fails. So does one that contradicts "Keep proof proportional", the yolo "Hard stops" or `schemas/fix-envelope.json`.
 8. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, together with `git status --short`, new files included. Only files under Scope changed, and in them only the passages the Deliverables name.
 
@@ -120,7 +122,7 @@ Criteria 7 and 8 are the whole of the verifier's own judgement. Anything further
 
 - **Test file:** `scripts/author-fixer-and-cutover-guidance-contract-smoke.sh`
 - **Assertions digest:** `sha256:470b2a8f8848ed4ed58f4936d04e68089a824933bb117d838c5a04ac34dde8b6`
-- **Oracle proof:** Proved on the base without its prerequisite: card 375, which also edits `templates/stage-card.md`, had not landed. At `7c1cc006`, Check 1 exits 1. First failure: `positive_control: oracle step 6: no three consecutive sentences carry the rule`. The other seven cases under criteria 1 to 5 fail too, each at its own missing rule or at the old wording it must replace. `exception_kept` and `form_is_collected` are controls and pass on the base. Positive control: all ten pass on two uncommitted stand-ins with different wording. Forty mutants of the first, at least two for each case, each turned red exactly the case they should: rules dropped, reversed, moved to the end of the file or put in a comment. Author scratch, not committed: `standin414.py`, `alt414.py`, `mut414.py`, `mut414.log`.
+- **Oracle proof:** Red was proved on the base without its prerequisites. Card 419, which edits step 4 of the yolo start check, and card 375, which edits two other comments in `templates/stage-card.md`, had not landed. With uncommitted stand-ins for both applied and this card's change absent, the same eight cases are red. With all three, every Check exits 0 (`stfull.log`). At `7c1cc006`, Check 1 exits 1. First failure: `positive_control: oracle step 6: no three consecutive sentences carry the rule`. The other seven cases under criteria 1 to 5 fail too, each at its own missing rule or at the old wording it must replace. `exception_kept` and `form_is_collected` are controls and pass on the base. Positive control: all ten pass on two uncommitted stand-ins with different wording. Forty mutants of the first, at least two for each case, each turned red exactly the case they should: rules dropped, reversed, moved to the end of the file or put in a comment. Author scratch, not committed: `standin414.py`, `alt414.py`, `mut414.py`, `mut414.log`.
 - **Regression list:** Fifty-eight existing smokes read, copy or scan the claimed files or the skills tree, drive a fixer dispatch or its collection, or scan every smoke. All exited 0 on the base (`base414.log`, `base400.log`, `base-extra.log`) and all exit 0 on the final form of the first stand-in (`si414-final.log`), author scratch, not committed. The Checks are the seventeen nearest to the change. The first draft of rule 6 added a bullet to "Standing authority" and turned `yolo-start-checks` red, because card 271 pins that list; the rule moved to "Deciding alone". Every other frozen smoke is excluded because a search found no read of these files in it, so this card gives no full-suite baseline.
 - **Residual risk:** The test finds elements and place, not meaning, so criterion 7 gives meaning to the verifier. Until the collector's own refusal names the form in rule 7, a fixer that ignores the prompt still loses a round.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, mutants, regression rehearsal, strict lint and card-test ran. This card amends no frozen test. The parent records the cold read and usage.
