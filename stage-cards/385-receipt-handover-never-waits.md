@@ -20,6 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 changes one script against a closed frozen test. Opus 5.6 checks ordering and lost receipts from the other family. Both use subscription routes.
 - **Open decisions:** none
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `6c3f0c4b`; findings folded in at `f55fb4d2`: order of recording, crash losses and launch-directory contents stated; two deferred receipts, a late pid and a repeated merge frozen; the launcher case counts its own launches.
 - **Cold read:** pending, parent
 
 ## Surfacing concern
@@ -106,7 +107,7 @@ The worker and the verifier run all six Checks from the checkout root and each e
 3. **Ordinary behaviour is kept.** `before_provider`, `refused_launch`, `fail_open`, `dry_run` and `later_verbs_wait`, and Checks 3 to 6. The last holds the lock for 1.5 seconds and expects `bind-worker` and `consume` to wait for it.
 4. **Source review.** The verifier cites the lines that show: no sleep, poll or lock wait of any length is reachable from `handover` or `launched`; each side leaves its half before it looks for the other's; two recorders cannot both write the exposure; a set-aside file appears whole or not at all; each row of the crash table; and what the launch directory holds and who removes it. The frozen test runs the two verbs one after the other, so simultaneous publication is judged here.
 5. **Guidance.** The verifier compares the edited passage of `docs/learning-log.md` with each row of the three tables.
-6. **Scope.** The verifier compares the working tree, new files included, with the recorded dispatch base, which also shows work committed during the attempt, and with the run worktree's `HEAD`, which shows what is still uncommitted. Only claimed paths changed. If a rebase moved `HEAD` past that base, files from the landed head are not this stage's.
+6. **Scope.** The verifier compares the working tree, new files included, with the recorded dispatch base (`dispatch_base_tip` in the stage record), which also shows work committed during the attempt, and with the run worktree's `HEAD`, which shows what is still uncommitted. Only claimed paths changed. If a rebase moved `HEAD` past that base, files from the landed head are not this stage's.
 
 The listed cases are the whole of criteria 1 to 3. Put anything further in `additional_findings`.
 

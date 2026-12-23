@@ -21,6 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes three narrow fixes to read-only reports. Opus 5.6 checks the counting rules from the other family. Both use subscription routes.
 - **Open decisions:** none
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `6c3f0c4b`; findings folded in at `a14979fe`: untimed, foreign, equal-start, no-start and budget rows ruled and frozen; landing order, offsets and `start` fields frozen; the open half of P-20261130-4b58 and the no-start limit stated.
 - **Cold read:** pending, parent
 
 ## Surfacing concern
@@ -28,7 +29,7 @@
 Three read-only reports count wrongly at `d640c2e4`.
 
 - `scripts/run-summary.sh` adds up whatever cost rows exist. A stage whose verifier finished but left no cost row reports the worker's tokens as the stage total. Card 182 says missing receipts produce null. Card 120 in this repo's own history is one such stage.
-- `scripts/cost-headroom.py` counts a completed card on every UTC day it has a row. Over the recorded days of this repo and its two build clones the daily counts add up to 82, 136 and 33 for 79, 134 and 32 cards.
+- `scripts/cost-headroom.py` counts a completed card on every UTC day it has a row. On 22 December 2026, over the recorded days of this repo and its two build clones the daily counts add up to 82, 136 and 33 for 79, 134 and 32 cards.
 - `scripts/reconcile-costs.py` compares timestamps as text. Python 3.15 accepts `2026-11-30T24:00:00Z`, which is 1 December, and the report counts it in November.
 
 This card closes P-20261130-4b58 only in part. That proposal also reports that a verdict is dropped when the report's own `ran_at` is later than the stage's completion. That half stays open.
@@ -98,7 +99,7 @@ The worker and the verifier run all five Checks from the checkout root and each 
 2. **One landing day (P-20261220-e289).** `card_over_two_days`, `last_passing_verifier`, `row_after_the_pass`, `no_passing_verifier`, `rows_out_of_order` and `utc_offsets` count each card once, on the day in the table. `card_not_landed` is not counted, and `same_id_on_two_days` is not refused.
 3. **Hour 24 (P-20261220-e289).** `hour_24` is refused as a ledger `ts`, as a billing `start` and `end` and as both arguments. `last_second` still counts.
 4. **Source review.** The verifier cites the line for each row of both tables, for the duplicate-ID constraint, for the use of instants and for the docstring.
-5. **Scope.** The verifier compares the working tree, new files included, with the recorded dispatch base, which also shows work committed during the attempt, and with the run worktree's `HEAD`, which shows what is still uncommitted. Only claimed paths changed. If a rebase moved `HEAD` past that base, files from the landed head are not this stage's.
+5. **Scope.** The verifier compares the working tree, new files included, with the recorded dispatch base (`dispatch_base_tip` in the stage record), which also shows work committed during the attempt, and with the run worktree's `HEAD`, which shows what is still uncommitted. Only claimed paths changed. If a rebase moved `HEAD` past that base, files from the landed head are not this stage's.
 
 The listed cases are the whole of criteria 1 to 3. Put anything further in `additional_findings`.
 
@@ -106,7 +107,7 @@ The listed cases are the whole of criteria 1 to 3. Put anything further in `addi
 
 - **Test file:** `scripts/cost-reports-do-not-miscount-contract-smoke.sh`
 - **Assertions digest:** `sha256:855e1a36d62d08751d0ac9977c791e6e60cfc8fd26a7fef160368644b97c1034`
-- **Oracle proof:** At `d640c2e4` Check 1 exits 1. First failure, `missing_verifier_row: the total is 13, a partial sum: the finished verifier has no cost row`. The other twelve changed cases fail for their own reasons: the total is 13, 18 or 20, a card is counted on two or three days, or hour 24 is accepted with exit 0. The eight controls pass. All 21 cases pass on a disposable stand-in, on the host and in the Codex sandbox. Twenty-eight altered stand-ins each turned their named case red. Author scratch, not committed: `realcheck.py`, `mut382.py`, `mut382.log`.
+- **Oracle proof:** At `d640c2e4` Check 1 exits 1. First failure, `missing_verifier_row: the total is 13, a partial sum: the finished verifier has no cost row`. The other twelve changed cases fail for their own reasons: the total is 13, 18 or 20, a card is counted on two or three days, or hour 24 is accepted with exit 0. The eight controls pass. All 21 cases pass on a disposable stand-in, on the host and in the Codex sandbox. Thirty altered stand-ins each turned their named case red. Author scratch, not committed: `realcheck.py`, `mut382.py`, `mut382.log`.
 - **Residual risk:** `hour_24` is red only where Python accepts hour 24, as 3.15 does here. On an older Python the base already refuses it. `docs/cost-log.md` goes stale when this lands: its `landed_cards` row counts every completed stage touched on the day, and the paragraph on "daily workload per touched landing" explains the old divisor. The orchestrator carries this wording to card 360's author for the row: "Completed cards whose landing day is the selected day: the UTC day of the latest passing verifier row, or of the latest row if there is none." `scripts/commit-run-summary-contract-smoke.sh` is red on the base ("halted run has no private summary commit") and is not a Check.
 - **Preparation receipt:** Harness card. Seats checked, consumers of the three commands read, base red, stand-in green and mutants recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 

@@ -20,6 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 applies one closed amendment to a test. Opus 5.6 checks from the other family that nothing else moved. Both use subscription routes.
 - **Open decisions:** none
+- **Cold read:** GPT-6.1 Sol, 22 December 2026, read-only at `6c3f0c4b`; findings folded in at `772cdb9d`: the amendment note is given word for word and `owners` checks all of it; scope is judged against the dispatch base and `HEAD`; card 207's prose is qualified by adoption.
 - **Cold read:** pending, parent
 
 ## Surfacing concern
@@ -115,7 +116,7 @@ The worker and the verifier run both Checks from the checkout root and each exit
 1. **The gap is covered (P-20261130-c2c3).** `lands`: card 207's test has passing cases `noadopt-diff` and `noadopt-committed`. Check 2 passes all 17 cases.
 2. **The new cases bite.** `bites`: in a copy whose opt-in gate is always open, `noadopt-diff` fails on the created `memory/` and `noadopt-committed` fails on the spooled fact.
 3. **The amendment is recorded.** `owners` finds the new digest on the block and on card 207, and the note as given, under a dated heading. The verifier runs `bash scripts/check-contract-test-gate.sh --verify-card stage-cards/207-attempt-ledger.md` and it exits 0.
-4. **Scope.** The verifier compares the working tree, new files included, with two revisions. The recorded dispatch base shows everything the stage changed, including work a fix round committed during the attempt. The run worktree's `HEAD` shows what is still uncommitted. Only claimed paths changed, and the diff of card 207's test against the dispatch base holds Deliverable 1 alone. If a rebase moved `HEAD` past that base, files from the landed head are not this stage's.
+4. **Scope.** The verifier compares the working tree, new files included, with two revisions. The recorded dispatch base (`dispatch_base_tip` in the stage record) shows everything the stage changed, including work a fix round committed during the attempt. The run worktree's `HEAD` shows what is still uncommitted. Only claimed paths changed, and the diff of card 207's test against the dispatch base holds Deliverable 1 alone. If a rebase moved `HEAD` past that base, files from the landed head are not this stage's.
 
 The listed cases are the whole of these criteria. Put anything further in `additional_findings`.
 
@@ -124,7 +125,7 @@ The listed cases are the whole of these criteria. Put anything further in `addit
 - **Test file:** `scripts/attempt-ledger-noadopt-contract-smoke.sh`
 - **Assertions digest:** `sha256:69034c0b6608a32426068e56d99b2214ad3d57588f30fcb8fe6bd6276a0bf3f3`
 - **Oracle proof:** At `d640c2e4` Check 1 exits 1. First failure, `lands: card 207's test has no passing case noadopt-diff (exit 2): unknown case noadopt-diff`. `bites` fails for the same missing case and `owners` on the old digest. All three cases pass with the amendment applied to a disposable copy, on the host and in the Codex sandbox, where card 207's amended test also passes all 17 cases. Thirteen altered copies each turned their named case red. The two gates in `scripts/tick.sh` were also removed one at a time: each turned only its own new case red. Author scratch, not committed: `mut386.py`, `mut386.log`, `failspool.sh`.
-- **Residual risk:** The new cases pass on today's `scripts/tick.sh`, because the defect they guard against is already fixed. A FAIL without `memory/` was probed by hand and has no frozen case.
+- **Residual risk:** The new cases pass on today's `scripts/tick.sh`, because the defect they guard against is already fixed. A FAIL without `memory/` was probed by hand and has no frozen case. `owners` pins card 207's digest and amendment note as they stand after this card, so a later amendment of card 207 must amend this test too.
 - **Preparation receipt:** Harness card. Seats checked, both landing paths and the FAIL spool probed, base red, amended test green and mutants recorded. Usage recorded by the parent.
 
 ## Out of scope
