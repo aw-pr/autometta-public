@@ -4085,6 +4085,177 @@ operator_hooks_path() {
   git -C "$repo_root" rev-parse --path-format=absolute --git-path hooks 2>/dev/null
 }
 
+# Materialise a tree with its own index, leaving runtime state out of the
+# checkout entirely. The detached HEAD remains at the recorded dispatch base.
+leak_guard_checkout() {
+  local repo="$1" checkout="$2" base="$3" tree="$4" state_paths="$5"
+  git -C "$repo" worktree add --quiet --detach --no-checkout "$checkout" "$base" &&
+    git -C "$checkout" read-tree "$tree" &&
+    git -C "$checkout" ls-files -z -- state >"$state_paths" &&
+    git -C "$checkout" update-index --force-remove -z --stdin <"$state_paths" &&
+    git -C "$checkout" checkout-index --all --force
+}
+
+leak_guard_install_patterns() {
+  local checkout="$1" patterns_dir="$2" config
+  for config in .publish-guard.local .publish-guard-strict.local; do
+    rm -rf -- "$checkout/$config" || return 1
+    if [[ -f "$patterns_dir/$config" ]]; then
+      cp "$patterns_dir/$config" "$checkout/$config" || return 1
+    fi
+  done
+}
+
+# The hook executes chained scripts by their worktree paths. Put the base's
+# trusted executables there, retaining the candidate originals in the index
+# for the personal scan and at another path for the strict worktree scan.
+# Intent-to-add makes the aliases visible to ls-files even under ignore rules,
+# without adding them to the staged diff.
+leak_guard_install_base_scripts() {
+  local checkout="$1" base_checkout="$2" aliases path original kept=false
+  aliases="$(mktemp -d "$checkout/.leak-guard-content.XXXXXX")" || return 1
+  if [[ -L "$checkout/scripts" || ( -e "$checkout/scripts" && ! -d "$checkout/scripts" ) ]]; then
+    mv "$checkout/scripts" "$aliases/scripts" || return 1
+    kept=true
+  fi
+  mkdir -p "$checkout/scripts" || return 1
+  for path in scripts/publish-guard-strict-scan.sh scripts/check-secrets.sh; do
+    original="$checkout/$path"
+    if [[ -e "$original" || -L "$original" ]]; then
+      mkdir -p "$aliases/scripts" &&
+        mv "$original" "$aliases/$path" || return 1
+      kept=true
+    fi
+    if [[ -x "$base_checkout/$path" ]]; then
+      [[ -f "$base_checkout/$path" && ! -L "$base_checkout/$path" && ! -L "$base_checkout/scripts" ]] || return 1
+      cp -p "$base_checkout/$path" "$original" || return 1
+    fi
+  done
+  if [[ "$kept" == true ]]; then
+    git -C "$checkout" add --intent-to-add --force -- "$aliases" || return 1
+  fi
+}
+
+# The caller captures both streams in the stage's leak-guard log. Status 1
+# means the candidate alone was refused, 3 means both trees were refused,
+# and the remaining non-zero statuses identify configuration faults.
+leak_guard_scan() (
+  local repo="$1" yaml="$2" stage="$3" work_dir="$4" hook="$5"
+  local scratch checkout base_checkout config patterns pattern rc base tree objects repo_phys work_phys
+  scratch="$(mktemp -d)" || return 7
+  checkout="$scratch/candidate"
+  base_checkout="$scratch/base"
+  trap '
+    result=$?
+    for dir in "$checkout" "$base_checkout"; do
+      if [[ -e "$dir/.git" ]]; then
+        git -C "$repo" worktree remove --force "$dir" || result=7
+      fi
+    done
+    rm -rf "$scratch" || result=7
+    exit "$result"
+  ' EXIT
+  repo_phys="$(cd "$repo" && pwd -P)" &&
+    work_phys="$(cd "$work_dir" && pwd -P)" &&
+    scratch="$(cd "$scratch" && pwd -P)" || return 7
+  case "$scratch/" in "$repo_phys/"*|"$work_phys/"*) return 7 ;; esac
+  mkdir "$scratch/patterns" "$scratch/objects" || return 7
+  for config in .publish-guard.local .publish-guard-strict.local; do
+    [[ -e "$repo/$config" || -L "$repo/$config" ]] || continue
+    [[ -f "$repo/$config" && -r "$repo/$config" ]] &&
+      cp -L "$repo/$config" "$scratch/patterns/$config" || return 4
+    rc=0
+    patterns="$(grep -vE '^[[:space:]]*(#|$)' "$scratch/patterns/$config")" || rc=$?
+    (( rc <= 1 )) || return 4
+    while IFS= read -r pattern; do
+      [[ -n "$pattern" ]] || continue
+      rc=0
+      grep -E -- "$pattern" </dev/null >/dev/null || rc=$?
+      (( rc <= 1 )) || return 5
+    done <<<"$patterns"
+  done
+
+  base="$(state_json "$yaml" | jq -r --arg id "$stage" \
+    '.stages[] | select(.id == $id) | .dispatch_base_tip // empty')" || return 6
+  [[ -n "$base" ]] && base="$(git -C "$repo" rev-parse --verify "${base}^{commit}")" || return 6
+  objects="$(git -C "$repo" rev-parse --path-format=absolute --git-path objects)" || return 7
+  export GIT_OBJECT_DIRECTORY="$scratch/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+  # Index writes and the synthetic detached HEAD are scratch plumbing. They
+  # must not run hooks from a directory the worker could have edited.
+  local config_index="${GIT_CONFIG_COUNT:-0}"
+  [[ "$config_index" =~ ^[0-9]+$ ]] || config_index=0
+  local -x GIT_CONFIG_COUNT=$((config_index + 1))
+  local -x "GIT_CONFIG_KEY_${config_index}=core.hooksPath"
+  local -x "GIT_CONFIG_VALUE_${config_index}=/dev/null"
+
+  tree="$(stacked_worktree_tree "$work_dir")" || return 7
+  leak_guard_checkout "$repo" "$checkout" "$base" "$tree" "$scratch/state-paths" &&
+    leak_guard_checkout "$repo" "$base_checkout" "$base" "$base" "$scratch/state-paths" &&
+    leak_guard_install_patterns "$checkout" "$scratch/patterns" &&
+    leak_guard_install_patterns "$base_checkout" "$scratch/patterns" &&
+    leak_guard_install_base_scripts "$checkout" "$base_checkout" || return 7
+
+  cd "$checkout" || return 7
+  rc=0
+  "$hook" || rc=$?
+  cd "$scratch" || return 7
+  (( rc != 0 )) || return 0
+  (( rc == 1 )) || return 8
+
+  # Stage the base's versions of precisely the candidate's changed paths.
+  # Removing those paths from a synthetic HEAD also leaves strictly scanned
+  # files outside that path set in the base's worktree.
+  local without_paths comparison_head
+  git -C "$repo" diff --no-renames --name-only -z "$base" "$tree" -- . ':(exclude)state' >"$scratch/changed" &&
+    git -C "$base_checkout" update-index --force-remove -z --stdin <"$scratch/changed" &&
+    without_paths="$(git -C "$base_checkout" write-tree)" &&
+    comparison_head="$(git -C "$base_checkout" -c user.name='Autometta tick' -c user.email='autometta@local' \
+      commit-tree "$without_paths" -p "$base" -m 'Leak guard base comparison')" &&
+    git -C "$base_checkout" update-ref --no-deref HEAD "$comparison_head" "$base" &&
+    git -C "$base_checkout" read-tree "$base" &&
+    git -C "$base_checkout" update-index --force-remove -z --stdin <"$scratch/state-paths" || return 7
+  cd "$base_checkout" || return 7
+  rc=0
+  "$hook" || rc=$?
+  cd "$scratch" || return 7
+  case "$rc" in
+    0) return 1 ;;
+    1) return 3 ;;
+    *) return 8 ;;
+  esac
+)
+
+# Only fixed descriptions may leave the guard log. A refusal is distinct from
+# a fault that prevented either tree from being judged.
+candidate_leak_guard() (
+  local repo="$1" yaml="$2" stage="$3" work_dir="$4" hooks rc=0
+  if [[ ! -e "$repo/.publish-guard.local" && ! -L "$repo/.publish-guard.local" &&
+        ! -e "$repo/.publish-guard-strict.local" && ! -L "$repo/.publish-guard-strict.local" ]]; then
+    return 0
+  fi
+  hooks="$(operator_hooks_path "$repo")" || {
+    printf '%s\n' 'leak guard: cannot resolve the operator hook'
+    return 2
+  }
+  [[ -x "$hooks/pre-commit" ]] || return 0
+  if ! mkdir -p "$repo/state/logs" || ! exec 3>>"$repo/state/logs/${stage}-leak-guard.log"; then
+    printf '%s\n' 'leak guard: cannot initialise guard log'
+    return 2
+  fi
+  leak_guard_scan "$repo" "$yaml" "$stage" "$work_dir" "$hooks/pre-commit" >&3 2>&1 || rc=$?
+  case "$rc" in
+    0|1) return "$rc" ;;
+    3) printf '%s\n' 'leak guard refuses the dispatch base too'; return 0 ;;
+    4) printf '%s\n' 'leak guard: cannot read pattern file' ;;
+    5) printf '%s\n' 'leak guard: invalid pattern configuration' ;;
+    6) printf '%s\n' 'leak guard: missing or unresolved dispatch base' ;;
+    7) printf '%s\n' 'leak guard: cannot build or remove detached checkout' ;;
+    8) printf '%s\n' 'leak guard: unexpected hook exit status' ;;
+    *) printf '%s\n' 'leak guard: cannot judge candidate' ;;
+  esac
+  return 2
+)
+
 # Stage the non-state work and commit it. An optional pin command takes the
 # commit SHA as its last argument and returns 2 to roll back the commit.
 commit_stage_work() {
@@ -4092,6 +4263,8 @@ commit_stage_work() {
   local author="$5" message="$6" reason_label="$7"
   shift 7
   local index_path index_backup parent commit_sha commit_rc=0
+  local hook_log="$repo_root/state/logs/${stage_id}-leak-guard.log"
+  mkdir -p "$repo_root/state/logs" || return 1
   index_path="$(git -C "$work_dir" rev-parse --git-path index 2>/dev/null || true)"
   [[ -n "$index_path" ]] || { log "stage ${stage_id} ${reason_label}: cannot resolve git index; worktree left standing"; return 1; }
   [[ "$index_path" = /* ]] || index_path="$work_dir/$index_path"
@@ -4118,8 +4291,34 @@ commit_stage_work() {
     fi
     force_add_card_deliverables "$repo_root" "$stage_id" "$reason_label" "$card_path"
     git diff --cached --quiet && exit 3
-    git -c maintenance.auto=false commit --author="$author" \
-      -m "$message" >/dev/null || exit 1
+    local trace operator_hooks staged_tree=""
+    operator_hooks="$(operator_hooks_path "$repo_root")" || exit 1
+    if [[ "${1:-}" == pin_preservation_commit ]]; then
+      staged_tree="$(git write-tree)" || exit 1
+    fi
+    trace="$(mktemp)" || exit 1
+    trap 'rm -f "$trace"' EXIT
+    if ! GIT_TRACE2_EVENT="$trace" git -c maintenance.auto=false -c core.hooksPath="$operator_hooks" \
+        commit --author="$author" -m "$message" >>"$hook_log" 2>&1; then
+      # Git's exit status alone cannot distinguish a hook refusal from a
+      # failed index, object or ref write. Only a refusing hook on this commit
+      # permits the preservation-only retry.
+      if [[ "${1:-}" != pin_preservation_commit || "$(git rev-parse HEAD)" != "$parent" ]] ||
+         ! jq -es '
+           . as $events | any($events[];
+             .event == "child_start" and .sid == $events[0].sid and
+             .child_class == "hook" and
+             ((.hook_name | IN("pre-commit", "prepare-commit-msg", "commit-msg")) or
+               (.hook_name == "reference-transaction" and .argv[-1] == "prepared")) and
+             (. as $start | any($events[]; .event == "child_exit" and
+               .sid == $start.sid and .child_id == $start.child_id and .code != 0)))' "$trace" >/dev/null 2>&1; then
+        exit 1
+      fi
+      log "stage ${stage_id} ${reason_label}: operator hook refused preservation; pinning the work without hooks"
+      git -c core.hooksPath=/dev/null read-tree "$staged_tree" >>"$hook_log" 2>&1 || exit 1
+      git -c maintenance.auto=false -c core.hooksPath=/dev/null commit --author="$author" \
+        -m "$message" >>"$hook_log" 2>&1 || exit 1
+    fi
   ) || commit_rc=$?
   if (( commit_rc != 0 )); then
     cp -p "$index_backup" "$index_path" 2>/dev/null || true
@@ -5624,7 +5823,10 @@ _process_verifier_artefact() {
       expected_tree="$(git write-tree)" || exit 2
       commit_args+=( --allow-empty )
     fi
-    if ! git -c maintenance.auto=false commit "${commit_args[@]}" >/dev/null; then
+    local operator_hooks hook_log="$repo_root/state/logs/${stage_id}-leak-guard.log"
+    operator_hooks="$(operator_hooks_path "$repo_root")" || exit 2
+    mkdir -p "$repo_root/state/logs" || exit 2
+    if ! git -c maintenance.auto=false -c core.hooksPath="$operator_hooks" commit "${commit_args[@]}" >>"$hook_log" 2>&1; then
       log "stage ${stage_id} PASS: git commit failed; leaving working tree intact"
       exit 2
     fi
@@ -6154,6 +6356,13 @@ resolve_verdict_order() {
   fi
 }
 
+last_acceptance_criterion() {
+  local last
+  last="$(awk '/^## / { in_section = ($0 ~ /^## Acceptance criteria/) } in_section && /^[0-9]+\. / { n = $1 + 0; if (n > max) max = n } END { print max + 0 }' "$1" 2>/dev/null || printf '0')"
+  [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  printf '%s\n' "$last"
+}
+
 # write_contract_check_verdict <repo> <stage> <card> <preflight-output>
 # The candidate tree failed the required contract check before any verifier
 # started. Write the verdict a verifier would have had to reach: one FAIL
@@ -6168,8 +6377,7 @@ write_contract_check_verdict() {
   checker_exit="$(printf '%s\n' "$receipt" | sed -n 's/^- Checker exit: //p' | head -n 1)"
   checker_output="$(printf '%s\n' "$receipt" | awk '/^```text$/ { on = 1; next } on && /^```$/ { exit } on { print }')"
   base_note="$(printf '%s\n' "$receipt" | grep -E '^(Dispatch base tree|- Base command:|The dispatch base tree passes)' || true)"
-  last_criterion="$(awk '/^## / { in_section = ($0 ~ /^## Acceptance criteria/) } in_section && /^[0-9]+\. / { n = $1 + 0; if (n > max) max = n } END { print max + 0 }' "$card_path" 2>/dev/null || printf '0')"
-  [[ "$last_criterion" =~ ^[0-9]+$ ]] || last_criterion=0
+  last_criterion="$(last_acceptance_criterion "$card_path")"
   # The checker's own expressions, verbatim, so the path reported is the path
   # check-contract-test-gate.sh checked, in every form it accepts.
   local declared_test_py
@@ -6214,21 +6422,65 @@ PY
   fi
 }
 
-# fail_attempt_on_contract_check <repo> <state-yaml> <stage> <manifest>
-# Settle the verdict write_contract_check_verdict wrote as any FAIL, with the
-# reserved attempt returned. No tokens are booked and the verifier log is
-# never read: no verifier ran.
-fail_attempt_on_contract_check() {
+write_leak_guard_verdict() {
+  local repo="$1" stage="$2" card="$3" last_criterion tmp_artefact
+  last_criterion="$(last_acceptance_criterion "$card")"
+  tmp_artefact="$repo/state/verifiers/.${stage}.json.tmp.$$"
+  mkdir -p "$repo/state/verifiers" || return 1
+  if ! jq -n \
+      --arg stage "$stage" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      --argjson id "$((last_criterion + 1))" \
+      --arg evidence "The subscriber's leak guard refused the candidate and passed the dispatch base. See state/logs/${stage}-leak-guard.log." \
+      '{stage_id: $stage,
+        verifier_identity: "Autometta tick leak guard",
+        verifier_invocation: "scripts/tick.sh leak guard before verifier dispatch",
+        ran_at: $now,
+        criteria: [{id: $id, name: "Subscriber leak guard", verdict: "FAIL", evidence: $evidence,
+                    failure_class: "implementation",
+                    defect_class: "Candidate content refused by the subscriber pre-commit hook",
+                    breaks: "Subscriber pre-commit guard"}],
+        additional_findings: "No verifier agent was started.",
+        overall: "FAIL"}' >"$tmp_artefact" || ! mv -f "$tmp_artefact" "$repo/state/verifiers/${stage}.json"; then
+    rm -f "$tmp_artefact"
+    return 1
+  fi
+}
+
+# Settle a tick-written FAIL before verifier dispatch, returning the reserved
+# attempt if one was already reserved. No tokens are booked and the verifier
+# log is never read: no verifier ran.
+fail_attempt_before_verifier() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" manifest_path="$4"
+  local return_reserved_attempt="$5"
   local artefact="state/verifiers/${stage_id}.json"
   state_apply_json "$state_yaml" \
     '(.stages[] | select(.id == $id)).verifier_attempts =
-       ([((.stages[] | select(.id == $id) | .verifier_attempts // 0) - 1), 0] | max)
+       (if $return_attempt
+        then ([((.stages[] | select(.id == $id) | .verifier_attempts // 0) - 1), 0] | max)
+        else ((.stages[] | select(.id == $id) | .verifier_attempts // 0))
+        end)
      | (.stages[] | select(.id == $id)).verifier_pid = null
      | (.stages[] | select(.id == $id)).verifier_artefact = $artefact' \
-    --arg id "$stage_id" --arg artefact "$artefact"
+    --arg id "$stage_id" --arg artefact "$artefact" --argjson return_attempt "$return_reserved_attempt" || return 1
   stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
   settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" fail
+}
+
+fail_attempt_on_leak_guard() {
+  local repo="$1" yaml="$2" stage="$3" manifest="$4" card="$5" row spent
+  write_leak_guard_verdict "$repo" "$stage" "$card" || return 1
+  row="$(fix_loop_row "$yaml" "$stage")" || return 1
+  if jq -e '.reassessment != null and .fix_loop.state == "open"' <<<"$row" >/dev/null; then
+    local artefact="state/verifiers/${stage}.json"
+    state_apply_json "$yaml" \
+      '(.stages[] | select(.id == $id)) |= (.verifier_pid = null | .verifier_artefact = $artefact)' \
+      --arg id "$stage" --arg artefact "$artefact" || return 1
+    preserve_failed_work "$repo" "$yaml" "$stage" "$repo/$artefact" || true
+    spent="$(fix_loop_spend "$repo" "$yaml" "$stage" "$row")" || return 1
+    fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" fix-refused "$spent"
+  else
+    fail_attempt_before_verifier "$repo" "$yaml" "$stage" "$manifest" false
+  fi
 }
 
 # The displayed current stage is the normal fast path. When a pipeline pair,
@@ -7716,6 +7968,28 @@ _process_repo_locked() {
         commit_state_branch "$repo_root"
         return 0
       fi
+      local verifier_work_dir leak_guard_rc=0 leak_guard_detail
+      verifier_work_dir="$(worktree_path_for_stage "$repo_root" "$current_stage")"
+      leak_guard_detail="$(candidate_leak_guard "$repo_root" "$state_yaml" "$current_stage" "$verifier_work_dir")" || leak_guard_rc=$?
+      if (( leak_guard_rc != 0 )); then
+        if (( leak_guard_rc == 1 )); then
+          fail_attempt_on_leak_guard "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" "$card_path" || return 1
+          log "stage ${current_stage} failed its attempt: the leak guard refused the candidate before a verifier started"
+          budget_increment_tick "$repo_root" work
+        else
+          halt_dispatch_configuration_fault "$repo_root" "$current_stage" verifier false "$leak_guard_detail" || return 1
+          pipeline_after_member_failure "$state_yaml" "$current_stage"
+          log "stage ${current_stage} halted: $leak_guard_detail"
+          if [[ "$collecting_reassessment" == true ]]; then
+            budget_increment_tick "$repo_root" work
+          fi
+        fi
+        commit_state_branch "$repo_root"
+        return 0
+      fi
+      if [[ -n "$leak_guard_detail" ]]; then
+        log "stage ${current_stage}: $leak_guard_detail"
+      fi
       # Stamp verifier_started_at alongside the attempt bump so the cost-log
       # can estimate verifier wall-clock when the artefact lands next tick.
       state_apply_json "$state_yaml" \
@@ -7725,8 +7999,6 @@ _process_repo_locked() {
          | (.stages[] | select(.id == $id)).verifier_completed_receipt = null
          | if $recovered then del((.stages[] | select(.id == $id)).verifier_route_fault) else . end' \
         --arg id "$current_stage" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson recovered "$route_recovered"
-      local verifier_work_dir
-      verifier_work_dir="$(worktree_path_for_stage "$repo_root" "$current_stage")"
       local verifier_spawn_rc=0 verifier_preflight="$repo_root/state/logs/${current_stage}-verifier-preflight.out"
       mkdir -p "$repo_root/state/logs" &&
         spawn_verifier_for_stage "$card_path" "$repo_root" "$verifier_work_dir" >"$verifier_preflight" || verifier_spawn_rc=$?
@@ -7754,7 +8026,7 @@ _process_repo_locked() {
       fi
       rm -f "$verifier_preflight"
       if [[ "$contract_verdict_written" == true ]]; then
-        fail_attempt_on_contract_check "$repo_root" "$state_yaml" "$current_stage" "$manifest_path"
+        fail_attempt_before_verifier "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" true
         log "stage ${current_stage} failed its attempt: the candidate failed the required contract check before a verifier started (exit ${verifier_spawn_rc}); verdict written to state/verifiers/${current_stage}.json, reserved attempt returned"
       elif (( verifier_spawn_rc != 0 )); then
         halt_dispatch_configuration_fault "$repo_root" "$current_stage" verifier true "" "$route_fault" "$card_path" || return 1

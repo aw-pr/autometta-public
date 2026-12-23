@@ -352,6 +352,35 @@ Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` 
   ```
 
   The card may live in the subscriber's main checkout; the named test is always read from the run worktree. When the stage records a dispatch base, the tick includes `--base <dispatch_base_tip>` in the command, including on reassessment. This checks committed and uncommitted changes against the same base. Single and panel CLI prompts preserve subscriber prose and append this command with an executed receipt that explicitly supersedes stale repo-relative instructions. CLI verifiers repeat the command independently. All SDK transports use the shared per-stage context builder, which supplies the command, exit code and observed digest evidence to verifiers without a shell. These paths and results stay outside the cacheable rubric. A failed required check stops dispatch or SDK context construction before a PASS can be accepted. Outside reassessment, a check that refuses the candidate tree three times and passes a detached copy of the stage's recorded `dispatch_base_tip` fails the attempt rather than the repo: the spawn exits 65, and the tick writes a FAIL verdict naming the check, with its command, exit status, the checked test path and its output as evidence, and takes the ordinary FAIL path (work preserved on its `wip/` ref, `verifier_failed`, no halt). A check that cannot run, a checker line on stderr that is not its own, a base tree that fails it as well, a refusal at a stage with no recorded base tip and a refusal at a reassessed stage remain a dispatch configuration fault (`docs/tick-loop.md`). Record the command, exit code, test path, declared and actual digests, and routed result in the verifier artefact; missing evidence prevents PASS.
+
+  Before each verifier start, the tick also runs the subscriber's leak guard
+  when the operator's `pre-commit` hook is executable and the subscriber has
+  a `.publish-guard.local` or `.publish-guard-strict.local` pattern file.
+  It stages the candidate against the recorded dispatch base in a temporary
+  detached checkout, including committed and uncommitted changes and new
+  files outside `state/`. It uses the subscriber's pattern files and the
+  dispatch base's chained guard scripts, including the worker's edited
+  scripts in the scan. It removes the temporary checkouts after the check.
+  An unconfigured guard or a clean candidate lets the verifier start.
+  On refusal, it judges the base versions of the candidate's changed paths,
+  including the whole base tree for the strict scanner. If the base also
+  fails, the tick logs that it refused the base and starts the verifier.
+  This permits an additional finding in a candidate whose base already
+  fails. If the base passes, the tick writes one implementation FAIL
+  criterion numbered after the card's last criterion, preserves the
+  candidate and opens the ordinary fix loop. For a reassessed candidate
+  the open fix loop closes as `fix-refused`. Neither refusal spends a
+  verifier attempt. If the guard cannot judge either tree, for example
+  because a pattern file is unreadable, an expression is invalid, the
+  dispatch base is unresolved, the checkout cannot be built or the hook
+  exits unexpectedly, the tick holds the repo as
+  `dispatch-configuration-fault` with the cause in `halt_reason`.
+  It writes no verdict and spends no verifier attempt. The stage is
+  stalled with `dispatch_configuration_fault:verifier`, or retains its
+  status in an open fix loop. Hook output is kept only in
+  `state/logs/<stage-id>-leak-guard.log`; the FAIL evidence points to that
+  log without quoting its contents.
+
 - **At commit (backstop).** The orchestrator can chain the staged gate into pre-commit alongside the publish-guard scan. Because the orchestrator is the only party that commits (step 7), this covers every stage that lands.
 
 Scaffolding changes that preserve the frozen block keep its digest unchanged and pass. The freeze check does not execute assertions: run the card's acceptance commands separately.
@@ -656,8 +685,9 @@ and nothing else overwrites a pre-existing reason on subsequent ticks:
 - `idle-tick-cap`: `idle_ticks_used >= idle_tick_cap`. Only reachable
   where an operator has set `idle_tick_cap`; it is absent by default.
 - `failure-cap`: `consecutive_failures >= consecutive_failure_cap`.
-- `yq-missing`: the `yq` binary required to read `state/state.yaml`
-  was not on PATH.
+- `yq-missing`: two consecutive tick fires found no `yq` binary on PATH
+  to read `state/state.yaml`. The first misses a tick and the next fire
+  clears the miss if `yq` is present.
 - `invalid-stage-id`: `current_stage` (or a referenced stage id) failed
   the id-format validator.
 - `controller-escalation` - `phat-controller.sh escalate --blocking` (or a
@@ -741,8 +771,16 @@ the commit at `wip/<stage>-attempt-<n>`, and records that ref and SHA as
 run branch carries commits ahead of the dispatch base, none of them yet on
 a `wip/` ref of the stage, has its run tip pinned the same way, so requeue
 cannot delete the only ref that holds them. A clean worktree with nothing
-ahead of the base has nothing to preserve. A preservation error is loud but non-fatal: the tick
-leaves the worktree standing and completes the FAIL transition.
+ahead of the base has nothing to preserve. The tick offers a preservation
+commit to the operator's hooks. If a hook refuses, the tick logs the refusal,
+commits the candidate without hooks and pins it on the same per-attempt
+`wip/` ref. The commit remains on the run branch with the worker's
+authorship and the run tip at the time of preservation as its parent.
+Landing and fixer-round commits still obey the hooks. Both output streams
+of commits offered to the hooks append to
+`state/logs/<stage-id>-leak-guard.log`. A Git failure is loud but
+non-fatal: the tick leaves the worktree standing and completes the FAIL
+transition.
 
 A preserve stays inside its run worktree. To preserve ignored output, open a
 numbered item in Deliverables with its backticked path containing a slash,
