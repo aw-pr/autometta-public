@@ -2782,9 +2782,9 @@ rebase_disjoint_run_branch() {
   if [[ -n "${6:-}" ]]; then
     printf '%s\n' "$base_tip" > "$6.onto.tmp" && mv "$6.onto.tmp" "$6.onto" || return 1
   fi
-  git -C "$work_dir" rebase "$base_tip" >/dev/null 2>&1 || rebase_rc=$?
+  git -c maintenance.auto=false -C "$work_dir" rebase "$base_tip" >/dev/null 2>&1 || rebase_rc=$?
   if (( rebase_rc != 0 )); then
-    git -C "$work_dir" rebase --abort >/dev/null 2>&1 || true
+    git -c maintenance.auto=false -C "$work_dir" rebase --abort >/dev/null 2>&1 || true
     printf 'conflict\n'
     return 0
   fi
@@ -3373,13 +3373,13 @@ pipeline_prepare_tail_rebase() {
     git -C "$work_dir" reset --hard HEAD >/dev/null 2>&1 || rebase_rc=$?
   fi
   if (( rebase_rc == 0 )); then
-    git -C "$work_dir" rebase "$base_branch" >/dev/null 2>&1 || rebase_rc=$?
+    git -c maintenance.auto=false -C "$work_dir" rebase "$base_branch" >/dev/null 2>&1 || rebase_rc=$?
   fi
   if (( rebase_rc == 0 )) && [[ -n "$saved_sha" ]]; then
     git -C "$work_dir" stash apply --index "$saved_sha" >/dev/null 2>&1 || rebase_rc=$?
   fi
   if (( rebase_rc != 0 )); then
-    git -C "$work_dir" rebase --abort >/dev/null 2>&1 || true
+    git -c maintenance.auto=false -C "$work_dir" rebase --abort >/dev/null 2>&1 || true
     git -C "$work_dir" reset --hard "$tail_head" >/dev/null 2>&1 || true
     if [[ -n "$saved_sha" ]]; then
       git -C "$work_dir" stash apply --index "$saved_sha" >/dev/null 2>&1 || true
@@ -4105,7 +4105,7 @@ commit_stage_work() {
     fi
     force_add_card_deliverables "$repo_root" "$stage_id" "$reason_label" "$card_path"
     git diff --cached --quiet && exit 3
-    git commit --author="$author" \
+    git -c maintenance.auto=false commit --author="$author" \
       -m "$message" >/dev/null || exit 1
   ) || commit_rc=$?
   if (( commit_rc != 0 )); then
@@ -5611,7 +5611,7 @@ _process_verifier_artefact() {
       expected_tree="$(git write-tree)" || exit 2
       commit_args+=( --allow-empty )
     fi
-    if ! git commit "${commit_args[@]}" >/dev/null; then
+    if ! git -c maintenance.auto=false commit "${commit_args[@]}" >/dev/null; then
       log "stage ${stage_id} PASS: git commit failed; leaving working tree intact"
       exit 2
     fi
