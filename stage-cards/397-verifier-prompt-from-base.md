@@ -36,10 +36,11 @@ The prompt of a single CLI verifier comes from the template as it was when the s
 
 - `scripts/verifier-prompt-from-base-contract-smoke.sh` (frozen). Read it first.
 - `scripts/spawn-verifier.sh`: `dispatch_base_tip_for_stage`, `check_verifier_template`, and `main` from `base_tip` to `render_prompt`.
+- `scripts/tick.sh`, read only: the end of `pipeline_prepare_tail_rebase`, and `stacked_replay_transition`, which does refresh `dispatch_base_tip`.
 
 ## Deliverables
 
-1. `scripts/spawn-verifier.sh`: on the single-verifier path, choose the template by this table. The dispatch base is the stage's `dispatch_base_tip`, which `main` already reads.
+1. `scripts/spawn-verifier.sh`: on the single-verifier path, choose the template by this table. The dispatch base is the stage's `dispatch_base_tip`, which `main` already reads, with one exception. `pipeline_prepare_tail_rebase` moves a pipeline tail's run worktree onto the landed head, records `pair_rebased_onto` and leaves `dispatch_base_tip` at the old commit. For a stage that has `pair_rebased_onto`, the dispatch base in this card is the merge base of the run worktree's `HEAD` and the stage's `base_branch`. If git finds none, it counts as unreadable.
 
 | Dispatch base | Template | Rendered from |
 | --- | --- | --- |
@@ -52,8 +53,10 @@ The prompt of a single CLI verifier comes from the template as it was when the s
 
 ## Constraints
 
-- `check_verifier_template` runs on the text that is rendered. A candidate whose template holds an unknown field is therefore judged by its verifier, where before it stopped the launch.
-- The base is the recorded commit, not the tip of the base branch, which may have moved.
+- `check_verifier_template` runs on the text that is rendered. A candidate whose template holds an unknown field is therefore judged by its verifier, where before it stopped the launch. This narrows the refusal in `scripts/verifier-template-skew-contract-smoke.sh` to dispatches with no recorded base and to a base whose own template is wrong; that smoke stays green unchanged.
+- The base is never the tip of the base branch, which may have moved, nor the commit in `pair_rebased_onto`, which other landings may have followed.
+- Only the template uses the merge base. The values passed as `--base-tip` and `--reassessment-base-tip` do not change.
+- The exit 1 for an unreadable base is an ordinary launch failure: the tick stalls the stage, returns the reserved attempt and halts the repo with `dispatch-configuration-fault`. Do not add a second route.
 - Refusal statuses 65 and 78 keep their meaning, and a refusal prints no prompt and no PID.
 - `--classify`, `--check-template`, the panel hand-over and the SDK scripts do not change.
 
@@ -73,7 +76,7 @@ The prompt of a single CLI verifier comes from the template as it was when the s
 
 The worker and the verifier run all nine Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **The candidate does not write its verifier's rules (P-20261219-d76e).** `edited`, `committed`, `deleted` and `added`: an uncommitted edit, a commit, a reassessed commit, a deletion and an addition each render without the candidate's text, in a dry run and in the prompt that an agent receives, and the log says so. `unusable`: an edit with an unknown field does not stop the launch.
+1. **The candidate does not write its verifier's rules (P-20261219-d76e).** `edited`, `committed`, `deleted` and `added`: an uncommitted edit, a commit, a reassessed commit, a deletion and an addition each render without the candidate's text, in a dry run and in the prompt that an agent receives, and the log says so. `unusable`: an edit with an unknown field does not stop the launch. `rebased`: a tail moved onto its landed head is judged by the template it now sits on, and the log does not report the head's edit as the tail's.
 2. **An unreadable base is refused.** `missing_base` exits 1, prints no prompt and names the commit.
 3. **Other dispatches render as before.** Check 2, `unchanged` and `no_base`. Checks 3 to 9 are green.
 4. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work. Only the files in Scope changed. It reads the diff and confirms that the panel, `--classify` and SDK calls are untouched. This list is the whole of the criterion. Put anything further in `additional_findings`.
@@ -81,8 +84,8 @@ The worker and the verifier run all nine Checks from the checkout root, one at a
 ## Contract test
 
 - **Test file:** `scripts/verifier-prompt-from-base-contract-smoke.sh`
-- **Assertions digest:** `sha256:3535b29085de9fe1b62f5c608ce457dbdd17237ab2151ea93bd988b29f2fc236`
-- **Oracle proof:** At `dd62d7bc` Check 1 exits 1. First failure, `edited: an uncommitted edit: the prompt carries the candidate's own rule`. `committed`, `unusable`, `deleted`, `added` and `missing_base` are red too, each at its first missing piece. `unchanged` and `no_base` are controls and pass on the base. All eight pass on a disposable stand-in on top of stand-ins of cards 388 and 389, on the host and in the Codex sandbox (`sb389.log`). Sixteen altered stand-ins each turned their named case red (`mut397.log`). On the same stand-in 88 existing smokes that dispatch a verifier or settle a verdict exit 0 (`regU.log`, `regV.log`, `regW.log`); the five that exit 1 there do so on the base with the same first failure (`regbase.log`), and are not Checks. The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:faea52c99f53780712aae43b8fbc45ff01b4787384afd27f8c87f5bc12a5d4c0`
+- **Oracle proof:** At `dd62d7bc` Check 1 exits 1. First failure, `edited: an uncommitted edit: the prompt carries the candidate's own rule`. `committed`, `unusable`, `deleted`, `added`, `rebased` and `missing_base` are red too, each at its first missing piece. `unchanged` and `no_base` are controls and pass on the base. All nine pass on a disposable stand-in on top of stand-ins of cards 388 and 389, on the host and in the Codex sandbox (`sb397.log`). Twenty-one altered stand-ins each turned their named case red (`mut397.log`). On the same stand-in 24 existing smokes that launch, render for or settle a verifier exit 0, the stacked start and tail liveness among them (`reg397b.log`). Before the rule for a rebased tail was added, a wider set of 88 also exited 0; five more exited 1 there and on the base with the same first failure (`regbase.log`), and are not Checks. The logs are author scratch, not committed.
 - **Residual risk:** Four renderers keep the defect, because the approved change names this script only: `scripts/spawn-verifier-panel.sh` (`render_panel_prompt`), `scripts/verify-sdk.py` with the two scripts that share its builders, and `scripts/spawn-worker.sh` for workers and fixers. A stage that repairs a template whose version on the base has an unknown field cannot be verified on this path; the operator repairs the base by hand. A stage that adds a rule is judged without it, and the rule applies from the next dispatch.
 - **Preparation receipt:** Harness card. Seats checked, every reader of the template searched for, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 

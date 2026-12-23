@@ -8,7 +8,7 @@
 # into the argv of a stand-in for op-fetch. No agent, network or provider.
 #
 # Usage: verifier-prompt-from-base-contract-smoke.sh [case ...]
-#   cases: edited committed unusable deleted added missing_base unchanged no_base
+#   cases: edited committed unusable deleted added rebased missing_base unchanged no_base
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 scratch="$(mktemp -d)"
@@ -122,6 +122,35 @@ case_added() {
   grep -qF '## Output contract' "$scratch/prompt" || die "the prompt does not come from the harness's template"
   says_so 'an added template'
 }
+# land RULE: another stage lands a rule in the template on dev.
+land() {
+  printf '\n%s\n' "$1" >>"$repo/$template"
+  git -C "$repo" commit -qam "$1"
+}
+# The rebase of a pipeline tail moves its worktree onto the landed head and
+# leaves dispatch_base_tip at the old commit. The tail is judged by the template
+# it now sits on, and a rule that the head landed is not the tail's edit.
+case_rebased() {
+  local head
+  fixture
+  head="$(git -C "$repo" rev-parse HEAD)"
+  land 'A rule that landed beside the head.'
+  git -C "$work" rebase -q dev
+  land 'A rule that landed after the rebase.'
+  row "    pair_rebased_onto: \"$head\""$'\n'
+  render
+  (( rc == 0 )) || die "the dispatch was refused: $(tail -n 1 "$scratch/err")"
+  grep -qF 'A rule that landed beside the head.' "$scratch/prompt" || die "a rebased tail is not judged by the template it sits on"
+  ! grep -qF 'A rule that landed after the rebase.' "$scratch/prompt" || die "a rebased tail is judged by the tip of dev"
+  ! grep -qF "$note" "$scratch/err" || die "the log blames a rebased tail for a rule that its head landed"
+  tip="$(git -C "$work" rev-parse HEAD)"
+  candidate; git -C "$work" commit -qam candidate
+  render
+  (( rc == 0 )) || die "the edited tail was refused: $(tail -n 1 "$scratch/err")"
+  ! grep -qF "$own_rule" "$scratch/prompt" || die "a rebased tail: the prompt carries the candidate's own rule"
+  grep -qF 'A rule that landed beside the head.' "$scratch/prompt" || die "an edited rebased tail is not judged by the template it sits on"
+  says_so 'an edited rebased tail'
+}
 # A recorded base that git cannot read is not a reason to trust the candidate.
 case_missing_base() {
   fixture; candidate
@@ -149,7 +178,7 @@ case_no_base() {
   ! grep -qF "$note" "$scratch/err" || die "the log names a dispatch base where none is recorded"
 }
 
-selected=("$@"); (( $# )) || selected=(edited committed unusable deleted added missing_base unchanged no_base)
+selected=("$@"); (( $# )) || selected=(edited committed unusable deleted added rebased missing_base unchanged no_base)
 reasons=()
 for case_name in "${selected[@]}"; do
   declare -F "case_$case_name" >/dev/null || fail "no such case: $case_name"
