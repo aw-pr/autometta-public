@@ -351,6 +351,11 @@ that re-pinned it.
 
 ### Two build clones
 
+Before a card is queued while the other clone has a batch, run
+`bash scripts/card-lanes.sh --shared CARD OTHER...`. Keep a file that both change
+in one clone. For any other row, run the Checks of the card that relies on the
+file against the change before queueing, or queue both cards in the same clone.
+
 Run `bash scripts/merged-checks.sh --out DIR LIVE CLONE_A CLONE_B` whenever
 both clones are idle and always before a cutover. Use a fresh report
 directory outside the checkouts. Report the reds to the operator. A red
