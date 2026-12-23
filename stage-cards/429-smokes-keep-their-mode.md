@@ -20,9 +20,9 @@
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
 - **Amendment authority:** park
-- **Pairing rationale:** Sol 6.2 at medium effort for one lint finding, one removed line and sixteen modes. Opus 5.6 checks from the other family that lint refuses nothing else.
+- **Pairing rationale:** Sol 6.2 at medium effort for one lint finding, one removed line and the smokes' modes. Opus 5.6 checks from the other family that lint refuses nothing else.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `902eda4e`. Findings folded in at the commit titled `card(429): fold in the cold read`.
 
 ## Surfacing concern
 
@@ -32,7 +32,7 @@ All seventeen came in with a card, committed by its author or with the batch's c
 
 ## Objective
 
-An install leaves the checkout as it found it, and a card's smoke cannot be queued without its executable bit.
+An install changes no file's mode, and a card's smoke cannot be queued without its executable bit.
 
 ## The operator's decision
 
@@ -54,9 +54,9 @@ This adds a refusal to a gate, which was the operator's to grant. They chose A o
 
 ## Deliverables
 
-1. The sixteen smokes under Scope have mode 100755. Their content does not change.
+1. Every tracked `scripts/*smoke*.sh` but the one under Constraints has mode 100755. Their content does not change. Sixteen lacked the bit when this card was written, and Scope names them. Any other that lacks it at the dispatch base is yours to set too, and counts as in Scope for its mode.
 2. `scripts/install-homebrew-local.sh`: the `chmod` line is removed and nothing takes its place. The installer changes no file's mode in the checkout.
-3. `scripts/card-lint.sh`: when a card is dated 2026-12-24 or later under `Authored`, and its `Test file` is `scripts/<name>-smoke.sh` and is not executable, a `contract-test` finding gives the repair: run `chmod +x` on that path and commit the mode with the card.
+3. `scripts/card-lint.sh`: when a card is dated 2026-12-24 or later under `Authored`, and its `Test file` is `scripts/<name>-smoke.sh` and is not executable, a `contract-test` finding gives the repair: run `chmod +x` on that path and commit the mode with the card. Not executable means that the file lacks the bit, or that Git tracks the file and its index has it as 100644. An executable file that Git does not track yet passes.
 
 ## Constraints
 
@@ -84,18 +84,18 @@ This adds a refusal to a gate, which was the operator's to grant. They chose A o
 
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **The modes are set (P-20261223-19a6).** `bits`. The verifier runs `git diff --summary <dispatch-base-sha>` and finds sixteen lines `mode change 100644 => 100755` and no other mode change.
+1. **The modes are set (P-20261223-19a6).** `bits`. The verifier runs `git diff --summary <dispatch-base-sha>` and finds one line `mode change 100644 => 100755` for each smoke that `git ls-tree <dispatch-base-sha> scripts/` shows as 100644, the one under Constraints apart, and no other mode change.
 2. **An install changes no mode.** `installer_leaves_modes`, on a copied tree with a stand-in for `brew`.
 3. **Lint refuses a smoke without the bit and says how to repair it.** `lint_refuses`.
 4. **It refuses nothing else.** `lint_silent` and Checks 4 to 13.
-5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work, new files included. Only files under Scope changed, and the sixteen smokes by mode alone. This list is the whole of the criterion. Put anything further in `additional_findings`.
+5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work, new files included. Only files under Scope changed, with any further smoke that Deliverable 1 covers, and the smokes by mode alone. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/smokes-keep-their-mode-contract-smoke.sh`
-- **Assertions digest:** `sha256:79c55e7a9eb0167bf23d8bedeb04d10d997c8394dda3924040e89d458853624f`
-- **Oracle proof:** Red was proved on `7c1cc006`, and again on the build clone's dev at `15079871` with cards 375, 376 and 418 landed, both without the prerequisite card 425: Check 1 exits 1 with `bits: cap-and-hold-verbs-contract-smoke.sh is not executable`. `installer_leaves_modes` fails on the changed modes and `lint_refuses` with `exit 0, findings []`. `lint_silent` is a control and passes on the base. All four pass on a disposable stand-in built on card 425's, on the host and in the Codex worker sandbox (`n429.log`). Ten altered stand-ins each turned their named case red, among them a smoke left out, a narrower `chmod`, a finding on an older or undated card and a refusal for a test outside `scripts/` (`mut429d.log`). Every other Check passes there, and so do two further smokes that run `card-test` (`reg429d.log`). Two frozen fixtures, of cards 224 and 301, went red on an earlier form of the finding, and pass now that it applies to dated cards only. `scripts/check-contract-test-gate.sh` accepted the mode changes in all three of its forms. The logs and the stand-in are author scratch, not committed.
-- **Residual risk:** A smoke that is not a card's named test file is not looked at. The seventeenth smoke keeps mode 100644 until a later card sets it. Nothing depends on that.
+- **Assertions digest:** `sha256:72ed4a6cb659598aa50664ea353f7d2b6cba15e93dc4e1f7dd1c0a01a6c87375`
+- **Oracle proof:** Red was proved on `7c1cc006`, and again on the build clone's dev at `b8cafc4f`, both without the prerequisite card 425: Check 1 exits 1 with `bits: 14 smokes are not executable` on the first and `16 smokes` on the second, and names them. `installer_leaves_modes` fails on the changed modes and `lint_refuses` with `exit 0, findings []`. `lint_silent` is a control and passes on the base. All four pass on a disposable stand-in built on card 425's, on the host and in the Codex worker sandbox (`n429b.log`). Thirteen altered stand-ins each turned their named case red, among them a smoke left out, a narrower `chmod`, a finding that reads only the file's mode or only Git's, one on an older or undated card, and one for any file under `scripts/` (`mut429e.log`). Every other Check passes there, and so do two further smokes that run `card-test` (`reg429e.log`). Two frozen fixtures, of cards 224 and 301, went red on an earlier form of the finding, and pass now that it applies to dated cards only. `scripts/check-contract-test-gate.sh` accepted the mode changes in all three of its forms, beside the rest of the change. The logs and the stand-in are author scratch, not committed.
+- **Residual risk:** Lint does not look at a smoke that is not a card's named test file, or at a card dated before 2026-12-24. `bits` does, so a card that lands such a smoke without the bit turns this test red. The seventeenth smoke keeps mode 100644 until a later card sets it. Nothing depends on that.
 - **Preparation receipt:** Harness card. Seats checked: no Check needs the process table, the network or a browser. Callers of the installer and fixtures that lint a card with a test file searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. The parent re-proves on the base that holds card 425. Usage recorded by the parent.
 
 ## Out of scope

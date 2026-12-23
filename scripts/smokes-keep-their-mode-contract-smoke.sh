@@ -21,10 +21,8 @@ from pathlib import Path
 root, scratch, only = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 LINT = root / "scripts/card-lint.sh"
 GATE = root / "scripts/check-contract-test-gate.sh"
-MISSING = """cap-and-hold-verbs card-lint-checks card-test-replay-and-codex-rules card-review-claims-scope-and-replay card-review-interview-guidance card-test-group-teardown
-card-test-phase-and-tmux-gap card-test-replays-criterion-commands failed-add-does-not-complete-a-stage
-fixer-collection-refusal-reason ignored-build-output-is-not-a-deliverable landing-leaves-no-maintenance-lock
-overtaken-smokes referee-missing-ruling-reason small-truth-ups verify-collected-fix""".split()
+# Card 413 owns this one.
+LEFT_ALONE = "scripts/verifier-host-access-contract-smoke.sh"
 PREFIX = "AUTOMETTA-" + "CONTRACT-"
 
 
@@ -34,10 +32,12 @@ def require(condition, message):
 
 
 def case_bits():
-    require(len(MISSING) == 16, "the list of smokes changed")
-    for name in MISSING:
-        path = root / f"scripts/{name}-contract-smoke.sh"
-        require(os.access(path, os.X_OK), f"{path.name} is not executable")
+    tracked = subprocess.run(["git", "ls-files", "-z", "--", "scripts/*smoke*.sh"], cwd=root, check=True, text=True,
+                             capture_output=True).stdout.split("\0")
+    smokes = [name for name in tracked if name and name != LEFT_ALONE]
+    require(len(smokes) > 100, f"only {len(smokes)} smokes are tracked here")
+    plain = [Path(name).name for name in smokes if (root / name).is_file() and not os.access(root / name, os.X_OK)]
+    require(not plain, f"{len(plain)} smokes are not executable: {', '.join(plain)}")
 
 
 def stub(path, body):
@@ -72,7 +72,7 @@ def case_installer_leaves_modes():
     require(not changed, f"the installer changed the mode of {', '.join(changed)}")
 
 
-def lint(test, mode, authored="2026-12-24"):
+def lint(test, mode, authored="2026-12-24", staged=None):
     repo = scratch / "lint"
     shutil.rmtree(repo, ignore_errors=True)
     (repo / "stage-cards").mkdir(parents=True)
@@ -83,6 +83,9 @@ def lint(test, mode, authored="2026-12-24"):
         path = repo / test
         path.parent.mkdir(exist_ok=True)
         path.write_text(f"#!/bin/sh\n# {PREFIX}BEGIN card=stage-cards/90-subject.md\nexit 1\n# {PREFIX}END\n")
+        if staged is not None:
+            path.chmod(staged)
+            subprocess.run(["git", "-c", "core.fileMode=true", "add", "--", test], cwd=repo, check=True)
         path.chmod(mode)
         digest = subprocess.run([str(GATE), "print", str(path)], text=True, capture_output=True, check=True).stdout.strip()
     card.write_text(f"""# Stage card 90-subject: fixture
@@ -128,14 +131,19 @@ One outcome.
 
 
 def case_lint_refuses():
-    code, findings = lint("scripts/subject-contract-smoke.sh", 0o644)
-    require(code == 1 and [key for key, _ in findings] == ["contract-test"], f"exit {code}, findings {findings}")
-    require("chmod +x scripts/subject-contract-smoke.sh" in findings[0][1], f"the finding does not give the repair: {findings[0][1]}")
+    for mode, staged in ((0o644, None), (0o644, 0o644), (0o755, 0o644)):
+        code, findings = lint("scripts/subject-contract-smoke.sh", mode, staged=staged)
+        label = f"file mode {mode:o}, in Git {staged and oct(staged)[2:]}"
+        require(code == 1 and [key for key, _ in findings] == ["contract-test"], f"{label}: exit {code}, findings {findings}")
+        require("chmod +x scripts/subject-contract-smoke.sh" in findings[0][1] and "commit" in findings[0][1],
+                f"{label}: the finding does not give the repair: {findings[0][1]}")
 
 
 def case_lint_silent():
     smoke = "scripts/subject-contract-smoke.sh"
-    for test, mode, authored in ((smoke, 0o755, "2026-12-24"), ("tests/subject.py", 0o644, "2026-12-24"),
+    code, findings = lint(smoke, 0o755, staged=0o755)
+    require(code == 0 and not findings, f"executable in Git too: exit {code}, findings {findings}")
+    for test, mode, authored in ((smoke, 0o755, "2026-12-24"), ("scripts/subject.sh", 0o644, "2026-12-24"), ("tests/subject.py", 0o644, "2026-12-24"),
                                  ("tests/subject-smoke.sh", 0o644, "2026-12-24"), (None, 0, "2026-12-24"),
                                  (smoke, 0o644, "2026-12-23"), (smoke, 0o644, None)):
         code, findings = lint(test, mode, authored)
