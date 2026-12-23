@@ -30,7 +30,7 @@ CARD = """# Stage card 90: fixture
 - **Worker:** GPT-6.2 Sol <gpt-6-2-sol@local>
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Pairing rationale:** the other family
-- **Open decisions:** none
+- **Open decisions:** {decisions}
 {meta}
 
 ## Objective
@@ -55,7 +55,7 @@ Count the fixtures.
 
 ## Contract test
 
-- **Test file:** None
+- **Test file:** {test}
 
 ## Out of scope
 
@@ -96,10 +96,10 @@ def land(stage, *rows, subject=None, path=TOOL):
     git("commit", "-qm", subject or f"{stage}: a change")
 
 
-def lint(*args, checks="- green: true", meta=f"- **Path claims:** {TOOL}", outside="Nothing."):
-    Path(f"stage-cards/{ME}.md").write_text(CARD.format(checks=checks, meta=meta, outside=outside))
+def lint(*args, status=0, checks="- green: true", meta=f"- **Path claims:** {TOOL}", outside="Nothing.", decisions="none", test="None"):
+    Path(f"stage-cards/{ME}.md").write_text(CARD.format(checks=checks, meta=meta, outside=outside, decisions=decisions, test=test))
     proc = subprocess.run([root / "scripts/card-lint.sh", *args, f"stage-cards/{ME}.md"], text=True, capture_output=True)
-    expect(proc.returncode == 0, f"lint exits {proc.returncode}: {(proc.stdout + proc.stderr).strip()[-300:]}")
+    expect(proc.returncode == status, f"lint exits {proc.returncode}, not {status}: {(proc.stdout + proc.stderr).strip()[-300:]}")
     return proc.stdout
 
 
@@ -140,6 +140,59 @@ def case_advice_only():
         out = lint(*args).splitlines()
         expect(sum(f"NOTE stage-cards/{ME}.md: {KEY}: " in line for line in out) == 1, f"{args}: the note is not printed once: {out}")
         expect(out[-1] == f"card-lint: OK stage-cards/{ME}.md", f"{args}: the card is no longer OK: {out}")
+
+
+def case_refused_card():
+    """A card that lint refuses for another fault keeps that result, and gets the note."""
+    fault = {"decisions": "Which file is it?", "status": 1}
+    before = json.loads(lint("--strict", "--json", **fault))["findings"]
+    expect(before, "the fixture has no fault")
+    land("11-first", smoke("landing-smoke.sh"))
+    plan = json.loads(lint("--strict", "--json", **fault))
+    expect(plan["findings"] == before, f"the findings moved: {before} became {plan['findings']}")
+    expect(sum(key == KEY for key, _ in plan["notes"]) == 1, f"no note beside the finding: {plan['notes']}")
+
+
+def case_unreadable():
+    """An unreadable neighbour keeps its place, adds nothing and hides no other."""
+    land("10-sixth", smoke("sixth-smoke.sh"))
+    for number in range(11, 15):
+        land(f"{number}-near", smoke(f"near-{number}-smoke.sh"))
+    land("15-broken", smoke("broken-smoke.sh"))
+    Path("stage-cards/15-broken.md").write_bytes(b"\xff\xfe## Checks\n")
+    one("unreadable", ["near-11-smoke.sh", "near-14-smoke.sh"], ["sixth-smoke.sh", "broken-smoke.sh"])
+
+
+def case_git_fails():
+    """No note when Git cannot list the landings, whatever it printed first."""
+    land("11-first", smoke("landing-smoke.sh"))
+    one("git answers", ["landing-smoke.sh"])
+    real, path = subprocess.check_output(["which", "git"], text=True).strip(), os.environ["PATH"]
+    Path("bin").mkdir()
+    Path("bin/git").write_text(f'#!/bin/sh\nfor word do\n  if [ "$word" = log ]; then echo "11-first: a change"; exit 128; fi\ndone\nexec "{real}" "$@"\n')
+    Path("bin/git").chmod(0o755)
+    os.environ["PATH"] = f"{os.getcwd()}/bin:{path}"
+    try:
+        none("git fails")
+    finally:
+        os.environ["PATH"] = path
+
+
+def case_own_test():
+    """The card's own frozen test is not a changed file, whoever landed on it."""
+    own = "scripts/own-contract-smoke.sh"
+    mark = "# AUTOMETTA-CONTRACT-"
+    Path(own).write_text(f"{mark}BEGIN card=stage-cards/{ME}.md\nfalse\n{mark}END\n")
+    digest = subprocess.check_output(["bash", root / "scripts/check-contract-test-gate.sh", "print", own], text=True).strip()
+    land("11-first", smoke("landing-smoke.sh"), path="scripts/other.sh")
+    with open(own, "a") as handle:
+        handle.write("true\n")
+    git("add", "-A")
+    git("commit", "-qm", "11-first: touches the test too")
+    fields = {"checks": f"- red: bash {own}", "meta": f"- **Path claims:** scripts/other.sh, {own}",
+              "test": f"`{own}`\n- **Assertions digest:** `{digest}`\n- **Oracle proof:** red on the base: false"}
+    found = notes(**fields)
+    expect(len(found) == 1 and "scripts/other.sh" in found[0] and own not in found[0], f"own test: {found}")
 
 
 def case_window():
@@ -185,10 +238,17 @@ def case_each_file():
 
 
 def case_row_forms():
-    """A qualified row counts. A Check that runs no test file is compared whole."""
+    """A qualified row counts, and every test file in a command, quoted or wrapped. A Check that runs none is compared whole."""
     smoke("later-smoke.sh")
     land("11-first", "- red/green after 10-before: bash scripts/later-smoke.sh", "- green: make lint", "- green: make  types")
     one("rows", ["later-smoke.sh", "make lint"], ["types"], checks="- green: make types")
+    smoke("quoted-smoke.sh")
+    smoke("second-test.sh")
+    smoke("third-test.sh")
+    Path("scripts/smoke-data.json").write_text("{}")
+    land("12-second", "- green: nice bash 'scripts/quoted-smoke.sh' && bash scripts/second-test.sh scripts/smoke-data.json; bash scripts/third-test.sh")
+    one("many tests", ["scripts/quoted-smoke.sh", "scripts/third-test.sh"], ["second-test.sh", "smoke-data.json"],
+        checks="- green: make types\n- green: make lint\n- green: bash scripts/later-smoke.sh\n- green: bash scripts/second-test.sh")
 
 
 def case_silent():
