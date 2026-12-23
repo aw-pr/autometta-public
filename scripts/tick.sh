@@ -1984,7 +1984,11 @@ gui_battery_dispatch_gate() {
 
 spawn_worker_for_stage() {
   local card_path="$1" repo_root="$2" work_dir="$3"
-  AUTOMETTA_RESERVE_GATED=1 "$script_dir/spawn-worker.sh" "$card_path" "$repo_root" "$work_dir"
+  local -a resume_args=()
+  if [[ -n "${4:-}" ]]; then
+    resume_args=(--resume-session "$4")
+  fi
+  AUTOMETTA_RESERVE_GATED=1 "$script_dir/spawn-worker.sh" ${resume_args[@]+"${resume_args[@]}"} "$card_path" "$repo_root" "$work_dir"
 }
 
 reassessment_checkout_matches() {
@@ -2474,6 +2478,9 @@ pipeline_try_dispatch_tail() {
     --arg base "$base_branch" --arg tip "$base_tip" --arg dispatch_base_tip "$dispatch_base_tip" \
     --argjson exempt "$tail_reserve_exempt"
   local worker_spawn_rc=0
+  if [[ -f "$repo_root/state/worker-sessions/$tail_stage.json" ]]; then
+    log "stage $tail_stage starts afresh: pipeline pair tail cannot resume"
+  fi
   spawn_worker_for_stage "$card_path" "$repo_root" "$work_dir" || worker_spawn_rc=$?
   if (( worker_spawn_rc != 0 )); then
     state_apply_json "$state_yaml" '
@@ -3075,6 +3082,9 @@ stacked_try_dispatch_tail() {
     return 1
   fi
   local spawn_rc=0
+  if [[ -f "$repo_root/state/worker-sessions/$tail.json" ]]; then
+    log "stage $tail starts afresh: stacked start cannot resume"
+  fi
   spawn_worker_for_stage "$card_path" "$repo_root" "$work_dir" || spawn_rc=$?
   if (( spawn_rc != 0 )); then
     halt_dispatch_configuration_fault "$repo_root" "$tail" worker
@@ -3764,6 +3774,14 @@ run_worktree_holds_unpinned_work() {
   return 1
 }
 
+skip_tracked_run_state() {
+  local work_dir="$1" tracked_state
+  tracked_state="$(git -C "$work_dir" ls-files -- state)" || return 1
+  if [[ -n "$tracked_state" ]]; then
+    git -C "$work_dir" ls-files -z -- state | xargs -0 git -C "$work_dir" update-index --skip-worktree
+  fi
+}
+
 # ensure_run_worktree: remove any worktree/branch left standing by a prior
 # attempt at this stage, cut a fresh one from base_branch, and link its
 # state/ to the shared repo_root/state/ (state.yaml, budget.json, logs,
@@ -3837,13 +3855,8 @@ ensure_run_worktree() {
   #
   # skip-worktree tells git this worktree's copy is authoritative and not to
   # write those paths, so nothing re-creates the directory under the link.
-  local tracked_state
-  tracked_state="$(git -C "$work_dir" ls-files -z -- state 2>/dev/null | tr -d '\0' | tr '\n' ' ')"
-  if [[ -n "${tracked_state// /}" ]]; then
-    git -C "$work_dir" ls-files -z -- state 2>/dev/null \
-      | xargs -0 git -C "$work_dir" update-index --skip-worktree 2>/dev/null \
-      || log "ensure_run_worktree: could not skip-worktree tracked state paths in ${work_dir}"
-  fi
+  skip_tracked_run_state "$work_dir" 2>/dev/null \
+    || log "ensure_run_worktree: could not skip-worktree tracked state paths in ${work_dir}"
 
   rm -rf "${work_dir:?}/state"
   ln -s "../$(basename "$repo_root")/state" "$work_dir/state"
@@ -6296,6 +6309,105 @@ operator_hold_dispatch_gate() {
   fi
 }
 
+# A worker session is eligible only after a mid-run limit exit has been
+# preserved. Keep the original dispatch base, even if dev has since moved.
+record_limit_resume() {
+  local repo_root="$1" state_yaml="$2" stage="$3"
+  local path="$repo_root/state/worker-sessions/$stage.json" tip base tmp
+  [[ -f "$path" ]] || return 0
+  tip="$(git -C "$(worktree_path_for_stage "$repo_root" "$stage")" rev-parse --verify HEAD)" || return 1
+  base="$(state_json "$state_yaml" | jq -er --arg id "$stage" '.stages[] | select(.id == $id) | .dispatch_base_tip // empty')" || return 1
+  tmp="$(mktemp "$path.XXXXXX")" || return 1
+  if ! jq --arg tip "$tip" --arg base "$base" '.commit = $tip | .base = $base' "$path" >"$tmp" ||
+     ! mv -f "$tmp" "$path"; then
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+# The cost parser includes the entire second of started_at, across every
+# transcript under this worktree. Wait for a strictly later second so a
+# resumed dispatch cannot bill a preceding dispatch's usage again.
+wait_for_resume_usage_second() {
+  python3 - "$1" <<'PY'
+import datetime as dt
+import json
+from pathlib import Path
+import sys
+import time
+
+last = 0
+for path in Path(sys.argv[1]).rglob("*.jsonl"):
+    with path.open(encoding="utf-8", errors="replace") as transcript:
+        for line in transcript:
+            if '"usage"' not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if not (record.get("message") or {}).get("usage"):
+                continue
+            timestamp = record.get("timestamp")
+            if not timestamp:
+                sys.exit(1)
+            try:
+                last = max(last, int(dt.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()))
+            except ValueError:
+                sys.exit(1)
+deadline = time.monotonic() + 10
+while int(time.time()) <= last:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        sys.exit(1)
+    time.sleep(min(remaining, 0.1))
+PY
+}
+
+limit_resume_candidate() {
+  local repo_root="$1" stage="$2" base_branch="$3" card_path="$4"
+  local path="$repo_root/state/worker-sessions/$stage.json" record session tip base digest transcripts reason
+  [[ -f "$path" ]] || return 1
+  if ! record="$(jq -ce 'select(type == "object")' "$path")" ||
+     ! session="$(jq -er '.session_id | select(type == "string" and test("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"))' <<<"$record")"; then
+    reason="invalid session record"
+  elif [[ "$(agent_family_for_identity "$(sed -n 's/^- \*\*Worker:\*\* //p' "$card_path" | head -n1)")" != claude ]]; then
+    reason="worker is not Claude"
+  elif ! tip="$(jq -er '.commit // empty' <<<"$record")" ||
+       ! base="$(jq -er '.base // empty' <<<"$record")"; then
+    reason="no preserved mid-run limit exit"
+  elif [[ ! "$tip" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ || ! "$base" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] ||
+       ! git -C "$repo_root" cat-file -e "$tip^{commit}" 2>/dev/null ||
+       ! git -C "$repo_root" merge-base --is-ancestor "$base" "$tip" 2>/dev/null; then
+    reason="recorded commit or base is unavailable"
+  elif ! git -C "$repo_root" merge-base --is-ancestor "$base" "refs/heads/$base_branch" 2>/dev/null; then
+    reason="recorded base is no longer on the base branch"
+  elif ! digest="$(shasum -a 256 <"$card_path")" ||
+       [[ "${digest%% *}" != "$(jq -r '.card_sha256' <<<"$record")" ]]; then
+    reason="stage card changed"
+  elif ! transcripts="$(budget_transcript_dir "$(worktree_path_for_stage "$repo_root" "$stage")")" ||
+       [[ ! -f "$transcripts/$session.jsonl" ]]; then
+    reason="session transcript missing"
+  elif ! wait_for_resume_usage_second "$transcripts"; then
+    reason="clock could not pass the last recorded usage second"
+  else
+    printf '%s\n' "$record"
+    return 0
+  fi
+  log "stage $stage starts afresh: $reason"
+  return 1
+}
+
+refused_worker_resume() {
+  local repo_root="$1" stage="$2" log_path="$3" started_at="$4"
+  local session elapsed
+  session="$(jq -er 'select(.resuming == true) | .session_id // empty' \
+    "$repo_root/state/worker-sessions/$stage.json" 2>/dev/null)" || return 1
+  elapsed="$(log_written_seconds_after_start "$log_path" "$started_at")" || return 1
+  [[ "$elapsed" =~ ^[0-9]+$ ]] && (( elapsed <= USAGE_LIMIT_INSTANT_SECONDS )) &&
+    grep -Fxq -- "No conversation found with session ID: $session" "$log_path"
+}
+
 # Dispatch at most one eligible pending stage. This is shared by the ordinary
 # empty-queue path and the terminal landing path: one fire may advance two
 # different stages, but never makes two transitions on the same stage.
@@ -6378,8 +6490,35 @@ dispatch_pending_stage_if_available() {
     local next_stage_reserve_exempt=false
     [[ "$QUOTA_GATE_RESOLVED_WINDOW" == "overnight" || "$QUOTA_GATE_RESOLVED_WINDOW" == "drain-ignore-reserve" ]] \
       && next_stage_reserve_exempt=true
-    local work_dir dispatch_base_tip worktree_rc=0
-    work_dir="$(ensure_run_worktree "$repo_root" "$next_stage" "$base_branch" "$card_path")" || worktree_rc=$?
+    local work_dir dispatch_base_tip worktree_rc=0 resume_record="" resume_session="" signature
+    local -a cut_args=()
+    if resume_record="$(limit_resume_candidate "$repo_root" "$next_stage" "$base_branch" "$card_path")"; then
+      cut_args=(resume "$(jq -r '.commit' <<<"$resume_record")")
+    fi
+    work_dir="$(ensure_run_worktree "$repo_root" "$next_stage" "$base_branch" "$card_path" ${cut_args[@]+"${cut_args[@]}"})" || worktree_rc=$?
+    if (( worktree_rc == 0 )) && [[ -n "$resume_record" && -n "$work_dir" ]]; then
+      # Resolve relative MCP paths in the rebuilt checkout, where Claude
+      # will actually read them. The pin is still a clean checkout here,
+      # so a flags mismatch can safely re-cut from the current base.
+      if signature="$("$script_dir/spawn-worker.sh" --resume-signature "$card_path" "$repo_root" "$work_dir")" &&
+         jq -e --argjson sig "$signature" '
+           .card_sha256 == $sig.card_sha256 and .flags_sha256 == $sig.flags_sha256
+         ' <<<"$resume_record" >/dev/null; then
+        resume_session="$(jq -r '.session_id' <<<"$resume_record")"
+        local original_base
+        original_base="$(jq -r '.base' <<<"$resume_record")"
+        # Leave the pinned tree on disk, but put the run branch and index
+        # back on the original base so the verifier sees the whole change.
+        if ! git -C "$work_dir" reset --mixed "$original_base" >/dev/null ||
+           ! skip_tracked_run_state "$work_dir" ||
+           ! assert_run_worktree_state_link "$repo_root" "$next_stage"; then
+          worktree_rc=1
+        fi
+      else
+        log "stage $next_stage starts afresh: card or launch flags changed"
+        work_dir="$(ensure_run_worktree "$repo_root" "$next_stage" "$base_branch" "$card_path")" || worktree_rc=$?
+      fi
+    fi
     if (( worktree_rc == 2 )); then
       return 0
     fi
@@ -6411,11 +6550,20 @@ dispatch_pending_stage_if_available() {
         --arg id "$next_stage" --arg now "$now_iso" --arg base "$base_branch" --arg dispatch_base_tip "$dispatch_base_tip" \
         --argjson exempt "$next_stage_reserve_exempt"
       local worker_spawn_rc=0
-      spawn_worker_for_stage "$card_path" "$repo_root" "$work_dir" || worker_spawn_rc=$?
-      if (( worker_spawn_rc != 0 )); then
+      spawn_worker_for_stage "$card_path" "$repo_root" "$work_dir" "$resume_session" || worker_spawn_rc=$?
+      if (( worker_spawn_rc == 5 )) && [[ -n "$resume_session" ]]; then
+        rm -f "$repo_root/state/worker-sessions/$next_stage.json"
+        state_apply_json "$state_yaml" '
+          (.stages[] | select(.id == $id)) |= (.status = "pending" | .started_at = null | .worker_pid = null)
+          | .current_stage = null' --arg id "$next_stage"
+        log "stage $next_stage starts afresh: card or launch flags changed before resume"
+      elif (( worker_spawn_rc != 0 )); then
         halt_dispatch_configuration_fault "$repo_root" "$next_stage" worker
         log "stage ${next_stage} halted: worker dispatch command failed before an agent started (dispatch-configuration-fault, exit ${worker_spawn_rc})"
       else
+        if [[ -n "$resume_session" ]]; then
+          log "stage $next_stage resumed Claude worker session $resume_session"
+        fi
         budget_dispatch_started "$repo_root" "$next_stage" worker
       fi
     fi
@@ -7209,9 +7357,9 @@ _process_repo_locked() {
 
         # Provider refusal: the worker exited without a dispatch envelope and
         # its log matches a provider limit message. Rewind it to pending so
-        # the next unpaused tick dispatches it fresh, rather than counting a
-        # failure for work never done. The run worktree is not reused: the
-        # next dispatch re-cuts it from the base branch.
+        # the next unpaused tick can dispatch it without counting a failure.
+        # A mid-run Claude exit may resume from the preserved tip; other
+        # starts re-cut the worktree from the base branch.
         #
         # Only an exit whose log was last written within
         # USAGE_LIMIT_INSTANT_SECONDS of started_at is a refusal that never
@@ -7254,6 +7402,11 @@ _process_repo_locked() {
           if [[ "$limit_rewind" == true ]]; then
             account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" worker refused || return 1
             handle_limit_refusal "$repo_root" "$current_stage" worker "$worker_log_path" || return 1
+            if [[ "$limit_preserved" == true ]] &&
+               ! record_limit_resume "$repo_root" "$state_yaml" "$current_stage"; then
+              rm -f "$repo_root/state/worker-sessions/$current_stage.json"
+              log "stage $current_stage starts afresh: could not record the preserved session"
+            fi
             state_apply_json "$state_yaml" \
               '(.stages[] | select(.id == $id)).status = "pending"
                | (.stages[] | select(.id == $id)).worker_pid = null
@@ -7265,6 +7418,18 @@ _process_repo_locked() {
             commit_state_branch "$repo_root"
             return 0
           fi
+        fi
+
+        if [[ ! -f "$expected_worker_envelope" ]] &&
+           refused_worker_resume "$repo_root" "$current_stage" "$worker_log_path" "$started_at"; then
+          account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" worker refused || return 1
+          rm -f "$repo_root/state/worker-sessions/$current_stage.json"
+          state_apply_json "$state_yaml" '
+            (.stages[] | select(.id == $id)) |= (.status = "pending" | .worker_pid = null | .started_at = null)
+            | .current_stage = null' --arg id "$current_stage"
+          log "stage $current_stage starts afresh: CLI refused the recorded session"
+          commit_state_branch "$repo_root"
+          return 0
         fi
 
         if [[ ! -f "$expected_worker_envelope" ]] \

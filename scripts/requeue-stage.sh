@@ -301,6 +301,7 @@ done
 rm -f "$repo_root/state/envelopes/$stage_id.json" \
       "$repo_root/state/handoffs/$stage_id.json" \
       "$repo_root/state/verifiers/$stage_id.json" \
+      "$repo_root/state/worker-sessions/$stage_id.json" \
       "$repo_root/state/logs/$stage_id-worker.log" \
       "$repo_root/state/logs/$stage_id-verifier.log"
 
