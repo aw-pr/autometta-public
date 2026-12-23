@@ -20,7 +20,7 @@
 - **Path claims:** skills/autometta-card-review/SKILL.md, skills/autometta-oracle/SKILL.md, scripts/regression-rehearsal-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 adds a short section and three short passages to two skills against a frozen test. Opus 5.6 verifies from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at 0f20d2b0; findings folded in at ace89890: admission stays blocked without a stand-in unless the existing exception is authorised, and the gap carries its reason (rule 12, frozen); the test requires the stand-in to turn the card's own test green, the tests to have run and each new red to be settled; the regression list and the exclusions are named.
 
 ## Surfacing concern
 
