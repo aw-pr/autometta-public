@@ -97,12 +97,14 @@ class World:
 
     @staticmethod
     def state(repo):
-        return (git(repo, "rev-parse", "HEAD"), git(repo, "status", "--porcelain"), git(repo, "for-each-ref"),
-                git(repo, "worktree", "list"), git(repo, "count-objects", "-v"), (repo / "tick.txt").read_text())
+        return {str(path.relative_to(repo)): (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
+                for path in repo.rglob("*")}
 
     def untouched(self):
         for repo, before in zip((self.live, self.a, self.b), self.before):
-            require(self.state(repo) == before, f"{repo.name} was changed")
+            after = self.state(repo)
+            changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+            require(not changed, f"{repo.name} was changed: {changed[:5]}")
 
     def args(self, *extra):
         require(TOOL.is_file(), "scripts/merged-checks.sh is missing")
@@ -202,9 +204,33 @@ def case_all_green():
             f"a pass with no red: exit {result.returncode}: {result.stdout.strip()[-200:]}")
 
 
+def case_fresh_again():
+    world = World("fresh")
+    for repo in (world.a, world.b):
+        git(repo, "reset", "-q", "--hard", git(world.live, "rev-parse", "HEAD"))
+    commit(world.a, "70-dirt: leaves files", card("70-dirt", 'touch dirt.txt "$HOME/dirt.txt"', "sleep 30"))
+    commit(world.a, "71-tree: wants a clean tree", card("71-tree", "test ! -e dirt.txt"))
+    commit(world.a, "72-home: wants a clean home", card("72-home", 'test ! -e "$HOME/dirt.txt"'))
+    commit(world.a, "73-edited: a card corrected later", card("73-edited", world.script("before", "false")))
+    commit(world.a, "card(73): correct a Check", card("73-edited", world.script("after", "false")), landed=False)
+    result = world.run("--timeout", "2")
+    require(result.returncode == 0, f"exit {result.returncode}: {result.stderr.strip()[-200:]}")
+    _, reds = table(result.stdout)
+    require(reds.get("70-dirt", [])[:2] == ["124", "124"], f"a Check past --timeout: {reds.get('70-dirt')}")
+    require(reds.get("71-tree") == ["1", "0", "0", "0", "0"], f"the second run is not in a new checkout: {reds.get('71-tree')}")
+    require(reds.get("72-home") == ["1", "0", "0", "0", "0"], f"the second run does not have new homes: {reds.get('72-home')}")
+    require("+before" not in world.ran() and "+after" in world.ran(), f"the Checks are not those of the card as merged: {world.ran()}")
+
+
 def case_interrupted():
-    late, started = scratch / "late", scratch / "started"
-    world = World("stop", slow=f'pwd >"{started}"; (trap "" TERM INT HUP; sleep 8; echo late >"{late}") & wait')
+    for number in (signal.SIGTERM, signal.SIGINT):
+        interrupt(number)
+
+
+def interrupt(number):
+    name = number.name.lower()
+    late, started = scratch / f"{name}.late", scratch / f"{name}.started"
+    world = World(name, slow=f'pwd >"{started}"; (trap "" TERM INT HUP; sleep 8; echo late >"{late}") & wait')
     run = subprocess.Popen(world.args(), cwd=world.base, stdin=subprocess.DEVNULL, text=True, start_new_session=True,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     deadline = time.monotonic() + 90
@@ -212,13 +238,13 @@ def case_interrupted():
         time.sleep(0.1)
     require(started.exists(), "the slow Check never started")
     began = time.monotonic()
-    os.kill(run.pid, signal.SIGTERM)
+    os.kill(run.pid, number)
     try:
         out, _ = run.communicate(timeout=7)
     except subprocess.TimeoutExpired:
         os.killpg(run.pid, signal.SIGKILL)
         raise AssertionError("it did not stop") from None
-    require(run.returncode in (143, -signal.SIGTERM) and "|" not in out, f"stopped with exit {run.returncode}")
+    require(run.returncode in (128 + number, -number) and "|" not in out, f"stopped with exit {run.returncode}")
     require(not Path(started.read_text().strip()).exists(), "the merged tree was left behind")
     time.sleep(max(0.0, 11 - (time.monotonic() - began)))
     require(not late.exists(), "the running Check's child survived")

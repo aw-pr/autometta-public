@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at high effort for one new script over an existing runner. Opus 5.6 checks from the other family that it leaves the live checkout and the clones alone and that a red decides nothing.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `46037187`. Findings folded in at the commit titled `card(422): fold in the cold read`. One was wrong: `bash scripts/absent.sh` does exit 127, so nothing has to translate it.
 
 ## Surfacing concern
 
@@ -49,7 +49,7 @@ One command merges the build clones in a throwaway copy, runs the Checks of ever
 ## Deliverables
 
 1. `scripts/merged-checks.sh` (new, executable), as below.
-2. `scripts/run-checks.sh`: only what Deliverable 1 needs, such as running given commands in a given checkout. Its present behaviour stays.
+2. `scripts/run-checks.sh`: only what Deliverable 1 needs, such as running given commands in a given checkout. Its present behaviour stays, and its usage text names the addition. The form is the worker's choice.
 3. `skills/autometta-run-design/SKILL.md`, section 4: a short part on two build clones. Run the command whenever both clones are idle, and always before a cutover. Report the reds to the operator. A red blocks nothing by itself; the operator decides about the cutover.
 
 `bash scripts/merged-checks.sh --out DIR [--timeout SECS] LIVE CLONE...`
@@ -58,22 +58,23 @@ One command merges the build clones in a throwaway copy, runs the Checks of ever
 | --- | --- |
 | Read | The `HEAD` commit of LIVE and of each CLONE. Uncommitted work is not read. |
 | Merge | In a throwaway copy, onto LIVE, each CLONE in the order given. A conflict ends the run: it names the clone and the files, resolves nothing and runs nothing. |
-| Choose | The cards with a landing commit between LIVE and the merged tree. A landing commit has an `Autometta-Worker` trailer and a subject that begins with the stage id. A landed card with no readable Checks is named in the report and left out. |
-| Run | Every distinct Check command of those cards on the merged tree, one at a time through `scripts/run-checks.sh`. `--timeout` is the limit for each, 900 when absent. |
-| Place each red | Run it again on the merged tree, on LIVE and on each CLONE. |
+| Choose | The cards with a landing commit between LIVE and the merged tree. A landing commit has an `Autometta-Worker` trailer and a subject that begins with the stage id. Its Checks are those of the card as it stands in the merged tree, so a card corrected after it landed counts as corrected. A landed card with no readable Checks is named in the report and left out. |
+| Run | Every distinct Check command of those cards on the merged tree, one at a time through `scripts/run-checks.sh`, in one checkout and one set of homes: a Check can meet what an earlier one left. `--timeout` is the limit for each, 900 when absent. |
+| Place each red | Run the red ones again on the merged tree, on LIVE and on each CLONE. Each of these gets a new checkout and new homes, so a red caused by an earlier Check's leftovers shows as 0 under `merged again`. |
 | Report | On standard output and in `DIR/report.md`: the commits, how many Checks and how many red, and one table row for each red as below. The operator decides what a red means. |
 
 | Check | Card | merged | merged again | LIVE | first CLONE | second CLONE |
 | --- | --- | --- | --- | --- | --- | --- |
-| the command | the first card that lists it | exit | exit | exit | exit | exit |
+| the command | the card it ran under | exit | exit | exit | exit | exit |
 
-The last columns are headed by each checkout's directory name. A test that a tree does not have shows as 127 there.
+The last columns are headed by each checkout's directory name. A test that a tree does not have shows as 127 there, which is what `bash` itself gives for an absent script. No exit is translated.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | The pass is complete, with or without reds |
-| 1 | It could not be completed: a conflict, or Git or the runner failed. The reason is on standard error. |
+| 1 | It could not be completed: a conflict, or Git or the runner failed. The runner's 0 and 1 both mean that all its Checks ran; any other exit is a failure. The reason is on standard error. |
 | 2 | Refused before anything ran: a bad option, no CLONE, a path that is not the root of a checkout, or a DIR that already exists |
+| 143 or 130, or ended by the signal | Stopped by SIGTERM or SIGINT |
 
 ## Constraints
 
@@ -100,18 +101,18 @@ The last columns are headed by each checkout's directory name. A test that a tre
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
 1. **Both faults of 23 December would have been found and placed (P-20261223-5498).** `finds_both`: a smoke broken by a later card in the same clone, a smoke that only the merge breaks, and one that fails once and then passes.
-2. **It runs what landed, once each, one at a time.** `landed_only`, `serial` and `all_green`.
-3. **It changes nothing but DIR.** `sources_untouched`, `isolated` and `interrupted`.
+2. **It runs what landed, once each, one at a time.** `landed_only`, `serial` and `all_green`. `fresh_again` covers the card as merged, the limit, and a new checkout and homes for each second run.
+3. **It writes nothing but DIR and its own temporary copy.** What a Check itself writes elsewhere is that Check's affair. `sources_untouched`, `isolated` and `interrupted`.
 4. **It stops at a conflict and refuses bad arguments.** `conflict` and `refuses`.
 5. **A red is reported and blocks nothing.** `finds_both` (exit 0) and `skill`. The verifier quotes the skill passage and confirms that it gives the chat no authority over a cutover.
-6. **The runner from card 424 is unchanged for its other callers.** Check 2.
+6. **There is one runner, and it is unchanged for its other callers.** Check 2. The verifier reads that every Check goes through `scripts/run-checks.sh` and that `--timeout` is 900 when absent.
 7. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work, new files included. Only files under Scope changed, and in the skill only the added part. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/merged-checks-contract-smoke.sh`
-- **Assertions digest:** `sha256:8c40a78925c93c8c6204f6c26d4ef8cca6e44be8ea45931c403b11de77086b28`
-- **Oracle proof:** Red was proved on `7c1cc006`, without the prerequisite card 424: Check 1 exits 1 with `finds_both: scripts/merged-checks.sh is missing`. Every other case is red the same way, `skill` on its missing passage. All ten pass on a disposable stand-in built on card 424's, on the host and in the Codex worker sandbox. Twenty-three altered stand-ins each turned their named case red, among them one that exits 1 for a red, one that repeats reds on the merged tree only and one that runs cards that have not landed (`mut422.log`). The 47 existing smokes run on a stand-in that holds this card and the later cards of its chain have the same exit there as on the base (`regall.log`): all 0 except `scripts/card-check-contract-smoke.sh`, `scripts/shared-preflight-contract-smoke.sh` and `scripts/verifier-host-access-contract-smoke.sh`, which exit 1 on both and are not Checks. Two frozen fixtures went red there on an earlier form of card 429's lint finding only, which is not part of this card, and pass since it was corrected. The logs and the stand-in are author scratch, not committed.
+- **Assertions digest:** `sha256:c4f78d1bda872081bef62bc354d082554062f161961fe6a78f2cf26b72c08519`
+- **Oracle proof:** Red was proved on `7c1cc006`, and again on the build clone's dev at `b14ff905` with card 414 landed, both without the prerequisite card 424: Check 1 exits 1 with `finds_both: scripts/merged-checks.sh is missing`. Every other case is red the same way, `skill` on its missing passage. All eleven pass on a disposable stand-in built on card 424's, on the host and in the Codex worker sandbox, and card 424's own test passes there (`n422.log`). Twenty-nine altered stand-ins each turned their named case red, among them one that exits 1 for a red, one that repeats reds on the merged tree only, one that keeps the first run's homes or checkout for the second and one that refreshes a clone's index (`mut422d.log`, `mut422e.log`). The 47 existing smokes run on an earlier form of the stand-in, which also held the later cards of the chain, had the same exit there as on the base (`regall.log`): all 0 except `scripts/card-check-contract-smoke.sh`, `scripts/shared-preflight-contract-smoke.sh` and `scripts/verifier-host-access-contract-smoke.sh`, which exit 1 on both and are not Checks, and two lint fixtures that went red on an earlier form of card 429, which is not part of this card. The logs and the stand-in are author scratch, not committed.
 - **Residual risk:** It sees only what some landed card lists as a Check. A stage landed by hand without the trailer is missed. A pass of 227 Checks took 83 minutes, and it starts again from the first Check if it is stopped. A build clone that receives a landing during the pass is reported at the commit read at the start.
 - **Preparation receipt:** Harness card. Seats checked: no Check needs the process table, the network or a browser. Readers of the skill searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. The parent re-proves on the base that holds card 424. Usage recorded by the parent.
 
