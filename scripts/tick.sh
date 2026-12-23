@@ -462,12 +462,12 @@ repair_worktree_available() {
 
 # A terminal stall marker records a fault that another attempt cannot clear:
 # a content refusal, a configuration fault, a run worktree or dispatch base
-# that would not resolve, a card that went missing, or a verifier's tree edits.
+# that would not resolve, a missing card, a verifier's tree edits or a spend kill.
 # Retrying could repeat the fault or discard evidence, so neither automatic
 # retry nor bulk repair selects it. The stored value is matched exactly.
 is_terminal_stall_marker() {
   case "$1" in
-    dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing|verifier_content_refusal|verifier_changed_tree) return 0 ;;
+    dispatch_configuration_fault:*|run_worktree_failed|dispatch_base_tip_unresolved|card_missing|verifier_content_refusal|verifier_changed_tree|heartbeat_spend_kill) return 0 ;;
   esac
   return 1
 }
@@ -1409,10 +1409,44 @@ costlog_emit_worker() {
     "$(worktree_path_for_stage "$repo_root" "$stage_id")" "$start_epoch" "${5:-}" || { [[ -z "${5:-}" ]] || return 1; }
 }
 
+# Registration can lag the row's start. A reused PID only matches if the
+# signal was sent during this dispatch.
+heartbeat_spend_kill_matches() {
+  local repo="$1" stage="$2" role="$3" pid="$4" started="$5" epoch
+  local record="$repo/state/kills/$stage.json"
+  [[ -n "$pid" && -f "$record" ]] || return 1
+  if [[ "$started" =~ ^[0-9]+$ ]]; then
+    epoch="$started"
+  else
+    epoch="$(stage_started_epoch "$started" 2>/dev/null)" || return 1
+  fi
+  jq -e --arg stage "$stage" --arg role "$role" --arg pid "$pid" --argjson start "$epoch" '
+    .stage_id == $stage and .role == $role and (.pid | tostring) == $pid
+    and (.killed_at | type == "number" and . >= $start)' "$record" >/dev/null
+}
+
+stall_heartbeat_spend_kill() {
+  local repo="$1" yaml="$2" stage="$3" role="$4"
+  account_interrupted_role "$repo" "$yaml" "$stage" "$role" aborted heartbeat || return 1
+  state_apply_json "$yaml" '
+    (.stages[] | select(.id == $id)) |=
+      (.status = "stalled" | .[$pid_field] = null | .stall_marker = "heartbeat_spend_kill")
+    | if .current_stage == $id then .current_stage = null else . end' \
+    --arg id "$stage" --arg pid_field "${role}_pid"
+  preserve_failed_work "$repo" "$yaml" "$stage" "" heartbeat_spend_kill stalled || true
+  pipeline_after_member_failure "$yaml" "$stage"
+  stage_record_failure "$repo" "$yaml" "$stage"
+  log "stage ${stage} stalled: heartbeat stopped ${role} for spend (heartbeat_spend_kill)"
+}
+
 # Account for a returned worker and retain its handoff for verifier admission.
 reap_worker_handoff() {
   local repo_root="$1" state_yaml="$2" current_stage="$3" worker_pid="$4" started_at="$5"
-  local handoff="$6" on_snapshot="$7" paused="${8:-false}"
+  local handoff="$6" on_snapshot="$7" reason="${8:-}"
+  if [[ "$reason" == heartbeat_spend_kill && ! -f "$handoff" ]]; then
+    stall_heartbeat_spend_kill "$repo_root" "$state_yaml" "$current_stage" worker
+    return
+  fi
   local worker_log_path="$repo_root/state/logs/${current_stage}-worker.log"
   local worker_work_dir_acct worker_start_epoch worker_identity_acct worker_family_acct
   worker_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$current_stage")"
@@ -1500,7 +1534,7 @@ reap_worker_handoff() {
   # fail: the worker itself says the run did not succeed. Do not
   # dispatch a verifier over a run its own author disowns.
   if [[ "$env_status_val" == "fail" ]]; then
-    if [[ "$paused" == true ]]; then
+    if [[ "$reason" == paused ]]; then
       preserve_failed_work "$repo_root" "$state_yaml" "$current_stage" "" "$env_notes_val" "worker FAIL" || true
     fi
     state_apply_json "$state_yaml" \
@@ -1570,6 +1604,7 @@ costlog_emit_verifier() {
 # remain stable on replay and differ for a fresh process on the same stage.
 account_interrupted_role() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" role="$4" result="$5"
+  local killed_by="${6:-}"
   local stage identity pid started start_field dispatch_id start_epoch wall=0
   stage="$(state_json "$state_yaml" | jq -c --arg id "$stage_id" \
     '.stages[] | select(.id == $id)')" || return 1
@@ -1580,6 +1615,7 @@ account_interrupted_role() {
   started="$(jq -r --arg field "$start_field" '.[$field] // empty' <<<"$stage")"
   if [[ -z "$pid" || -z "$started" || -z "$identity" ]]; then
     log "cannot account interrupted ${stage_id}/${role}: missing PID, original start or identity"
+    [[ -z "$killed_by" ]] || return 0
     return 1
   fi
   dispatch_id="${stage_id}:${role}:${pid}:${started}"
@@ -1588,9 +1624,17 @@ account_interrupted_role() {
     wall=$(( $(date -u +%s) - start_epoch ))
     (( wall >= 0 )) || wall=0
   fi
+  local role_log="$repo_root/state/logs/${stage_id}-${role}.log" work_dir
+  work_dir="$(worktree_path_for_stage "$repo_root" "$stage_id")"
   costlog_append "$repo_root" "$stage_id" "$role" "$identity" \
-    "$repo_root/state/logs/${stage_id}-${role}.log" "$wall" "$result" \
-    "$(worktree_path_for_stage "$repo_root" "$stage_id")" "$start_epoch" "$dispatch_id"
+    "$role_log" "$wall" "$result" "$work_dir" "$start_epoch" "$dispatch_id" || {
+      [[ "$killed_by" == tick ]] || return 1
+      log "cannot account interrupted ${stage_id}/${role}: ledger or budget write failed"
+    }
+  if [[ "$killed_by" == heartbeat ]]; then
+    stage_snapshot_tokens "$repo_root" "$state_yaml" "$stage_id" "$role_log" "$role" \
+      "$work_dir" "$start_epoch" "$(costlog_family_for_identity "$identity")"
+  fi
 }
 
 # Stage ids end up in jq filters, yq selectors, log paths, and on-disk
@@ -5037,6 +5081,7 @@ supervise_worker_clock() {
   fi
   if [[ -n "$silence_seconds" ]] && (( silence_seconds > silence_limit )); then
     terminate_process_tree "$worker_pid"
+    account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" worker aborted tick
     state_apply_json "$state_yaml" \
       '(.stages[] | select(.id == $id)).status = "stalled" | if .current_stage == $id then .current_stage = null else . end' \
       --arg id "$current_stage"
@@ -5070,6 +5115,7 @@ supervise_worker_clock() {
         if [[ -n "${worker_pid:-}" ]]; then
           terminate_process_tree "$worker_pid"
         fi
+        account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" worker aborted tick
         state_apply_json "$state_yaml" \
           '(.stages[] | select(.id == $id)).status = "stalled" | if .current_stage == $id then .current_stage = null else . end' \
           --arg id "$current_stage"
@@ -5987,7 +6033,7 @@ reap_paused_roles() {
     on_snapshot=false
     if stacked_on_snapshot "$state_yaml" "$stage_id"; then on_snapshot=true; fi
     stacked_snapshot_worker "$repo_root" "$state_yaml" "$stage_id" reap || true
-    reap_worker_handoff "$repo_root" "$state_yaml" "$stage_id" "$worker_pid" "$started_at" "$envelope" "$on_snapshot" true
+    reap_worker_handoff "$repo_root" "$state_yaml" "$stage_id" "$worker_pid" "$started_at" "$envelope" "$on_snapshot" paused
     reaped=true
   done < <(state_json "$state_yaml" | jq -r '.stages[] | select(.status == "in_progress") | .id')
   if [[ "$reaped" == true ]]; then
@@ -6733,6 +6779,36 @@ _process_repo_locked() {
     worker_pid="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" '.stages[] | select(.id == $id) | .worker_pid // empty')"
     verifier_pid="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" '.stages[] | select(.id == $id) | .verifier_pid // empty')"
 
+    # Resolve a spend kill before a tail rebase, clock check or log match
+    # can turn it into a retryable failure. Completed output still wins.
+    local killed_role="" completed_worker_envelope artefact on_snapshot=false
+    completed_worker_envelope="$(worker_envelope_path "$repo_root" "$current_stage")"
+    artefact="$(jq -r '.verifier_artefact // empty' <<<"$current_row")"
+    if [[ "$current_stage" != "$loop_stage" && -f "$repo_root/state/kills/$current_stage.json" ]]; then
+      if [[ ! -f "$completed_worker_envelope" ]] &&
+         heartbeat_spend_kill_matches "$repo_root" "$current_stage" worker "$worker_pid" "$started_at"; then
+        killed_role=worker
+      elif [[ ! -f "$repo_root/$artefact" && ! -f "$repo_root/state/verifiers/$current_stage.json" ]] &&
+           heartbeat_spend_kill_matches "$repo_root" "$current_stage" verifier "$verifier_pid" \
+             "$(jq -r '.verifier_started_at // empty' <<<"$current_row")"; then
+        killed_role=verifier
+      fi
+    fi
+    if [[ -n "$killed_role" ]]; then
+      if [[ "$killed_role" == worker ]]; then
+        if ! kill -0 "$worker_pid" 2>/dev/null; then
+          stacked_snapshot_worker "$repo_root" "$state_yaml" "$current_stage" reap || true
+          reap_worker_handoff "$repo_root" "$state_yaml" "$current_stage" "$worker_pid" \
+            "$started_at" "$completed_worker_envelope" false heartbeat_spend_kill
+        fi
+      elif ! kill -0 "$verifier_pid" 2>/dev/null; then
+        stall_heartbeat_spend_kill "$repo_root" "$state_yaml" "$current_stage" verifier
+      fi
+      budget_increment_tick "$repo_root" work
+      commit_state_branch "$repo_root"
+      return 0
+    fi
+
     local pair_rebase_rc=0
     pipeline_prepare_tail_rebase "$repo_root" "$state_yaml" "$current_stage" || pair_rebase_rc=$?
     if (( pair_rebase_rc == 1 )); then
@@ -6746,8 +6822,6 @@ _process_repo_locked() {
     # past its declared wall-clock budget. Stalling a completed stage
     # corrupts the loop's accounting (false consecutive_failures bump)
     # and forces operator repair.
-    local artefact on_snapshot=false
-    artefact="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" '.stages[] | select(.id == $id) | .verifier_artefact // empty')"
     if stacked_on_snapshot "$state_yaml" "$current_stage"; then
       on_snapshot=true
       if [[ -n "$artefact" && -f "$repo_root/$artefact" ]]; then
@@ -6796,8 +6870,6 @@ _process_repo_locked() {
     # A PASS or partial handoff means the worker has returned. Its wall clock
     # is no longer relevant, even where the controller has not yet consumed
     # the envelope because it is waiting to dispatch a verifier.
-    local completed_worker_envelope
-    completed_worker_envelope="$(worker_envelope_path "$repo_root" "$current_stage")"
     local worker_returned=false
     if [[ -f "$completed_worker_envelope" ]] \
        && { [[ -z "${worker_pid:-}" ]] || ! kill -0 "$worker_pid" 2>/dev/null; } \
@@ -6820,6 +6892,7 @@ _process_repo_locked() {
     fi
     if (( api_error_count >= 5 )); then
       [[ -z "${worker_pid:-}" ]] || terminate_process_tree "$worker_pid"
+      account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" worker aborted tick
       state_apply_json "$state_yaml" \
         '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
         --arg id "$current_stage"
@@ -6982,6 +7055,7 @@ _process_repo_locked() {
             commit_state_branch "$repo_root"
             return 0
           fi
+          account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" verifier aborted tick
           state_apply_json "$state_yaml" \
             '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
             --arg id "$current_stage"
@@ -7015,6 +7089,7 @@ _process_repo_locked() {
               commit_state_branch "$repo_root"
               return 0
             fi
+            account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" verifier aborted tick
             state_apply_json "$state_yaml" \
               '(.stages[] | select(.id == $id)).status = "stalled" | .current_stage = null' \
               --arg id "$current_stage"
@@ -7051,22 +7126,29 @@ _process_repo_locked() {
           return 0
         fi
 
-        # Provider refusal: the verifier was never attempted. Clear its pid so
-        # the next unpaused tick re-dispatches it, but do not consume one of
-        # its three attempts and do not record a failure. The worker's output
-        # is untouched and still waiting to be verified.
+        local stale_verifier_started_at
+        stale_verifier_started_at="$(jq -r '.verifier_started_at // empty' <<<"$current_row")"
+        # A later match may be the verifier's own output. Only an instant
+        # refusal returns the attempt reserved at spawn.
         if usage_limit_hit "$stale_verifier_log_path" >/dev/null; then
+          local refusal_elapsed refund_attempt=false
+          if [[ "$current_stage" != "$loop_stage" ]] &&
+             refusal_elapsed="$(log_written_seconds_after_start "$stale_verifier_log_path" "$stale_verifier_started_at")" &&
+             (( refusal_elapsed >= 0 && refusal_elapsed <= USAGE_LIMIT_INSTANT_SECONDS )); then
+            refund_attempt=true
+          fi
           account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" verifier refused || return 1
           handle_limit_refusal "$repo_root" "$current_stage" verifier "$stale_verifier_log_path" || return 1
           state_apply_json "$state_yaml" \
-            '(.stages[] | select(.id == $id)).verifier_pid = null' \
-            --arg id "$current_stage"
+            '(.stages[] | select(.id == $id)) |=
+              (.verifier_pid = null | if $refund then
+                .verifier_attempts = ([((.verifier_attempts // 0) - 1), 0] | max)
+              else . end)' \
+            --arg id "$current_stage" --argjson refund "$refund_attempt"
           commit_state_branch "$repo_root"
           return 0
         fi
 
-        local stale_verifier_started_at
-        stale_verifier_started_at="$(state_json "$state_yaml" | jq -r --arg id "$current_stage" '.stages[] | select(.id == $id) | .verifier_started_at // empty')"
         if is_instant_dispatch_configuration_fault \
              "$stale_verifier_log_path" "$stale_verifier_started_at" \
              "$repo_root/state/verifiers/${current_stage}.json"; then

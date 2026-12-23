@@ -118,6 +118,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 (
@@ -152,6 +153,19 @@ def terminate(pid):
     except (OSError, ValueError) as error:
         return error
     return None
+
+
+def record_spend_kill(stage, role, pid, outcome):
+    # The next heartbeat replaces its report and retires the registration.
+    # Keep the last successful signal for this stage independently of both.
+    directory = os.path.join(os.path.dirname(active_dir), "kills")
+    os.makedirs(directory, exist_ok=True)
+    record = dict(stage_id=stage, role=role, pid=pid, outcome=outcome, killed_at=int(time.time()))
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as fh:
+        json.dump(record, fh)
+        fh.write("\n")
+    os.replace(fh.name, os.path.join(directory, os.path.basename(stage) + ".json"))
+
 
 try:
     stall_seconds = int(stall_str)
@@ -365,6 +379,7 @@ for name in sorted(os.listdir(active_dir)):
                 doc["token_outlier"]["killed_at"] = "%dZ" % now
                 doc["token_outlier"]["kill_multiple"] = selected_kill_multiple
                 doc["outcome"] = "killed-token-outlier"
+                record_spend_kill(stage, role, pid, doc["outcome"])
                 print(
                     "KILLED: token outlier: %s %s pid=%s measure=%s live_tokens=%d "
                     "baseline_median=%s multiple=%.1fx exceeded kill threshold "
@@ -405,6 +420,7 @@ for name in sorted(os.listdir(active_dir)):
             if error is None:
                 flags.append("quota-run-cap-killed")
                 doc["outcome"] = "killed-quota-run-cap"
+                record_spend_kill(stage, role, pid, doc["outcome"])
                 doc["quota_run_cap_killed_at"] = "%dZ" % now
                 print(
                     "KILLED: quota run cap: %s %s pid=%s moved the Codex weekly "

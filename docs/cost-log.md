@@ -139,6 +139,9 @@ retry policy still apply. A dead verifier without a verdict is accounted with
 refusals use `result: "refused"`. A refusal can have measured usage; it does
 not imply zero tokens or a stage failure.
 
+Silence, wall-clock and API-error kills by the tick and spend kills by the
+heartbeat all use `result: "aborted"` when the role leaves no output.
+
 These paths use `stage_id:role:pid:original_start` as `dispatch_id`. A replay
 with the same PID and original start has the same identity. A new PID or start
 is a separate dispatch, even on the same stage and in the same worktree.
@@ -161,8 +164,12 @@ The write order is:
    atomic replacement of the ledger. Earlier complete lines are retained.
    An incomplete final append from an older writer may be discarded; malformed
    complete lines stop recovery for inspection.
-3. Clear or rewind the role's state only after both writes succeed. A failed
-   accounting write leaves the PID and original start available for replay.
+3. Clear or rewind the role's state after both writes succeed. If a write
+   fails after a heartbeat spend kill, the tick keeps the PID and original
+   start for replay before stalling the stage. The same replay rule applies
+   to a verifier in an open fix loop. For other roles killed by the tick,
+   the tick logs the failed write, stalls the stage and does not retry the
+   charge.
 
 If only the budget write survived, the receipt restores the missing cost row
 without adding tokens again. If only the row exists, its stored usage supplies
