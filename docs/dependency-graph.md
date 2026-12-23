@@ -196,7 +196,7 @@ Two very different causes look alike from a distance:
 | --- | --- | --- | --- |
 | Child pending, independent work still running | A parent failed (`failed`, `verifier_failed`, `stalled`) | `waiting: <parent> not-completed` | Re-queue the parent through `autometta-requeue` after fixing its card. Never cleared automatically. |
 | Child pending after a parent PASS | The parent is `awaiting-integration` or `commit-not-on-base` | `waiting: <parent> awaiting-integration` | Integrate the parent (`autometta phat-controller merge-awaiting`). |
-| Nothing dispatches at all | A budget halt, quota hold, network failure, pause or drain | Readiness may read `dependencies landed` | The stated cause; a halt needs `autometta tick --reset-halt` by a person once it is safe. Never cleared automatically. |
+| Nothing dispatches at all | A budget halt, quota hold, network failure, pause or drain | Readiness may read `dependencies landed` | The stated cause; a halt needs `autometta tick --reset-halt <repo-path>` by a person once it is safe. Never cleared automatically. |
 
 A failed parent blocks only its descendants and does not halt the repo. A
 budget or quota stop holds everything, including stages whose dependencies

@@ -155,8 +155,8 @@ case "$command_name" in
     run_script init-host.sh
     run_script subscribe-repo.sh "$repo_path"
     run_script attach.sh --ensure "$repo_path"
-    printf '\nNext: review and commit the generated repo setup before running autometta tick.\n'
-    printf 'Typical files: .gitignore, state/state.yaml, state/budget.json; .autometta.local.yaml stays gitignored.\n'
+    printf '\nNext: add state/ to .gitignore, then review and commit .gitignore before running autometta tick.\n'
+    printf '.autometta.local.yaml stays gitignored.\n'
     ;;
   subscribe)
     repo_path="${1:-.}"

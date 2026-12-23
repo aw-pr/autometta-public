@@ -662,7 +662,8 @@ CODEX_HOME="${AUTOMETTA_CODEX_HOME:-$HOME/.codex-api-only}" \
   codex exec -C "$repo" --sandbox workspace-write "$prompt" </dev/null >log 2>&1 &
 
 # Claude has no equivalent: claude -p honours ANTHROPIC_API_KEY directly.
-op-fetch $auth_pairs -- claude -p "$prompt" </dev/null >log 2>&1 &
+auth_pairs="$(REPO_ROOT=$repo scripts/auth-route.sh claude)"
+op-fetch $auth_pairs -- claude -p --dangerously-skip-permissions "$prompt" </dev/null >log 2>&1 &
 ```
 
 ### Verifier transport
