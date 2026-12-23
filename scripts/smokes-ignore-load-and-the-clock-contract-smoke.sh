@@ -120,7 +120,8 @@ def amended():
     require(text.count(line + AFTER + "\n") == 1, f"{OWNER} does not declare the new digest")
     note = re.search(r"\n## Amendment, \d{1,2} [A-Z][a-z]+ \d{4}\n(?:(?!\n#).)*\Z", text, flags=re.S)
     require(note, f"{OWNER} does not end with a dated Amendment section")
-    for want in ("ard 438", "P-20261223-5577", "approced all you list", LIMIT, "3:49 PM", BEFORE, AFTER):
+    for want in ("ard 438", "P-20261223-5577", "approced all you list", LIMIT, "3:49 PM", "No assertion changes.",
+                 "This supersedes the statement in the Oracle proof above that the refusal lines carry no reset clock.", BEFORE, AFTER):
         require(want in note[0], f"the Amendment on {OWNER} does not name {want}")
     earlier = text[:note.start()].replace(line + AFTER, line + BEFORE).rstrip("\n")
     require(hashlib.sha256(earlier.encode()).hexdigest() == OWNER_BEFORE, f"{OWNER} changed outside its digest line and new Amendment")

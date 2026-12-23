@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for given text in three smokes. Opus 5.6 independently checks that no assertion was weakened.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `355a35c6`. Findings folded in at the commit titled `card(438): fold in the cold read`: Check 1 names its case, criterion 5 says what to do when card 292's test stops early, the note on card 168 corrects its older statement about the clock, and the faults left in three other smokes are stated as uncarded.
 
 ## Surfacing concern
 
@@ -56,7 +56,7 @@ The three smokes give the same result on a busy host, on an idle one and at any 
 
 2. `scripts/mcp-isolation-smoke.sh`: `set -euo pipefail` becomes `set -eu`, with a comment that says why. The pipelines are in card 120's frozen block, so they stay. Each one starts with a `printf` of text already captured, and its answer is the exit status or output of the last `grep` or `tail`, so no failure is hidden.
 3. `scripts/claude-chrome-smoke.sh`: `dispatched`, `has_token` and `has_chrome` give `grep` its text with `<<<"$1"` in place of the `printf` pipe, with a comment that says why. Patterns and answers stay.
-4. `scripts/limit-refusal-keeps-work-smoke.sh`: this card authorises one amendment to card 168's frozen block, in `refusal_log`, exactly as follows. Old expectation: an instant Codex refusal naming a fixed 3:49 PM pauses dispatch. New expectation: one naming a reset three hours ahead pauses dispatch. Every assertion in the block is carried forward unchanged.
+4. `scripts/limit-refusal-keeps-work-smoke.sh`: this card authorises one amendment to card 168's frozen block, in `refusal_log`, exactly as follows. It changes the reset time in the fixture, with its comment, and no assertion. The test keeps its meaning: an instant Codex refusal must still pause dispatch. Old expectation: an instant Codex refusal naming a fixed 3:49 PM pauses dispatch. New expectation: one naming a reset three hours ahead pauses dispatch. Every assertion in the block is carried forward unchanged.
    - The comment lines `# Neither names a reset clock, so every pause is the one-hour fallback and` and `# no assertion depends on the time of day.` become `# The codex line names a reset three hours after the run's own clock. The tick` and `# reads a reset up to 15 minutes old as already open, so a fixed time fails daily.`
    - `local dir="$1" shape="$2" i` becomes `local dir="$1" shape="$2" i reset`.
    - The `printf` of the `ERROR:` line becomes these two lines:
@@ -67,7 +67,7 @@ The three smokes give the same result on a busy host, on an idle one and at any 
    ```
 
    Digest before `sha256:cc319b2d9266f7ee641145c543fb126b33b8e1d1eab178ae729899af5d5e66eb`. Digest after `sha256:3e6b5ed16b2490878313f7d91cdcaa45c16be706b3e7038eb042d8483a783dda`.
-5. `stage-cards/168-a-limit-refusal-keeps-the-work.md`: the `Assertions digest` line takes the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line and a note. The note names card 438, P-20261223-5577, the operator's words "approced all you list", the smoke, the fixed 3:49 PM and why it failed, that no assertion changes, and both digests. It ends the card.
+5. `stage-cards/168-a-limit-refusal-keeps-the-work.md`: the `Assertions digest` line takes the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line and a note. The note names card 438, P-20261223-5577, the operator's words "approced all you list", the smoke, the fixed 3:49 PM and why it failed, and both digests. It contains the sentences `No assertion changes.` and `This supersedes the statement in the Oracle proof above that the refusal lines carry no reset clock.` It ends the card.
 
 ## Constraints
 
@@ -77,7 +77,7 @@ The three smokes give the same result on a busy host, on an idle one and at any 
 
 ## Checks
 
-- red: bash scripts/smokes-ignore-load-and-the-clock-contract-smoke.sh
+- red: bash scripts/smokes-ignore-load-and-the-clock-contract-smoke.sh pipe
 - red: bash scripts/smokes-ignore-load-and-the-clock-contract-smoke.sh slow
 - red: bash scripts/smokes-ignore-load-and-the-clock-contract-smoke.sh clock
 - red: bash scripts/smokes-ignore-load-and-the-clock-contract-smoke.sh amended
@@ -92,21 +92,21 @@ The worker and the verifier run all six Checks from the checkout root, one at a 
 2. **The clock does not decide (P-20261223-5577).** Check 3, `clock`: the limit smoke passes at 15:50 local time, and at 23:30, when its reset falls on the next day.
 3. **The amendment is recorded.** Check 4, `amended`: card 168's block has the digest after, and its card declares it, ends with a dated note and is otherwise unchanged. The verifier compares the diff of the smoke with Deliverable 4 and runs `bash scripts/check-contract-test-gate.sh --verify-card <card> --base <dispatch-base-sha>` for cards 168 and 120. Each exits 0.
 4. **They still bite.** Check 5, `bites`: each smoke fails without the flag, the manifest key or the pause it covers.
-5. **They run as they are.** Both seats run `bash scripts/mcp-isolation-smoke.sh`, `bash scripts/claude-chrome-smoke.sh` and `bash scripts/limit-refusal-keeps-work-smoke.sh`, and each exits 0. They are not green Checks because each can fail on the base for the reasons above. The verifier also runs `bash scripts/smoke-isolation-contract-smoke.sh` once. A failure that names `mcp-isolation` or `claude-chrome` fails this criterion. One that names `effort-flags` or `state-writable` does not, and goes in `additional_findings`.
+5. **They run as they are.** Both seats run `bash scripts/mcp-isolation-smoke.sh`, `bash scripts/claude-chrome-smoke.sh` and `bash scripts/limit-refusal-keeps-work-smoke.sh`, and each exits 0. They are not green Checks because each can fail on the base for the reasons above. The verifier also runs `bash scripts/smoke-isolation-contract-smoke.sh`. It runs four smokes in order and stops at the first failure, so a run that names `effort-flags` or `state-writable` proves nothing about the two changed here. The verifier records such a run in `additional_findings` and runs it again, three runs at most. One run must exit 0. A run that names `mcp-isolation` or `claude-chrome` fails this criterion at once.
 6. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, together with `git status --short`, new files included. Only files under Path claims changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/smokes-ignore-load-and-the-clock-contract-smoke.sh`
-- **Assertions digest:** `sha256:d0bb7cd7af9d74b0edd6f22de1caa2a00d7a7028589ba6274240c3da524b98b6`
-- **Oracle proof:** At `b14ff905` Check 1 exits 1 at `pipe: mcp-isolation-smoke.sh exits 1 with a prompt larger than a pipe: FAIL: worker dispatch carries --strict-mcp-config (no)`, which is the reported failure. `slow` fails with the same message, `clock` at 15:50 with `(4) an instant codex refusal did not pause dispatch`, and `amended` with `limit-refusal-keeps-work-smoke.sh is not amended`. `bites` is a control and passes on the base. All five cases pass on a stand-in, on the host and in the Codex worker sandbox. Eleven altered stand-ins each turned red the case they should: `pipefail` or a `printf` pipe put back, a capture not written whole in either smoke, a reset ten minutes old, a fixed late reset, four hours for three, no note, an edited history, and two smokes made unable to fail. The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:84ed3b3766359ec6251c03f3fd8de80ae75e57c3a28abcd2928ec601e9524294`
+- **Oracle proof:** At `b14ff905` Check 1 exits 1 at `pipe: mcp-isolation-smoke.sh exits 1 with a prompt larger than a pipe: FAIL: worker dispatch carries --strict-mcp-config (no)`, which is the reported failure. `slow` fails with the same message, `clock` at 15:50 with `(4) an instant codex refusal did not pause dispatch`, and `amended` with `limit-refusal-keeps-work-smoke.sh is not amended`. `bites` is a control and passes on the base. All five cases pass on a stand-in, on the host and in the Codex worker sandbox. Twelve altered stand-ins each turned red the case they should: `pipefail` or a `printf` pipe put back, a capture not written whole in either smoke, a reset ten minutes old, a fixed late reset, four hours for three, no note, a note without its correction, an edited history, and two smokes made unable to fail. The logs are author scratch, not committed.
 - **Regression list:** Base and stand-in were compared (`reg438.log`, author scratch). `limit-refusal-reset-contract-smoke.sh`, `limit-refusal-keeps-work-smoke.sh`, `mcp-isolation-smoke.sh`, `claude-chrome-smoke.sh` and `smoke-isolation-contract-smoke.sh` exit 0 on both. The last is the only test that runs two of the changed smokes. This card gives no full-suite baseline.
-- **Residual risk:** `amended` pins today's digest, so a later authorised amendment of card 168's block turns it red. `effort-flags-smoke.sh`, `state-writable-smoke.sh` and `local-route-smoke.sh` keep the slow-stub fault, and `local-route-smoke.sh` the pipe fault as well. Card 415 claims all three.
+- **Residual risk:** `amended` pins today's digest, so a later authorised amendment of card 168's block turns it red. `effort-flags-smoke.sh`, `state-writable-smoke.sh` and `local-route-smoke.sh` keep the slow-stub fault, and `local-route-smoke.sh` the pipe fault as well. Card 415 claims all three for another purpose and keeps their stubs as they are, so no card repairs these faults yet.
 - **Preparation receipt:** Harness card. Seats checked, both faults reproduced, the old digest searched for in the whole tree, base red and stand-in green recorded, mutants run. Usage recorded by the parent.
 
 ## Out of scope
 
-- The three smokes card 415 claims. Card 415 also gives `scripts/effort-flags-smoke.sh` a private quota snapshot, so its reading of the live Codex quota is settled there and not here.
+- The three smokes card 415 claims. The faults left in them need a later card, once card 415 has landed. Card 415 also gives `scripts/effort-flags-smoke.sh` a private quota snapshot, so its reading of the live Codex quota is settled there and not here.
 - The tick's 15-minute grace, and any script these smokes test.
 
 ## Budget
