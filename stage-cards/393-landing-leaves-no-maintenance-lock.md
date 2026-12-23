@@ -12,7 +12,7 @@
 - **Proposal:** P-20261211-d2da
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 388-<slug>
+- **Depends on:** 388-landing-subject-from-card
 - **Scope:** scripts/tick.sh, scripts/landing-leaves-no-maintenance-lock-contract-smoke.sh
 - **Worker effort:** medium
 - **Verifier effort:** high
