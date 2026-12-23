@@ -124,3 +124,7 @@ Record revision, command, exit and the printed result line for each Check. The v
 ## Family-specific notes
 
 Use Bash, Git and Python 3. Everything runs offline in temporary repositories. No Check needs the process table.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-23T19:20:13Z on base b14ff9058c70e4073b33698f400c9c83fa33ad17. Fixed from b00a64027e2d4a506c9380ca99c9aee194eecd99 (wip/427-neighbour-checks-attempt-1) in 2ff73e55e7d1e7e737daeb1371fb6e2212aa28cc. Substring-based file-name mention detection suppresses a carried test when the card names a different file containing its basename. This affects both leading and trailing filename extensions or affixes, in Checks and prose, through all output modes. The fix matches escaped literal basenames with file-name boundaries, preserving punctuation such as a sentence-ending full stop and the existing exact Checks-path match.. Evidence in state/uat/427-neighbour-checks/fix/1/evidence.md.
