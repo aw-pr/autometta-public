@@ -111,12 +111,12 @@ reserve_refusal_status() {
   fi
 }
 
-# Read the tip and its classification policy from the same state snapshot.
+# Read the tip, its classification policy and rebase state from the same snapshot.
 dispatch_base_tip_for_stage() {
   local state_yaml="$1" stage_id="$2"
   [[ -f "$state_yaml" ]] && command -v yq >/dev/null 2>&1 || return 0
   STAGE_ID="$stage_id" yq -r \
-    '[.stages[] | select(.id == strenv(STAGE_ID))][0] | [.dispatch_base_tip // "", (.reassessment != null)] | @tsv' \
+    '[.stages[] | select(.id == strenv(STAGE_ID))][0] | [.dispatch_base_tip // "", (.reassessment != null), .pair_rebased_onto // "", .base_branch // ""] | @tsv' \
     "$state_yaml" 2>/dev/null || return 0
 }
 
@@ -1017,10 +1017,12 @@ main() {
   local logs_dir="$repo_root/state/logs"
   local verifiers_dir="$repo_root/state/verifiers"
 
-  local stage_id base_tip reassessed base_option=""
+  local stage_id base_tip reassessed pair_rebased_onto base_branch dispatch_fields base_option=""
   local -a base_argv=()
   stage_id="$(extract_stage_id "$card_path")"
-  IFS=$'\t' read -r base_tip reassessed <<<"$(dispatch_base_tip_for_stage "$state_path" "$stage_id")"
+  dispatch_fields="$(dispatch_base_tip_for_stage "$state_path" "$stage_id")"
+  # A non-whitespace delimiter preserves empty fields, including an absent tip.
+  IFS=$'\x1f' read -r base_tip reassessed pair_rebased_onto base_branch <<<"${dispatch_fields//$'\t'/$'\x1f'}"
   if [[ "$base_tip" =~ ^[0-9a-f]{40}$ ]]; then
     base_option=--base-tip
     [[ "$reassessed" != true ]] || base_option=--reassessment-base-tip
@@ -1042,12 +1044,40 @@ main() {
     exec "$panel_script" "$card_path" "$repo_root" --work-dir "$work_dir" ${base_argv[@]+"${base_argv[@]}"}
   fi
 
-  local template_path="$work_dir/templates/verifier-prompt.md" template
-  if [[ ! -f "$template_path" ]]; then
-    template_path="$script_dir/../templates/verifier-prompt.md"
+  local template_relpath="templates/verifier-prompt.md"
+  local template_path="$work_dir/$template_relpath" template prompt_base="" template_changed=0
+  if [[ -n "$base_tip" ]]; then
+    if ! prompt_base="$(git -C "$work_dir" rev-parse --verify --end-of-options "${base_tip}^{commit}" 2>/dev/null)"; then
+      log_msg "verifier prompt refused for $stage_id: cannot read dispatch base $base_tip for $template_relpath"
+      exit 1
+    fi
+    if [[ -n "$pair_rebased_onto" ]]; then
+      if ! prompt_base="$(git -C "$work_dir" merge-base -- HEAD "$base_branch" 2>/dev/null)"; then
+        log_msg "verifier prompt refused for $stage_id: no merge base with $base_branch for $template_relpath"
+        exit 1
+      fi
+    fi
+  fi
+
+  if [[ -n "$prompt_base" ]] && [[ "$(git -C "$work_dir" cat-file -t "$prompt_base:$template_relpath" 2>/dev/null)" == blob ]]; then
+    template="$(git -C "$work_dir" cat-file blob "$prompt_base:$template_relpath")" || exit 1
+    if [[ ! -f "$template_path" ]] || ! cmp -s "$template_path" <(git -C "$work_dir" cat-file blob "$prompt_base:$template_relpath"); then
+      template_changed=1
+    fi
+    template_path="$prompt_base:$template_relpath"
+  else
+    if [[ -n "$prompt_base" || ! -f "$template_path" ]]; then
+      if [[ -n "$prompt_base" && -f "$template_path" ]]; then
+        template_changed=1
+      fi
+      template_path="$script_dir/../$template_relpath"
+    fi
+    template="$(<"$template_path")" || exit 1
+  fi
+  if (( template_changed )); then
+    log_msg "verifier prompt rendered from the dispatch base $prompt_base for $stage_id ($template_relpath)"
   fi
   # Render the same source text that was checked, before inserting dispatch data.
-  template="$(<"$template_path")" || exit 1
   check_verifier_template "$template_path" "$template" || exit 1
 
   local verifier_identity family log_path artefact_path pid prompt
