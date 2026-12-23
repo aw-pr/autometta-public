@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for 58 given line endings and one fixture line. Opus 5.6 independently checks that no condition moved.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `22396c67`. Findings folded in at the commit titled `card(437): fold in the cold read`: `kept` now counts the new endings, so none can go on a line that is not listed, and criterion 3 gives the verifier the messages to read.
 
 ## Surfacing concern
 
@@ -31,6 +31,8 @@ Card 355's rule finds 52 such lines in the two, 18 in the landing smoke and 34 i
 One is false today. `scripts/reassessment-smoke.sh` expects the landing to start the waiting successor, but the tick logs `dispatch deferred: 100-next worker route preflight could not identify the family from the card`. Card 236 (`b3aa7424`) added that check, and the fixture's successor card names no worker or verifier. The fixture is at fault. With both seats named the successor starts and the whole smoke passes.
 
 **Where it runs.** This card runs in the build clone that holds card 406, whose landed change to `scripts/reassessment-landing-smoke.sh` is in the base, and it need not wait for a merge. A clone without card 406 must wait for the merge that brings it, because the landing smoke fails there and Check 2 pins this base.
+
+**Beside the tick cards.** Cards that change `scripts/tick.sh` in the same clone, 407 among them, run these two smokes as Checks, and this card may run beside one of them or land first. It claims none of their files. On sound code both smokes pass before and after it. If it lands first, a neighbour's worker sees the same two passes and has nothing to do. If one of the two then fails with a `FAIL:` line listed here, the neighbour's own change has broken something that the smoke used to pass over in silence. That is a finding for that card, not a reason to edit these smokes. This card needs nothing from those cards: its stand-in changed only these two smokes and passed on the clone's own `scripts/tick.sh`. The two smokes with live assertions were not run against the stand-ins of those cards.
 
 ## Objective
 
@@ -135,15 +137,15 @@ The worker and the verifier run all five Checks from the checkout root, one at a
 
 1. **No dead line is left (P-20261222-782d).** Check 1, `alive`: card 355's rule finds none in either smoke, and each of the 58 ends its smoke, on a `case` arm too.
 2. **They bite.** Check 1, `bites`: each of the 58 in turn, made false in a copy, is reached, stops its smoke with a failing exit and prints a `FAIL` line that no other in that smoke prints.
-3. **Nothing else moved.** Check 2, `kept`: without the new endings and the successor's two seats, each smoke is the file at the base.
+3. **Nothing else moved.** Check 2, `kept`: without the new endings and the successor's two seats, each smoke is the file at the base, and the new endings number 24 in the landing smoke and 34 in the other. The verifier reads the messages: each says what failed.
 4. **They hold.** Checks 3 to 5 pass with the assertions live.
 5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, together with `git status --short`, new files included. Only files under Path claims changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/reassessment-bare-tests-can-fail-contract-smoke.sh`
-- **Assertions digest:** `sha256:82e8874ae92122c5dd1c2048be022cb65ed2aa254420d9c8300564baa6840f4b`
-- **Oracle proof:** At `2695f099`, the `dev` of the clone that holds card 406, Check 1 exits 1. First failure, `alive: scripts/reassessment-landing-smoke.sh:130 cannot fail`. `kept` fails with `the successor's card names no worker and verifier` and `bites` with `scripts/reassessment-landing-smoke.sh:130 is false and the smoke passes`. All three cases pass on a stand-in, on the host and in the Codex worker sandbox. Nine altered stand-ins each turned red the case they should: a line and a `case` arm left bare, a condition weakened, an `|| true`, a missing seat, another fixture line changed, an `exit 0`, and a repeated or missing `FAIL` line. The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:601e8c28798e4c1fd8fa1ab09872e4a6e2e04fbb490af9212c0ab03f16f0569b`
+- **Oracle proof:** At `2695f099`, the `dev` of the clone that holds card 406, Check 1 exits 1. First failure, `alive: scripts/reassessment-landing-smoke.sh:130 cannot fail`. `kept` fails with `reassessment-landing-smoke.sh has 0 such endings and card 437 lists 24` and `bites` with `scripts/reassessment-landing-smoke.sh:130 is false and the smoke passes`. All three cases pass on a stand-in, on the host and in the Codex worker sandbox. Ten altered stand-ins each turned red the case they should: a line and a `case` arm left bare, a condition weakened, an `|| true`, a missing seat, an ending on a line that is not listed, another fixture line changed, an `exit 0`, and a repeated or missing `FAIL` line. The logs are author scratch, not committed.
 - **Regression list:** Base and stand-in were compared (`reg437.log`, author scratch). Checks 3 to 5 and `scripts/fix-round-ceiling-contract-smoke.sh`, which reads an old commit of `scripts/reassessment-smoke.sh`, exit 0 on both. No other test in the tree names either smoke. This card gives no full-suite baseline.
 - **Residual risk:** `kept` pins both files at this base, so a card that changes either first turns it red, and so does any later one. `bites` replaces a condition to make it false, so it shows that the smoke stops there, not that the condition is a good test. For the landing smoke it runs only the fault that reaches the line. It runs four copies at once.
 - **Preparation receipt:** Harness card. Seats checked, dead lines counted by card 355's rule and by a search of `case` arms, the false assertion diagnosed, base red and stand-in green recorded, mutants run. Usage recorded by the parent.

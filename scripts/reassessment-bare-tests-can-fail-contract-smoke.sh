@@ -124,7 +124,9 @@ def alive():
 def kept():
     """Without the new endings and the successor's two seats, each smoke is the file at the base."""
     for name, smoke in SMOKES.items():
-        text = re.sub(r"(?<= \]\])" + TAIL, "", "\n".join(lines_of(name)))
+        text, endings = re.subn(TAIL, "", "\n".join(lines_of(name)))
+        listed = sum(row[0] == name for row in DEAD)
+        require(endings == listed, f"{smoke} has {endings} such endings and card 437 lists {listed}")
         if name == "main":
             require(text.count(NEW_CARD) == 1, f"{smoke}: the successor's card names no worker and verifier")
             text = text.replace(NEW_CARD, OLD_CARD)
