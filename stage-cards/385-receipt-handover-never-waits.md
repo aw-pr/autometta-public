@@ -52,7 +52,9 @@ Neither side waits for the other. Each leaves its half in the launch directory f
 | The hand-over comes first | `launched` | When it publishes the pid. The stage record names the new dispatch only then, so `handover` must not record from it earlier |
 | No hand-over, because the launch was refused | Nobody | Never |
 
-Whoever records removes the launch directory.
+To record is to make the exposure durable: append it to the ledger or, under a held lock, set it aside by the next table. Either counts as "before it starts the provider".
+
+Whoever records removes the launch directory. That directory is private, temporary and outside the repository. It may hold the repository path, stage, role, pid and the advisory block the role already receives in its environment. Only lesson ids go from it into `state/lesson-receipts/`.
 
 ### The ledger lock
 
@@ -61,7 +63,21 @@ Whoever records removes the launch directory.
 | The lock is free | Appended to the ledger, as now |
 | The lock is held | Set aside under `state/lesson-receipts/` with its dispatch already resolved, and no wait |
 
-The next writer that holds the lock, or the next `reconcile` or read, merges what was set aside before it adds anything of its own. Attempt numbers therefore follow dispatch order.
+The next writer that holds the lock, or the next `reconcile` or read, merges what was set aside, in the order it was set aside, before it adds anything of its own.
+
+Attempt numbers follow the order of recording. A dispatch whose pid is published late is recorded late and takes the later number, even if its hand-over came first. The tick publishes one worker's pid before it starts that stage's next worker, so in live use this is the dispatch order.
+
+### What a crash may lose
+
+| The recorder, or the only side that could record, dies | Result |
+| --- | --- |
+| Before both halves are in the launch directory | The exposure is lost. Accepted |
+| After both halves are there, before it claims the record | The other side records if it has yet to look. Otherwise lost. Accepted |
+| After the claim, before the exposure is appended or set aside | Lost. Accepted |
+| After it is appended or set aside | Never lost |
+| After a set-aside receipt is merged, before its file is removed | Merged again without a second exposure |
+
+These are the only accepted losses. No crash records an exposure twice or under another dispatch, or leaves a half-written set-aside file that a reader accepts. Nothing goes back for an abandoned launch directory.
 
 ## Constraints
 
@@ -69,7 +85,7 @@ The next writer that holds the lock, or the next `reconcile` or read, merges wha
 - "Waits" means waiting for another process: the pid file, the lock, or anything that sleeps or polls. Reading the state file and the ledger is ordinary local work and may stay.
 - `bind-worker`, `worker-applied`, `consume`, `reconcile` and `outcomes` run outside the hand-over and keep their ten-second lock wait.
 - Receipts stay observational. Any failure still starts the provider, with its own arguments and exit status.
-- A set-aside file holds ids, never advice text.
+- A set-aside file holds ids, never advice text. The launch directory is the one exception, as stated above.
 - Panels and dry runs still write nothing.
 
 ## Checks
@@ -86,20 +102,20 @@ The next writer that holds the lock, or the next `reconcile` or read, merges wha
 The worker and the verifier run all six Checks from the checkout root and each exits 0 on the candidate. Named cases belong to Check 1.
 
 1. **No wait (P-20261126-aabd).** `lock_wait` and `pid_wait`, each for a worker and a verifier, add less than 5 seconds to a control hand-over timed in the same run. `launcher_under_lock` holds `launched` to the same limit.
-2. **Nothing lost.** `lock_kept` and `pid_late` record one exposure under the right dispatch, even when the stage has moved on. A set-aside file holds no advice text. `attempt_order` numbers a set-aside attempt before the next one. `verdict_joins` joins a verdict to exposures that were set aside.
+2. **Nothing lost.** `lock_kept` and `pid_late` record one exposure under the right dispatch, even when the stage has moved on. The set-aside receipt is on disk before the provider starts and holds no advice text. `attempt_order`, `two_set_aside` and `late_pid_order` number attempts in the order of recording. `merged_twice` merges one receipt twice and finds one exposure. `verdict_joins` joins a verdict to exposures that were set aside.
 3. **Ordinary behaviour is kept.** `before_provider`, `refused_launch`, `fail_open`, `dry_run` and `later_verbs_wait`, and Checks 3 to 6. The last holds the lock for 1.5 seconds and expects `bind-worker` and `consume` to wait for it.
-4. **Source review.** The verifier cites the lines that show: no sleep, poll or lock wait of any length is reachable from `handover` or `launched`; each side leaves its half before it looks for the other's; two recorders cannot both write the exposure; and a crash between the merge and the removal of a set-aside file neither loses nor doubles it.
-5. **Guidance.** The verifier compares the edited passage of `docs/learning-log.md` with each row of both tables.
-6. **Scope.** The verifier compares the working tree with the run worktree's `HEAD`, new files included. Only claimed paths changed.
+4. **Source review.** The verifier cites the lines that show: no sleep, poll or lock wait of any length is reachable from `handover` or `launched`; each side leaves its half before it looks for the other's; two recorders cannot both write the exposure; a set-aside file appears whole or not at all; each row of the crash table; and what the launch directory holds and who removes it. The frozen test runs the two verbs one after the other, so simultaneous publication is judged here.
+5. **Guidance.** The verifier compares the edited passage of `docs/learning-log.md` with each row of the three tables.
+6. **Scope.** The verifier compares the working tree, new files included, with the recorded dispatch base, which also shows work committed during the attempt, and with the run worktree's `HEAD`, which shows what is still uncommitted. Only claimed paths changed. If a rebase moved `HEAD` past that base, files from the landed head are not this stage's.
 
 The listed cases are the whole of criteria 1 to 3. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/receipt-handover-never-waits-contract-smoke.sh`
-- **Assertions digest:** `sha256:bb74a508b9e40cabbf8a1af869e3fb9ce9732755d663f3343585bd9859efff21`
-- **Oracle proof:** At `d640c2e4` Check 1 exits 1. First failure, `lock_wait: a held ledger lock at the worker hand-over added 10.9 seconds before the provider started`. `pid_wait` reports 12.2 seconds. `lock_kept`, `pid_late`, `launcher_under_lock` and `verdict_joins` find no exposure at all, and `attempt_order` finds the second attempt numbered 1. The five controls pass. All 12 cases pass on a disposable stand-in confined to `scripts/lesson-receipts.sh`, on the host and in the Codex sandbox, and Checks 3 to 6 pass on it. Twenty-one altered stand-ins each turned their named case red, among them each wait restored for the verifier alone. Author scratch, not committed: `mut385.py`, `mut385.log`, `mut385b.py`, `mut385b.log`.
-- **Residual risk:** The timing cases judge a difference of 5 seconds against waits of ten, so a new wait of a few seconds would pass them. Criterion 4 covers it. The existing smokes stub out the hand-over in the real spawn scripts, so that join rests on reading both callers and on this test driving the two verbs. A launcher that dies between starting the role and calling `launched` still loses that exposure, as it does today. `scripts/panel-receipts-contract-smoke.sh` is red on the base, because panels write no receipts, and is not a Check.
+- **Assertions digest:** `sha256:2edd4d46aa3c094e469ed4cbaf378470ab7863dd9ce5b8e50ca2c7866620dfb7`
+- **Oracle proof:** At `d640c2e4` Check 1 exits 1. First failure, `lock_wait: a held ledger lock at the worker hand-over added 11.0 seconds before the provider started`. `pid_wait` reports 11.5 seconds. `lock_kept`, `pid_late`, `launcher_under_lock` and `verdict_joins` find no exposure at all, and `attempt_order`, `two_set_aside` and `late_pid_order` find attempts missing. `merged_twice` finds nothing set aside. The five controls pass. All 15 cases pass on a disposable stand-in confined to `scripts/lesson-receipts.sh`, on the host and in the Codex sandbox, and Checks 3 to 6 pass on it. Twenty-seven altered stand-ins each turned their named case red, among them each wait restored for the verifier alone. Author scratch, not committed: `mut385.py`, `mut385.log`, `mut385b.py`, `mut385b.log`, `mut385c.py`, `mut385c.log`.
+- **Residual risk:** The timing cases judge a difference of 5 seconds against waits of ten, so a new wait of a few seconds would pass them. Criterion 4 covers it. The existing smokes stub out the hand-over in the real spawn scripts, so that join rests on reading both callers and on this test driving the two verbs. The accepted losses are those of the crash table; at the base a launcher that dies before it publishes the pid loses the exposure too. `scripts/panel-receipts-contract-smoke.sh` is red on the base, because panels write no receipts, and is not a Check.
 - **Preparation receipt:** Harness card. Seats checked, both spawn scripts and every caller of the script read, base red, stand-in green and mutants recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
 ## Out of scope
@@ -119,4 +135,4 @@ Record revision, command, exit and the printed result line for each Check. The v
 
 ## Family-specific notes
 
-Bash, Python 3, jq and yq. The frozen test takes about two and a half minutes on the base, where it sits through the waits, and a few seconds once they are gone. Run it in the foreground. Repositories and homes are disposable. No network or live credentials.
+Bash, Python 3, jq and yq. The frozen test takes about three and a half minutes on the base, where it sits through the waits, and a few seconds once they are gone. Run it in the foreground. Repositories and homes are disposable. No network or live credentials.

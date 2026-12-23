@@ -34,7 +34,7 @@ ALLOWANCE, TRIES = 5, 2
 provider = scratch / "provider"
 provider.write_text("""#!/usr/bin/env bash
 printf '%s\\n' "${AUTOMETTA_RECEIPT_LAUNCH_DIR-unset}" "$@" >"$PROVIDER_OUT"
-cp "$PROVIDER_EVENTS" "$PROVIDER_OUT.events" 2>/dev/null
+cp -R "$PROVIDER_RECEIPTS" "$PROVIDER_OUT.receipts" 2>/dev/null
 exit 7
 """)
 provider.chmod(0o755)
@@ -73,7 +73,7 @@ class Repo:
     def handover(self, role, launch, **extra):
         self.out = scratch / f"{self.path.name}-provider-{self.launches}"
         env = dict(os.environ, AUTOMETTA_DISPATCH_LESSONS=BLOCK, AUTOMETTA_RECEIPT_LAUNCH_DIR=str(launch),
-                   PROVIDER_OUT=str(self.out), PROVIDER_EVENTS=str(self.events), **extra)
+                   PROVIDER_OUT=str(self.out), PROVIDER_RECEIPTS=str(self.receipts), **extra)
         began = time.monotonic()
         done = subprocess.run([TOOL, "handover", str(self.path), "s1", role, "--", str(provider), "exec", "two words"],
                               env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -153,6 +153,9 @@ def lock_kept():
         repo = Repo("lock-kept-" + role)
         repo.lock.mkdir()
         repo.handover(role, published(repo))
+        seen = Path(str(repo.out) + ".receipts")
+        check(any(LESSON in path.read_text() for path in seen.rglob("*") if path.is_file()),
+              f"under a held lock, no {role} receipt was on disk when the provider started")
         leaked = [path.name for path in repo.receipts.rglob("*") if path.is_file() and ADVICE in path.read_text()]
         check(not leaked, f"the set-aside {role} receipt holds advice text: {leaked}")
         repo.state("2026-12-22T12:00:00Z", 2, "2026-12-22T12:30:00Z")
@@ -188,8 +191,8 @@ def launcher_under_lock():
                 repo.lock.rmdir()
     quick("a held ledger lock at the launcher", lambda: late(False), lambda: late(True))
     got = sorted(row["dispatch_id"] for row in repo.rows())
-    check(got == ["worker:2026-12-22T10:00:00Z:301", "worker:2026-12-22T10:00:00Z:302"],
-          f"exposures recorded by the launcher are {got}, not one for each of the two launches")
+    want = [f"worker:2026-12-22T10:00:00Z:{300 + number}" for number in range(1, repo.launches + 1)]
+    check(got == want, f"exposures recorded by the launcher are {got}, not one for each launch: {want}")
 
 
 def attempt_order():
@@ -202,6 +205,49 @@ def attempt_order():
     got = {row["dispatch_id"]: row["attempt"] for row in repo.rows()}
     check(got == {"worker:2026-12-22T10:00:00Z:111": 1, "worker:2026-12-22T12:00:00Z:222": 2},
           f"attempt numbers after a held lock are {got}")
+
+
+def two_set_aside():
+    repo = Repo("two")
+    repo.lock.mkdir()
+    repo.handover("worker", published(repo, 333))
+    repo.state("2026-12-22T11:00:00Z", 0, "")
+    repo.handover("worker", published(repo, 222))
+    repo.lock.rmdir()
+    repo.state("2026-12-22T12:00:00Z", 0, "")
+    repo.handover("worker", published(repo, 111))
+    got = {row["dispatch_id"]: row["attempt"] for row in repo.rows()}
+    check(got == {"worker:2026-12-22T10:00:00Z:333": 1, "worker:2026-12-22T11:00:00Z:222": 2,
+                  "worker:2026-12-22T12:00:00Z:111": 3}, f"attempt numbers after two set-aside receipts are {got}")
+
+
+def late_pid_order():
+    repo = Repo("late-order")
+    early = repo.launch()
+    repo.handover("worker", early)
+    repo.handover("worker", published(repo, 222))
+    repo.launched(early, 111)
+    got = {row["dispatch_id"]: row["attempt"] for row in repo.rows()}
+    check(got == {"worker:2026-12-22T10:00:00Z:222": 1, "worker:2026-12-22T10:00:00Z:111": 2},
+          f"attempt numbers in the order of recording are {got}")
+
+
+def merged_twice():
+    # A crash after the merge and before the clean-up leaves the set-aside file in place.
+    for role in ROLES:
+        repo = Repo("twice-" + role)
+        repo.lock.mkdir()
+        repo.handover(role, published(repo))
+        repo.lock.rmdir()
+        aside = {path: path.read_bytes() for path in repo.receipts.rglob("*") if path.is_file()}
+        check(aside, f"no {role} receipt was set aside")
+        repo.recorded(role, [first_dispatch(role)], "after the merge")
+        for path, data in aside.items():
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        repo.tool("reconcile", repo.path)
+        repo.recorded(role, [first_dispatch(role)], "after a second merge of the same receipt")
 
 
 def verdict_joins():
@@ -228,7 +274,7 @@ def before_provider():
         repo = Repo("before-" + role)
         launch = published(repo)
         repo.handover(role, launch)
-        seen = Path(str(repo.out) + ".events")
+        seen = Path(str(repo.out) + ".receipts") / "events.jsonl"
         check(seen.is_file() and '"shown"' in seen.read_text(),
               f"with nothing to wait for, the {role} exposure was not on the ledger when the provider started")
         repo.recorded(role, [first_dispatch(role)], "after an ordinary hand-over")
@@ -278,7 +324,8 @@ def later_verbs_wait():
     check(got == [("verifier", "PASS"), ("worker", "PASS")], f"consume gave up on a lock held for 1.5 seconds: {got}")
 
 
-changed = [lock_wait, pid_wait, lock_kept, pid_late, launcher_under_lock, attempt_order, verdict_joins]
+changed = [lock_wait, pid_wait, lock_kept, pid_late, launcher_under_lock, attempt_order,
+           two_set_aside, late_pid_order, merged_twice, verdict_joins]
 controls = [before_provider, refused_launch, fail_open, dry_run, later_verbs_wait]
 cases = {case.__name__: case for case in changed + controls}
 if chosen == ["controls"]:
