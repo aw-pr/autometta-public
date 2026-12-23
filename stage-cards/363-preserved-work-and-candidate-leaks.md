@@ -8,12 +8,12 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/363-preserved-work-and-candidate-leaks
-- **Source:** Weekly review, 22 December 2026.
+- **Source:** Weekly review, 22 December 2026. Leak-guard rules settled on 23 December 2026; see "Decisions the operator made".
 - **Proposal:** P-20261130-8069
 - **Also closes:** P-20261211-7379, P-20261206-b83e
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 362-halt-guards
+- **Depends on:** 406-landing-smoke-finds-the-rebase
 - **Worker effort:** high
 - **Verifier effort:** high
 - **Verifier panel:** false
@@ -21,8 +21,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes a bounded change to load-bearing shell. Opus 5.6 verifies it from the other family. Both use subscription routes.
-- **Open decisions:** Questions 1 and 2 under "Questions for the operator". Recommended answers: yes to both.
-- **Cold read:** 22 December 2026, read-only at 0ede015d; findings folded in at the commit titled "card(363): fold in the cold read": base staging, pin ancestry, guard faults, hook output and worker-edited scripts settled and frozen. The two operator questions remain.
+- **Open decisions:** none
+- **Cold read:** 22 December 2026, read-only at 0ede015d; findings folded in at the commit titled "card(363): fold in the cold read": base staging, pin ancestry, guard faults, hook output and worker-edited scripts settled and frozen. The operator has since settled both questions, and the card was re-proved on 23 December 2026 with the frozen block unchanged.
 - **Scope:** scripts/tick.sh, docs/dispatch-contract.md, scripts/preserved-work-and-candidate-leaks-contract-smoke.sh
 
 ## Surfacing concern
@@ -35,18 +35,12 @@ The same hooks are how a subscriber's leak guard runs, but its pattern files are
 
 A failed candidate is always pinned, and a candidate the subscriber's own leak guard refuses fails its attempt before a verifier is paid to read it.
 
-## Questions for the operator
+## Decisions the operator made
 
-The leak guard is the repo's own pre-commit check for private names, paths and phrases.
+The leak guard is the repo's own pre-commit check for private names, paths and phrases. Both rules below were put to the operator with a recommendation of yes. On 23 December 2026 the operator wrote "okay I'll take your recomednations please", which the yolo log `20261222T1300Z-autometta-batch`, entry 55, records as "yes to both leak-guard rules". The contract test freezes both.
 
-1. **When the guard refuses a worker's change, should the attempt fail before a verifier is started?** Recommended: yes.
-   - Yes: no verifier is paid to read work that cannot be committed as it stands. The work is kept and a fixer is asked to remove the text, which uses a fix round.
-   - No: the guard would only report. The verifier runs and is paid for, and the leak is met at the landing commit or later, as today.
-2. **When the guard also refuses the code the worker started from, should the change go on to the verifier with a log line?** Recommended: yes.
-   - Yes: a repo with an old finding keeps working. A new leak in the same change is not stopped at this point; it is only logged.
-   - No: every change in a repo with an old whole-tree finding fails until someone cleans the base, for text the worker did not write.
-
-Both answers are frozen in the contract test. A "no" to either needs the test and this card revised before dispatch.
+1. **When the guard refuses a worker's change, the attempt fails before a verifier is started.** No verifier is paid to read work that cannot be committed as it stands. The work is kept and a fixer is asked to remove the text, which uses a fix round.
+2. **When the guard also refuses the code the worker started from, the change goes on to the verifier with a log line.** A repo with an old finding keeps working. A new leak in the same change is not stopped at this point; it is only logged.
 
 ## Known trade-off
 
@@ -60,7 +54,7 @@ The pin made after a refusal bypasses every reason a pre-commit hook can give, n
 - `scripts/sandbox-scope-smoke.sh`, case M8: the operator's hooks must keep running on a preservation commit, and hooks a worker edited must not.
 - `docs/dispatch-contract.md`: the halt reasons, "At verification (primary)", and the paragraphs on preservation after a FAIL.
 
-Earlier cards change `scripts/tick.sh` before this one. Find these by name, not by line.
+Find these by name, not by line. The tick's own commits carry `-c maintenance.auto=false`, which card 393 froze; keep it.
 
 ## Deliverables
 
@@ -101,7 +95,10 @@ Earlier cards change `scripts/tick.sh` before this one. Find these by name, not 
 
 - red: bash scripts/preserved-work-and-candidate-leaks-contract-smoke.sh
 - green: bash scripts/preserved-work-and-candidate-leaks-contract-smoke.sh controls
-- red/green after 362-halt-guards: bash scripts/halt-guards-contract-smoke.sh
+- green: bash scripts/halt-guards-contract-smoke.sh
+- green: bash scripts/landing-leaves-no-maintenance-lock-contract-smoke.sh
+- green: bash scripts/ignored-build-output-is-not-a-deliverable-contract-smoke.sh
+- green: bash scripts/limit-resume-contract-smoke.sh
 - green: bash scripts/preserve-failed-work-smoke.sh
 - green: bash scripts/preserve-stays-inside-smoke.sh
 - green: bash scripts/sandbox-scope-smoke.sh
@@ -110,7 +107,7 @@ Earlier cards change `scripts/tick.sh` before this one. Find these by name, not 
 - green: bash scripts/fix-collect-contract-smoke.sh
 - green: bash scripts/contract-check-fails-attempt-contract-smoke.sh
 - green: bash scripts/limit-refusal-keeps-work-smoke.sh
-- green: bash scripts/reassessment-landing-smoke.sh
+- red/green after 406-landing-smoke-finds-the-rebase: bash scripts/reassessment-landing-smoke.sh
 - green: bash scripts/network-fault-smoke.sh
 
 ## Acceptance criteria
@@ -120,8 +117,8 @@ Both seats run every Check. The verifier judges each criterion from its own runs
 1. P-20261130-8069: in `bash scripts/preserved-work-and-candidate-leaks-contract-smoke.sh`, `refused-preserve-is-pinned`, `refused-preserve-keeps-a-committed-round`, `accepted-preserve-keeps-the-hooks`, `refused-landing-does-not-land` and `refused-fixer-commit-stays-refused` print PASS. Base: red at `refused-preserve-is-pinned`.
 2. P-20261211-7379: in the same run, `leak-fails-the-attempt`, `strict-scan-uses-the-base-scripts`, `reassessed-leak-stops-the-loop`, `guard-that-cannot-run-holds-the-stage`, `clean-candidate-is-verified` and `unconfigured-repo-runs-no-guard` print PASS. Base: red at `leak-fails-the-attempt`.
 3. P-20261206-b83e: in the same run, `baseline-finding-is-not-the-candidates` and `personal-baseline-is-judged-on-changed-paths` print PASS. Base: red at the first.
-4. That run exits 0 with thirteen PASS cases, and `scripts/check-contract-test-gate.sh print` on the file prints the digest below. The remaining Checks exit 0, with card 362's smoke green once that card has landed.
-5. `git diff <dispatch-base-sha> -- docs/dispatch-contract.md`, with the recorded SHA, states everything in deliverable 3, and `git diff --name-only <dispatch-base-sha>` lists only Scope paths and the card outside `state/`.
+4. That run exits 0 with thirteen PASS cases, and `scripts/check-contract-test-gate.sh print` on the file prints the digest below. The remaining Checks exit 0.
+5. With the recorded dispatch base, `git diff <dispatch-base-sha> -- docs/dispatch-contract.md` states everything in deliverable 3. `git diff --name-only <dispatch-base-sha> HEAD` together with `git status --short`, new files included, lists only Scope paths and the card outside `state/`.
 
 These named cases are the whole of criteria 1 to 3. Anything further goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
 
@@ -129,9 +126,9 @@ These named cases are the whole of criteria 1 to 3. Anything further goes in `ad
 
 - **Test file:** `scripts/preserved-work-and-candidate-leaks-contract-smoke.sh`
 - **Assertions digest:** `sha256:8de76497611b0bb6755a82bb4a79e8ec1f61bbefa2846ba6d4eaf389dd463801`
-- **Oracle proof:** At `bd5202ad` the smoke exits 1. First failure: `refused-preserve-is-pinned: the hook refused the preservation commit and the work is unpinned (wip ref 'none', wip_commit 'none')`. All ten risk cases fail and the three controls pass. The landing and fixer cases are red only for the hook output that reaches the tick log. A scratch stand-in passed all thirteen. Mutants failed at the intended case: hooks skipped on every preserve, on a landing or on a fixer round; a guard that runs without patterns, has no base comparison, compares with the run branch's own tip, runs the candidate's scripts, judges the operator's checkout, leaves its checkout behind, quotes its output in the verdict sends a reassessed stage down the ordinary path, leaves a worker-edited script out of the scan, stages nothing or everything for the base, treats a fault as a pass or as a refusal, puts the pin on the dispatch base instead of the committed round, or lets a hook's stderr reach the tick log.
+- **Oracle proof:** At `5994a536` the smoke exits 1. First failure: `refused-preserve-is-pinned: the hook refused the preservation commit and the work is unpinned (wip ref 'none', wip_commit 'none')`. All ten risk cases fail and the three controls pass. The landing and fixer cases are red only for the hook output that reaches the tick log. A scratch stand-in on that base passed all thirteen. Twenty-three mutants of it failed at the intended case: hooks skipped on every preserve, on a landing or on a fixer round; a guard that runs without patterns, has no base comparison, compares with the run branch's own tip, runs the candidate's scripts, judges the operator's checkout, leaves its checkout behind, quotes its output in the verdict, sends a reassessed stage down the ordinary path, leaves a worker-edited script out of the scan, stages nothing or everything for the base, treats a fault as a pass or as a refusal, puts the pin on the dispatch base instead of the committed round, or lets a hook's stderr reach the tick log (`mutants.log`, author scratch, not committed).
 - **Residual risk:** A hook that refuses for a reason other than a leak, such as a linter that needs installed packages, also fails the attempt if it passes on the base. The fixer case makes the collector's own `commit_stage_work` call, not a whole collection. The reassessment case replaces that stage's integrity check, which card 217 covers. The guard has no time limit of its own.
-- **Preparation receipt:** Harness card. Claims closed, base red, stand-in, mutants and regression rehearsal done. This branch does not contain cards 361 and 362. Replay `autometta card-test` on the build clone once they have landed there. The parent records the final replay and usage.
+- **Preparation receipt:** Harness card. Claims closed, base red, stand-in and mutants repeated on `5994a536`, which holds cards 360 to 362 and 388 to 405. Regression rehearsal pending. The parent records the final replay and usage.
 
 ## Out of scope
 
