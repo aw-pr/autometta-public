@@ -88,12 +88,12 @@ for scenario in legacy drift author date trailer missing retained old-only proof
         pc_merge_awaiting "$2" "$3"
       ' _ "$script_dir" "$repo" "$stage" "$scenario" || rc=$?
       if [[ "$scenario" == proof-write ]]; then
-        [[ "$rc" == 1 && "$(git -C "$repo" rev-parse HEAD)" == "$before" ]]
-        [[ "$(git -C "$work" rev-parse HEAD)" == "$replay" ]]
+        [[ "$rc" == 1 && "$(git -C "$repo" rev-parse HEAD)" == "$before" ]] || { printf 'FAIL proof write failure should exit 1 and preserve the repo HEAD\n' >&2; exit 1; }
+        [[ "$(git -C "$work" rev-parse HEAD)" == "$replay" ]] || { printf 'FAIL proof write failure should leave the worktree at the replay tip\n' >&2; exit 1; }
         state_json "$state" | jq -e '.stages[0].integration | .state == "awaiting" and .rebased_tip == null' >/dev/null
       else
         if [[ "$scenario" == interrupt ]]; then [[ "$rc" == 77 ]]; else [[ "$rc" == 1 ]]; fi
-        [[ "$(git -C "$repo" rev-parse HEAD)" == "$replay" && ! -e "$work" ]]
+        [[ "$(git -C "$repo" rev-parse HEAD)" == "$replay" && ! -e "$work" ]] || { printf 'FAIL interrupted integration should have landed the replay tip and removed the worktree\n' >&2; exit 1; }
         if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then exit 1; fi
         state_json "$state" | jq -e --arg replay "$replay" \
           '.stages[0].integration | .state == "awaiting" and .rebased_tip == $replay' >/dev/null
@@ -103,13 +103,13 @@ for scenario in legacy drift author date trailer missing retained old-only proof
   esac
   "$script_dir/phat-controller.sh" merge-awaiting "$repo" "$stage" || rc=$?
   if [[ "$scenario" =~ ^(drift|author|date|trailer|old-only)$ ]]; then
-    [[ "$rc" != 0 && "$(git -C "$repo" rev-parse HEAD)" == "$before" ]]
+    [[ "$rc" != 0 && "$(git -C "$repo" rev-parse HEAD)" == "$before" ]] || { printf 'FAIL %s recovery should be refused and preserve the repo HEAD\n' "$scenario" >&2; exit 1; }
     state_json "$state" | jq -e '.stages[0].integration.state == "awaiting"' >/dev/null
   else
-    [[ "$rc" == 0 ]]
+    [[ "$rc" == 0 ]] || { printf 'FAIL %s recovery should exit 0\n' "$scenario" >&2; exit 1; }
     git -C "$repo" merge-base --is-ancestor "$replay" HEAD
     if [[ "$scenario" == retained ]]; then
-      [[ "$(git -C "$repo" rev-parse HEAD)" == "$before" ]]
+      [[ "$(git -C "$repo" rev-parse HEAD)" == "$before" ]] || { printf 'FAIL retained replay recovery should preserve the subsequent repo HEAD\n' >&2; exit 1; }
     fi
     state_json "$state" | jq -e --arg original "$original" --arg replay "$replay" \
       '.stages[0].integration | .state == "merged" and .head == $original and .rebased_tip == $replay' >/dev/null
