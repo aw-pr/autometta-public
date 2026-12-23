@@ -50,6 +50,7 @@ def step(number):
 
 
 def sentences(text):
+    text = re.sub(r"\]\([^)]*\)", "]", text)
     flat = " ".join(re.sub(r"[*`]", "", text).split())
     return [part.lower() for part in re.split(r"(?<=[.!?])\s+(?=[A-Z\"'(\[])", flat)]
 
@@ -119,17 +120,30 @@ def case_recorded():
 def case_tier_and_cost():
     text = rehearsal()
     links(text, ("autometta-card-review/SKILL.md", "preparation-by-card-tier"))
-    links(text, ("autometta-oracle/SKILL.md", "keep-proof-proportional"))
-    rule(text, "Regression rehearsal", STAND, r"\b(?:reason|risk|justif\w+)\b", r"\bsmallest\b", r"\bdisposable|\bscratch|\bthrowaway")
-    rule(text, "Regression rehearsal", STAND, r"\bmost of the worker's job\b", r"\brecord\b", r"\bgap\b")
+    own = r"card's (?:own )?(?:frozen )?test"
+    rule(text, "Regression rehearsal", STAND, r"\b(?:reason|risk|justif\w+)\b",
+         r"\bsmallest\b[^.]*(?:" + own + r"[^.]*\b(?:green|pass(?:es)?)\b|\b(?:green|pass(?:es)?)\b[^.]*" + own + ")",
+         r"\bdisposable|\bscratch|\bthrowaway")
     for sentence in sentences(text):
         require(not (re.search(r"\bevery card\b|\bordinary\b", sentence) and re.search(STAND + r"|rehears", sentence)),
                 "Regression rehearsal: restates which tiers rehearse: " + sentence)
 
 
+def case_unrehearsed():
+    """No stand-in: blocked unless the existing exception is authorised, then a gap with its reason."""
+    text = rehearsal()
+    links(text, ("autometta-oracle/SKILL.md", "keep-proof-proportional"))
+    rule(text, "Regression rehearsal", STAND, r"\bmost of the worker's job\b",
+         r"(?=[^.]*\b(?:blocked|do not admit|not admitted)\b)(?=[^.]*\b(?:unless|until|without)\b)"
+         r"(?=[^.]*\bauthoris)(?=[^.]*\bbounded attempt\b)(?=[^.]*\bcoverage exception\b)",
+         r"\brecord\b[^.]*\bcard\b", r"\brecord\b[^.]*\bgap\b", r"\brecord\b[^.]*\breason\b")
+
+
 def case_review_done_when():
-    rule(section(REVIEW, "Done when"), "card review, Done when", STAND, EVERY + r"[^.]*\btests?\b[^.]*\bbreak",
-         r"\bred\b", r"\bamendment\b")
+    rule(section(REVIEW, "Done when"), "card review, Done when",
+         EVERY + r"[^.]*\btests?\b[^.]*\bbreak\b[^.]*\brun\b[^.]*\bstand-in\b",
+         r"\bred\b[^.]*\b(?:designed out|resolved|design change|fixed)\b[^.]*\bamendment\b",
+         r"\bgap\b[^.]*\bauthoris|\bauthoris[^.]*\bgap\b")
 
 
 def case_oracle_step_six():
