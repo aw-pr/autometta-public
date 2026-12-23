@@ -28,6 +28,7 @@ case "$1" in
   list) [ ! -e "$FIX/list-fails" ] || exit 1; cat "$FIX/listing" ;;
   bootout)
     cp "$FIX/out" "$FIX/out-at-bootout"
+    [ ! -e "$FIX/late" ] || cp "$FIX/late" "$FIX/late-target"
     ls "$AUTOMETTA_HOME/lifecycle-events" >"$FIX/notices-at-bootout" 2>/dev/null
     exit "$(cat "$FIX/bootout-status")" ;;
 esac
@@ -68,7 +69,8 @@ class Fleet:
                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         self.repos = {}
         self.subscribe("alpha")
-        self.subscribe("beta", ("11-running", "in_progress"), ("12-next", "pending"), ("10-done", "completed"))
+        self.subscribe("beta", ("11-running", "in_progress"), ("13-sooner", "pending"), ("14-paired", "in_progress"),
+                       ("12-next", "pending"), ("10-done", "completed"))
         self.subscribe("gamma", ("21-parked", "verifier_failed"), ("20-done", "completed"))
         self.subscribe("delta", ("31-forgotten", "pending"), enabled=False)
         self.subscribe("omega")
@@ -127,14 +129,19 @@ class Fleet:
         state = json.loads(self.run("yq", "-o=json", ".", self.repo / "state/state.yaml").stdout)
         return next((row["status"] for row in state["stages"] if row["id"] == stage), None)
 
-    def notices(self):
-        """What the hooks' own reader finds for all five repos, by repo name."""
+    def rows(self):
+        """What the hooks' own reader finds for all five repos, as (repo name, notice)."""
         found = self.run(sys.executable, "-B", "-c", "import json, sys\nsys.path.insert(0, sys.argv[1])\n"
                          "from lifecycle_events import records\nprint(json.dumps(records(sys.argv[2:])))",
                          root / "scripts/lib", *self.repos.values())
         require(found.returncode == 0, f"fixture: records: {found.stderr[-200:]}")
         names = {str(path.resolve()): name for name, path in self.repos.items()}
-        return {names[row["repo"]]: row for row in json.loads(found.stdout) if row["kind"] == KIND}
+        return [(names[row["repo"]], row) for row in json.loads(found.stdout) if row["kind"] == KIND]
+
+    def notices(self):
+        rows = self.rows()
+        require(len(dict(rows)) == len(rows), f"more than one notice for a repo: {[name for name, _ in rows]}")
+        return dict(rows)
 
 
 def warnings(done):
@@ -213,13 +220,13 @@ def case_silent(work):
     require(f.status("03-third") == "pending", "the stage was not queued without launchctl")
 
 
-def listed(label, text):
+def listed(f, label, text):
     lines = [line for line in text.splitlines() if line.startswith("waiting: ")]
     require(len(lines) == 3, f"{label}: {len(lines)} waiting lines, not alpha, beta and omega: {lines}")
-    for name, words in (("alpha", ("pending 01-first",)), ("beta", ("pending 12-next", "in progress 11-running")),
-                        ("omega", ("unreadable",))):
+    for name, words in (("alpha", "pending 01-first"), ("omega", "state unreadable"),
+                        ("beta", "pending 13-sooner, 12-next; in progress 11-running, 14-paired")):
         line = next((line for line in lines if f"/{name}:" in line), "")
-        require(all(word in line for word in words), f"{label}: the line for {name} is {line!r}, without {words}")
+        require(line == f"waiting: {f.repos[name]}: {words}", f"{label}: the line for {name} is {line!r}, not {words!r}")
 
 
 def case_list(work):
@@ -227,7 +234,7 @@ def case_list(work):
     f.add()
     done = f.unload("--dry-run")
     require(done.returncode == 0, f"--dry-run exited {done.returncode}: {done.stderr[-200:]}")
-    listed("--dry-run", done.stdout)
+    listed(f, "--dry-run", done.stdout)
     require(not f.calls("bootout") and f.plist.exists() and not f.notices(), "--dry-run unloaded, removed or announced something")
     for name in ("alpha", "beta", "omega"):
         (f.repos[name] / "state/state.yaml").write_text("version: 1\ncurrent_stage: null\nstages: []\n")
@@ -237,11 +244,11 @@ def case_list(work):
 
 def announced(f, label):
     require(len(f.calls("bootout")) == 1 and f.calls("bootout")[0].endswith("/" + LABEL), f"{label}: calls {f.calls('bootout')}")
-    listed(f"{label}, before the unload", (f.fix / "out-at-bootout").read_text())
+    listed(f, f"{label}, before the unload", (f.fix / "out-at-bootout").read_text())
     require(not (f.fix / "notices-at-bootout").read_text(), f"{label}: announced before the tick was unloaded")
     found = f.notices()
     require(sorted(found) == ["alpha", "beta"], f"{label}: notices for {sorted(found)}, not alpha and beta")
-    for name, pending, running in (("alpha", ["01-first"], []), ("beta", ["12-next"], ["11-running"])):
+    for name, pending, running in (("alpha", ["01-first"], []), ("beta", ["13-sooner", "12-next"], ["11-running", "14-paired"])):
         row = found[name]
         require(row["pending"] == pending and row["in_progress"] == running, f"{label}: the notice for {name} is {row}")
         require(row.get("wake_action") is False, f"{label}: the notice for {name} claims an action wake")
@@ -272,6 +279,31 @@ def case_remove(work):
     require(f"PASS launchagent removed {LABEL}" in done.stdout, "uninstall-launchagent lost its result line")
 
 
+def case_late(work):
+    """A stage queued between the list and the unload saw a loaded tick."""
+    f = Fleet(work)
+    target = f.repo / "state/state.yaml"
+    (f.fix / "late").write_text(json.dumps(dict(version=1, current_stage=None, stages=[dict(id="04-late", status="pending")])) + "\n")
+    (f.fix / "late-target").symlink_to(target)
+    done = f.unload("--keep-plist")
+    require(done.returncode == 0, f"exited {done.returncode}: {done.stderr[-200:]}")
+    require("04-late" not in (f.fix / "out-at-bootout").read_text(), "fixture: the stage was queued before the list")
+    require(f.notices().get("alpha", {}).get("pending") == ["04-late"], "its repo has no notice that names it")
+    require(f"waiting: {f.repo}: pending 04-late" in done.stdout.splitlines(), f"the operator was not shown it: {done.stdout!r}")
+
+
+def case_again(work):
+    """Each unload is announced, also when two fall in the same second."""
+    f = Fleet(work)
+    (f.fix / "bin/date").write_text("#!/bin/sh\necho 2026-12-23T10:00:00Z\n")
+    (f.fix / "bin/date").chmod(0o755)
+    for turn in (1, 2):
+        done = f.unload("--keep-plist")
+        require(done.returncode == 0, f"unload {turn} exited {done.returncode}: {done.stderr[-200:]}")
+        names = [name for name, _ in f.rows()]
+        require(names == ["beta"] * turn, f"after unload {turn} the notices are for {names}")
+
+
 def case_refused(work):
     """Nothing was unloaded, so nothing is announced."""
     f = Fleet(work)
@@ -280,8 +312,11 @@ def case_refused(work):
     done = f.unload("--keep-plist")
     require(done.returncode == 1 and LABEL in done.stderr, f"a failed pause exited {done.returncode}: {done.stderr!r}")
     require("PASS" not in done.stdout and f.plist.exists() and not f.notices(), "a failed pause was reported, announced or removed the plist")
-    done = f.unload()
-    require(done.returncode == 0 and not f.plist.exists() and not f.notices(), "removing an unloaded agent failed or was announced")
+    for label, listing in (("launchctl refuses", LABEL), ("the tick is not loaded", "com.example.before")):
+        f.listing(listing)
+        f.plist.write_text("x")
+        done = f.unload()
+        require(done.returncode == 0 and not f.plist.exists() and not f.notices(), f"a plain uninstall when {label} failed, kept the plist or was announced")
 
 
 def case_repo(work):
