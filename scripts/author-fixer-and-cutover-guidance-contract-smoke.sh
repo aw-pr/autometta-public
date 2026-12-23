@@ -117,12 +117,16 @@ def superseding():
 def case_named_amendment():  # P-20261222-9b86
     where = "oracle, Superseding"
     rule(superseding(), where, r"\bworker\b", r"\bearlier card", r"\bnew card\b[^.]*\bnam|\bnam\w+\b[^.]*\bnew card\b|\bauthoris\w+\b[^.]*\bnew card\b",
-         r"\b(?:every|each) (?:change|assertion|row)\b", r"\bno others?\b|\bnothing else\b|\bclosed\b", r"\bold digest\b")
+         r"\b(?:every|each) (?:change|assertion|row)\b", r"\bno others?\b|\bnothing else\b|\bclosed\b", r"\bold digest\b",
+         r"\b(?:its|the|that card's|that) (?:frozen |contract )?test\b", r"\bold and new\b|\bbefore and after\b|\bold\b[^.]*\bexpect\w*\b[^.]*\bnew\b")
     rule(superseding(), where, r"\bowners\b[^.]*\bcase\b|\bcase\b[^.]*\bowners\b", r"\bnew digest\b", r"\bverifier\b[^.]*\bcompares?\b")
 
 
 def case_no_other_edit():  # P-20261222-9b86
     where = "oracle, Superseding"
+    front = " ".join(read(ORACLE).split("\n# ")[0].lower().split())
+    require(re.search(r"\bworker\b[^.]*\b(?:never|not)\b[^.]*\bown\b", front),
+            f"{ORACLE}: the description still bars a worker from every frozen block")
     silent(superseding(), where, r"^(?:a|the) worker never edits (?:the|a|any) frozen block\.$")
     rule(superseding(), where, r"\bworker\b[^.]*\b(?:never|not)\b[^.]*\bedits?\b[^.]*\bfrozen\b|\bworker\b[^.]*\bedits?\b[^.]*\bonly\b",
          r"\b(?:never|not)\b[^.]*\b(?:its|the new card's|this card's) own\b", r"\borchestrator\b")
@@ -137,10 +141,9 @@ def case_route_teardown():  # P-20261223-1afa
 def case_cutover_rehearsal():  # P-20261223-67e0
     where = "yolo, Deciding alone"
     text = section(YOLO, "Deciding alone")
-    rule(text, where, r"\bbuild clone\b", r"\b(?:each|every) landing\b", r"\blive\b[^.]*\bbranch\b|\bbranch\b[^.]*\blive\b",
-         r"\bgit merge --no-commit\b", r"\bthrowaway worktree\b")
-    rule(text, where, r"\bgit merge --no-commit\b", r"\bconflict\w*\b[^.]*\boperator\b|\boperator\b[^.]*\bconflict",
-         r"\b(?:never|not)\b[^.]*\b(?:resolve|commit)", r"\bfiles?\b")
+    rule(text, where, r"\bbuild clone\b", r"\b(?:each|every) landing\b", r"\blive\b[^.]*\bbranch\b|\bbranch\b[^.]*\blive\b", r"\bbefore the cutover\b")
+    rule(text, where, r"\bfetch\w*\b", r"\blive\b", r"\bgit merge\b[^.]*--no-commit\b", r"\bgit merge\b[^.]*--no-ff\b", r"\bdetached\b", r"\bthrowaway\b[^.]*\bworktree\b")
+    rule(text, where, r"\bconflict\w*\b[^.]*\boperator\b|\boperator\b[^.]*\bconflict", r"\b(?:never|not)\b[^.]*\b(?:resolve|commit)", r"\bfiles?\b")
 
 
 def instructions():
@@ -150,6 +153,7 @@ def instructions():
 def case_unreproduced_criterion():  # P-20261223-dc84
     rule(instructions(), FIXER, r"\b(?:every|each) failed criterion\b[^.]*\bown entry\b", r"\bcriteria\b",
          r"\b(?:not|never|cannot)\b[^.]*\breproduc|\breproduc\w*\b[^.]*\b(?:not|never|cannot)\b", r"\bred\b", r"\battempts\b[^.]*\bload\b|\bload\b[^.]*\battempts\b")
+    rule(instructions(), FIXER, r"\breproduc\w*\b[^.]*\bbefore editing\b", r"\b(?:if|unless|except|when|where)\b[^.]*\b(?:not|cannot|never)\b[^.]*\breproduc|\b(?:if|unless|except|when|where)\b[^.]*\breproduc\w*[^.]*\b(?:not|cannot|never|fails?)\b")
     rule(instructions(), FIXER, r"\breproduc", r"\bdispatch base\b", r"\bgreen\b", r"\bswe(?:pt|ep)\b")
 
 
