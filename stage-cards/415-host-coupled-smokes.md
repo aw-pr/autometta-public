@@ -101,3 +101,13 @@ Record revision, command, exit and the printed result line for each Check. The v
 ## Family-specific notes
 
 Everything runs offline against stub agents. Check 1 takes about a minute. No Check needs the process table or live credentials.
+
+## PROPOSED-AMENDMENT (not applied; needs the operator)
+
+Recorded 2026-12-23T17:31Z by the attending orchestration chat (yolo log 20261223T1424Z-autometta-batch, entry 25). Nothing in this card changes.
+
+Attempt 1 passed all nine Checks and the named oracle, and the required contract check refused the tree on one line: `scripts/verifier-route-matrix-smoke.sh` carries `AUTOMETTA-CONTRACT-NONE`, while `stage-cards/99-the-verifier-reaches-the-subscription.md` names that smoke as its Test file with a prose Assertions digest. Under the opt-out grammar of card 267 a prose value contradicts the marker, and the gate applies that rule to every changed file. Deliverable 4 requires a change to that smoke and the Constraints keep the marker, so no tree that meets this card passes the gate. The fixer disputed the failure and the referee upheld the dispute and parked it (`state/uat/415-host-coupled-smokes/referee/1/ruling.json`).
+
+Proposed, outside this card: correct the Assertions digest line of card 99 on `dev` to read `None (the smoke was never frozen; it carries the opt-out marker)`, with its prose kept on a line of its own, as in `state/uat/415-host-coupled-smokes/referee/1/proof/card-99-correction.diff`. Cards 97 and 32 have the same standing contradiction (`proof/standing-contradictions.tsv`) and could take the same correction. Then requeue this stage with a re-brief that applies the pinned attempt, `wip/415-host-coupled-smokes-attempt-1` at `2845a4b9c74097a781f4e18b38fcab1c0e857061`, as a patch.
+
+Not proposed: dropping Deliverable 4, or changing the gate.
