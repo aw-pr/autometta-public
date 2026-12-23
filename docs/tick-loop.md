@@ -79,14 +79,13 @@ launchd does not overlap fires of the same LaunchAgent job: if a fire is still
 running when the next one is scheduled, launchd waits for the first to exit.
 The loop's effective period is therefore `max(plist_interval, fire_duration)`,
 not the plist interval alone. Card 100 cut an idle six-repo bench fire from
-90s to 18s and the plist interval was set to 30s on the strength of that
-figure, but a live four-subscriber fire with one stage in flight measured a
-46s median on 2026-09-02 and 2026-09-06 -- the plist interval was never the
-binding constraint once real dispatch work entered the mix. A stage needs
-three to five fires to land, so the loop's own latency is `fire_duration ×
-(3..5)`, not `plist_interval × (3..5)`. Cutting fire duration is the only
-lever that moves this number; cutting the plist interval below the fire
-duration does nothing.
+90s to 18s. The installer defaults to an interval of 300 seconds. A live
+four-subscriber fire with one stage in flight measured a median of 46 seconds on
+2026-09-02 and 2026-09-06. The longer of the two terms sets the period, so at
+the default interval the latency can be reduced by shortening the interval.
+Once the interval is shorter than the fire duration, only a faster fire
+helps. A stage needs three to five fires to land, so the loop's own latency
+is `effective_period × (3..5)`.
 
 ### Profiling a fire (card 114)
 
@@ -223,10 +222,26 @@ checks still apply. An operator choice for a repo that would rather spend a
 window faster than wait out serial order.
 An unreadable or invalid value falls back to `family`: pairing is the widening
 option, so a misconfiguration must never be what turns it on.
-Missing claims produce no pairing decision or pairing log. Overlap, a repeated
-worker family, or thin headroom is logged as an explicit refusal. The ordinary
-provider-window and `budget_gate_dispatch` checks still guard the second worker
-spawn individually.
+Missing claims produce no pairing decision or pairing log, except for the
+dependency graph refusal, which is checked before claims during dispatch.
+Queueing a dependant that makes two adjacent roots serial prints a notice
+naming the pair and the new card if the roots have disjoint claims that pass
+the serial-only rule and neither declares serial dispatch. Worker
+alternation, quota, budget and holds are judged at dispatch. When the tick
+tries a claimed pair, a refusal names the pair and the gate that held it.
+The ordinary provider-window and `budget_gate_dispatch` checks still guard
+the second worker spawn individually.
+
+If the tick consumes a verifier verdict without having tried the claimed
+pair, it logs `pipeline pair HEAD + TAIL not attempted: the verifier for HEAD ended before any tick found it running`.
+If the cards' graph membership, serial declaration, overlapping claims or
+serial-only paths rule out pairing, it logs that refusal instead. The earlier
+attempt record in `state/pipeline-attempt.json` identifies the head, the
+adjacent pending neighbour and the head worker's `started_at`. Later fires
+and replacement verifiers within that worker run count as the same attempt.
+Redispatch of the head after a requeue, or a change of neighbour, gives a new
+attempt. A pair already tried or formed does not receive a missed-attempt
+line at verdict consumption.
 
 Cards declaring `depends_on`, and roots named by such cards, never form a
 pipeline pair, ready siblings aside. Before both ordinary pending selection and this refusal, the
@@ -483,10 +498,10 @@ The tick terminates the recorded worker wrapper and every descendant with TERM, 
 
 The next tick respects `consecutive_failure_cap` and halts the loop if exceeded.
 
-**Automatic retry.** After the budget, halt and pause checks, the tick retries a `stalled` worker once if its pid is absent or dead and neither `state/envelopes/<id>.json` nor `state/handoffs/<id>.json` exists. An empty stall marker qualifies; `dispatch_configuration_fault:*`, `run_worktree_failed`, `dispatch_base_tip_unresolved`, `card_missing`, `verifier_content_refusal` and `verifier_changed_tree` do not. It first calls `preserve_failed_work`, aborting on preservation failure, then `requeue-stage.sh --keep-budget` and records `auto_retries: 1` (absent means 0). This leaves budget and failure counters untouched; the pending stage still passes every ordinary dispatch gate, including quota reserve and schedule stop. An operator requeue resets `auto_retries` to 0. Before a mechanical retry, the tick checks card metadata `Recovery attempt` against `Recovery attempts` (attempt 1 of 10 when both fields are absent); exhausted or malformed explicit values hold the retry. The orchestration chat advances the recorded attempt when authorising a repaired dispatch. This per-attempt field is not the recovery allowance: the standard policy records ten total worker attempts on the card, including mechanical retries, and preserves that count across requeues. A verifier FAIL on implementation criteria is repaired inside the tick's bounded [fix loop](#fix-loop) rather than restarted blindly; what the loop leaves is diagnosed and repaired by the orchestration chat on failure hooks, under existing limits. A second death, worker FAIL, verifier failure, deterministic fault or halt stays in its alert status and goes to the escalation folder for a decision.
+**Automatic retry.** After the budget, halt and pause checks, the tick retries a `stalled` worker once if its pid is absent or dead and neither `state/envelopes/<id>.json` nor `state/handoffs/<id>.json` exists. An empty stall marker qualifies; `dispatch_configuration_fault:*`, `run_worktree_failed`, `dispatch_base_tip_unresolved`, `card_missing`, `verifier_content_refusal`, `verifier_changed_tree` and `heartbeat_spend_kill` do not. It first calls `preserve_failed_work`, aborting on preservation failure, then `requeue-stage.sh --keep-budget` and records `auto_retries: 1` (absent means 0). This leaves budget and failure counters untouched; the pending stage still passes every ordinary dispatch gate, including quota reserve and schedule stop. An operator requeue resets `auto_retries` to 0. Before a mechanical retry, the tick checks card metadata `Recovery attempt` against `Recovery attempts` (attempt 1 of 10 when both fields are absent); exhausted or malformed explicit values hold the retry. The orchestration chat advances the recorded attempt when authorising a repaired dispatch. This per-attempt field is not the recovery allowance: the standard policy records ten total worker attempts on the card, including mechanical retries, and preserves that count across requeues. A verifier FAIL on implementation criteria is repaired inside the tick's bounded [fix loop](#fix-loop) rather than restarted blindly; what the loop leaves is diagnosed and repaired by the orchestration chat on failure hooks, under existing limits. A second death, worker FAIL, verifier failure, deterministic fault or halt stays in its alert status and goes to the escalation folder for a decision.
 
 **Provider-limit refusal.** A worker that exits with no envelope and a log matching a provider limit pattern is treated as an instant refusal, rewound to `pending` with nothing counted, only if the log was last written within `USAGE_LIMIT_INSTANT_SECONDS` (60) of `started_at`. A later exit has its work pinned on `wip/<stage>-attempt-N` before the stage is rewound, and after `USAGE_LIMIT_MAX_REWINDS` (2) such rewinds the exit takes the ordinary missing-envelope path. See [gotcha 23](./lessons.md#headless-gotcha-23-a-limit-match-mid-run-rewound-the-stage-and-lost-the-work) for the account.
-For a worker or verifier refusal, the tick pauses the repo until the reset in the refusal line. If it cannot parse a time, it takes the earliest future `resets_at` among that provider's exhausted windows in the tick's fresh quota reading. Either deadline is capped at six hours. If neither source gives a usable time, the tick pauses for one hour. The tick log records which source it used.
+An instant verifier refusal returns the verifier attempt reserved at spawn. For a worker or verifier refusal, the tick pauses the repo until the reset in the refusal line. If it cannot parse a time, it takes the earliest future `resets_at` among that provider's exhausted windows in the tick's fresh quota reading. Either deadline is capped at six hours. If neither source gives a usable time, the tick pauses for one hour. The tick log records which source it used.
 
 **Verifier stall.** The same wall-clock rule and process-tree termination apply. A verifier process that has not written its output file within its declared budget plus grace is terminated before the stage is marked stalled. The transcript API-error rule applies only to Claude workers. A verifier that exits without its artefact is re-dispatched until the stage's `verifier_attempts` reaches the cap, then the stage is marked `stalled`. The default cap is 3. A stage record may carry an approved `verifier_attempt_cap` (an integer from 1 to 1000) only together with a non-empty `verifier_attempt_cap_reason`; an invalid cap or a missing reason means no dispatch, and the tick logs `invalid verifier attempt cap for <stage>; no dispatch`.
 

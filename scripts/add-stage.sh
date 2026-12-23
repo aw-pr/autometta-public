@@ -119,6 +119,36 @@ validate_dependency_graph() {
   fi
 }
 
+# Inspect the queue before the new dependant is appended. A notice is
+# informational, so use a subshell and the same claim rules as the tick.
+notice_serial_pairs() (
+  local repo_root="$1" state_path="$2" stage_id="$3" depends_on_json="$4"
+  local pairs head tail head_claims tail_claims
+  pairs="$(yq -o=json '.' "$state_path" | jq -r --argjson depends "$depends_on_json" '
+    .stages as $rows
+    | [$rows[] | (.depends_on // [])[]] as $prerequisites
+    | range(0; ($rows | length) - 1) as $i
+    | $rows[$i] as $h | $rows[$i + 1] as $t
+    | select(($h.status == "pending" or $h.status == "in_progress") and $t.status == "pending")
+    | select(($h.path_claims // [] | length) > 0 and ($t.path_claims // [] | length) > 0)
+    | select(($h.depends_on // [] | length) == 0 and ($t.depends_on // [] | length) == 0)
+    | select(($prerequisites | index($h.id)) == null and ($prerequisites | index($t.id)) == null)
+    | select(($depends | index($h.id)) != null or ($depends | index($t.id)) != null)
+    | [$h.id, $t.id, ($h.path_claims | tojson), ($t.path_claims | tojson)] | @tsv')" || return 0
+  [[ -n "$pairs" ]] || return 0
+  source "$script_dir/tick.sh" || return 0
+  while IFS=$'\t' read -r head tail head_claims tail_claims; do
+    if pipeline_stage_declares_serial "$repo_root" "$state_path" "$head" "" ||
+       pipeline_stage_declares_serial "$repo_root" "$state_path" "$tail" "" ||
+       pipeline_claims_overlap "$head_claims" "$tail_claims" ||
+       pipeline_claims_require_serial "$head_claims" head ||
+       pipeline_claims_require_serial "$tail_claims" tail; then
+      continue
+    fi
+    printf 'queueing %s means pipeline pair %s + %s will run serially\n' "$stage_id" "$head" "$tail"
+  done <<<"$pairs"
+)
+
 extract_stage_id() {
   local card_path="$1"
   local base
@@ -211,7 +241,7 @@ main() {
   fi
 
   local stage_id worker_identity verifier_identity gate_type gate_stage_id gate_json path_claims_json path_claims_state_json depends_on_json dispatch_line landing_action exists_count run_id candidate_json
-  local queued_card_sha256 queued_assertions_digest
+  local queued_card_sha256 queued_assertions_digest serial_pair_notices=""
   stage_id="$(extract_stage_id "$stage_card_path")"
   queued_assertions_digest="$(validate_contract_test "$stage_card_path")"
   queued_card_sha256="$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' <"$stage_card_path")"
@@ -304,6 +334,7 @@ main() {
       + (if ($depends_on | length) > 0 then {depends_on:$depends_on} else {} end)')"
   if [[ "$(jq 'length' <<<"$depends_on_json")" != "0" ]]; then
     validate_dependency_graph "$repo_root" "$state_path" "$candidate_json"
+    serial_pair_notices="$(notice_serial_pairs "$repo_root" "$state_path" "$stage_id" "$depends_on_json")" || serial_pair_notices=""
   fi
 
   # A run remains current while any of its stages are pending or in progress.
@@ -341,6 +372,9 @@ main() {
       + (if strenv(LANDING_ACTION) != "" then {"landing_action": "queue-successor"} else {} end)
       + ((strenv(DEPENDS_ON_JSON) | from_json) as $depends
          | if ($depends | length) > 0 then {"depends_on": $depends} else {} end))]' "$state_path"
+  if [[ -n "$serial_pair_notices" ]]; then
+    log_msg "$serial_pair_notices" || true
+  fi
   if ! fresh_card_test "$repo_root" "$stage_card_path" "$stage_id" 2>/dev/null; then
     log_msg "WARN card-test: ${stage_id} has no fresh passing receipt"
   fi

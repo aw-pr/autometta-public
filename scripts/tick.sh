@@ -1819,6 +1819,34 @@ pipeline_adjacent_pending_stage() {
       end'
 }
 
+# A verifier retry belongs to the same worker run. The neighbour and the
+# worker start time distinguish a different pairing opportunity.
+pipeline_attempt_key() {
+  local state_yaml="$1" head="$2" tail="$3"
+  state_json "$state_yaml" | jq -ce --arg h "$head" --arg t "$tail" '
+    .stages[] | select(.id == $h and .status == "in_progress")
+    | select((.started_at // "") != "")
+    | {head:$h, tail:$t, started_at:.started_at}'
+}
+
+pipeline_record_attempt() {
+  local repo_root="$1" state_yaml="$2" head="$3" tail="$4" key path
+  key="$(pipeline_attempt_key "$state_yaml" "$head" "$tail")" || return 0
+  path="$repo_root/state/pipeline-attempt.json"
+  if [[ -f "$path" && "$(cat "$path")" == "$key" ]]; then
+    return 0
+  fi
+  printf '%s\n' "$key" >"$path.tmp.$$" && mv -f "$path.tmp.$$" "$path"
+}
+
+pipeline_pair_has_claims() {
+  local state_yaml="$1" head="$2" tail="$3"
+  [[ -n "$tail" ]] || return 1
+  state_json "$state_yaml" | jq -e --arg h "$head" --arg t "$tail" '
+    [.stages[] | select(.id == $h or .id == $t)
+     | select((.path_claims // []) | length > 0)] | length == 2' >/dev/null
+}
+
 # Short verifiers can finish before the next heartbeat. Publish demand once
 # at launch, leaving all admission decisions to the next locked tick.
 request_overlap_scan() {
@@ -2135,21 +2163,10 @@ pipeline_ready_siblings() {
     ' >/dev/null
 }
 
-pipeline_try_dispatch_tail() {
-  local repo_root="$1" state_yaml="$2" head_stage="$3" manifest_path="$4"
-  local tail_stage head_claims tail_claims head_failures tail_failures head_causes tail_causes
-  local head_worker tail_worker head_family tail_family
-  local base_branch graph_report='' graph_rc=0 head_graph_member tail_graph_member sibling_pair=false
-  local pair_tail head_link head_verifier_pid
-
-  [[ -z "$(fix_loop_stage "$state_yaml")" ]] || return 1
-  pair_tail="$(state_json "$state_yaml" | jq -r '.pipeline_pair.tail // empty')" || return 1
-  [[ -z "$pair_tail" || "$pair_tail" == "$head_stage" ]] || return 1
-  tail_stage="$(pipeline_adjacent_pending_stage "$state_yaml" "$head_stage")"
-  [[ -n "$tail_stage" ]] || return 1
-  [[ -z "$(stacked_active_dependant "$state_yaml")" ]] || return 1
-  base_branch="$(resolve_base_branch "$repo_root" "$manifest_path")"
-  [[ -n "$base_branch" ]] || { log "pipeline pair ${head_stage} + ${tail_stage} refused: base branch unresolved"; return 1; }
+# Print the admission kind, or log the graph's existing refusal.
+pipeline_graph_kind() {
+  local repo_root="$1" state_yaml="$2" head_stage="$3" tail_stage="$4" base_branch="$5"
+  local graph_report='' graph_rc=0 head_graph_member tail_graph_member
   graph_report="$(dependency_graph_report "$repo_root" "$state_yaml" "$base_branch")" || graph_rc=$?
   if (( graph_rc == 0 || graph_rc == 2 )); then
     head_graph_member="$(jq -r --arg id "$head_stage" '[.stages[] | select(.id == $id)][0].graph_member // false' <<<"$graph_report")"
@@ -2159,7 +2176,8 @@ pipeline_try_dispatch_tail() {
         log "pipeline pair ${head_stage} + ${tail_stage} refused: dependency graph member (${head_graph_member}/${tail_graph_member}) is not an eligible ready-sibling pair"
         return 1
       fi
-      sibling_pair=true
+      printf 'siblings\n'
+      return 0
     fi
   elif state_json "$state_yaml" | jq -e --arg head "$head_stage" --arg tail "$tail_stage" \
       '([.stages[] | .depends_on? // []] | flatten) as $prerequisites
@@ -2170,13 +2188,11 @@ pipeline_try_dispatch_tail() {
     log "pipeline pair ${head_stage} + ${tail_stage} refused: dependency graph inspection unavailable"
     return 1
   fi
-  head_claims="$(state_json "$state_yaml" | jq -c --arg id "$head_stage" \
-    '[.stages[] | select(.id == $id)][0].path_claims // []')"
-  tail_claims="$(state_json "$state_yaml" | jq -c --arg id "$tail_stage" \
-    '[.stages[] | select(.id == $id)][0].path_claims // []')"
+  printf 'roots\n'
+}
 
-  # No claims means serial by default and, deliberately, no pairing log.
-  [[ "$(jq 'length' <<<"$head_claims")" != "0" && "$(jq 'length' <<<"$tail_claims")" != "0" ]] || return 1
+pipeline_serial_dispatch_allowed() {
+  local repo_root="$1" state_yaml="$2" head_stage="$3" tail_stage="$4" manifest_path="$5"
   if pipeline_stage_declares_serial "$repo_root" "$state_yaml" "$head_stage" "$manifest_path"; then
     log "pipeline pair ${head_stage} + ${tail_stage} refused: head ${head_stage} declares serial dispatch"
     return 1
@@ -2185,6 +2201,92 @@ pipeline_try_dispatch_tail() {
     log "pipeline pair ${head_stage} + ${tail_stage} refused: tail ${tail_stage} declares serial dispatch"
     return 1
   fi
+  return 0
+}
+
+pipeline_claimed_paths_allowed() {
+  local head_stage="$1" tail_stage="$2" head_claims="$3" tail_claims="$4"
+  if pipeline_claims_overlap "$head_claims" "$tail_claims"; then
+    log "pipeline pair ${head_stage} + ${tail_stage} refused: path claims overlap"
+    return 1
+  fi
+  if pipeline_claims_require_serial "$head_claims" head \
+     || pipeline_claims_require_serial "$tail_claims" tail; then
+    log "pipeline pair ${head_stage} + ${tail_stage} refused: tick.sh and scripts/lib claims are serial-only"
+    return 1
+  fi
+  return 0
+}
+
+pipeline_report_untried_pair() {
+  local repo_root="$1" state_yaml="$2" head_stage="$3" manifest_path="$4"
+  local tail_stage key path base_branch head_claims tail_claims
+  tail_stage="$(pipeline_adjacent_pending_stage "$state_yaml" "$head_stage")" || return 0
+  pipeline_pair_has_claims "$state_yaml" "$head_stage" "$tail_stage" || return 0
+  key="$(pipeline_attempt_key "$state_yaml" "$head_stage" "$tail_stage")" || return 0
+  path="$repo_root/state/pipeline-attempt.json"
+  if [[ -f "$path" ]]; then
+    local recorded
+    recorded="$(cat "$path")" || return 0
+    [[ "$recorded" != "$key" ]] || return 0
+  fi
+  # A formed pair may predate the attempt record.
+  if state_json "$state_yaml" | jq -e --arg h "$head_stage" --arg t "$tail_stage" \
+      '.pipeline_pair.head == $h and .pipeline_pair.tail == $t' >/dev/null; then
+    return 0
+  fi
+  base_branch="$(resolve_base_branch "$repo_root" "$manifest_path")" || return 0
+  [[ -n "$base_branch" ]] || return 0
+  pipeline_graph_kind "$repo_root" "$state_yaml" "$head_stage" "$tail_stage" "$base_branch" >/dev/null || return 0
+  pipeline_serial_dispatch_allowed "$repo_root" "$state_yaml" "$head_stage" "$tail_stage" "$manifest_path" || return 0
+  head_claims="$(state_json "$state_yaml" | jq -c --arg id "$head_stage" \
+    '[.stages[] | select(.id == $id)][0].path_claims // []')" || return 0
+  tail_claims="$(state_json "$state_yaml" | jq -c --arg id "$tail_stage" \
+    '[.stages[] | select(.id == $id)][0].path_claims // []')" || return 0
+  pipeline_claimed_paths_allowed "$head_stage" "$tail_stage" "$head_claims" "$tail_claims" || return 0
+  log "pipeline pair ${head_stage} + ${tail_stage} not attempted: the verifier for ${head_stage} ended before any tick found it running"
+}
+
+pipeline_try_dispatch_tail() {
+  local repo_root="$1" state_yaml="$2" head_stage="$3" manifest_path="$4"
+  local tail_stage head_claims tail_claims head_failures tail_failures head_causes tail_causes
+  local head_worker tail_worker head_family tail_family
+  local base_branch graph_kind sibling_pair=false
+  local pair_tail head_link head_verifier_pid loop_stage stacked_stage
+
+  tail_stage="$(pipeline_adjacent_pending_stage "$state_yaml" "$head_stage")"
+  if [[ -n "$tail_stage" ]]; then
+    pipeline_record_attempt "$repo_root" "$state_yaml" "$head_stage" "$tail_stage" || true
+  fi
+  loop_stage="$(fix_loop_stage "$state_yaml")"
+  if [[ -n "$loop_stage" ]]; then
+    if pipeline_pair_has_claims "$state_yaml" "$head_stage" "$tail_stage"; then
+      log "pipeline pair ${head_stage} + ${tail_stage} refused: a fix loop is open on ${loop_stage}" || true
+    fi
+    return 1
+  fi
+  pair_tail="$(state_json "$state_yaml" | jq -r '.pipeline_pair.tail // empty')" || return 1
+  [[ -z "$pair_tail" || "$pair_tail" == "$head_stage" ]] || return 1
+  [[ -n "$tail_stage" ]] || return 1
+  stacked_stage="$(stacked_active_dependant "$state_yaml")"
+  if [[ -n "$stacked_stage" ]]; then
+    if pipeline_pair_has_claims "$state_yaml" "$head_stage" "$tail_stage"; then
+      log "pipeline pair ${head_stage} + ${tail_stage} refused: stacked card ${stacked_stage} is already running" || true
+    fi
+    return 1
+  fi
+  base_branch="$(resolve_base_branch "$repo_root" "$manifest_path")"
+  [[ -n "$base_branch" ]] || { log "pipeline pair ${head_stage} + ${tail_stage} refused: base branch unresolved"; return 1; }
+  graph_kind="$(pipeline_graph_kind "$repo_root" "$state_yaml" "$head_stage" "$tail_stage" "$base_branch")" || return 1
+  [[ "$graph_kind" != siblings ]] || sibling_pair=true
+  head_claims="$(state_json "$state_yaml" | jq -c --arg id "$head_stage" \
+    '[.stages[] | select(.id == $id)][0].path_claims // []')"
+  tail_claims="$(state_json "$state_yaml" | jq -c --arg id "$tail_stage" \
+    '[.stages[] | select(.id == $id)][0].path_claims // []')"
+
+  # No claims means serial by default and, deliberately, no pairing log.
+  [[ "$(jq 'length' <<<"$head_claims")" != "0" && "$(jq 'length' <<<"$tail_claims")" != "0" ]] || return 1
+  pipeline_serial_dispatch_allowed "$repo_root" "$state_yaml" "$head_stage" "$tail_stage" "$manifest_path" || return 1
   if [[ -n "$pair_tail" ]]; then
     head_link="$(state_json "$state_yaml" | jq -r --arg id "$head_stage" \
       '[.stages[] | select(.id == $id)][0].lands_after // empty')" || return 1
@@ -2198,9 +2300,15 @@ pipeline_try_dispatch_tail() {
     fi
     head_verifier_pid="$(state_json "$state_yaml" | jq -r --arg id "$head_stage" \
       '[.stages[] | select(.id == $id)][0].verifier_pid // empty')" || return 1
-    [[ -n "$head_verifier_pid" ]] && kill -0 "$head_verifier_pid" 2>/dev/null || return 1
+    if [[ -z "$head_verifier_pid" ]] || ! kill -0 "$head_verifier_pid" 2>/dev/null; then
+      log "pipeline pair ${head_stage} + ${tail_stage} refused: head ${head_stage} has no running verifier" || true
+      return 1
+    fi
   fi
-  operator_hold_dispatch_gate "$repo_root" "$tail_stage" || return 1
+  if ! operator_hold_dispatch_gate "$repo_root" "$tail_stage"; then
+    log "pipeline pair ${head_stage} + ${tail_stage} refused: operator hold in force" || true
+    return 1
+  fi
   pipeline_pairing_disabled_refresh "$state_yaml" || true
   head_failures="$(state_json "$state_yaml" | jq -r --arg id "$head_stage" \
     '[.stages[] | select(.id == $id)][0].pairing_failures // 0')"
@@ -2222,15 +2330,7 @@ pipeline_try_dispatch_tail() {
     log "pipeline pair ${head_stage} + ${tail_stage} refused: tail dispatch gate is not met"
     return 1
   fi
-  if pipeline_claims_overlap "$head_claims" "$tail_claims"; then
-    log "pipeline pair ${head_stage} + ${tail_stage} refused: path claims overlap"
-    return 1
-  fi
-  if pipeline_claims_require_serial "$head_claims" head \
-     || pipeline_claims_require_serial "$tail_claims" tail; then
-    log "pipeline pair ${head_stage} + ${tail_stage} refused: tick.sh and scripts/lib claims are serial-only"
-    return 1
-  fi
+  pipeline_claimed_paths_allowed "$head_stage" "$tail_stage" "$head_claims" "$tail_claims" || return 1
 
   local head_dispatch_tip tail_base_tip
   head_dispatch_tip="$(state_json "$state_yaml" | jq -r --arg id "$head_stage" \
@@ -2299,10 +2399,14 @@ pipeline_try_dispatch_tail() {
     log "dispatch deferred: network preflight failed (${NETWORK_PREFLIGHT_REASON}); pipeline pair ${head_stage} + ${tail_stage} not formed"
     return 1
   fi
-  worker_admission_routes_ok "$repo_root" "$tail_stage" "$card_path" || return 1
+  if ! worker_admission_routes_ok "$repo_root" "$tail_stage" "$card_path"; then
+    log "pipeline pair ${head_stage} + ${tail_stage} refused: route preflight failed for ${tail_stage}" || true
+    return 1
+  fi
   base_tip="$(git -C "$repo_root" rev-parse "refs/heads/${base_branch}" 2>/dev/null || true)"
   work_dir="$(ensure_run_worktree "$repo_root" "$tail_stage" "$base_branch" "$card_path")" || worktree_rc=$?
   if (( worktree_rc == 2 )); then
+    log "pipeline pair ${head_stage} + ${tail_stage} refused: run worktree for ${tail_stage} is not ready" || true
     return 1
   fi
   if (( worktree_rc != 0 )) || [[ -z "$work_dir" ]]; then
@@ -5850,6 +5954,7 @@ consume_verifier_artefact() {
   if [[ "$paused" != true ]]; then
     costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
   fi
+  pipeline_report_untried_pair "$repo_root" "$state_yaml" "$stage_id" "$manifest_path" || true
   settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result" "$operator_criteria" "$paused"
 }
 
