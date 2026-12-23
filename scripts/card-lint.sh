@@ -633,12 +633,23 @@ def family(identity):
     return None
 
 
-def contract_test_finding(test_file, declared, root, card_relative):
+def contract_test_finding(test_file, declared, root, card_relative, authored):
     if test_file is None:
         return None
     test_path = os.path.join(root, test_file)
     if not os.path.isfile(test_path):
         return f"add the named contract test '{test_file}' or change Test file to its existing path"
+
+    if (re.fullmatch(r"\d{4}-\d{2}-\d{2}", authored) and authored >= "2026-12-24"
+            and re.fullmatch(r"scripts/[^/]+-smoke\.sh", test_file)):
+        indexed = subprocess.run(
+            ["git", "--literal-pathspecs", "-C", root, "ls-files", "--stage", "-z", "--", test_file],
+            capture_output=True, text=True,
+        )
+        if not os.access(test_path, os.X_OK) or any(
+            entry.startswith("100644 ") for entry in indexed.stdout.split("\0")
+        ):
+            return f"run chmod +x {shlex.quote(test_file)} and commit the mode with the card"
 
     with open(test_path, encoding="utf-8") as handle:
         test_text = handle.read()
@@ -1168,7 +1179,7 @@ def lint_card(argument):
     declaration = subprocess.run([gate, "--read-declaration", card_path], capture_output=True, text=True)
     if declaration.returncode == 0:
         test_file, declared = json.loads(declaration.stdout)
-        contract_finding = contract_test_finding(test_file, declared, root, card_relative)
+        contract_finding = contract_test_finding(test_file, declared, root, card_relative, authored)
     else:
         contract_finding = declaration.stderr.strip()
     if contract_finding is not None:

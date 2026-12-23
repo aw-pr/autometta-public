@@ -145,8 +145,6 @@ done < <(sort_subscribers)
 
 mkdir -p "$formula_dir"
 
-chmod +x "$autometta_root"/scripts/*.sh
-
 printf '%s\n' "$version" > "$autometta_root/VERSION"
 
 tar \
