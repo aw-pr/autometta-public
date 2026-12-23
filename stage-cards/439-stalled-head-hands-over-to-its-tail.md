@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/439-stalled-head-hands-over-to-its-tail
-- **Source:** Weekly backlog, 23 December 2026. Approved on 22 December 2026 under the operator's words "Approve non-policy, report after (Recommended)", and again on 23 December 2026 in "yes to the ten frozen blocks and 391 and approced all you list".
+- **Source:** Weekly backlog, 23 December 2026. Approved on 22 December 2026 under the operator's words "Approve non-policy, report after (Recommended)". That approval covers the behaviour. The amendment below is asked separately.
 - **Proposal:** P-20261219-fd56
 - **Capabilities:** orchestration
 - **Dispatch:** serial
@@ -21,7 +21,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 for a small change at two named places in the tick. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
-- **Open decisions:** none
+- **Open decisions:** May card 340's frozen test change the one assertion set out under Amendment? Recommended: yes, as written here.
 - **Cold read:** pending, parent
 
 ## Surfacing concern
@@ -45,20 +45,33 @@ Do not read anything else unless you need to; keep your context lean.
 ## Deliverables
 
 1. `scripts/tick.sh`: both paths resolve the pair after the fault is recorded.
-2. `scripts/rolling-pipeline-chain-contract-smoke.sh`: this card authorises one amendment to card 340's frozen block. In `case_guard_after_fault`, replace the last assertion before `assert_peak`, the one on `held_lines 03-c 02-b`, with these two lines:
+2. `scripts/rolling-pipeline-chain-contract-smoke.sh`: the amendment below, and nothing else in the block.
+3. `stage-cards/340-rolling-pipeline-chain.md`: set the `Assertions digest` line to the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line, and this text word for word:
+
+```text
+Card 439 (P-20261219-fd56), which quotes the operator's approval of this amendment, makes the change this card left under Out of scope: a head stopped by a dispatch fault hands the current stage to its tail. In `guard-after-fault` the last assertion wanted one log line per fire naming 03-c behind `pipeline tail 02-b`, which the tick writes only while no stage is current. It now wants 02-b to be the current stage. The case still proves that no 03-c worker starts and that 03-c does not become current. Nothing else in the block changes, and `guard-consumed-head` still proves the log line. Criterion 5 and the Oracle proof above describe the assertion as it was.
+
+Digest before: `sha256:d6bd1597355c7a1210ee32e171fe860dab38c0ad68163823a9b3e26dec7e0837`. Digest after: `sha256:3ac9b1ced64f52beb5d184e6a2dfa1068e41d03f6ecf6357618a9cd94516c361`.
+```
+
+### Amendment
+
+| Item | Value |
+| --- | --- |
+| Earlier card and test | Card 340, `scripts/rolling-pipeline-chain-contract-smoke.sh` |
+| Digest before | `sha256:d6bd1597355c7a1210ee32e171fe860dab38c0ad68163823a9b3e26dec7e0837` |
+| Digest after | `sha256:3ac9b1ced64f52beb5d184e6a2dfa1068e41d03f6ecf6357618a9cd94516c361` |
+| Moves | `case_guard_after_fault`, last assertion before `assert_peak`. Old: two log lines say 03-c is held behind pipeline tail 02-b. New: 02-b is the current stage |
+| Carried forward | Every other assertion, in this case and in the other thirteen |
+
+The assertion on `held_lines 03-c 02-b` becomes these two lines:
 
 ```text
   [[ "$(top .current_stage)" == 02-b ]] \
     || die "criterion 5 (after a fault): the stopped head did not hand over to 02-b (current stage '$(top .current_stage)')"
 ```
 
-3. `stage-cards/340-rolling-pipeline-chain.md`: set the `Assertions digest` line to the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line, and this text word for word:
-
-```text
-Card 439 (P-20261219-fd56, approved on 22 December 2026 under the operator's words "Approve non-policy, report after (Recommended)", and again on 23 December 2026 in "yes to the ten frozen blocks and 391 and approced all you list"). It makes the change this card left under Out of scope: a head stopped by a dispatch fault hands the current stage to its tail. In `guard-after-fault` the last assertion wanted one log line per fire naming 03-c behind `pipeline tail 02-b`, which the tick writes only while no stage is current. It now wants 02-b to be the current stage. The case still proves that no 03-c worker starts and that 03-c does not become current. Nothing else in the block changes, and `guard-consumed-head` still proves the log line. Criterion 5 and the Oracle proof above describe the assertion as it was.
-
-Digest before: `sha256:d6bd1597355c7a1210ee32e171fe860dab38c0ad68163823a9b3e26dec7e0837`. Digest after: `sha256:3ac9b1ced64f52beb5d184e6a2dfa1068e41d03f6ecf6357618a9cd94516c361`.
-```
+### What happens to the pair
 
 | What stopped | Current stage after the fire | Pair record |
 | --- | --- | --- |
@@ -72,6 +85,7 @@ Digest before: `sha256:d6bd1597355c7a1210ee32e171fe860dab38c0ad68163823a9b3e26de
 
 - The pair is resolved once per fault: one tick-log line says that it dropped to serial.
 - The repo still halts as `dispatch-configuration-fault`, and nothing moves until the operator resets it. The stopped stage is not started again, and no attempt or failure count changes.
+- Dispatch this card only from a base that carries card 432. Until then the worker prompt forbids any edit to a frozen block.
 - Nothing else in card 340's frozen block changes, and nothing in card 340 but the digest line and the new note.
 - Card 407 changes how an open fix loop waits for its tail. It does not touch these two paths, because a stage in an open loop keeps its place. Leave its rules alone.
 
@@ -108,7 +122,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/stalled-head-hands-over-contract-smoke.sh`
-- **Assertions digest:** `sha256:1806987770569711dabcf95f5e7ffb6a6a88e5ab1d7f7075f4ef3b7d0c4ad61f`
+- **Assertions digest:** `sha256:5bab01be7010e9913ced32be716df1df9b396a3c82f6d582eeb66be69fd11c84`
 - **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites 390, 407, 408, 409, 391 and 435. First failing assertion: `lost_verdict: a verifier that ended without a verdict: the stopped head did not hand over: current stage '', 02-b in_progress`. `refused_start`, `stopped_tail` and `owners` are red as well; the two controls pass. All six cases pass on a disposable stand-in that adds one call to each path and carries the amendment. Eleven altered stand-ins each turned their named case red. With the stand-in, card 340's `guard-after-fault` fails in its old form and passes as amended. Neighbouring smokes are compared between base and stand-in before queueing. Logs are author scratch, not committed.
 - **Residual risk:** The agents are stand-ins, and `refused_start` clears the head's verifier PID by hand to reach the second path. A stacked dependant was already handed over on these paths and is covered by `scripts/stacked-start-contract-smoke.sh` only. The stopped head's work stays in its run worktree, unpinned, as today.
 - **Preparation receipt:** Harness card. Seats checked, the callers of the dispatch-fault halt closed over, collision with card 407 read, base red and stand-in green recorded. Usage recorded by the parent.
