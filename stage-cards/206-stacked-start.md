@@ -176,7 +176,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/stacked-start-contract-smoke.sh`
-- **Assertions digest:** `sha256:d3c6b131b65cd50af8a21b4fef50193b35036dec397024a5bfc4201cb93a4d7a`
+- **Assertions digest:** `sha256:9ac50d5dbf212a62adbd85afdcaa1edf21461f467e9399fc2f225de300fa5962`
 - **Oracle proof:** Red at 0f61f04 (199 and 199a landed): exit 1 in 53 seconds, first failing `adm-ok`, because `scripts/add-stage.sh` refuses a dependency card declared `stacked` and the tick has no stacked start; 20 of 24 cases fail for that reason, and the four regression cases pass. The same run in a Codex workspace-write seat (the worker's) gave exit 1 in 40 seconds with the identical first line and no sandbox denial. No reference implementation was built, so no case has been seen to pass after the change; the `premises` case shows the recorders trip on today's pipeline release paths, so the assertions have teeth.
 
 ## Out of scope
@@ -220,3 +220,9 @@ The amended smoke exits 0 in full at `69c2a725`, before card 331, and against a 
 Card 358 (P-20261220-ea5f). The operator approved the 22 December runs ("okay do those runs ... Card those runs"), which include the scope "Stop the stacked-start runner losing a child's exit status." The orchestrator changed only the parallel runner at the end of the frozen block. Each case now writes its own exit status to a file, the runner waits for all of them with a bare `wait` and then reads the files, and a case that left no status fails. Before, the runner took each status from `wait PID`. Under bash 3.2 that returns 127 or another child's status once a later child is given a finished case's pid, so a green case could fail with an empty reason and a red case could pass.
 
 No case, assertion, case message, case list or concurrency limit changed; the runner gained one diagnostic, "the case recorded no exit status". The amended smoke exits 0 in full with this amendment applied over `c03c05d` (the tree of commit `a34f52c6`). `scripts/stacked-start-runner-contract-smoke.sh` holds the red controls and fails on the runner as it was. Digest before: `sha256:88b5c34df3f18a7cf0808ca03cdbdd98a1c8bee218ebcc918201626db27a2c4e`. Digest after: `sha256:d3c6b131b65cd50af8a21b4fef50193b35036dec397024a5bfc4201cb93a4d7a`.
+
+## Amendment, 23 December 2026
+
+Card 404 (P-20261223-42a8, approved on 23 December 2026 under the operator's words of 22 December 2026, "Approve non-policy, report after (Recommended)"). It corrects what card 364 (P-20261222-b0ee) left behind: that card amended card 194's frozen test, and this test still pinned the old digest. In `frozen-others` the digest pinned for `scripts/ready-siblings-landing-contract-smoke.sh` moves from `sha256:80898b9b7af1d00c2e5bb56affb4a9626af612f9fbb656a645fd44e54a19922b` to `sha256:946d0e9c50e79e63a4cb9ed84136f17dc566738b58ef45b47ce1d7f23b8c8a8e`. Nothing else in the block changes. The case still proves that card 194's and card 195's frozen tests are the recorded ones.
+
+Digest before: `sha256:d3c6b131b65cd50af8a21b4fef50193b35036dec397024a5bfc4201cb93a4d7a`. Digest after: `sha256:9ac50d5dbf212a62adbd85afdcaa1edf21461f467e9399fc2f225de300fa5962`.

@@ -1199,7 +1199,7 @@ case_premises() {
 }
 case_frozen_others() {
   [[ "$("$root/scripts/check-contract-test-gate.sh" print "$root/scripts/ready-siblings-landing-contract-smoke.sh")" \
-     == 'sha256:80898b9b7af1d00c2e5bb56affb4a9626af612f9fbb656a645fd44e54a19922b' ]] || fail "card 194's frozen test changed"
+     == 'sha256:946d0e9c50e79e63a4cb9ed84136f17dc566738b58ef45b47ce1d7f23b8c8a8e' ]] || fail "card 194's frozen test changed"
   [[ "$("$root/scripts/check-contract-test-gate.sh" print "$root/scripts/tail-liveness-contract-smoke.sh")" \
      == 'sha256:fdabce7be2ad2d58d69864d7647b24adb2af878d88adc2b990617fe93f986953' ]] || fail "card 195's frozen test changed"
 }
