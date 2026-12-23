@@ -58,10 +58,13 @@ class Fleet:
         self.save()
 
     def status(self):
-        before = (wakeups.directory() / "state.json").read_bytes()
+        def tree():
+            return {str(p): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+        before = tree()
         done = subprocess.run([root / "scripts/wakeups.sh", "status"], capture_output=True, text=True)
         require(done.returncode == 0, f"status exits {done.returncode}: {done.stderr.strip()[-200:]}")
-        require((wakeups.directory() / "state.json").read_bytes() == before, "status wrote the state file")
+        changed = sorted(p for p in {**before, **tree()} if before.get(p) != tree().get(p))
+        require(not changed, f"status wrote {changed}")
         return json.loads(done.stdout)
 
     def rows(self):
@@ -72,7 +75,7 @@ class Fleet:
         require(len({(r["family"], r["session"]) for r in rows}) == len(rows), "a chat has two rows")
         return {row["session"]: row for row in rows}
 
-    def wake(self, index=0, cards=1, action=False):
+    def wake(self, index=0, cards=1, action=False, first=10, later=0):
         """Deliver what the broker reserves for one new event, and return the pending wake."""
         repo = self.repos[index]
         if action:
@@ -82,14 +85,19 @@ class Fleet:
             (repo / "state/state.yaml").write_text(json.dumps(after))
             lifecycle_events.stage_changes(repo, {"stages": [row]}, after)
         for i in range(0 if action else cards):
-            lifecycle_events.emit(repo, "worker_started", f"{10 + i}-card", f"{10 + i}-card", summary="Worker started " + "x" * 150,
+            lifecycle_events.emit(repo, "worker_started", f"{first + i}-card", f"{first + i}-card", summary="Worker started " + "x" * 150,
                                   evidence=str(repo / "state/logs/worker.log") + "y" * 200, run_id="run-20261126-000100")
         with patch.object(wakeups, "repos", return_value=[str(r) for r in self.repos]), \
-             patch.object(wakeups.time, "time", return_value=self.now + 25), \
+             patch.object(wakeups.time, "time", return_value=self.now + 25 + later), \
              patch.object(wakeups, "native_queue", side_effect=AssertionError("unexpected delivery")):
             wakeups.flush()
         self.state = wakeups.load()
         return self.state["owners"][str(repo)]["pending"]
+
+    def acknowledged(self, index=0):
+        """The chat has taken its wake, so only the share can hold the next one."""
+        self.state["owners"][str(self.repos[index])]["pending"] = None
+        self.save()
 
 def says_spent(text, used, cap, free):
     """One line that gives the count, the cap and the minute the next wake is free."""
@@ -127,6 +135,23 @@ def zero_cap(tmp):
     row = Fleet(tmp, chat_routine_daily_cap=0).rows()["one"]
     require((row["used"], row["cap"], row["next_free_at"]) == (0, 0, None), f"a cap of 0 reads as {row}")
 
+    fleet = Fleet(tempfile.mkdtemp(dir=tmp), chat_routine_daily_cap=0)
+    fleet.spent(3)
+    row = fleet.rows()["one"]
+    require((row["used"], row["cap"], row["next_free_at"]) == (3, 0, None), f"a cap of 0 after three wakes reads as {row}")
+
+def ended_and_namesake(tmp):
+    fleet = Fleet(tmp)
+    fleet.state["owners"][str(fleet.repos[1])]["expires_at"] = fleet.now - 10
+    fleet.spent(2)
+    require(set(fleet.rows()) == {"one"}, "a chat whose lease has ended still has a row")
+    fleet = Fleet(tempfile.mkdtemp(dir=tmp))
+    fleet.state["owners"][str(fleet.repos[1])].update(family="codex", session="one")
+    fleet.spent(2)
+    fleet.spent(3, first=70000, family="codex")
+    used = {row["family"]: row["used"] for row in fleet.status()["routine_share"]}
+    require(used == {"claude": 2, "codex": 3}, f"two families with one session id read as {used}")
+
 def shared_chat(tmp):
     fleet = Fleet(tmp)
     fleet.state["owners"][str(fleet.repos[1])]["session"] = "one"
@@ -142,8 +167,12 @@ def last_wake(tmp):
     require(len(says_spent(pending["message"], 24, 24, fleet.now - 80000 + DAY)) == 1,
             "the wake that spends the share does not say '24 of 24' and when the next is free")
     require(len(fleet.state["attempts"]) == 24, "the notice cost a wake of its own")
-    require(fleet.wake(index=0) is None or fleet.state["owners"][str(fleet.repos[0])]["pending"]["id"] == pending["id"],
-            "a chat past its share was woken again")
+    line = says_spent(pending["message"], 24, 24, fleet.now - 80000 + DAY)[0].lower()
+    require("backstop" in line and re.search(r"\bcheck-in\b|\bnext turn\b", line), "the notice assumes that every chat has a backstop")
+    require(re.search(r"\bconfirmed actions?\b.*\bstill\b", line), "the notice does not say that actions still wake the chat")
+    require(re.search(r"\bshare\b", line), "the notice does not say that the time is when the share has room")
+    fleet.acknowledged()
+    require(fleet.wake(first=40, later=300) is None and len(fleet.state["attempts"]) == 24, "a chat past its share was woken again")
 
 def last_wake_fits(tmp):
     fleet = Fleet(tmp, chat_routine_daily_cap=3)
@@ -158,6 +187,9 @@ def quiet_before(tmp):
     fleet.spent(22)
     text = fleet.wake()["message"]
     require(" of 24" not in text and "routine wake" not in text.lower(), "a wake that leaves room mentions the share")
+    fleet.acknowledged()
+    later = fleet.wake(first=40, later=300)
+    require(later and says_spent(later["message"], 24, 24, fleet.now - 80000 + DAY), "the next wake, which spends the share, does not say so")
 
 def action_quiet(tmp):
     fleet = Fleet(tmp)
@@ -176,10 +208,13 @@ def yolo_check(tmp):
     def has(*patterns):
         return any(all(re.search(p, s) for p in patterns) for s in sentences)
     require(has(r"\broutine_share\b"), "step 4 does not read routine_share")
-    require(has(r"(?i)\bcompare\b", r"\bqueued stages\b"), "step 4 does not compare the share with the queued stages")
+    require(has(r"(?i)\bcompare\b", r"\bthree times\b.*\bqueued stages\b"),
+            "step 4 does not compare the share with three times the queued stages")
+    require(has(r"\bfix loop\b", r"\bmore\b"), "step 4 leaves out fix loops")
+    require(has(r"\bshort\b", r"\btell the operator\b"), "step 4 does not report a short share")
     require(has(r"\bchat_routine_daily_cap\b", r"\boperator\b"), "step 4 does not leave the cap to the operator")
 
-cases = [status_share, status_spent, lowered_cap, zero_cap, shared_chat, last_wake, last_wake_fits,
+cases = [status_share, status_spent, lowered_cap, zero_cap, ended_and_namesake, shared_chat, last_wake, last_wake_fits,
          quiet_before, action_quiet, yolo_check]
 chosen = sys.argv[2:] or [entry.__name__ for entry in cases]
 for case in chosen:
