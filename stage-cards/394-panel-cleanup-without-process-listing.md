@@ -118,7 +118,7 @@ The listed cases are the whole of criteria 1 to 5. Put anything further in `addi
 ## Contract test
 
 - **Test file:** `scripts/panel-cleanup-contract-smoke.sh`
-- **Assertions digest:** `sha256:d9e7dc265d1e1ca9a4be7bb3fa626269af4eae35aaf8876a7bb75d353513be5b`
+- **Assertions digest:** `sha256:e95e1a56ecf65ae0f221c1bd28fdf7232bcd6cbe50e9418d654b1c1fe7169018`
 - **Oracle proof:** At `b79b826a` Check 1 exits 1 on the host and in the Codex sandbox with the same sixteen cases red. First failure, `deadline: opus.leader (pid N) outlived the panel`. `unrecorded` and `launcher_dies` find a verdict published for a stage that never recorded its panel. `report_deadline` and `report_background` fail because the panel waits for the panellist it could not stop, and `signal_INT` because the panel ignores the signal. The four controls pass. All 20 cases pass on a disposable stand-in confined to the two scripts and the guide, in both seats. Forty altered stand-ins, each with one rule broken, turned their named cases red in 48 case runs, on the host and again in the sandbox. Author scratch, not committed: `fold-final.log`, `mut394.py`, `mut-fold-host.log`, `mut-fold-sandbox.log`.
 - **Residual risk:** A process that moves itself out of its panellist's group, as an agent's own shell tools may, cannot be seen without a process table and is neither stopped nor reported. A panel killed outright with KILL cleans up nothing. Between a panellist's exit and the panel's next look, at most one poll interval, its id could in principle be reused. A probe that is itself refused reads as gone, so the report covers only what still answers after KILL. The tick's own stop and `scripts/heartbeat.sh` still depend on a process listing. They run on the host, where one is available.
 - **Preparation receipt:** Harness card. Both seats checked, callers of the panel script and every smoke that runs it read, base red, stand-in green and mutants recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
@@ -141,3 +141,12 @@ Record revision, seat, command, exit and the printed result line for each Check.
 ## Family-specific notes
 
 Bash 3.2, Python 3, jq and yq. The frozen test takes about two and a half minutes on the base and a minute and a half once the change is in. `scripts/panel-run-tree-smoke.sh` takes about one minute. Run each in the foreground, one at a time. Panellists are stubs, and repositories and homes are disposable. No network or live credentials. Stop only processes you started, by exact id.
+
+## Referee ruling
+
+Round 1 (correct).
+Criteria: 1, 9
+Reason: The verifier's class stands: the frozen test is at fault, not the candidate. In `signal_launching` the `op-fetch` stub sends TERM to the panel and only then starts `python3` to write `groups/opus`, the file the case waits on to show that the first panellist started. The card has a signalled panel stop its panellists and exit within two seconds from the first launch on, so a panel that obeys can stop the stub before that file is written. The card sets no order for the prompt render; the case passes reliably only on a panel that renders between the launches, which holds the stop back for half a second. The correction has the stub write a separate file, `signalling`, with a shell builtin immediately before it sends TERM, and has the case wait on that file. No assertion, figure or message changes, the signal is not delayed and no other case is touched. The four-second allowance now counts from just before the signal, as the other signal cases count it; it used to start an interpreter start-up later.
+Previous digest: sha256:d9e7dc265d1e1ca9a4be7bb3fa626269af4eae35aaf8876a7bb75d353513be5b
+Current digest: sha256:e95e1a56ecf65ae0f221c1bd28fdf7232bcd6cbe50e9418d654b1c1fe7169018
+Ruling: state/uat/394-panel-cleanup-without-process-listing/referee/1/ruling.json
