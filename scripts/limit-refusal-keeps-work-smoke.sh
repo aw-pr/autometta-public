@@ -169,15 +169,16 @@ work_then_limit_line() {
 }
 
 # A refusal log: one line (claude), or codex's prompt echo then the refusal.
-# Neither names a reset clock, so every pause is the one-hour fallback and
-# no assertion depends on the time of day.
+# The codex line names a reset three hours after the run's own clock. The tick
+# reads a reset up to 15 minutes old as already open, so a fixed time fails daily.
 refusal_log() {
-  local dir="$1" shape="$2" i
+  local dir="$1" shape="$2" i reset
   if [[ "$shape" == codex ]]; then
     {
       printf 'OpenAI Codex v0.164.0\n--------\nworkdir: %s\nmodel: gpt-6.1-sol\n--------\nuser\n' "$(run_dir "$dir")"
       for i in $(seq 1 160); do printf 'You are a worker in the dispatch-contract loop. Read the stage card first. (%d)\n' "$i"; done
-      printf "ERROR: You've hit your usage limit. Visit the usage settings to purchase more credits or try again at 3:49 PM.\n"
+      reset="$(python3 -c 'import datetime as d; print((d.datetime.now() + d.timedelta(hours=3)).strftime("%I:%M %p").lstrip("0"))')"
+      printf "ERROR: You've hit your usage limit. Visit the usage settings to purchase more credits or try again at %s.\n" "$reset"
     } > "$dir/state/logs/$stage-worker.log"
   else
     printf "You've hit your session limit\n" > "$dir/state/logs/$stage-worker.log"
