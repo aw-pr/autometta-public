@@ -12,7 +12,7 @@
 - **Proposal:** P-20261219-fd56
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 435-superseded-retry-smoke-is-retired
+- **Depends on:** 442-facts-ledger-is-no-overlap
 - **Scope:** scripts/tick.sh, scripts/rolling-pipeline-chain-contract-smoke.sh, stage-cards/340-rolling-pipeline-chain.md
 - **Worker effort:** high
 - **Verifier effort:** high
@@ -123,7 +123,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 - **Test file:** `scripts/stalled-head-hands-over-contract-smoke.sh`
 - **Assertions digest:** `sha256:5bab01be7010e9913ced32be716df1df9b396a3c82f6d582eeb66be69fd11c84`
-- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites 390, 407, 408, 409, 391 and 435. First failing assertion: `lost_verdict: a verifier that ended without a verdict: the stopped head did not hand over: current stage '', 02-b in_progress`. `refused_start`, `stopped_tail` and `owners` are red as well; the two controls pass. All six cases pass on a disposable stand-in that adds one call to each path and carries the amendment. Eleven altered stand-ins each turned their named case red. With the stand-in, card 340's `guard-after-fault` fails in its old form and passes as amended. Twenty neighbouring smokes, among them those of the last cards to change the tick, gave the same status on base and stand-in. On `e9cd1141` card-test matched every Check in the sandbox and all but Check 6 on the host, which ran out of its ten minutes on a loaded machine and exited 0 when run alone. The stand-in passes in the sandbox too. Logs are author scratch, not committed.
+- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites 390, 407, 408, 409, 391, 435, 441 and 442. First failing assertion: `lost_verdict: a verifier that ended without a verdict: the stopped head did not hand over: current stage '', 02-b in_progress`. `refused_start`, `stopped_tail` and `owners` are red as well; the two controls pass. All six cases pass on a disposable stand-in that adds one call to each path and carries the amendment. Eleven altered stand-ins each turned their named case red. With the stand-in, card 340's `guard-after-fault` fails in its old form and passes as amended. Twenty neighbouring smokes, among them those of the last cards to change the tick, gave the same status on base and stand-in. On `e9cd1141` card-test matched every Check in the sandbox and all but Check 6 on the host, which ran out of its ten minutes on a loaded machine and exited 0 when run alone. The stand-in passes in the sandbox too. Logs are author scratch, not committed.
 - **Residual risk:** The agents are stand-ins, and `refused_start` clears the head's verifier PID by hand to reach the second path. A stacked dependant was already handed over on these paths and is covered by `scripts/stacked-start-contract-smoke.sh` only. The stopped head's work stays in its run worktree, unpinned, as today.
 - **Preparation receipt:** Harness card. Seats checked, the callers of the dispatch-fault halt closed over, collision with card 407 read, base red and stand-in green recorded. Usage recorded by the parent.
 
@@ -140,7 +140,7 @@ Retrying the stopped head, pinning its work, the halt itself, and the message it
 
 ## Dispatch envelope
 
-Record revision, command, exit and the printed result line for each Check. Run them in the foreground. Colours in Checks describe the base; the candidate must exit 0 on all of them. The verifier checks the frozen digest and the diff independently. Missing evidence, an edited frozen test other than the named amendment, or a change outside Scope fails acceptance.
+Record revision, command, exit and the printed result line for each Check. Run them in the foreground. Check 6 took 403 seconds alone on a loaded host, so give it a timeout above 600 seconds. Colours in Checks describe the base; the candidate must exit 0 on all of them. The verifier checks the frozen digest and the diff independently. Missing evidence, an edited frozen test other than the named amendment, or a change outside Scope fails acceptance.
 
 ## Family-specific notes
 
