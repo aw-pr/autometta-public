@@ -67,7 +67,8 @@ STUB
 #   votehang  vote PASS and never exit
 #   hang      never vote, never exit
 #   stubborn  as hang, with a child that ignores TERM
-#   signal    as hang, but sends TERM to the panel before anything else
+#   signal    as hang, but records that it started and sends TERM to the panel
+#             before anything else
 cat >"$scratch/bin/op-fetch" <<'STUB'
 #!/usr/bin/env bash
 while [[ $# -gt 0 && "$1" != -- ]]; do shift; done
@@ -88,6 +89,7 @@ name="FIXTURE_$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]')"
 mode="${!name}"
 if [[ "$mode" == signal ]]; then
   until [[ -s "$FIXTURE/pids/panel" ]]; do sleep 0.05; done
+  echo "$role" >"$FIXTURE/signalling"
   kill -TERM "$(cat "$FIXTURE/pids/panel")"
 fi
 echo 'Total tokens: 1000'
@@ -249,7 +251,9 @@ case_signal_INT() { signalled INT 130; }
 case_signal_HUP() { signalled HUP 129; }
 
 # The signal arrives while the panel is still launching: its first panellist sends
-# it. A slow prompt render keeps the launch open for half a second more.
+# it. A slow prompt render keeps the launch open for half a second more. The
+# witness is written before the signal is sent: a panel may stop the panellist as
+# soon as the signal lands.
 case_signal_launching() {
   fixture signal-launching 60 signal hang hang
   export AUTOMETTA_PANEL_POLL_INTERVAL=1
@@ -263,7 +267,7 @@ STUB
   local rc=0
   PATH="$repo/bin:$PATH"
   start_read_only
-  within 20 test -s "$repo/groups/opus" || fail "signal_launching: fixture: the first panellist did not start"
+  within 20 test -s "$repo/signalling" || fail "signal_launching: fixture: the first panellist did not start"
   within "$panel_limit" ended "$panel" || fail "signal_launching: the panel was still running two seconds after TERM"
   wait "$panel" || rc=$?
   sleep 1 # a panellist that was still starting has recorded itself by now

@@ -132,13 +132,96 @@ panel_poll_interval() {
   fi
 }
 
-# stop_panellist <pid>: a Claude panellist is a subshell wrapping op-fetch, so
-# its children go first.
-stop_panellist() {
-  local pid="$1"
-  [[ -n "$pid" ]] || return 0
-  pkill -TERM -P "$pid" 2>/dev/null || true
-  kill "$pid" 2>/dev/null || true
+# The group IDs are the PIDs returned by the three job-controlled launches.
+# Once a probe finds a group empty, forget it: the ID can be reused.
+panel_group_alive() {
+  local index="$1"
+  [[ -n "${panel_groups[$index]}" ]] &&
+    kill -0 -- "-${panel_groups[$index]}" 2>/dev/null
+}
+
+panel_groups_remaining() {
+  local index remaining=1
+  for index in "$@"; do
+    if panel_group_alive "$index"; then
+      remaining=0
+    else
+      panel_groups[$index]=""
+    fi
+  done
+  return "$remaining"
+}
+
+# TERM every selected group before allowing any of them time to exit. Keep
+# both grace periods short enough to finish before the tick's two-second KILL,
+# even if a signal arrives during cleanup of a panellist that just exited.
+stop_panel_groups() {
+  local index attempt
+  for index in "$@"; do
+    if panel_group_alive "$index"; then
+      kill -TERM -- "-${panel_groups[$index]}" 2>/dev/null || true
+    else
+      panel_groups[$index]=""
+    fi
+  done
+  for attempt in 1 2 3 4 5; do
+    panel_groups_remaining "$@" || return 0
+    sleep 0.05
+  done
+  for index in "$@"; do
+    if panel_group_alive "$index"; then
+      kill -KILL -- "-${panel_groups[$index]}" 2>/dev/null || true
+    else
+      panel_groups[$index]=""
+    fi
+  done
+  for attempt in 1 2 3 4 5 6; do
+    panel_groups_remaining "$@" || return 0
+    sleep 0.05
+  done
+  for index in "$@"; do
+    if panel_group_alive "$index"; then
+      log_msg "panel: incomplete cleanup: ${panel_roles[$index]} process group ${panel_groups[$index]} is still running"
+    fi
+    panel_groups[$index]=""
+  done
+}
+
+panel_stop_if_requested() {
+  [[ -n "$panel_signal" ]] || return 0
+  panel_busy=1
+  if [[ -n "$panel_wait_pid" ]] && kill -0 "$panel_wait_pid" 2>/dev/null; then
+    kill -TERM "$panel_wait_pid" 2>/dev/null || true
+  fi
+  stop_panel_groups 0 1 2
+  [[ -z "$panel_start_file" ]] || rm -f -- "$panel_start_file"
+  [[ -z "$tmp_synth" ]] || rm -f -- "$tmp_synth"
+  rm -f -- "$synth_path"
+  if [[ "$read_only" == 1 ]]; then
+    rm -rf -- "$panel_dir"
+  fi
+  log_msg "panel: stopped by $panel_signal"
+  exit "$panel_signal_status"
+}
+
+panel_handle_signal() {
+  [[ -z "$panel_signal" ]] || return 0
+  panel_signal="$1"
+  panel_signal_status="$2"
+  # Defer only while capturing a background PID or cleaning up groups.
+  if [[ "$panel_busy" == 0 ]]; then
+    panel_stop_if_requested
+  fi
+}
+
+# Bash defers a trap while it waits for a foreground command. Wait explicitly
+# for the registration and polling helpers so a signal can interrupt either.
+panel_wait_for_helper() {
+  panel_wait_pid=$!
+  panel_busy=0
+  panel_stop_if_requested
+  wait "$panel_wait_pid" || true
+  panel_wait_pid=""
 }
 
 # panellist_vote <artefact>: PASS or FAIL from a readable artefact, else
@@ -200,6 +283,7 @@ run_panel() {
   local card_path="$1" repo_root="$2" work_dir="$3" stage_id="$4" panel_dir="$5"
   local synth_path="$6" synth_log="$7" budget_secs="$8" poll_interval="$9"
   local read_only="${10:-0}"
+  local panel_start_file="${11:-}" launcher_pid="${12:-}"
   local logs_dir="$repo_root/state/logs"
   local p0_out="$panel_dir/opus.json"
   local p1_out="$panel_dir/sonnet.json"
@@ -207,11 +291,44 @@ run_panel() {
   local p0_log="$logs_dir/${stage_id}-panel-0.log"
   local p1_log="$logs_dir/${stage_id}-panel-1.log"
   local p2_log="$logs_dir/${stage_id}-panel-2.log"
+  local -a panel_groups=("" "" "") panel_roles=(opus sonnet codex)
+  local panel_signal="" panel_signal_status=0 panel_busy=0 panel_wait_pid=""
+  local tmp_synth="" saved_signal_traps monitor_was_on=0
+
+  saved_signal_traps="$(trap -p TERM INT HUP)"
+  trap 'panel_handle_signal TERM 143' TERM
+  trap 'panel_handle_signal INT 130' INT
+  trap 'panel_handle_signal HUP 129' HUP
+
+  # The launcher releases us only after recording the panel in state.yaml.
+  # If it dies before that, nobody can release us.
+  if [[ -n "$panel_start_file" ]]; then
+    while [[ ! -s "$panel_start_file" ]]; do
+      if ! kill -0 "$launcher_pid" 2>/dev/null; then
+        rm -f -- "$panel_start_file"
+        return 1
+      fi
+      sleep 0.1
+    done
+    rm -f -- "$panel_start_file"
+    panel_start_file=""
+  fi
 
   # A previous attempt's artefacts must not vote in this one.
   rm -f "$p0_out" "$p1_out" "$p2_out"
 
+  # Render before the first launch so preparation cannot delay signal cleanup.
+  local codex_prompt
+  codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$p2_out" "$read_only")"
+  codex_prompt+="$PANEL_LESSONS"
+
   log_msg "panel: dispatching 3 verifiers for stage ${stage_id} in ${work_dir}"
+
+  # Job control makes each asynchronous launch its own process group, including
+  # shell functions used by offline callers. Record $! before acting on a signal.
+  [[ "$-" != *m* ]] || monitor_was_on=1
+  panel_busy=1
+  set -m
 
   # Panellist 0: Opus via SDK.
   # shellcheck disable=SC2086
@@ -226,6 +343,7 @@ run_panel() {
         ${PANEL_CLAUDE_EFFORT_ARGV[@]+"${PANEL_CLAUDE_EFFORT_ARGV[@]}"} \
       </dev/null >"$p0_log" 2>&1 ) &
   local p0_pid=$!
+  panel_groups[0]="$p0_pid"
 
   # Panellist 1: Sonnet via SDK.
   # shellcheck disable=SC2086
@@ -240,13 +358,10 @@ run_panel() {
         ${PANEL_CLAUDE_EFFORT_ARGV[@]+"${PANEL_CLAUDE_EFFORT_ARGV[@]}"} \
       </dev/null >"$p1_log" 2>&1 ) &
   local p1_pid=$!
+  panel_groups[1]="$p1_pid"
 
   # Panellist 2: Codex via CLI. The verifier prompt tells Codex to write the
   # JSON artefact directly to p2_out.
-  local codex_prompt
-  codex_prompt="$(render_panel_prompt "$card_path" "$work_dir" "$stage_id" "$p2_out" "$read_only")"
-  codex_prompt+="$PANEL_LESSONS"
-
   if [[ -n "$PANEL_CODEX_HOME_OVERRIDE" ]]; then
     # shellcheck disable=SC2086
     CODEX_HOME="$PANEL_CODEX_HOME_OVERRIDE" op-fetch $PANEL_CODEX_AUTH_PAIRS --pass CODEX_HOME -- \
@@ -259,31 +374,52 @@ run_panel() {
       </dev/null >"$p2_log" 2>&1 &
   fi
   local p2_pid=$!
+  panel_groups[2]="$p2_pid"
+  [[ "$monitor_was_on" == 1 ]] || set +m
+  panel_busy=0
+  panel_stop_if_requested
 
   log_msg "panel: pids opus=${p0_pid} sonnet=${p1_pid} codex=${p2_pid}"
 
   # The aggregate PID owns the verifier handoff once all votes are reconciled.
+  panel_busy=1
   AUTOMETTA_PANEL_MEMBER=1 "$script_dir/register-agent.sh" "$repo_root" "$p0_pid" verifier claude \
-    "$PANELLIST_OPUS" "$card_path" "$p0_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
+    "$PANELLIST_OPUS" "$card_path" "$p0_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 &
+  panel_wait_for_helper
+  panel_busy=1
   AUTOMETTA_PANEL_MEMBER=1 "$script_dir/register-agent.sh" "$repo_root" "$p1_pid" verifier claude \
-    "$PANELLIST_SONNET" "$card_path" "$p1_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
+    "$PANELLIST_SONNET" "$card_path" "$p1_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 &
+  panel_wait_for_helper
+  panel_busy=1
   AUTOMETTA_PANEL_MEMBER=1 "$script_dir/register-agent.sh" "$repo_root" "$p2_pid" verifier codex \
-    "$PANELLIST_CODEX" "$card_path" "$p2_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
+    "$PANELLIST_CODEX" "$card_path" "$p2_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 &
+  panel_wait_for_helper
 
   # Wait until every panellist has exited or the deadline passes. A vote is
   # read once its process has gone, or at the deadline from whatever artefact
   # is on disk by then; a panellist with no readable artefact by the deadline
   # casts no vote, and nothing it writes after being stopped is read.
   local deadline=$(( $(date +%s) + budget_secs ))
-  local p0_alive=1 p1_alive=1 p2_alive=1
+  local index
+  local -a finished
   while :; do
-    kill -0 "$p0_pid" 2>/dev/null || p0_alive=0
-    kill -0 "$p1_pid" 2>/dev/null || p1_alive=0
-    kill -0 "$p2_pid" 2>/dev/null || p2_alive=0
-    if (( p0_alive + p1_alive + p2_alive == 0 )) || (( $(date +%s) >= deadline )); then
+    finished=()
+    for index in 0 1 2; do
+      [[ -n "${panel_groups[$index]}" ]] || continue
+      if ! kill -0 "${panel_groups[$index]}" 2>/dev/null; then
+        finished+=("$index")
+      fi
+    done
+    panel_busy=1
+    stop_panel_groups ${finished[@]+"${finished[@]}"}
+    panel_busy=0
+    panel_stop_if_requested
+    if [[ -z "${panel_groups[0]}${panel_groups[1]}${panel_groups[2]}" ]] || (( $(date +%s) >= deadline )); then
       break
     fi
-    sleep "$poll_interval"
+    panel_busy=1
+    sleep "$poll_interval" &
+    panel_wait_for_helper
   done
 
   local p0_overall p1_overall p2_overall
@@ -291,15 +427,13 @@ run_panel() {
   p1_overall="$(panellist_vote "$p1_out")"
   p2_overall="$(panellist_vote "$p2_out")"
 
-  if (( p0_alive + p1_alive + p2_alive > 0 )); then
+  if [[ -n "${panel_groups[0]}${panel_groups[1]}${panel_groups[2]}" ]]; then
     log_msg "panel: deadline reached; stopping panellists still running"
-    if (( p0_alive )); then stop_panellist "$p0_pid"; fi
-    if (( p1_alive )); then stop_panellist "$p1_pid"; fi
-    if (( p2_alive )); then stop_panellist "$p2_pid"; fi
+    panel_busy=1
+    stop_panel_groups 0 1 2
+    panel_busy=0
+    panel_stop_if_requested
   fi
-  wait "$p0_pid" 2>/dev/null || true
-  wait "$p1_pid" 2>/dev/null || true
-  wait "$p2_pid" 2>/dev/null || true
 
   local pass_count=0 fail_count=0 votes_received=0 vote
   for vote in "$p0_overall" "$p1_overall" "$p2_overall"; do
@@ -366,7 +500,7 @@ run_panel() {
   fi
   [[ -n "$criteria_json" ]] || criteria_json="[]"
 
-  local ran_at tmp_synth
+  local ran_at
   ran_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   tmp_synth="$(mktemp "${synth_path}.XXXXXX")"
   jq -n \
@@ -413,6 +547,8 @@ run_panel() {
   # The artefact goes last: once it and this process are gone, the tick reads
   # a complete verdict and a complete usage line.
   mv -f "$tmp_synth" "$synth_path"
+  trap - TERM INT HUP
+  eval "$saved_signal_traps"
 }
 
 # Exit status for a candidate tree that fails the required contract check
@@ -627,10 +763,11 @@ main() {
   # fire that starts it returns at once and the tick consumes its synthesis
   # like any verifier's artefact. Job control gives the process its own
   # group; disown keeps a LaunchAgent tick's exit from reaching it.
-  local panel_pid
+  local panel_pid launcher_pid=$$ panel_start_file
+  panel_start_file="$(mktemp "$panel_dir/.start.XXXXXX")"
   set -m
   ( run_panel "$card_path" "$repo_root" "$work_dir" "$stage_id" "$panel_dir" \
-      "$synth_path" "$synth_log" "$budget_secs" "$poll_interval" ) \
+      "$synth_path" "$synth_log" "$budget_secs" "$poll_interval" 0 "$panel_start_file" "$launcher_pid" ) \
     </dev/null >>"$synth_log" 2>&1 &
   panel_pid=$!
   set +m
@@ -639,15 +776,19 @@ main() {
 
   if ! STAGE_ID="$stage_id" PID="$panel_pid" ARTEFACT="$artefact_rel" yq -i \
     '(.stages[] | select(.id == strenv(STAGE_ID))).verifier_pid = (strenv(PID) | tonumber) | (.stages[] | select(.id == strenv(STAGE_ID))).verifier_artefact = strenv(ARTEFACT)' \
-    "$state_path"; then
+    "$state_path" ||
+    ! STAGE_ID="$stage_id" PID="$panel_pid" ARTEFACT="$artefact_rel" yq -e \
+    '.stages[] | select(.id == strenv(STAGE_ID) and .verifier_pid == (strenv(PID) | tonumber) and .verifier_artefact == strenv(ARTEFACT)) | .verifier_pid' \
+    "$state_path" >/dev/null; then
     log_msg "panel: could not record verifier_pid ${panel_pid}; stopping the panel"
-    kill -TERM -- "-${panel_pid}" 2>/dev/null || true
+    kill -TERM "$panel_pid" 2>/dev/null || true
     exit 1
   fi
 
   "$script_dir/register-agent.sh" "$repo_root" "$panel_pid" verifier claude \
     "$PANEL_IDENTITY" "$card_path" "$synth_log" "$budget_secs" "$work_dir" >/dev/null 2>&1 || true
 
+  printf 'start\n' >"$panel_start_file"
   printf '%s\n' "$panel_pid"
 }
 

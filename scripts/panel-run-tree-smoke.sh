@@ -12,23 +12,53 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 smoke_tmp="$(mktemp -d)"
 export AUTOMETTA_HOME="$smoke_tmp/controller" PHAT_CONTROLLER_HOME="$smoke_tmp/controller"
 smoke_pids=()
+# Keep the smoke's diagnostic stream even when the interrupted call redirects
+# its own output.
+exec 9>&2
 cleanup() {
-  local pid file
-  for pid in "${smoke_pids[@]:-}"; do
-    [[ -n "$pid" ]] || continue
-    pkill -P "$pid" 2>/dev/null || true
-    kill "$pid" 2>/dev/null || true
-  done
+  trap '' TERM INT HUP
+  local pid file deadline seen=" "
+  local -a recorded=("${smoke_pids[@]:-}") remaining=()
   for file in "$smoke_tmp"/*/state/active-agents/*.json; do
     [[ -f "$file" ]] || continue
     pid="$(jq -r '.pid // empty' "$file" 2>/dev/null || true)"
-    [[ "$pid" =~ ^[0-9]+$ ]] || continue
-    pkill -P "$pid" 2>/dev/null || true
-    kill "$pid" 2>/dev/null || true
+    recorded+=("$pid")
+  done
+  for pid in "${recorded[@]}"; do
+    [[ "$pid" =~ ^[1-9][0-9]*$ && "$seen" != *" $pid "* ]] || continue
+    seen+="$pid "
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+      remaining+=("$pid")
+    fi
+  done
+  # The panel handles its own groups on TERM. Give it time to finish before
+  # removing the registry and artefacts in the fixture directory.
+  deadline=$((SECONDS + 5))
+  while (( SECONDS < deadline )); do
+    recorded=()
+    for pid in "${remaining[@]:-}"; do
+      [[ -n "$pid" ]] || continue
+      if kill -0 "$pid" 2>/dev/null; then
+        recorded+=("$pid")
+      fi
+    done
+    remaining=("${recorded[@]:-}")
+    [[ -n "${remaining[*]}" ]] || break
+    sleep 0.1
+  done
+  for pid in "${remaining[@]:-}"; do
+    [[ -n "$pid" ]] || continue
+    if kill -0 "$pid" 2>/dev/null; then
+      printf 'panel-run-tree-smoke: incomplete cleanup: process %s is still running\n' "$pid" >&9
+    fi
   done
   case "$smoke_tmp" in /tmp/*|/private/tmp/*|/private/var/*|/var/folders/*) rm -rf -- "$smoke_tmp" ;; esac
 }
 trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
 
 fail() {
   printf 'FAIL: 170-the-panel-verifies-the-run-tree: %s\n' "$1"
