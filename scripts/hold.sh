@@ -8,6 +8,7 @@ source "$script_dir/subscribers.sh"
 
 usage() {
   printf '%s\n' 'Usage: autometta hold REPO [--at UTC | --on-next-pause]' \
+    '       autometta schedule REPO --at UTC [--reason TEXT]' \
     '       autometta release REPO' \
     '       autometta caps REPO [--ticks N] [--failures N]' \
     '       REPO is a registry name or a repo path.' >&2
@@ -20,6 +21,7 @@ repo="${2:-}"
 shift 2
 state=held
 at=''
+reason=''
 ticks=''
 failures=''
 case "$verb" in
@@ -29,14 +31,25 @@ case "$verb" in
     elif [[ $# == 2 && "$1" == --at ]]; then
       state=scheduled
       at="$2"
-      [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z$ ]] || usage
-      if [[ ${#at} == 17 ]]; then at="${at%Z}:00Z"; fi
-      python3 -c 'from datetime import datetime; import sys; datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ")' \
-        "$at" 2>/dev/null || usage
-      [[ "$at" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]] || usage
     else
       [[ $# == 0 ]] || usage
     fi
+    ;;
+  schedule)
+    while [[ $# -gt 0 ]]; do
+      [[ $# -ge 2 ]] || usage
+      case "$1" in
+        --at) [[ -z "$at" && -n "$2" ]] || usage; at="$2" ;;
+        --reason)
+          [[ -z "$reason" && "$2" =~ [^[:space:]] && "$2" != *$'\n'* && "$2" != *$'\r'* ]] || usage
+          reason="$2"
+          ;;
+        *) usage ;;
+      esac
+      shift 2
+    done
+    [[ -n "$at" ]] || usage
+    state=scheduled
     ;;
   release) [[ $# == 0 ]] || usage ;;
   caps)
@@ -53,6 +66,14 @@ case "$verb" in
     ;;
   *) usage ;;
 esac
+
+if [[ "$state" == scheduled ]]; then
+  [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z$ ]] || usage
+  if [[ ${#at} == 17 ]]; then at="${at%Z}:00Z"; fi
+  epoch="$(python3 -c 'from datetime import datetime, timezone; import sys; print(int(datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()))' \
+    "$at" 2>/dev/null)" || usage
+  [[ "$at" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]] || usage
+fi
 
 if [[ "$repo" != */* && "$repo" != template ]]; then
   entry="$(autometta_subscribers_dir)/$repo.yaml"
@@ -84,6 +105,13 @@ stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [[ "$state" != scheduled || "$at" > "$stamp" ]] || usage
 if [[ "$verb" == caps ]]; then
   budget_set_caps "$repo" "$ticks" "$failures"
+elif [[ "$verb" == schedule ]]; then
+  budget_schedule_start "$repo" "$epoch" "scheduled start${reason:+: $reason}"
+  printf 'scheduled start: %s\n' "$at"
+  detail="$(budget_hold_detail "$repo")"
+  if [[ -n "$detail" ]]; then
+    printf 'operator hold: %s\n' "$detail"
+  fi
 elif [[ "$verb" == release ]]; then
   detail="$(budget_hold_detail "$repo")"
   if jq -e 'has("operator_hold")' "$(budget_file "$repo")" >/dev/null; then

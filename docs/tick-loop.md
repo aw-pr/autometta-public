@@ -344,6 +344,8 @@ the field existed are not backfilled.
 
 **Operator hold.** Run `autometta hold REPO` to stop ordinary, same-tick successor, pipeline and stacked worker starts, and fixer starts. Add `--at YYYY-MM-DDTHH:MM[:SS]Z` for a future UTC cutoff, or `--on-next-pause` to arm the hold. The tick applies an armed hold in the same budget write as the next session-reserve pause or provider limit refusal. A stale quota reading alone leaves it armed. An elapsed cutoff takes effect immediately and the tick records the cutoff time on its next turn. A replayed stacked dependant waits for release before its first verifier starts. Other running work can finish, including verifier or panel dispatch, referee decisions, landing and merge-awaiting, subject to the usual budget and quota gates. A tick that only refuses a start on hold counts as idle. The record lives in `state/budget.json` under `operator_hold` and survives window resets and halt recovery. Only `autometta release REPO` lifts a hold in force.
 
+**Scheduled start.** Run `autometta schedule REPO --at UTC [--reason TEXT]` to defer new dispatches until a future UTC time (`YYYY-MM-DDTHH:MM[:SS]Z`). No new agent starts before that time, a verifier included. Run the command again to move the start earlier or later. It leaves `operator_hold` untouched and refuses a time before a provider or quota pause ends, including a limit that the scheduled start replaced. REPO may be a registry name or a repo path.
+
 **The budget window.** Each repo counts `tokens_spent`, `clock_ticks_used` and `idle_ticks_used` for one UTC calendar day, named by `window_started_at`. Dispatch tokens count on the day the tick reaps and charges the dispatch. On the first tick of a new day every repo resets all three counters. A halted or at-cap repo also records its closing breach, clears its halt and resets `consecutive_failures`. A healthy repo keeps its failure count. Caps, lifetime token spend, breach history, dispatch receipts and provider pauses survive the reset. If recorded tokens or work ticks reach the binding cap while the repo is unhalted, `autometta status` and the controller picture show the spend and cap. The tick logs the overrun before checking for a pause and reports again if the exhausted caps or their values change. The token report names the cap source. The next budget check enforces the halt.
 
 - `tokens_spent` halts the repo when it reaches the effective token cap. An active drain overrides the repo cap, followed in priority by the host default and the floor.
@@ -664,9 +666,11 @@ The same hooks deliver routine lifecycle notices after pending escalations:
   do not hide completion. Superseded members need no work; pending, active or
   failed members prevent a finished notice. Legacy records form a separate group.
 - A repo-scoped `dispatch_paused` notice when the tick persists a quota reserve
-  or provider-refusal pause. It carries the recorded deadline in epoch seconds,
+  or provider-refusal pause, or when `autometta schedule` sets or moves a start.
+  It carries the recorded deadline in epoch seconds,
   the window (or `unknown`) and the exact budget reason. Updates to the same
-  active pause share one notice. A new pause after a clear gets its own notice.
+  active provider or quota pause share one notice. Each new scheduled time or
+  reason gets its own notice, as does a new pause after a clear.
 - A repo-scoped `dispatch_resumed` notice on the first successful worker,
   verifier, fixer or referee launch after the pause clears. It names the
   dispatched stage and role. Several pauses can clear before that first launch
@@ -1614,6 +1618,7 @@ The `autometta` CLI is the preferred operator surface:
 | `autometta tick --reset-halt <repo-path>` | Reset halt counters for one enabled subscriber and retain any active spend halt (section (c)). |
 | `autometta tick --reset-halt [--reset-tokens]` | Reset halt counters for all enabled subscribers, with an explicit option to clear current token spend (section (c)). |
 | `autometta hold REPO [--at UTC \| --on-next-pause]`, `release REPO` | Set or lift an operator hold (section (c)). |
+| `autometta schedule REPO --at UTC [--reason TEXT]` | Set or move a scheduled start for a repo (section (c)). |
 | `autometta drain start\|status\|end` | The deliberate overnight run (`docs/dispatch-contract.md`, Drain mode). |
 | `autometta wake <enable\|disable\|status\|acknowledge\|renew>` | Register and manage bounded idle wake-ups for a chat. |
 | `autometta phat-controller <verb>` | The deterministic queue verbs (see (k)). `picture` prints the mechanical triage picture; `--print-mandate` prints the resolved mandate without acting. |

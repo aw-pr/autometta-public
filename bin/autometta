@@ -32,9 +32,10 @@ Usage:
   autometta card-test REPO CARD [--timeout SECS]
   autometta status
   autometta hold REPO [--at UTC | --on-next-pause]
+  autometta schedule REPO --at UTC [--reason TEXT]
   autometta release REPO
   autometta caps REPO [--ticks N] [--failures N]
-    For hold, release and caps, REPO is a registry name or a repo path.
+    For hold, schedule, release and caps, REPO is a registry name or a repo path.
   autometta prep-start CARD [--source ROLE FAMILY FILE ...]
     Start passive preparation measurement. Repeat --source to record extra
     preparation or cold-read transcript paths (claude or codex).
@@ -235,7 +236,7 @@ case "$command_name" in
   cost-tolerance)
     run_script cost-tolerance.sh "$@"
     ;;
-  hold|release|caps)
+  hold|schedule|release|caps)
     run_script hold.sh "$command_name" "$@"
     ;;
   check-deps)

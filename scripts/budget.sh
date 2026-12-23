@@ -697,6 +697,42 @@ budget_set_caps() {
   fi
 }
 
+# The caller holds the tick lock. A scheduled start begins a fresh notice
+# episode, but must retain any still-active limit it covers.
+budget_schedule_start() {
+  local repo_root="$1" until_epoch="$2" reason="$3"
+  local now limits unchanged covered latest episode
+  now="$(date -u +%s)" || return 1
+  limits="$(jq -er --argjson now "$now" --argjson until "$until_epoch" --arg reason "$reason" '
+    ((.paused_until | tonumber?) // 0) as $paused
+    | ($paused > $now) as $active
+    | ($active and .dispatch_pause.window == "scheduled" and .dispatch_pause.reason == .paused_reason) as $scheduled
+    | ([0,
+        (if $active and ($scheduled | not) then $paused else 0 end),
+        (if $active then (.dispatch_pause.limit_until // 0) else 0 end)
+      ] | map(select(. > $now)) | max // 0) as $covered
+    | ($scheduled and $paused == $until and .paused_reason == $reason) as $unchanged
+    | ([$covered, (.pause_windows // [])[]?.until] | map(select(. > $now)) | max // 0) as $latest
+    | [$unchanged, $covered, $latest] | @tsv
+  ' "$(budget_file "$repo_root")")" || return 1
+  IFS=$'\t' read -r unchanged covered latest <<<"$limits"
+  if (( until_epoch < latest )); then
+    printf 'schedule: provider or quota pause ends at %s\n' \
+      "$(jq -nr --argjson latest "$latest" '$latest | todateiso8601')" >&2
+    return 1
+  fi
+  [[ "$unchanged" != true ]] || return 0
+
+  episode="$(python3 -c 'import uuid; print(uuid.uuid4())')" || return 1
+  budget_write_atomic "$repo_root" '
+    .paused_until = $until | .paused_reason = $reason
+    | .dispatch_pause = {id:$id, until_epoch:$until, window:"scheduled", reason:$reason}
+    | if $covered > 0 then .dispatch_pause.limit_until = $covered else . end
+  ' --argjson until "$until_epoch" --arg reason "$reason" --arg id "$episode" \
+    --argjson covered "$covered" || return 1
+  budget_publish_pause_lifecycle "$repo_root"
+}
+
 # budget_pause_until: suspend dispatch until an epoch second, because the
 # provider refused for a limit reason rather than because anything failed.
 #
