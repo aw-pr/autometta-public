@@ -102,20 +102,31 @@ def kept():
             require(len(sound) >= conditions.count(condition), f"scripts/{name}-smoke.sh does not stop when this is false: {condition}")
 
 def bites():
-    """The first repaired assertion of each smoke, made false, fails that smoke and says so."""
+    """Each of the 44, made false in a copy, is reached, stops its smoke and prints a FAIL line of its own."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp).resolve() / "tree"
+        reached = tree.parent / "reached"
         shutil.copytree(root, tree, symlinks=True, ignore=shutil.ignore_patterns(".git", "state", "node_modules"))
         env = dict(os.environ, AUTOMETTA_HOME=str(tree.parent / "home"), PHAT_CONTROLLER_HOME=str(tree.parent / "home"))
         for name, conditions in WANTED.items():
-            smoke = tree / f"scripts/{name}-smoke.sh"
-            text = smoke.read_text()
-            require(conditions[0] in text, f"{name}: the first assertion is missing")
-            smoke.write_text(text.replace(conditions[0], "[[ falsified == yes ]]", 1))
-            done = subprocess.run(["bash", str(smoke)], cwd=tree, env=env, stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True, timeout=300)
-            require(done.returncode != 0, f"scripts/{name}-smoke.sh passes with a false assertion")
-            require("FAIL" in done.stdout + done.stderr, f"scripts/{name}-smoke.sh fails without a FAIL line")
+            smoke, lines, said = tree / f"scripts/{name}-smoke.sh", lines_of(name), {}
+            for condition in sorted(set(conditions)):
+                places = [n for n, line in enumerate(lines) if line.strip().startswith(condition)]
+                require(len(places) >= conditions.count(condition), f"{name}: missing: {condition}")
+                for place in places:
+                    planted = list(lines)
+                    planted[place] = lines[place].replace(condition, f'{{ echo reached >"{reached}"; [[ falsified == yes ]]; }}', 1)
+                    smoke.write_text("\n".join(planted))
+                    reached.unlink(missing_ok=True)
+                    where = f"scripts/{name}-smoke.sh:{place + 1}"
+                    done = subprocess.run(["bash", str(smoke)], cwd=tree, env=env, stdin=subprocess.DEVNULL,
+                                          capture_output=True, text=True, timeout=300)
+                    require(reached.exists(), f"{where} was never reached: {(done.stdout + done.stderr).strip()[-200:]}")
+                    require(done.returncode != 0, f"{where} is false and the smoke passes")
+                    last = ([line for line in (done.stdout + done.stderr).splitlines() if "FAIL" in line] or [""])[-1].strip()
+                    require(last, f"{where} is false and the smoke prints no FAIL line")
+                    require(last not in said, f"{where} and line {said.get(last)} print the same line: {last}")
+                    said[last] = place + 1
 
 cases = [alive, kept, bites]
 chosen = sys.argv[2:] or [entry.__name__ for entry in cases]
