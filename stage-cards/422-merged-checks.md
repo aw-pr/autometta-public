@@ -40,7 +40,7 @@ One command merges the build clones in a throwaway copy, runs the Checks of ever
 ## Inputs (read these in your own context)
 
 - `scripts/merged-checks-contract-smoke.sh` (frozen). Read it first.
-- `scripts/run-checks.sh` and its contract test, from card 424: the runner to use.
+- `stage-cards/424-run-checks.md`, and the runner and contract test it lands under `scripts/`: the runner to use.
 - `scripts/batch-baseline.sh` (`run_smoke`): the isolated homes a smoke gets.
 - `scripts/card-test.sh` (`short_tmpdir`): why the temporary directory has a short path.
 - `scripts/tick.sh`: search for `Autometta-Worker`, the trailer of a landing commit.
