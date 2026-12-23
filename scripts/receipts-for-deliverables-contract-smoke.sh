@@ -49,6 +49,17 @@ def case_rule():
     require(not re.search(r"\bnot only\b|\bonly if possible\b", found[0]), f"{TEMPLATE}: the rule sets no limit: {found[0]}")
 
 
+def case_beside_the_evidence_rule():
+    """It follows the sentence about evidence directly, in the same comment."""
+    for comment in re.findall(r"<!--.*?-->", section("Acceptance criteria"), flags=re.S):
+        parts = [part.strip() for part in sentences(comment) if part.strip()]
+        for before, after in zip(parts, parts[1:]):
+            if before.endswith("the command that produces its evidence."):
+                require(receipts(after), f"{TEMPLATE}: the sentence after the evidence rule is not the one about receipts: {after}")
+                return
+    require(False, f"{TEMPLATE}: no sentence follows the evidence rule")
+
+
 def case_said_once():
     """No other sentence in the template speaks of receipts, so none can ask for more."""
     count = len(receipts(raw))
