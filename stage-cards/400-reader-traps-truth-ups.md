@@ -20,7 +20,7 @@
 - **Path claims:** CLAUDE.md, docs/runbook.md, skills/autometta-setup/SKILL.md, skills/autometta-setup/REFERENCE.md, scripts/check-deps.sh, scripts/reader-traps-truth-ups-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 makes about a dozen small prose edits against a frozen test. Opus 5.6 reads each against the script it describes, from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `8d48a931`. It found one untrue sentence (a requeue does not always clear the halt), one gap (nothing in the reference ignores `state/`) and two explanations with no case. All are folded in by the commit that adds this line.
 
 ## Surfacing concern
 
@@ -30,7 +30,7 @@ Each of these instructions, followed as written, does something its reader did n
 |---|---|---|
 | `CLAUDE.md`, "Manual orchestrator dispatch pattern", the Claude launch line | `claude -p "$prompt"` with no autonomy flag | The agent cannot act alone. Headless gotcha 7 in the same file says so. |
 | `docs/runbook.md`, "Read a halt before clearing it" | `autometta tick --reset-halt` | It resets every enabled subscriber. `MANUAL.md` gives the form for one repo. |
-| `docs/runbook.md`, "After a verifier FAIL" | `requeue-stage.sh` with no flag | It also clears the repo's halt and its consecutive failure count, and the step does not say so. |
+| `docs/runbook.md`, "After a verifier FAIL" | `requeue-stage.sh` with no flag | Unless a spend cap is still exhausted, it also clears the repo's halt and its consecutive failure count, and the step does not say so. |
 | `skills/autometta-setup/SKILL.md`, Pass 2 step 5 | Commit `state/state.yaml` and `state/budget.json` | The same skill says later that `state/` must be gitignored. |
 | The same, opening paragraph and steps 6 and 7 | Install a cron or launchd entry | On macOS `autometta init` has already installed the fleet LaunchAgent (`scripts/subscribe-repo.sh`), so a cron entry schedules the fleet twice. |
 | The same, Step 4 item 4 | Bare `codex exec` and `claude -p` commands | They run outside `op-fetch`, against the rule that every dispatch goes through it. |
@@ -47,7 +47,7 @@ A reader who follows any of these instructions gets the result the surrounding t
 - `scripts/reader-traps-truth-ups-contract-smoke.sh`, the frozen test. Read it, do not edit it.
 - The five files under Deliverables, at the places named.
 - `MANUAL.md`: the two `tick --reset-halt` rows. `docs/setup.md`: section 4.
-- `scripts/subscribe-repo.sh`: its last twenty lines. `scripts/requeue-stage.sh`: the usage line.
+- `scripts/subscribe-repo.sh`: the `.gitignore` block and its last twenty lines. `scripts/requeue-stage.sh`: the usage line, and the block that begins "Clear this repo's halt".
 
 Do not read anything else unless you need to; keep your context lean.
 
@@ -55,14 +55,14 @@ Do not read anything else unless you need to; keep your context lean.
 
 1. `CLAUDE.md`: the Claude launch line in "Manual orchestrator dispatch pattern" gains `--dangerously-skip-permissions` directly after `claude -p`. Nothing else in the line changes. `AGENTS.md` is a symlink to this file and stays one.
 2. `docs/runbook.md`, the halt step: `autometta tick --reset-halt <repo-path>`, and a few words that the form with no path covers every enabled subscriber.
-3. `docs/runbook.md`, the requeue step: `scripts/requeue-stage.sh --keep-budget <repo-path> <stage-id>`, and one sentence that without the flag the requeue also clears the repo's halt and its consecutive failure count.
+3. `docs/runbook.md`, the requeue step: `scripts/requeue-stage.sh --keep-budget <repo-path> <stage-id>`, and a sentence or two that without the flag the requeue also clears the repo's halt and its consecutive failure count, unless a spend cap is still exhausted, when it resets the stage, keeps the halt and exits 3. That condition stands in the same sentence as the claim or in the next.
 4. `skills/autometta-setup/SKILL.md`:
    - Pass 2 opening: no instruction to install a cron entry.
    - Pass 2 step 5: add `state/` to `.gitignore` and commit `.gitignore`. Say that `autometta init` lists `state/state.yaml` and `state/budget.json` as typical files to commit, and that they stay out. The `token_cap_total` advice in that step stays.
    - Pass 2 step 6: on macOS `init` has already installed the fleet LaunchAgent, so no cron entry. Other hosts add the cron entry in `docs/setup.md` section 4.
    - Pass 2 step 7: still fire `autometta tick` once by hand, with no mention of cron.
    - Step 4 item 4: both fallback commands start with `op-fetch -- ` and are otherwise unchanged. Say that this is the subscription form, and send api mode to "Manual orchestrator dispatch pattern" in Autometta's `CLAUDE.md`.
-5. `skills/autometta-setup/REFERENCE.md`: the `codex exec` launch starts with `op-fetch -- `. The `git add` after `autometta init` names no path under `state/`. The troubleshooting entry on `state/` logs no longer says the repo should track the state files; it says that `init` ignores only `state/logs/`.
+5. `skills/autometta-setup/REFERENCE.md`: the `codex exec` launch starts with `op-fetch -- `. Between `autometta init` and the `git add`, add `state/` to the target's `.gitignore`, because `init` ignores only `state/logs/` there. The `git add` names no path under `state/`. The troubleshooting entry on `state/` logs no longer says the repo should track the state files; it says that under `state/` `init` ignores only `state/logs/`, and that the reader adds `state/`.
 6. `scripts/check-deps.sh`: the comment above the `agent-whoami` check names a script that calls it. No other line changes.
 
 ## Constraints
@@ -99,11 +99,11 @@ Criteria 3 and 4 are the whole of the verifier's own judgement. Anything further
 ## Contract test
 
 - **Test file:** `scripts/reader-traps-truth-ups-contract-smoke.sh`
-- **Assertions digest:** `sha256:1a731ac3cdc7f34eabb668be9269e8d78b482ce3f572feb1261fce853c26fc8b`
-- **Oracle proof:** At `7c1cc006`, Check 1 exits 1. First failure: `claude_dispatch: CLAUDE.md, Manual orchestrator dispatch pattern: the Claude launch cannot act without a person`. The other six cases under criterion 1 fail too, each at the instruction it names. `deps_still_required` is a control and passes on the base. All eight pass on an uncommitted stand-in. Twenty-eight mutants of the stand-in, at least two for each case, each turned red exactly the case they should. Author scratch, not committed: `standin400.py`, `mut400.py`, `mut400.log`.
+- **Assertions digest:** `sha256:6b627e793e78244960d26be3fb019fc7325c5a1377275146adfff8d10c2081c5`
+- **Oracle proof:** At `7c1cc006`, Check 1 exits 1. First failure: `claude_dispatch: CLAUDE.md, Manual orchestrator dispatch pattern: the Claude launch cannot act without a person`. The other six cases under criterion 1 fail too, each at the instruction it names. `deps_still_required` is a control and passes on the base. All eight pass on an uncommitted stand-in, on the host and in the Codex worker sandbox, and on a second one that words the requeue, halt and reference passages differently. Thirty-five mutants of the first, at least two for each case, each turned red exactly the case they should. Seven of them drop or reverse what the cold read asked for. Author scratch, not committed: `standin400.py`, `mut400.py`, `mut400.log`.
 - **Regression list:** Sixteen existing smokes read, copy or scan the claimed files, the skills tree or every smoke. Fifteen exited 0 on the base (`base400.log`) and 0 on the stand-in (`si400.log`), both author scratch, not committed: the eight green Checks from `python-dependencies` to `offline-smoke-discovery`, and `ledger-recurrence-event`, `lesson-lookup-and-ledger-guard`, `model-window`, `smokes-read-a-fixture-ledger`, `tick-headroom`, `negated-assertions` and `no-operator-dotfiles`. Every other frozen smoke is excluded because a search found no read of these files in it, so this card gives no full-suite baseline.
 - **Excluded from the green gate:** `scripts/budget-fail-closed-smoke.sh` exits 1 on the base and on the stand-in at the same case, `h2`. It replaces `check-deps.sh` with a stub, so this change cannot reach it.
-- **Residual risk:** The test finds elements and place, not meaning, so criterion 3 gives meaning to the verifier.
+- **Residual risk:** The test finds elements and place, not meaning, so criterion 3 gives meaning to the verifier. A repo that already tracks its state files must also untrack them once. The reference says how for `state/logs/` only, as now.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, mutants, regression rehearsal, strict lint and card-test ran. This card amends no frozen test. The parent records the cold read and usage.
 
 ## Out of scope

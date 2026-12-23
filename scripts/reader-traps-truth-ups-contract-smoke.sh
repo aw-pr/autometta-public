@@ -101,6 +101,7 @@ def case_one_repo_halt():
     require("autometta status" in text, f"{RUNBOOK}: the halt step lost its status read")
     for line in commands(text, r"tick --reset-halt"):
         require(re.search(r"--reset-halt <repo-path>", line), f"{RUNBOOK}: the halt step resets every subscriber: {line.strip()}")
+    says(text, f"{RUNBOOK}, the halt step", r"\b(?:no|without|omit\w*|leav\w+ out)\b[^.]*\b(?:every|all)\b[^.]*\b(?:subscribers?|repos?)\b")
 
 
 def case_requeue_keeps_budget():
@@ -110,6 +111,12 @@ def case_requeue_keeps_budget():
                 f"{RUNBOOK}: the requeue step clears the halt unasked: {line.strip()}")
     says(text, f"{RUNBOOK}, the requeue step", r"\b(?:without|omit\w*|leav\w+ out|plain)\b[^.]*\bclears?\b[^.]*\bhalt\b[^.]*\bconsecutive[- ]failure",
          r"\bautometta-requeue\b")
+    parts = re.split(r"(?<=[.])\s+", flat(text))
+    for number, part in enumerate(parts):
+        if re.search(r"\bclears?\b[^.]*\bhalt\b", part):
+            near = " ".join(parts[number:number + 2])
+            require(re.search(r"\bcaps?\b", near) and re.search(r"\b(?:unless|except|only|while|if|when)\b", near) and re.search(r"\bexit(?:s|ing)? 3\b|\b(?:keeps?|stays?|remains?|leaves?)\b", near),
+                    f"{RUNBOOK}, the requeue step: says the halt always clears, but an exhausted spend cap keeps it: {part}")
 
 
 def pass_two(number):
@@ -126,10 +133,15 @@ def case_state_stays_ignored():
         require(not told or spared, f"{where}: still commits runtime state: {sentence}")
     says(pass_two(5), where, r"\bstate/ [^.]*\.gitignore|\.gitignore[^.]*\bstate/", r"\bcommit\b[^.]*\.gitignore",
          r"\binit\b[^.]*\bstate/state\.yaml", r"token_cap_total")
-    adds = commands(section(REFERENCE, "When to adopt pass 2"), r"\bgit\b.*\badd\b.*\.gitignore")
+    adopt = section(REFERENCE, "When to adopt pass 2")
+    adds = commands(adopt, r"\bgit\b.*\badd\b.*\.gitignore")
     require(adds, f"{REFERENCE}: the commit after init is gone")
     for line in adds:
         require("state/" not in line.split("#")[0], f"{REFERENCE}: still commits runtime state: {line.strip()}")
+    before = adopt.split(adds[0])[0]
+    told = [part for line in before.splitlines() for part in re.split(r"(?<=[.])\s+", line)] + re.split(r"(?<=[.])\s+", " ".join(before.split()))
+    require(any(re.search(r"(?:\b|\\n)state/(?![\w.])", part) and ".gitignore" in part and re.search(r">>|\b(?:add|append|put|list)\b", part) for part in told),
+            f"{REFERENCE}: nothing before the commit adds state/ to .gitignore, and init ignores only state/logs/")
     require(not re.search(r"\bshould track state/", flat(read(REFERENCE))), f"{REFERENCE}: still says the repo should track runtime state")
 
 
@@ -156,7 +168,7 @@ def case_fallback_through_op_fetch():
     through_op_fetch(SETUP, text, "codex exec", 1)
     through_op_fetch(SETUP, text, "claude -p", 1)
     require(any("claude -p --dangerously-skip-permissions" in c for c in commands(text, "claude -p")), f"{SETUP}: the Claude fallback lost its autonomy flag")
-    says(text, f"{SETUP}, Step 4", PATTERN.lower(), r"\bapi\b")
+    says(text, f"{SETUP}, Step 4", PATTERN.lower(), r"\bapi\b", r"\bsubscription\b")
     through_op_fetch(REFERENCE, read(REFERENCE), "codex exec", 1)
 
 
