@@ -29,7 +29,7 @@ On a PASS, `_process_verifier_artefact` in `scripts/tick.sh` reads `.headline` f
 
 **Decision: the schema is right and the read goes.** The evidence at `dd62d7bc`:
 
-- None of the 352 files in `state/verifiers/` of four live repositories has the field, so every landing already takes its subject from the card. Removing the read changes no live subject. Defining the field would change every one.
+- None of the 352 files in `state/verifiers/` of four live repositories has the field (the author's count on 23 December 2026; those files are not in a checkout), so every landing already takes its subject from the card. Removing the read changes no live subject. Defining the field would change every one.
 - The title line is text the operator approved. A headline would be new text from the verifier, whose job is a verdict.
 - The report schema is embedded in the SDK prompt and read by `scripts/validate-verifier-artefacts.sh`. Defining the field means changing it, the prompts and every vendored template, for a line the card already supplies.
 
@@ -65,7 +65,21 @@ The commit subject of a landing comes from the stage card, whatever the verifier
 
 The `\|` in the card 349 row is a table escape for `|`. The amended cases still prove that a reassessed and a first-attempt PASS land with the stage's subject, author and trailers, and that a home path in the subject is redacted.
 
-4. `stage-cards/216-landing-hygiene.md` and `stage-cards/349-failed-add-does-not-complete-a-stage.md`: set the `Assertions digest` line to the new digest. At the end append `## Amendment, <day> <month> <year>`, naming card 388, P-20261211-6c30, the operator's approval on 22 December 2026 ("Approve non-policy, report after (Recommended)"), each case by its name in the table, what it still proves, and both digests.
+4. `stage-cards/216-landing-hygiene.md` and `stage-cards/349-failed-add-does-not-complete-a-stage.md`: set the `Assertions digest` line to the new digest. At the end append `## Amendment, <day> <month> <year>` with the date of the change, a blank line, and the text for that card word for word. Card 216's definition of the landing commit gives a headline priority. Leave that line as the record it is; the note supersedes it. On card 216:
+
+```text
+Card 388 (P-20261211-6c30, approved on 22 December 2026 in the operator's words "Approve non-policy, report after (Recommended)"). This note supersedes the subject in this card's definition of the landing commit: a landing takes its subject from the card's title line, or `worker output accepted` when the card has none, and a `headline` in the verifier report is not read. Three cases took their expected subject from a fixture headline and now take it from the fixture card's title. `reassessed_landing` still proves that a reassessed candidate lands as one commit with the stage's subject, author and role trailers. `first_attempt_landing` still proves the same of a first-attempt PASS. `paths_subject` still proves that an absolute path in the subject is written repo-relative; the path now stands in the card's title. The `card` helper takes that title, and one comment is reworded. Nothing else in the block changes.
+
+Digest before: `sha256:65accd84d0c2fa9e105c136176b2bbd831691a4ab9d31ccf86351b0adcd36692`. Digest after: `sha256:af2b3d0111535979bfe56822754a80b0f61a0513be2d5c5166281485edbdc72f`.
+```
+
+On card 349:
+
+```text
+Card 388 (P-20261211-6c30, approved on 22 December 2026 in the operator's words "Approve non-policy, report after (Recommended)"). A landing takes its subject from the card's title line, and a `headline` in the verifier report is not read. `ordinary-pass-lands` expected the fixture's headline as the subject and now expects the fixture card's title. It still proves that an ordinary PASS lands with its subject and its worker as author. Nothing else in the block changes.
+
+Digest before: `sha256:3621f139a3aa5a15f6eaf8eeeaafcccdf50e4f4e825f51abd01f6130d118a968`. Digest after: `sha256:05a9183ac671779ff92cb5c0302f3ad4c6b04998ec5ffbe64f3653febaedbfc9`.
+```
 
 | Card | Before | After |
 | --- | --- | --- |
@@ -96,14 +110,14 @@ The worker and the verifier run all eight Checks from the checkout root, one at 
 1. **The card supplies the subject (P-20261211-6c30).** Check 1, `subject`: a PASS whose report carries a headline lands under the card's title line, or under `worker output accepted` when the card has none.
 2. **Today's subjects stay.** Check 2, `shapes`: a stage card title, a plain title and a card with no title line land as they do on the base. `report`: both report schemas stay closed and no verifier prompt asks for a headline.
 3. **The text is true.** Check 1, `docs`: the three passages name the card's title line and no headline.
-4. **The amendments are recorded.** Check 1, `owners`: each frozen block changed only as Deliverable 3 says, and each owning card carries the new digest and a dated note. `bash scripts/check-contract-test-gate.sh --verify-card <card> --base <dispatch-base-sha>` exits 0 for cards 216 and 349. Checks 3 to 8 are green.
+4. **The amendments are recorded.** Check 1, `owners`: each frozen block changed only as Deliverable 3 says, and each owning card carries the new digest and its note, word for word. `bash scripts/check-contract-test-gate.sh --verify-card <card> --base <dispatch-base-sha>` exits 0 for cards 216 and 349. Checks 3 to 8 are green.
 5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work. Only claimed paths changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/landing-subject-from-card-contract-smoke.sh`
-- **Assertions digest:** `sha256:0ac74cdeb0cbf81e0be39d06c57ffa917122edca7b7bfa72679f4c8aefa90a0c`
-- **Oracle proof:** At `dd62d7bc` Check 1 exits 1. First failure, `subject: a report with a headline landed as '20-pass: what the verifier says', not '20-pass: The gate counts once'`. `docs` finds `docs/dispatch-contract.md still speaks of a headline` and `owners` finds card 216's smoke not amended. `shapes` and `report` are controls and pass on the base. All five pass on a disposable stand-in, on the host and in the Codex sandbox (`sb388.log`). Twenty-two altered stand-ins each turned their named case red (`mut388.log`). With the read removed and the tests not amended, card 216's smoke fails at `reassessed-landing`. The 27 existing smokes that write a `headline` or read a landing subject pass on the stand-in (`reg388-stand.log`). The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:8ad13e5ee10cb7ad215932863c2d8eb84e2d3fb5cc26846a7a4bf47c16daea64`
+- **Oracle proof:** At `dd62d7bc` Check 1 exits 1. First failure, `subject: a report with a headline landed as '20-pass: what the verifier says', not '20-pass: The gate counts once'`. `docs` finds `docs/dispatch-contract.md still speaks of a headline` and `owners` finds card 216's smoke not amended. `shapes` and `report` are controls and pass on the base. All five pass on a disposable stand-in, on the host and in the Codex sandbox (`sb388.log`). Twenty-five altered stand-ins each turned their named case red (`mut388.log`). With the read removed and the tests not amended, card 216's smoke fails at `reassessed-landing`. The 27 existing smokes that write a `headline` or read a landing subject pass on the stand-in (`reg388-stand.log`). The logs are author scratch, not committed.
 - **Residual risk:** The smoke pins today's digests of card 216's and card 349's blocks, so a later authorised amendment of either turns `owners` red, as it does for card 364's `owners`.
 - **Preparation receipt:** Harness card. Seats checked, every reader of `headline` and every pin of the two digests searched for in the whole tree, base red and stand-in green recorded. Usage recorded by the parent.
 

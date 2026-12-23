@@ -110,30 +110,42 @@ FILES
 
 # Cards 216 and 349 froze a subject taken from their fixture's headline. The
 # digest covers the whole block, so one value proves that only the listed
-# lines changed.
+# lines changed. Each note is compared word for word; its date is the worker's.
+note_216() {
+  cat <<'NOTE'
+Card 388 (P-20261211-6c30, approved on 22 December 2026 in the operator's words "Approve non-policy, report after (Recommended)"). This note supersedes the subject in this card's definition of the landing commit: a landing takes its subject from the card's title line, or `worker output accepted` when the card has none, and a `headline` in the verifier report is not read. Three cases took their expected subject from a fixture headline and now take it from the fixture card's title. `reassessed_landing` still proves that a reassessed candidate lands as one commit with the stage's subject, author and role trailers. `first_attempt_landing` still proves the same of a first-attempt PASS. `paths_subject` still proves that an absolute path in the subject is written repo-relative; the path now stands in the card's title. The `card` helper takes that title, and one comment is reworded. Nothing else in the block changes.
+
+Digest before: `sha256:65accd84d0c2fa9e105c136176b2bbd831691a4ab9d31ccf86351b0adcd36692`. Digest after: `sha256:af2b3d0111535979bfe56822754a80b0f61a0513be2d5c5166281485edbdc72f`.
+NOTE
+}
+note_349() {
+  cat <<'NOTE'
+Card 388 (P-20261211-6c30, approved on 22 December 2026 in the operator's words "Approve non-policy, report after (Recommended)"). A landing takes its subject from the card's title line, and a `headline` in the verifier report is not read. `ordinary-pass-lands` expected the fixture's headline as the subject and now expects the fixture card's title. It still proves that an ordinary PASS lands with its subject and its worker as author. Nothing else in the block changes.
+
+Digest before: `sha256:3621f139a3aa5a15f6eaf8eeeaafcccdf50e4f4e825f51abd01f6130d118a968`. Digest after: `sha256:05a9183ac671779ff92cb5c0302f3ad4c6b04998ec5ffbe64f3653febaedbfc9`.
+NOTE
+}
 owner() {
-  local smoke="$root/scripts/$1" card="$root/stage-cards/$2" before="$3" after="$4" printed declared note want
+  local smoke="$root/scripts/$1" card="$root/stage-cards/$2" before="$3" after="$4" text="$5" printed declared note
   local gate="$root/scripts/check-contract-test-gate.sh"
-  shift 4
   printed="$("$gate" print "$smoke")" || die "cannot digest ${smoke##*/}"
   [[ "$printed" != "$before" ]] || die "${smoke##*/} is not amended"
   [[ "$printed" == "$after" ]] || die "${smoke##*/} changed beyond the lines on card 388: $printed"
   declared="$("$gate" --read-declaration "$card" | jq -r '.[1]')" || die "cannot read the digest on ${card##*/}"
   [[ "$declared" == "$after" ]] || die "${card##*/} declares $declared and its smoke is $printed"
-  note="$(awk '/^##+ / {on=0} /^##+ Amendment, [0-9]+ [A-Z][a-z]+ [0-9]+$/ {on=1} on' "$card")"
-  for want in 'ard 388' P-20261211-6c30 "$before" "$after" "$@"; do
-    [[ "$note" == *"$want"* ]] || die "${card##*/} has no dated Amendment section naming $want"
-  done
+  note="$(awk '/^## / {on=0} /^## Amendment, / {on=1} on' "$card")"
+  [[ "${note%%$'\n'*}" =~ ^##\ Amendment,\ [0-9]+\ [A-Z][a-z]+\ [0-9]{4}$ ]] || die "${card##*/} has no dated Amendment section"
+  [[ "${note#*$'\n'}" == $'\n'"$("$text")" ]] || die "${card##*/}'s note is not the text on card 388"
 }
 case_owners() {
   owner landing-hygiene-contract-smoke.sh 216-landing-hygiene.md \
     sha256:65accd84d0c2fa9e105c136176b2bbd831691a4ab9d31ccf86351b0adcd36692 \
     sha256:af2b3d0111535979bfe56822754a80b0f61a0513be2d5c5166281485edbdc72f \
-    reassessed_landing first_attempt_landing paths_subject
+    note_216
   owner failed-add-does-not-complete-a-stage-contract-smoke.sh 349-failed-add-does-not-complete-a-stage.md \
     sha256:3621f139a3aa5a15f6eaf8eeeaafcccdf50e4f4e825f51abd01f6130d118a968 \
     sha256:05a9183ac671779ff92cb5c0302f3ad4c6b04998ec5ffbe64f3653febaedbfc9 \
-    ordinary-pass-lands
+    note_349
 }
 
 selected=("$@"); (( $# )) || selected=(subject shapes report docs owners)
