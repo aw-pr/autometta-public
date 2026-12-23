@@ -8058,6 +8058,57 @@ _process_repo_locked() {
   done
 }
 
+check_unwatched_fleet() {
+  [[ -e "$controller_home/wakeups/state.json" ]] || return 0
+
+  local picture digest quiet record="$controller_home/fleet-unwatched-digest"
+  if ! picture="$(bash "$script_dir/fleet-watch.sh" --json --quota-json /dev/stdin \
+      <<<"$AUTOMETTA_QUOTA_TICK_JSON" 2>/dev/null)" ||
+     ! digest="$(jq -er '.digest | select(type == "string" and length > 0)' <<<"$picture" 2>/dev/null)" ||
+     ! quiet="$(jq -r '
+       .fleet_owner.state == "live" or
+       (any(.repos[]; (.in_flight | length > 0) or .pending > 0 or .blocked > 0 or .escalations > 0) | not)
+     ' <<<"$picture" 2>/dev/null)"; then
+    log "could not read fleet picture"
+    return 0
+  fi
+
+  if [[ "$quiet" == true ]]; then
+    rm -f "$record" 2>/dev/null || log "could not forget fleet-unwatched digest"
+    return 0
+  fi
+  [[ "$digest" != "$(cat "$record" 2>/dev/null || true)" ]] || return 0
+
+  local dir path pending=false detail
+  if ! dir="$(escalations_dir)"; then
+    log "could not locate fleet-unwatched escalations"
+    return 0
+  fi
+  for path in "$dir/pending/"*.md; do
+    [[ -f "$path" ]] || continue
+    if sed -n '2,5p' "$path" 2>/dev/null | grep -Fxq 'kind: "fleet-unwatched"'; then
+      pending=true
+      break
+    fi
+  done
+
+  if [[ "$pending" == false ]]; then
+    if ! detail="$(jq -r '"Digest: \(.digest)",
+        (.signals[] | select(.watch) | "\(.scope): \(.signal) \(.subject)")' <<<"$picture" 2>/dev/null)"; then
+      log "could not read fleet picture signals"
+      return 0
+    fi
+    if ! escalation_write "$controller_home/fleet" "" fleet-unwatched \
+        "Fleet has work and no live fleet owner" /dev/stdin <<<"$detail" >/dev/null 2>&1; then
+      log "could not write fleet-unwatched escalation"
+      return 0
+    fi
+  fi
+
+  ( printf '%s\n' "$digest" >"$record" ) 2>/dev/null || log "could not record fleet-unwatched digest"
+  return 0
+}
+
 main() {
   # Flags are collected before any of them acts, so --reset-halt can be
   # qualified by --reset-tokens whatever order they arrive in.
@@ -8220,6 +8271,8 @@ main() {
     fire_end_ns="$(date +%s%N)"
     log "profile fire total_ms=$(( (fire_end_ns - fire_start_ns) / 1000000 ))"
   fi
+
+  check_unwatched_fleet || true
 }
 
 # Only auto-run when executed directly; sourcing (e.g. for tests) loads the

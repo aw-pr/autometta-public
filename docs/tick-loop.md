@@ -601,6 +601,14 @@ available. Controller escalations write separate `controller-blocking` or
 `controller-nonblocking` files; a blocking escalation's halt is also reported
 by the next scan.
 
+At the end of a fleet fire, on a host that has a wake-up registry, the tick
+writes a `fleet-unwatched` escalation if any repo has work and no fleet owner
+is live. It records the picture's digest in `$AUTOMETTA_HOME/fleet-unwatched-digest`
+and writes again for a changed digest only if none is pending. Changes while
+one is pending update the recorded digest. A live fleet owner or a fleet
+without work clears the digest, so a later unwatched spell starts afresh.
+The escalation stays pending until acknowledged.
+
 Claude Code and Codex orchestration chats receive advisory context through
 `scripts/hooks/session-start-escalations.sh --live <claude|codex>` at
 `SessionStart`, `UserPromptSubmit` and `PostToolUse`. The legacy invocation

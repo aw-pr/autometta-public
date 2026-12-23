@@ -70,7 +70,8 @@ This is the only time you may ask anything. Do all of it in one go.
    that session under `fleet` with no error. It replaces whoever held the
    scope, which is why the operator must be present. Then
    `scripts/install-escalation-hook.sh --check --family all` reports both
-   families installed.
+   families installed. Acknowledge any pending `fleet-unwatched` escalation,
+   which does not close itself.
 5. **Arm one backstop.** With a native timer (Claude Code: a session cron or
    a scheduled wake-up; Codex has none today), one check-in every 30 minutes,
    no faster. Use the prompt
