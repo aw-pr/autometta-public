@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium for two lines of a test fixture and one card note. Opus 5.6 independently checks that the fixture moved and no assertion did.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `04d76e06`; no blocking contradiction and nothing to fold in. It reproduced all three digests and noted that the `unqueued` case alone does not prove ordering before the record completes, which card 394's `unrecorded` case covers.
 
 ## Surfacing concern
 
