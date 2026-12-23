@@ -588,9 +588,10 @@ Below the existing **Total tokens** figure, `stage_totals` supplies the
 cache-inclusive tokens, estimated cost in USD and worker attempts covered.
 Expanding a stage shows `stage_totals.by_role`, including the fixer when
 present. The run line adds tokens, estimated cost, attempts and any fixer
-rounds from `current_run.run_totals`. In both totals, `+` marks a lower bound
-on tokens if `unread_rows` is positive or on cost if `unpriced_rows` is
-positive. A null cost is omitted.
+rounds from `current_run.run_totals`. These totals are left out while none of
+the run's stages has a recorded cost row (`run_totals.stages` is 0). In both
+totals, `+` marks a lower bound on tokens if `unread_rows` is positive or on
+cost if `unpriced_rows` is positive. A null cost is omitted.
 
 A stage's `estimate` predicts each role in uncached tokens (input plus output,
 cache writes included) per dispatch: the median for that model in that role

@@ -544,7 +544,7 @@
       '<span>' + completed + " of " + stages.length + " stages done</span>" +
       '<span class="run-tokens">' + fmtInt(tokens) + " processed tokens</span>" +
       '<span>$' + cost.toFixed(2) + " settled</span>" +
-      (run.run_totals ? attemptTotalMarkup(run.run_totals, true) : "") + "</div>";
+      (run.run_totals && run.run_totals.stages !== 0 ? attemptTotalMarkup(run.run_totals, true) : "") + "</div>";
   }
 
   function renderRunTotals(repos) {
