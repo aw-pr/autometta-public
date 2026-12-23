@@ -98,10 +98,17 @@ want() { # <number written so far> <why>
   [[ "$got" == "$1" ]] || die "$2: $got fleet-unwatched escalations written, not $1"
 }
 ack() { local file; file="$(pending)"; file="${file##*/}"; "$root/scripts/escalations.sh" ack "${file%.md}" seen || die "setup: the acknowledgement failed"; }
-picture() { bash "$root/scripts/fleet-watch.sh" --json --quota-json <(printf '{"families":{}}\n'); }
+picture() { # [weekly percentage used]
+  jq -nc --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson used "${1:-null}" '{families:(if $used == null then {} else
+    {claude:{status:"known",fetched_at:$at,windows:[{key:"weekly",utilization:$used,resets_at:"2099-01-01T00:00:00Z"}]}} end)}' >"$scratch/reading"
+  bash "$root/scripts/fleet-watch.sh" --json --quota-json "$scratch/reading"
+}
+record() { cat "$AUTOMETTA_HOME/fleet-unwatched-digest" 2>/dev/null || true; }
 
 case_raised() {
   fleet raised
+  # A stage in flight with no agent is a signal that the digest leaves out.
+  repo_with adrift in_progress
   FLEET_WEEKLY=97
   change fixture-halt
   fire
@@ -109,11 +116,18 @@ case_raised() {
   local file; file="$(pending)"
   sed -n '2,5p' "$file" | grep -Fxq 'kind: "fleet-unwatched"' || die "the front matter does not name the kind"
   sed -n '2,5p' "$file" | grep -Fxq 'stage: ""' || die "the front matter names a stage"
-  grep -Eq '^Digest: [0-9a-f]{12}$' "$file" || die "the escalation does not give the digest"
-  grep -Fq 'busy: halted fixture-halt' "$file" || die "the escalation does not list the signals"
+  sed -n '2,5p' "$file" | grep -Fxq "repo: \"$AUTOMETTA_HOME/fleet\"" || die "the front matter does not name the fleet folder"
   grep -Fq 'fleet: quota-above-admit-line claude:weekly' "$file" || die "the picture did not use the fire's own quota reading"
+  local seen listed wanted; seen="$(picture 97)"
+  jq -e 'any(.signals[]; .watch | not) and any(.signals[]; .signal == "queue-empty") and any(.signals[]; .signal == "halted")' <<<"$seen" >/dev/null ||
+    die "setup: the picture lacks a signal of each sort"
+  grep -Fxq "Digest: $(jq -r .digest <<<"$seen")" "$file" || die "the escalation does not give the picture's digest"
+  [[ "$(record)" == "$(jq -r .digest <<<"$seen")" ]] || die "the recorded digest is not the picture's"
+  wanted="$(jq -r '.signals[] | select(.watch) | "\(.scope): \(.signal) \(.subject)"' <<<"$seen" | sed 's/ *$//' | sort)"
+  listed="$(sed 's/^- //; s/ *$//' "$file" | grep -E '^(fleet|busy|idle|adrift): ' | sort || true)"
+  [[ "$listed" == "$wanted" ]] || die "the signals listed are not those the digest covers: $(tr '\n' '|' <<<"$listed")"
   [[ "$(grep -c . "$FLEET_NOTES")" == 1 ]] || die "$(grep -c . "$FLEET_NOTES" || true) desktop notifications, not one"
-  [[ "$(tr '\n' ' ' <"$FLEET_SEEN")" == '0 0 ' ]] || die "the check ran before the subscribers' passes"
+  [[ "$(tr '\n' ' ' <"$FLEET_SEEN")" == '0 0 0 ' ]] || die "the check ran before the subscribers' passes"
   fire; fire
   want 1 "three fires over one picture"
 }
@@ -158,7 +172,7 @@ case_new_spell() {
 # Work is anything in flight, pending, blocked or escalated.
 case_work() {
   local status
-  for status in in_progress verifier_failed; do
+  for status in in_progress verifier_failed failed stalled; do
     fleet "work-$status"
     repo_with busy "$status"
     fire
@@ -202,6 +216,30 @@ case_unreadable() {
   owner lapsed
   fire
   want 1 "the fire after an unreadable picture"
+  ack
+  local kept; kept="$(record)"
+  printf '"not a registry"\n' >"$AUTOMETTA_HOME/wakeups/state.json"
+  fire
+  [[ -n "$kept" && "$(record)" == "$kept" ]] || die "an unreadable picture changed the recorded digest"
+}
+# A digest that cannot be recorded or forgotten stops nothing and repeats nothing.
+case_unrecordable() {
+  fleet unrecordable
+  local file="$AUTOMETTA_HOME/fleet-unwatched-digest"
+  mkdir -p "$file/kept"
+  fire
+  want 1 "a digest that cannot be recorded"
+  grep -Fq 'fleet-unwatched' "$scratch/fire.log" || die "a digest that could not be recorded is not logged"
+  fire
+  want 1 "a second fire while one is pending"
+  owner live
+  fire
+  grep -Fq 'fleet-unwatched' "$scratch/fire.log" || die "a digest that could not be forgotten is not logged"
+  rm -rf "$file"
+  owner lapsed
+  fire
+  want 1 "the digest can be recorded again"
+  [[ "$(record)" =~ ^[0-9a-f]{12}$ ]] || die "the next fire did not record the digest"
 }
 case_guidance() {
   python3 - "$root" <<'PY' || exit 1
@@ -233,9 +271,10 @@ case_quiet() {
   rm "$AUTOMETTA_HOME/wakeups/state.json"
   fire
   want 0 "a host that never registered a chat"
+  [[ ! -e "$AUTOMETTA_HOME/fleet-unwatched-digest" ]] || die "a host that never registered a chat has a recorded digest"
 }
 
-cases=(raised owner_states repeats new_spell work not_a_signal unwritable unreadable guidance quiet)
+cases=(raised owner_states repeats new_spell work not_a_signal unwritable unreadable unrecordable guidance quiet)
 failed=0 ran=0
 for name in "${cases[@]}"; do
   [[ -z "$only" || "$only" == "$name" ]] || continue

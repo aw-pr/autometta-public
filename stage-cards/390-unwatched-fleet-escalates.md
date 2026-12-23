@@ -21,7 +21,7 @@
 - **Scope:** scripts/tick.sh, scripts/lib/fleet_watch.py, docs/tick-loop.md, skills/watch-the-watchers/SKILL.md, scripts/unwatched-fleet-escalates-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 at high effort for one new function in the tick with every rule settled below. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `0aa49ec1`; findings folded in at the commit titled "card(390): fold in the cold read": a digest that cannot be recorded or forgotten has its own row and case, the listed signals are exactly those the digest covers, the frozen test now compares the digest, the recorded file, the repo and the listed signals with the picture, `work` takes every blocked status, `unreadable` starts from a recorded digest, and overlapping fires are named as a residual risk.
 
 ## Surfacing concern
 
@@ -57,12 +57,13 @@ Do not read anything else unless you need to; keep your context lean.
 | No live owner, work, digest not as recorded, no `fleet-unwatched` pending | Write one, then record the digest |
 | The same, with one already pending | Record the digest and write nothing, so that acknowledging it settles what the picture showed by then |
 | The write fails | One log line that contains `fleet-unwatched`. Do not record the digest, so the next fire tries again |
+| The digest cannot be recorded or forgotten | One log line that contains `fleet-unwatched`. The escalation stands, and the next fire tries again |
 
 "Work" is anything in flight, pending, blocked or in the `escalations` count of any row. "Live" is the `state` that the picture gives `fleet_owner`; no owner, a lapsed one and a closed one are all not live.
 
 ## Constraints
 
-- The escalation comes from `escalation_write`: kind `fleet-unwatched`, empty stage, and `$AUTOMETTA_HOME/fleet`, the folder of the fleet logs, as its repo. Its body holds a line `Digest: <digest>` and the signals that the digest covers, one a line as `<scope>: <signal> <subject>`, as `scripts/fleet-watch.sh` prints them.
+- The escalation comes from `escalation_write`: kind `fleet-unwatched`, empty stage, and `$AUTOMETTA_HOME/fleet`, the folder of the fleet logs, as its repo. Its body holds a line `Digest: <digest>` and every signal the digest covers, which is every one with `watch` true, `queue-empty` included. Each has its own line, `<scope>: <signal> <subject>`, with or without a leading `- `. A signal with `watch` false is not listed.
 - The digest is recorded in `$AUTOMETTA_HOME/fleet-unwatched-digest`.
 - The picture uses the quota reading the fire already took. Do not read a provider again.
 - The check never changes the fire's exit status, a repo's state, a budget or a wake-up record. `scripts/lib/fleet_watch.py` still writes nothing.
@@ -85,20 +86,20 @@ Do not read anything else unless you need to; keep your context lean.
 
 The worker and the verifier run all nine Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **An unwatched fleet raises one escalation (P-20261127-4625).** `raised`, `owner_states` and `work`: one is written, once, for each kind of absent owner and each kind of work, with the digest, the signals and one notification, after every subscriber's pass.
+1. **An unwatched fleet raises one escalation (P-20261127-4625).** `raised`, `owner_states` and `work`: one is written, once, for each kind of absent owner and each kind of work, every blocked status among them, with the picture's digest, the signals it covers and one notification, after every subscriber's pass.
 2. **It is written again only for a changed picture.** `repeats` and `new_spell`: the rows on a pending escalation, an acknowledgement and a new spell. `not_a_signal`: the escalation does not change the picture it reports.
 3. **It is quiet otherwise.** Check 2: a live owner, a fleet with no work and a host with no registration.
-4. **A fault does not stop the fire or lose the escalation.** `unreadable` and `unwritable`.
+4. **A fault does not stop the fire or lose the escalation.** `unreadable`, `unwritable` and `unrecordable`.
 5. **Guidance.** `guidance` finds both passages. The verifier reads them against the table.
-6. **Nothing else moves.** Checks 3 to 9 are green. The verifier reads the diff and confirms that the check stands after the wake-up flush in `main` and that no new path reads a provider.
+6. **Nothing else moves.** Checks 3 to 9 are green. The verifier reads the diff and confirms that the check stands after the wake-up flush in `main`, that no new path reads a provider, and that a host with no registration returns before the picture is read.
 7. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/unwatched-fleet-escalates-contract-smoke.sh`
-- **Assertions digest:** `sha256:df639460ca9b6759d758e5932125f52ae2238cb6bbf513608b9c18944b0c6c96`
-- **Oracle proof:** At `5994a536`, and again at `b5ac7700`, where card 363 has landed, Check 1 exits 1. First failure, `raised: a lapsed owner and queued work: 0 fleet-unwatched escalations written, not 1`. The other eight cases for new behaviour are red too, each at its first missing piece. `quiet` is a control and passes on the base. All ten pass on a disposable stand-in, on the host (`sb390.log`) and in the Codex workspace sandbox (`sb-standin.log`). Twenty-six altered stand-ins each turned their named case red, every row of the table and the controls among them (`mut390.log`). Seventeen existing smokes that read the picture, write escalations or run `main` gave the same exit on the base and on the stand-in (`regbase.log`, `reg390.log`). `budget-fail-closed-smoke.sh` exits 1 on both with the same first failure and is not a Check. The logs are author scratch, not committed.
-- **Residual risk:** The check looks at the lease, not the chat: a master whose session has died is missed until its lease ends, at most 48 hours. A signal that comes and goes changes the digest each time, so an acknowledgement without a new master can be followed by another escalation. Each read inside the picture already has its own 60 second limit, but the whole has none, and a slow picture delays the end of the fire.
+- **Assertions digest:** `sha256:8c4a7b4718a22ec0bad7c2a0da1935955c9bed4d6bcdd0a581136d4ee3bc7338`
+- **Oracle proof:** At `b5ac7700`, where card 363 has landed, Check 1 exits 1. First failure, `raised: a lapsed owner and queued work: 0 fleet-unwatched escalations written, not 1`. The other nine cases for new behaviour are red too, each at its first missing piece. `quiet` is a control and passes on the base. All eleven pass on a disposable stand-in on that base, on the host (`both390b.log`) and in the Codex workspace sandbox (`sb390b.log`). Thirty-seven altered stand-ins each turned their named case red, every row of the table and the controls among them (`mut390b.log`). At `5994a536` seventeen existing smokes that read the picture, write escalations or run `main` gave the same exit on the base and on the stand-in (`regbase.log`, `reg390.log`). `budget-fail-closed-smoke.sh` exits 1 on both with the same first failure and is not a Check. The logs are author scratch, not committed.
+- **Residual risk:** No lock spans the check. launchd does not overlap its own fires, but a tick run by hand beside one could write a second escalation. The check looks at the lease, not the chat: a master whose session has died is missed until its lease ends, at most 48 hours. A signal that comes and goes changes the digest each time, so an acknowledgement without a new master can be followed by another escalation. Each read inside the picture already has its own 60 second limit, but the whole has none, and a slow picture delays the end of the fire.
 - **Preparation receipt:** Harness card. Seats checked, every reader of pending escalations searched for, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
 ## Out of scope
