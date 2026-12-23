@@ -11,9 +11,7 @@
 - **Source:** Weekly backlog, 23 December 2026. Carded on the operator's words of 23 December 2026: "I'l take you recomednatios on what to run and you can run it /yolo if anything does noeed approval, cardit and i'll approve when i return."
 - **Proposal:** P-20261223-eec2
 - **Capabilities:** orchestration
-- **Dispatch:** serial
-- **Depends on:** 414-author-fixer-and-cutover-guidance
-- **Scope:** scripts/lib/wakeups.py, scripts/lib/test_wakeups.py, skills/yolo/SKILL.md, scripts/routine-share-shows-contract-smoke.sh
+- **Path claims:** scripts/lib/wakeups.py, scripts/lib/test_wakeups.py, skills/yolo/SKILL.md, scripts/routine-share-shows-contract-smoke.sh
 - **Worker effort:** high
 - **Verifier effort:** high
 - **Verifier panel:** false
@@ -72,23 +70,22 @@ A chat's routine wake share, and the moment it is spent, are visible to that cha
 - green: bash scripts/wake-run-owner-contract-smoke.sh
 - green: bash scripts/wake-delivery-gaps-contract-smoke.sh
 - green: bash scripts/yolo-start-checks-contract-smoke.sh
-- red/green after 414-author-fixer-and-cutover-guidance: bash scripts/author-fixer-and-cutover-guidance-contract-smoke.sh
 
 ## Acceptance criteria
 
-The worker and the verifier run all nine Checks from the checkout root, one at a time. Each exits 0 after the change.
+The worker and the verifier run all eight Checks from the checkout root, one at a time. Each exits 0 after the change.
 
 1. **The share shows (P-20261223-eec2).** Check 1: `status_share`, `status_spent`, `lowered_cap`, `zero_cap` and `shared_chat` hold the table in Deliverable 1.
 2. **The chat is told once.** Check 1: `last_wake` and `last_wake_fits`. Check 2: a wake that leaves room says nothing, and an action wake goes out past a spent share without the line.
 3. **The start check asks.** Check 1, `yolo_check`. The verifier quotes the added passage and confirms that it gives the chat no authority over a cap.
-4. **Nothing else moved.** Checks 3 to 9 stay green.
-5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only files under Scope changed. It reads the diff and confirms that no value in `LIMITS` and no reservation condition changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
+4. **Nothing else moved.** Checks 3 to 8 stay green.
+5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only files under Path claims changed. It reads the diff and confirms that no value in `LIMITS` and no reservation condition changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/routine-share-shows-contract-smoke.sh`
 - **Assertions digest:** `sha256:0c9f703997d5379570f62f9f31c714c81456b436cc5c5659232a1390e885f0cd`
-- **Oracle proof:** At `7c1cc006` Check 1 exits 1: `status_share: status has no routine_share list`. The other four status cases fail the same way, `last_wake` and `last_wake_fits` for want of the line, and `yolo_check` because step 4 does not read `routine_share`. `quiet_before` and `action_quiet` are controls and pass on the base. All ten pass on a disposable stand-in, on the host and in the Codex worker sandbox. Fifteen altered stand-ins each turned their named case red (`mut419.log`). 29 existing smokes that exercise wakes or name the yolo skill exit 0 on the base and on the stand-in (`reg419.log`). Card 414's frozen test gives the same result in each of its cases with and without the change, on a tree without 414's own edits. The logs are author scratch, not committed.
+- **Oracle proof:** At `7c1cc006` Check 1 exits 1: `status_share: status has no routine_share list`. The other four status cases fail the same way, `last_wake` and `last_wake_fits` for want of the line, and `yolo_check` because step 4 does not read `routine_share`. `quiet_before` and `action_quiet` are controls and pass on the base. All ten pass on a disposable stand-in, on the host and in the Codex worker sandbox. Fifteen altered stand-ins each turned their named case red (`mut419.log`). 29 existing smokes that exercise wakes or name the yolo skill exit 0 on the base and on the stand-in (`reg419.log`). The logs are author scratch, not committed.
 - **Residual risk:** Three wakes for a stage is a rule of thumb from one run, which used 24 for eight stages and two fix loops. If the last wake itself is lost, the chat learns of the spent share only from `status`.
 - **Preparation receipt:** Harness card. Seats checked, consumers of the wake text and of `status` searched for, base red and stand-in green recorded, mutants run, existing wake and yolo smokes compared between base and stand-in. Usage recorded by the parent.
 
