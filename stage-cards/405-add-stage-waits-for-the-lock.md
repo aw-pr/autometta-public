@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium for one bounded wait in one script. Opus 5.6 independently checks that the wait never takes or drops another process's lock.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at 65332705; findings folded in at the commit titled "card(405): fold in the cold read": the dead holder's message, the stream of the notice, a setting refused before the lock with and without `--locked`, empty, zero-padded and largest values, and tighter time limits.
 
 ## Surfacing concern
 
@@ -43,16 +43,22 @@ A card queued while a tick visits the repository is admitted when the visit ends
 
 | Situation | Result |
 | --- | --- |
-| Lock free, or its holder is dead | As today. No wait and no message |
-| Lock held | Print `waiting up to N seconds for the repository lock` once on stderr and keep trying |
+| Lock free | As today. No wait and no waiting notice |
+| Lock left by a dead holder | As today: `acquire_repo_lock` reclaims it and prints its `stale tick lock for ...` line. No wait and no waiting notice |
+| Lock held | Print `waiting up to N seconds for the repository lock` once on stderr, never on stdout, and keep trying |
 | Lock clears in time | The card is queued, or `exists:` if another process queued it during the wait |
 | Still held after N seconds | The refusal of today: same last line, exit 1, state file and the holder's lock untouched |
-| `AUTOMETTA_ADD_STAGE_LOCK_WAIT_SECONDS` unset | N is 60 |
-| Set to a whole number | N is that number. 0 refuses at once, without the message |
-| Set to anything else | Exit 1 with the name and the value, before any lock or write |
-| `--locked` | Never waits. Same checks and exits as today, 10 for a duplicate included |
+| `--locked` | Never waits. With a valid setting, same checks and exits as today, 10 for a duplicate included |
 
-2. The digests recorded on the stage are those of the card as it is once the lock is held. Today they are read before the lock, which was harmless without a wait.
+2. The setting `AUTOMETTA_ADD_STAGE_LOCK_WAIT_SECONDS` gives N. It is checked first, on every call, `--locked` included, although `--locked` does not use it.
+
+| Value | Result |
+| --- | --- |
+| Unset or empty | N is 60 |
+| Digits, 0 to 3600. Leading zeroes are allowed and the number is decimal: `08` is 8 | N is that number. 0 refuses at once, without the waiting notice |
+| Anything else: a sign, a fraction, a unit, a space, a word, or more than 3600 | Exit 1 with the name and the value on stderr, before the lock is asked for and before any write |
+
+3. The digests recorded on the stage are those of the card as it is once the lock is held. Today they are read before the lock, which was harmless without a wait.
 
 ## Constraints
 
@@ -73,22 +79,24 @@ A card queued while a tick visits the repository is admitted when the visit ends
 
 ## Acceptance criteria
 
-The worker and the verifier run all eight Checks from the checkout root, one at a time. Named cases belong to Check 1, which takes about 75 seconds because `default` waits out the real default.
+The worker and the verifier run all eight Checks from the checkout root, one at a time. Named cases belong to Check 1.
 
-1. **Admission waits (P-20261222-d9bf).** `waits` clears the lock after four seconds, with no setting, and the card is queued once. `queued_by_another` answers `exists:`.
-2. **The wait is bounded.** `bounded` (3 seconds), `default` (60) and `zero` refuse as today. `invalid` has four bad values.
-3. **What is queued is the card under the lock.** `card_read_after_the_wait` edits the card during the wait and finds both digests of the edited card on the stage.
-4. **Nobody else's lock is touched.** `interrupted` ends the wait with SIGTERM. The refusal cases check the holder's lock as well.
-5. **Nothing else changes.** `controls`: a free lock, a dead holder and `--locked`. Checks 3 to 8 stay green.
-6. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base. Only claimed paths changed.
+1. **Admission waits (P-20261222-d9bf).** `waits` clears the lock after four seconds, with no setting: the notice says 60, once and on stderr, and the card is queued once. `queued_by_another` answers `exists:`.
+2. **The wait is bounded.** `bounded` sets 3 and then 8 seconds. The refusal comes no more than 1.1 seconds early and no more than 5 late, measured between the notice and the refusal. The five seconds are for a busy host, where one attempt at the lock starts several processes. A late run is repeated, up to three in all. `zero` refuses without a sleep.
+3. **The setting.** `setting` covers empty, zero-padded and largest values. `invalid` has seven bad values, each with and without `--locked`, against a lock helper that records its calls: none is made.
+4. **What is queued is the card under the lock.** `card_read_after_the_wait` edits the card during the wait and finds both digests of the edited card on the stage.
+5. **Nobody else's lock is touched.** `interrupted` ends the wait with SIGTERM. The refusal cases check the holder's lock as well.
+6. **Nothing else changes.** `controls`: a free lock, a dead holder, whose reclaim line is still printed, and `--locked`. Checks 3 to 8 stay green.
+7. **By reading.** No case waits out the default minute. The verifier cites the lines that show one value, 60 when unset, feeding both the notice and the end of the wait.
+8. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base. Only claimed paths changed.
 
-These cases are the whole of criteria 1 to 5. Put anything further in `additional_findings`.
+The named cases and Checks settle criteria 1 to 6. Criteria 7 and 8 are the verifier's own. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/add-stage-waits-for-the-lock-contract-smoke.sh`
-- **Assertions digest:** `sha256:1d4b81848848980722daf4f4a2e837a695aa9cae529817d0387c34a75ef59c7c`
-- **Oracle proof:** At `dd62d7bc`, Check 1 exits 1. First failure, `waits: add-stage exited 1 on a held lock` with today's refusal. `bounded`, `default`, `card_read_after_the_wait`, `queued_by_another` and `interrupted` fail because nothing waits, and `invalid` because the setting is not read. `zero` and `controls` are controls and pass on the base. All nine cases pass on a disposable stand-in, on the host and in the Codex sandbox (`ct-stand405.log`). Twenty altered stand-ins turned their named case red (`mutants-405.log`). The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:9bc531d72e15e95952ab33e3877c3629c3ae87694174c069bb5338669c6ed65f`
+- **Oracle proof:** At `dd62d7bc`, Check 1 exits 1. First failure, `waits: add-stage exited 1 on a held lock` with today's refusal. `bounded`, `setting`, `card_read_after_the_wait`, `queued_by_another` and `interrupted` fail because nothing waits, and `invalid` because the setting is not read. `zero` and `controls` are controls and pass on the base. All nine cases pass on a disposable stand-in, on the host and in the Codex sandbox (`ct-stand405.log`). Thirty-eight altered stand-ins turned their named case red (`mutants-405.log`). The logs are author scratch, not committed.
 - **Residual risk:** Two waiting admissions take the lock in no fixed order, so cards queued at the same moment from two shells can enter in either order. Today one of them is refused. A visit longer than 60 seconds is still refused.
 - **Preparation receipt:** Harness card. Seats checked, claims closed over the callers of `add-stage.sh`, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 

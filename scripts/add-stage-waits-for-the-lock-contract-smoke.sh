@@ -23,7 +23,9 @@ STAGE = "01-first"
 WAIT = "AUTOMETTA_ADD_STAGE_LOCK_WAIT_SECONDS"
 REFUSAL = f"cannot queue {STAGE}: repository is locked; retry after the lock clears"
 NOTICE = "waiting up to {} seconds for the repository lock"
-SLACK = 40  # room for a busy host
+STALE = "stale tick lock for "
+PATIENCE = 60  # how long to wait for an event that ends the case as soon as it comes
+MARGIN = 5  # seconds a refusal may come after the limit, on the best of three runs
 
 
 def require(condition, message):
@@ -55,36 +57,44 @@ class Subscriber:
         self.card.write_text(card_text())
         subprocess.run(["git", "init", "-q", "-b", "dev", str(self.repo)], env=self.env, check=True)
         self.lock = self.repo / "state/.tick.lock"
-        self.log = work / "stderr"
+        self.log, self.out, self.sleeps = work / "stderr", work / "stdout", work / "sleeps"
+        self.script = root / "scripts/add-stage.sh"
+        # Every sleep is real and leaves a line, so "does not wait" needs no clock.
+        (work / "bin").mkdir()
+        (work / "bin/sleep").write_text(f'#!/bin/sh\necho "$*" >>"{self.sleeps}"\nexec "{shutil.which("sleep")}" "$@"\n')
+        (work / "bin/sleep").chmod(0o755)
+        self.env["PATH"] = f"{work / 'bin'}:{self.env['PATH']}"
 
     def hold(self, pid=None):
         self.lock.mkdir()
         (self.lock / "pid").write_text(f"{pid or os.getpid()}\n")
 
     def start(self, *before):
-        self.began = time.monotonic()
-        with open(self.log, "w") as log:
-            return subprocess.Popen([str(root / "scripts/add-stage.sh"), *before, str(self.repo), str(self.card)],
+        self.sleeps.unlink(missing_ok=True)
+        with open(self.log, "w") as log, open(self.out, "w") as out:
+            return subprocess.Popen([str(self.script), *before, str(self.repo), str(self.card)],
                                     env=self.env, cwd=self.repo, stdin=subprocess.DEVNULL,
-                                    stdout=log, stderr=log)
+                                    stdout=out, stderr=log)
 
     def finish(self, process, timeout=180):
+        """The exit code and the lines on stderr. The waiting notice belongs there."""
         try:
             code = process.wait(timeout)
         finally:
             if process.poll() is None:
                 process.kill()
                 process.wait()
-        return code, time.monotonic() - self.began, self.log.read_text().splitlines()
+        require("waiting" not in self.out.read_text(), "the waiting notice is on stdout")
+        return code, self.log.read_text().splitlines()
 
     def add(self, *before):
         return self.finish(self.start(*before))
 
     def until_waiting(self, process, seconds):
         """Reachability: the command has met the held lock and is waiting."""
-        deadline = time.monotonic() + SLACK
+        deadline = time.monotonic() + PATIENCE
         while NOTICE.format(seconds) not in self.log.read_text().splitlines():
-            require(process.poll() is None, f"add-stage exited {process.returncode} on a held lock: {self.log.read_text().strip()[-200:]}")
+            require(process.poll() is None, f"add-stage exited {process.returncode} on a held lock: {self.log.read_text().splitlines()[-1:]}")
             require(time.monotonic() < deadline, "add-stage never said that it is waiting")
             time.sleep(0.1)
 
@@ -99,6 +109,11 @@ class Subscriber:
                 f"{label}: the holder's lock is gone or changed")
 
 
+def did_not_wait(s, label, lines):
+    require(not any("waiting" in line for line in lines), f"{label}: a wait was announced")
+    require(not s.sleeps.exists(), f"{label}: add-stage slept")
+
+
 def case_waits(work):
     """With no setting, a lock that clears after a few seconds costs nothing."""
     s = Subscriber(work)
@@ -107,7 +122,7 @@ def case_waits(work):
     s.until_waiting(process, 60)
     time.sleep(4)
     shutil.rmtree(s.lock)
-    code, _, lines = s.finish(process)
+    code, lines = s.finish(process)
     require(code == 0 and f"added: {STAGE}" in lines, f"exit {code} after the lock cleared: {lines[-1:]}")
     require([row["id"] for row in s.rows()] == [STAGE], "the stage is not queued once")
     require(lines.count(NOTICE.format(60)) == 1, "the wait is not announced once")
@@ -116,40 +131,81 @@ def case_waits(work):
 
 
 def case_bounded(work):
-    s = Subscriber(work, "3")
-    s.hold()
-    before = s.yaml.read_bytes()
-    code, took, lines = s.add()
-    s.refused("told to wait 3 seconds", code, lines, before)
-    require(NOTICE.format(3) in lines, "the wait is not announced")
-    require(2 <= took < SLACK, f"told to wait 3 seconds, add-stage refused after {took:.0f}")
-
-
-def case_default(work):
-    s = Subscriber(work)
-    s.hold()
-    before = s.yaml.read_bytes()
-    code, took, lines = s.add()
-    s.refused("no setting", code, lines, before)
-    require(58 <= took < 60 + SLACK, f"with no setting add-stage refused after {took:.0f} seconds, not 60")
+    """Timed between two writes to stderr, the notice and the refusal, so neither
+    a slow start nor a slow test counts. A late run is taken again, because a
+    busy host only ever adds time. An early one fails at once: SECONDS counts
+    whole seconds, so a wait may be up to one second short."""
+    for limit in (3, 8):
+        for attempt in range(3):
+            s = Subscriber(work / f"{limit}-{attempt}", str(limit))
+            s.hold()
+            before = s.yaml.read_bytes()
+            process = s.start()
+            s.until_waiting(process, limit)
+            began = s.log.stat().st_mtime
+            seen_in_time = REFUSAL not in s.log.read_text()
+            code, lines = s.finish(process)
+            took = s.log.stat().st_mtime - began
+            s.refused(f"told to wait {limit} seconds", code, lines, before)
+            require(lines.count(NOTICE.format(limit)) == 1, "the wait is not announced once")
+            if not seen_in_time:
+                continue
+            require(took >= limit - 1.1, f"told to wait {limit} seconds, add-stage refused after {took:.1f}")
+            if took <= limit + MARGIN:
+                break
+        else:
+            raise AssertionError(f"told to wait {limit} seconds, add-stage came in late or unseen, last after {took:.1f}, in each of three runs")
 
 
 def case_zero(work):
-    s = Subscriber(work, "0")
-    s.hold()
-    before = s.yaml.read_bytes()
-    code, took, lines = s.add()
-    s.refused("told not to wait", code, lines, before)
-    require(took < SLACK and not any("waiting" in line for line in lines), "told not to wait, add-stage waited")
+    for value in ("0", "00"):
+        s = Subscriber(work / value, value)
+        s.hold()
+        before = s.yaml.read_bytes()
+        code, lines = s.add()
+        s.refused(f"{value}: told not to wait", code, lines, before)
+        did_not_wait(s, f"{value}: told not to wait", lines)
+
+
+def case_setting(work):
+    """What each accepted form means, read from the notice."""
+    for index, (value, seconds) in enumerate((("", 60), ("08", 8), ("0010", 10), ("3600", 3600))):
+        s = Subscriber(work / str(index), value)
+        s.hold()
+        process = s.start()
+        s.until_waiting(process, seconds)
+        shutil.rmtree(s.lock)
+        code, lines = s.finish(process)
+        require(code == 0 and f"added: {STAGE}" in lines, f"{value!r}: exit {code}: {lines[-1:]}")
 
 
 def case_invalid(work):
-    for index, value in enumerate(("soon", "-1", "1.5", "5s")):
-        s = Subscriber(work / str(index), value)
-        before = s.yaml.read_bytes()
-        code, _, lines = s.add()
-        require(code == 1 and any(WAIT in line and value in line for line in lines), f"{value!r}: exit {code}: {lines[-1:]}")
-        require(s.yaml.read_bytes() == before and not s.lock.exists(), f"{value!r}: something was queued or locked")
+    """Refused before the lock is asked for: the lock helper records its calls.
+    The last value is 1 in 64-bit arithmetic that wraps."""
+    tree = work / "tree"
+    for part in ("scripts", "schemas", "templates"):
+        shutil.copytree(root / part, tree / part, symlinks=True)
+    calls = work / "calls"
+    with open(tree / "scripts/subscribers.sh", "a") as helper:
+        helper.write(f'\neval "real_$(declare -f acquire_repo_lock)"\n'
+                     f'acquire_repo_lock() {{ echo asked >>"{calls}"; real_acquire_repo_lock "$@"; }}\n')
+    s = Subscriber(work / "valid", "5")
+    s.script = tree / "scripts/add-stage.sh"
+    code, lines = s.add()
+    require(code == 0 and calls.exists(), f"fixture: the recording helper is not used: exit {code}: {lines[-1:]}")
+    calls.unlink()
+    for index, value in enumerate(("soon", "-1", "1.5", "5s", " 5", "3601", str(2 ** 64 + 1))):
+        for mode in ((), ("--locked",)):
+            label = f"{value!r} {' '.join(mode)}".strip()
+            s = Subscriber(work / f"{index}{len(mode)}", value)
+            s.script = tree / "scripts/add-stage.sh"
+            if mode:
+                s.hold()
+            before = s.yaml.read_bytes()
+            code, lines = s.add(*mode)
+            require(code == 1 and any(WAIT in line and value in line for line in lines), f"{label}: exit {code}: {lines[-1:]}")
+            require(not calls.exists(), f"{label}: the lock was asked for first")
+            require(s.yaml.read_bytes() == before and s.lock.exists() == bool(mode), f"{label}: something was queued, locked or unlocked")
 
 
 def case_card_read_after_the_wait(work):
@@ -159,7 +215,7 @@ def case_card_read_after_the_wait(work):
     s.until_waiting(process, 60)
     s.card.write_text(card_text("b") + "\nEdited while add-stage waited.\n")
     shutil.rmtree(s.lock)
-    code, _, lines = s.finish(process)
+    code, lines = s.finish(process)
     require(code == 0 and f"added: {STAGE}" in lines, f"exit {code}: {lines[-1:]}")
     row = s.rows()[0]
     require(row["queued_card_sha256"] == hashlib.sha256(s.card.read_bytes()).hexdigest(),
@@ -176,7 +232,7 @@ def case_queued_by_another(work):
     s.yaml.write_text(f"version: 1\ncurrent_stage: null\nstages:\n  - id: {STAGE}\n    status: pending\n")
     before = s.yaml.read_bytes()
     shutil.rmtree(s.lock)
-    code, _, lines = s.finish(process)
+    code, lines = s.finish(process)
     require(code == 0 and f"exists: {STAGE}" in lines, f"exit {code}: {lines[-1:]}")
     require(s.yaml.read_bytes() == before, "a stage queued during the wait was queued again")
 
@@ -188,7 +244,7 @@ def case_interrupted(work):
     process = s.start()
     s.until_waiting(process, 60)
     process.send_signal(signal.SIGTERM)
-    code, _, _ = s.finish(process)
+    code, _ = s.finish(process)
     require(code != 0, "an interrupted wait exited 0")
     require((s.lock / "pid").exists() and (s.lock / "pid").read_text() == f"{os.getpid()}\n",
             "an interrupted wait removed or changed the holder's lock")
@@ -198,27 +254,29 @@ def case_interrupted(work):
 def case_controls(work):
     """Nothing to wait for: a free lock, a dead holder, and the controller's own lock."""
     s = Subscriber(work / "free")
-    code, took, lines = s.add()
-    require(code == 0 and f"added: {STAGE}" in lines and took < SLACK, f"free: exit {code} after {took:.0f}: {lines[-1:]}")
-    require(not any("waiting" in line for line in lines), "free: a wait was announced")
+    code, lines = s.add()
+    require(code == 0 and f"added: {STAGE}" in lines, f"free: exit {code}: {lines[-1:]}")
+    did_not_wait(s, "free", lines)
     s = Subscriber(work / "dead")
     s.hold(2147483647)
-    code, took, lines = s.add()
-    require(code == 0 and f"added: {STAGE}" in lines and took < SLACK, f"dead: exit {code} after {took:.0f}: {lines[-1:]}")
-    require(not any("waiting" in line for line in lines), "dead: a wait was announced")
+    code, lines = s.add()
+    require(code == 0 and f"added: {STAGE}" in lines, f"dead: exit {code}: {lines[-1:]}")
+    require(sum(line.startswith(STALE) for line in lines) == 1, "dead: the stale lock is not reported once as reclaimed")
+    did_not_wait(s, "dead", lines)
     s = Subscriber(work / "controller-lock")
     s.hold()
-    code, _, lines = s.add("--locked")
+    code, lines = s.add("--locked")
     require(code == 0 and f"added: {STAGE}" in lines, f"--locked: exit {code}: {lines[-1:]}")
+    did_not_wait(s, "--locked", lines)
     require((s.lock / "pid").exists(), "--locked: the controller's lock was released")
-    code, _, lines = s.add("--locked")
+    code, lines = s.add("--locked")
     require(code == 10, f"--locked duplicate: exit {code}, not 10")
     s = Subscriber(work / "not-the-holder")
     s.hold(os.getppid())
     before = s.yaml.read_bytes()
-    code, took, lines = s.add("--locked")
-    require(code == 1 and "parent does not hold the repository lock" in lines[-1] and took < SLACK,
-            f"--locked without the lock: exit {code} after {took:.0f}: {lines[-1:]}")
+    code, lines = s.add("--locked")
+    require(code == 1 and "parent does not hold the repository lock" in lines[-1], f"--locked without the lock: exit {code}: {lines[-1:]}")
+    did_not_wait(s, "--locked without the lock", lines)
     require(s.yaml.read_bytes() == before, "--locked without the lock changed the state file")
 
 
