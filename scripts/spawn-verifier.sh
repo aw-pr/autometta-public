@@ -948,6 +948,30 @@ sys.exit(status if status >= 0 else 128 - status)
 ' "$@"
 }
 
+archive_verifier_evidence() {
+  local repo_root="$1" stage_id="$2" error
+  if ! error="$(python3 -B - "$repo_root/state/uat/$stage_id" 2>&1 <<'PY'
+import sys
+from pathlib import Path
+
+uat = Path(sys.argv[1])
+evidence = uat / "verifier"
+archive = uat / "verifier-archive"
+try:
+    if not evidence.exists() or next(evidence.iterdir(), None) is None:
+        sys.exit(0)
+    archive.mkdir(exist_ok=True)
+    highest = max((int(p.name) for p in archive.iterdir()
+                   if p.name.isascii() and p.name.isdecimal()), default=0)
+    evidence.rename(archive / str(highest + 1))
+except OSError as exc:
+    sys.exit(str(exc))
+PY
+)"; then
+    log_msg "stage $stage_id: could not move verifier evidence to verifier-archive: $error" || true
+  fi
+}
+
 main() {
   if [[ "${1:-}" == "--render-established-facts" ]]; then
     [[ $# -eq 4 ]] || exit 2
@@ -993,9 +1017,10 @@ main() {
   local logs_dir="$repo_root/state/logs"
   local verifiers_dir="$repo_root/state/verifiers"
 
-  local base_tip reassessed base_option=""
+  local stage_id base_tip reassessed base_option=""
   local -a base_argv=()
-  IFS=$'\t' read -r base_tip reassessed <<<"$(dispatch_base_tip_for_stage "$state_path" "$(extract_stage_id "$card_path")")"
+  stage_id="$(extract_stage_id "$card_path")"
+  IFS=$'\t' read -r base_tip reassessed <<<"$(dispatch_base_tip_for_stage "$state_path" "$stage_id")"
   if [[ "$base_tip" =~ ^[0-9a-f]{40}$ ]]; then
     base_option=--base-tip
     [[ "$reassessed" != true ]] || base_option=--reassessment-base-tip
@@ -1011,6 +1036,9 @@ main() {
       exit 1
     fi
     log_msg "verifier: panel mode enabled — delegating to spawn-verifier-panel.sh"
+    if [[ "${AUTOMETTA_DRY_RUN:-}" != "1" ]]; then
+      archive_verifier_evidence "$repo_root" "$stage_id"
+    fi
     exec "$panel_script" "$card_path" "$repo_root" --work-dir "$work_dir" ${base_argv[@]+"${base_argv[@]}"}
   fi
 
@@ -1022,12 +1050,11 @@ main() {
   template="$(<"$template_path")" || exit 1
   check_verifier_template "$template_path" "$template" || exit 1
 
-  local verifier_identity stage_id family log_path artefact_path pid prompt
+  local verifier_identity family log_path artefact_path pid prompt
   local claude_transport="cli"
   local codex_transport="cli"
   local effort
   verifier_identity="$(extract_verifier_identity "$card_path")"
-  stage_id="$(extract_stage_id "$card_path")"
   family="$(verifier_family "$verifier_identity")"
   effort="$(extract_verifier_effort "$card_path")"
   effort_argv_for_family "$family" "$effort"
@@ -1083,6 +1110,7 @@ main() {
     exit 0
   fi
 
+  archive_verifier_evidence "$repo_root" "$stage_id"
   mkdir -p "$logs_dir" "$verifiers_dir"
 
   local requires_agent_home

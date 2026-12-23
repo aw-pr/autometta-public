@@ -40,6 +40,8 @@ A card hands criteria to the operator with one metadata line listing their numbe
 
 ### Intake by the tick
 
+The tick keeps a byte copy of the original report at `state/uat/<stage-id>/verifier/verifier-report.json` before either intake check, preserving the first copy if the report is read again. Before a later verifier dispatch, the launcher moves the non-empty evidence directory to the next numbered `state/uat/<stage-id>/verifier-archive/<n>/`, following the highest number present, and both the move and the report copy are best effort, with failures logged while dispatch and verdict settlement continue.
+
 The tick does not trust the report's own arithmetic. When it consumes a verifier artefact (`consume_verifier_artefact` in `scripts/tick.sh`), two checks run before the verdict is settled. The verdict correction applies to a single verifier's report only; a panel synthesis keeps its vote.
 
 | Step | When | What the tick does |

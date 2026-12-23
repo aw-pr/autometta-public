@@ -5963,6 +5963,38 @@ finish_host_sleep_set_aside() {
   log "stage ${stage}: the host slept during verification; verdict set aside for a fresh verifier"
 }
 
+keep_verifier_report() {
+  local repo_root="$1" stage_id="$2" artefact="$3" error
+  if ! error="$(python3 -B - "$repo_root/$artefact" "$repo_root/state/uat/$stage_id/verifier/verifier-report.json" 2>&1 <<'PY'
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+source, report = map(Path, sys.argv[1:])
+try:
+    if report.is_file():
+        sys.exit(0)
+    report.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=report.parent) as temporary:
+        with source.open("rb") as incoming:
+            shutil.copyfileobj(incoming, temporary)
+        temporary.flush()
+        # Publish the complete copy without replacing an earlier report.
+        try:
+            os.link(temporary.name, report)
+        except FileExistsError:
+            if not report.is_file():
+                raise
+except OSError as exc:
+    sys.exit(str(exc))
+PY
+)"; then
+    log "stage $stage_id: could not keep verifier-report.json: $error" || true
+  fi
+}
+
 # Consume one completed verifier artefact using the same accounting and
 # pipeline-resolution sequence whether it is the displayed current stage or
 # an in-progress stage found by the verdict backstop.
@@ -5972,6 +6004,7 @@ consume_verifier_artefact() {
   local verifier_log_path verifier_work_dir_acct verifier_start_epoch
   local verifier_identity_acct verifier_family_acct verifier_overall verifier_result
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier artefact" || return 1
+  keep_verifier_report "$repo_root" "$stage_id" "$artefact"
 
   local landing_receipt dispatch_charge card operator_criteria row defer_classification=false
   local verdict_written="" sleep_destination

@@ -164,7 +164,11 @@ longer awaiting integration and its recorded landing commit (the rebased tip
 when present) is on the replay HEAD. Uncertain evidence earns a WARN and
 skips that command. After prerequisites land, replay again and confirm the
 stage's intended red still fails for the intended reason. Replay colours
-describe the baseline. The acceptance criteria below judge the candidate. -->
+describe the baseline. The acceptance criteria below judge the candidate.
+A run worktree shares the subscriber's `state/`, and verifier evidence under
+`state/uat/` can contain test files from earlier stages. A Check that runs a
+suite by discovery names the maintained test directory or relies on a committed
+setting that does, such as `testpaths` in `pytest.ini`. -->
 
 ## Checks
 
