@@ -43,7 +43,7 @@ The one timeout retry a verifier already has is spent after the host has had up 
 ## Constraints
 
 - Only add. No existing sentence of the template changes or moves.
-- The template has 258 bytes left under its frozen limit and the stand-in uses 224 of them. The last sentence of Deliverable 1 explains the wording and is not added to the template.
+- The template has 258 bytes left under its frozen limit and the stand-in uses 227 of them. The last sentence of Deliverable 1 explains the wording and is not added to the template.
 - The conditions for a retry stay as they are: once, only for a declared timeout, with the same command, candidate and limit, inside the remaining verifier budget. Load alone still qualifies nothing.
 - The wait changes no verdict. A retry that fails is still recorded as FAIL under item 9.
 - No dispatch is held for load, and no smoke's own limit changes.
@@ -72,7 +72,7 @@ Criteria 3 and 4 are the whole of the verifier's own judgement. Put anything fur
 
 - **Test file:** `scripts/retry-waits-for-load-contract-smoke.sh`
 - **Assertions digest:** `sha256:55e0cad265bb001359885733c05fb4b07b6714779084f4aff63e368ba6825251`
-- **Oracle proof:** At `7c1cc006` Check 1 exits 1: `reads_load: no sentence reads the load before the retry: 0 sentences, want 1`. `waits` and `reports` are red too. `once` and `elsewhere` are controls and pass on the base. All five pass on a disposable stand-in of 15,966 bytes, on the host and in the Codex worker sandbox. Fourteen altered stand-ins each turned their named case red, among them a second retry, no time limit, an arbitrary short wait and the wording in a comment (`mut417.log`, `mut417b.log`). 24 existing smokes that name the verifier prompt have the same exit on the base and on the stand-in (`reg417.log`): all 0 except `scripts/cwd-independence-smoke.sh` and `scripts/panel-receipts-contract-smoke.sh`, which exit 1 on both and are not Checks. The logs and the stand-in are author scratch, not committed.
+- **Oracle proof:** At `7c1cc006` Check 1 exits 1: `reads_load: no sentence reads the load before the retry: 0 sentences, want 1`. `waits` and `reports` are red too. `once` and `elsewhere` are controls and pass on the base. All five pass on a disposable stand-in of 15,969 bytes, on the host and in the Codex worker sandbox. Fourteen altered stand-ins each turned their named case red, among them a second retry, no time limit, an arbitrary short wait and the wording in a comment (`mut417.log`, `mut417b.log`). 24 existing smokes that name the verifier prompt have the same exit on the base and on the stand-in (`reg417.log`): all 0 except `scripts/cwd-independence-smoke.sh` and `scripts/panel-receipts-contract-smoke.sh`, which exit 1 on both and are not Checks. The logs and the stand-in are author scratch, not committed.
 - **Residual risk:** The test finds the instruction in its place, not whether a verifier obeys it. Ten minutes will not outlast every busy spell, and then the retry behaves as it does today. An SDK verifier has no shell and never had a retry to spend.
 - **Preparation receipt:** Harness card. Seats checked, every smoke that reads the template run on base and stand-in, base red and mutants recorded. Usage recorded by the parent.
 
