@@ -169,6 +169,8 @@ def case_classify(s):
 
 def case_panel(s):
     card = s.write("17-panel", GRANT + "- **Verifier panel:** true\n")
+    # No panellist starts until the stage record names the panel.
+    (s.repo / "state/state.yaml").write_text("current_stage: 17-panel\nstages:\n  - id: 17-panel\n    status: in_progress\n")
     _, calls = s.dispatch("spawn-verifier.sh", card, s.repo, want=3,
                           AUTOMETTA_CLAUDE_MODE_VERIFIER="api", OP_REF_ANTHROPIC_API_KEY="fixture")
     # The panel ends in the background; let it finish before its directory goes.
