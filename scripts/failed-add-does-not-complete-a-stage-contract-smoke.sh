@@ -283,7 +283,7 @@ case_ordinary_pass_lands() {
   verified_work ordinary 'state/**'
   tick
   assert_landed
-  [[ "$(git -C "$repo" log -1 --format='%s|%an <%ae>' dev)" == "$id: the work holds|$worker_id" ]] || die "an ordinary PASS lost its subject or author"
+  [[ "$(git -C "$repo" log -1 --format='%s|%an <%ae>' dev)" == "$id: fixture|$worker_id" ]] || die "an ordinary PASS lost its subject or author"
 }
 # `git add -- . ':(exclude)state'` exits 1 here although it staged everything.
 case_literal_state_ignore_lands() {

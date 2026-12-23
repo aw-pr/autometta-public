@@ -109,7 +109,7 @@ The worker does not commit. The orchestrator commits the worker's working-tree c
   Autometta-Verifier: <verifier-identity>"
   ```
 
-  This is the shape `scripts/tick.sh` emits on the autonomous path; the manual recipe in `docs/dispatch-contract.md` step 7 is the reference. All trailer lines go in one `-m` so git parses them as a single block. The `<worker-identity>` and `<verifier-identity>` strings come from the stage's `worker` and `verifier` fields in `state/state.yaml`; `<orchestrator-identity>` is the card's `Orchestrator` metadata line. The summary line comes from the verifier artefact's `headline` field if present, otherwise from the stage card's `# Stage card ... :` title line.
+  This is the shape `scripts/tick.sh` emits on the autonomous path; the manual recipe in `docs/dispatch-contract.md` step 7 is the reference. All trailer lines go in one `-m` so git parses them as a single block. The `<worker-identity>` and `<verifier-identity>` strings come from the stage's `worker` and `verifier` fields in `state/state.yaml`; `<orchestrator-identity>` is the card's `Orchestrator` metadata line. The summary line comes from the stage card's title line.
 
 - [ ] On `overall: FAIL` (or missing / malformed), do NOT commit. Set `stage.status = "verifier_failed"`, clear `current_stage`, and leave the dirty working tree intact for operator inspection.
 - [ ] Backward-compat fallback: if the working tree is clean on a PASS artefact (a worker on an older prompt self-committed), log "no diff to commit, presumably worker self-committed (deprecated path)" and mark the stage `completed` without erroring.

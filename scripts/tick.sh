@@ -4435,7 +4435,7 @@ finalize_run_worktree() {
   )
 }
 
-# Pull the stage card's title-line summary as a commit-message fallback.
+# Pull the stage card's title-line summary for the commit message.
 # Cards open with: "# Stage card <stage-id>: <summary>" — return the
 # <summary> portion. Returns empty if no card / no match; the caller
 # substitutes a generic fallback.
@@ -5469,19 +5469,16 @@ _process_verifier_artefact() {
   # Co-Authored-By lines and Autometta-Orchestrator / -Worker / -Verifier
   # role trailers. The state-branch commit that follows handles state/ files
   # in repo_root, which are shared with the worktree via a symlink.
-  local worker_identity verifier_identity orchestrator_identity headline summary commit_subject card_path
+  local worker_identity verifier_identity orchestrator_identity summary commit_subject card_path
   worker_identity="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" '.stages[] | select(.id == $id) | .worker // empty')"
   verifier_identity="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" '.stages[] | select(.id == $id) | .verifier // empty')"
   card_path="$(stage_card_for_id "$repo_root" "$stage_id" "$manifest_path")"
   orchestrator_identity="$(stage_card_orchestrator "$card_path")"
-  headline="$(jq -r '.headline // empty' "$artefact_abs" 2>/dev/null || true)"
-  if [[ -z "$headline" ]]; then
-    headline="$(stage_card_summary "$card_path")"
+  summary="$(stage_card_summary "$card_path")"
+  if [[ -z "$summary" ]]; then
+    summary="worker output accepted"
   fi
-  if [[ -z "$headline" ]]; then
-    headline="worker output accepted"
-  fi
-  commit_subject="$(printf '%s: %s' "$stage_id" "$headline" | redact_stage_paths "$repo_root" "$stage_id")" || return 1
+  commit_subject="$(printf '%s: %s' "$stage_id" "$summary" | redact_stage_paths "$repo_root" "$stage_id")" || return 1
 
   local base_branch work_dir
   base_branch="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" '.stages[] | select(.id == $id) | .base_branch // empty')"

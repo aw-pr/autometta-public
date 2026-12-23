@@ -89,7 +89,7 @@ For the full operational sequence, see [Step 6: Orchestrator integration](dispat
 
 The pass-2 tick (`scripts/tick.sh`) operationalises Step 7's "orchestrator commits, not worker" rule by branching on the verifier artefact's `overall` field:
 
-- `overall: PASS`: the orchestrator commits the worker's changes in the run worktree with `--author=<worker-identity>`, co-author attribution for orchestrator and verifier, and `Autometta-*` role trailers. The commit subject is `<stage-id>: <headline>`. The stage moves to `completed`; its separate integration record says whether the commit reached base.
+- `overall: PASS`: the orchestrator commits the worker's changes in the run worktree with `--author=<worker-identity>`, co-author attribution for orchestrator and verifier, and `Autometta-*` role trailers. The commit subject is `<stage-id>: <summary>`, with the summary taken from the stage card's title line. The stage moves to `completed`; its separate integration record says whether the commit reached base.
 - `overall: FAIL`: no accepted delivery commit. Unless the fix loop takes the FAIL, the stage moves to `verifier_failed`. The tick preserves the attempt on a `wip/<stage>-attempt-<n>` branch when possible and retains the run worktree for review. A preservation commit records failed work; it is not a passing delivery.
 - Missing / malformed `overall`: treated as FAIL (fail-safe). Same handling as FAIL.
 - Clean working tree on PASS: logged as the worker-self-commit path, retired by card 7 (2026-05); stage marked `completed` without erroring so a subscriber on a pre-card-7 worker prompt still lands.

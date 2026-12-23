@@ -87,7 +87,7 @@ These named cases are the whole of criterion 1. Anything further goes in `additi
 ## Contract test
 
 - **Test file:** `scripts/failed-add-does-not-complete-a-stage-contract-smoke.sh`
-- **Assertions digest:** `sha256:3621f139a3aa5a15f6eaf8eeeaafcccdf50e4f4e825f51abd01f6130d118a968`
+- **Assertions digest:** `sha256:05a9183ac671779ff92cb5c0302f3ad4c6b04998ec5ffbe64f3653febaedbfc9`
 - **Oracle proof:** At `c03c05d4` the smoke exits 1. First failure: `lock-holds-the-stage: the failed add completed the stage (dev moved: no; run worktree: removed)`. `partial-index-is-not-landed` fails with `dev moved: yes`. The three controls pass. A scratch stand-in passed all seven. Nine mutants each failed at the intended case: refusing every non-zero exit, refusing only an empty index, no escalation, tearing the worktree down, holding every PASS, holding a self-committed PASS, no tick-log line, an escalation that puts requeue before preserve, and one that keeps only the first line of git's error.
 - **Residual risk:** The deprecated landing without a run worktree shares the code and has no case. After a successful add that stages nothing, such as a dirty submodule, the state-only path is unchanged.
 - **Preparation receipt:** Harness card. Claims closed, base red, stand-in, mutants and regression rehearsal done. The parent records the final replay and usage.
@@ -112,3 +112,9 @@ Run every command from the checkout root, in the foreground, one at a time. Reco
 ## Family-specific notes
 
 None. Both seats work on disposable subscribers in temporary homes. No network or provider access is needed.
+
+## Amendment, 23 December 2026
+
+Card 388 (P-20261211-6c30, approved on 22 December 2026 in the operator's words "Approve non-policy, report after (Recommended)"). A landing takes its subject from the card's title line, and a `headline` in the verifier report is not read. `ordinary-pass-lands` expected the fixture's headline as the subject and now expects the fixture card's title. It still proves that an ordinary PASS lands with its subject and its worker as author. Nothing else in the block changes.
+
+Digest before: `sha256:3621f139a3aa5a15f6eaf8eeeaafcccdf50e4f4e825f51abd01f6130d118a968`. Digest after: `sha256:05a9183ac671779ff92cb5c0302f3ad4c6b04998ec5ffbe64f3653febaedbfc9`.
