@@ -10,7 +10,7 @@ If only required evidence is missing, put the records in `notes` in the worker e
 
 Run frozen commands as written. If a frozen command uses `HEAD` and its scope check disagrees with the dispatch-base diff, retain its actual failure. In the dispute evidence, record the command and result, both diff comparisons and their revisions, and why the baselines produce different observations. Never edit the oracle or move `HEAD` to make the command pass.
 
-Never edit the card or a frozen assertion block. Never run commands that write git state, including commit, add, stash, checkout, reset and clean. Never remove or replace the state link.
+Never edit this card or its frozen assertion block. Edit no other frozen block except an earlier card's that this card amends by name, and there only the assertions the amendment lists. Never run commands that write git state, including commit, add, stash, checkout, reset and clean. Never remove or replace the state link.
 
 Rehearse documented user-setup commands only in a disposable home. Create it with `tmp=$(mktemp -d)` and start a fresh shell with `env HOME="$tmp" ZDOTDIR="$tmp" zsh -f`. Let that shell expand `~` and `$HOME`. Before running the snippet, print each resolved write target from inside that shell and check that it lies inside the disposable home and begins with `"$HOME/"`. Never write to the operator's real startup files, including `.zshrc` and `.bashrc`. If a step cannot be confined there, leave it unexecuted, read the snippet and check its syntax with `zsh -n` or `bash -n` in the disposable shell. Record the step as unrehearsed in the envelope and state which criteria you judged from the snippet as read.
 
