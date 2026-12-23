@@ -77,7 +77,7 @@ Every Claude CLI process that the harness dispatches starts with both settings f
 - red: bash scripts/dispatched-claude-roles-pin-settings-contract-smoke.sh
 - green: bash scripts/dispatched-claude-roles-pin-settings-contract-smoke.sh codex
 - green: bash scripts/mcp-isolation-smoke.sh
-- green: bash scripts/effort-flags-smoke.sh
+- green: env AUTOMETTA_CODEX_QUOTA_POLICY=reserve bash scripts/effort-flags-smoke.sh
 - green: bash scripts/claude-chrome-smoke.sh
 - green: bash scripts/verifier-launch-hygiene-contract-smoke.sh
 - green: bash scripts/limit-resume-contract-smoke.sh
@@ -97,7 +97,7 @@ The worker and the verifier run all seven Checks from the checkout root, one at 
 
 - **Test file:** `scripts/dispatched-claude-roles-pin-settings-contract-smoke.sh`
 - **Assertions digest:** `sha256:9aa4bee6b6d85f8eea14d5ff4a378bcba2512239183f134baf6bbd83b098612c`
-- **Oracle proof:** At `c9e37d52` Check 1 exits 1 with six of its seven cases red. First failure, `worker: the claude process has CLAUDE_CODE_DISABLE_ADVISOR_TOOL='', expected '1'`. `codex` passes on the base: it holds what must not move. All pass on a disposable stand-in, on the host and in the Codex sandbox. Seventeen altered stand-ins each turned their named case red. Of twenty-five existing smokes that start or inspect a dispatch, Checks 3 to 7 among them, twenty-four exit 0 on the base and on the stand-in. The other, `verifier-host-access-contract-smoke.sh`, exits 1 on both with the same `panel` failure, so it is not a Check here. The receipts are author scratch, not committed: `m428.py` (the altered stand-ins), `reg428.list` and `reg.si428.*.log` (the existing smokes) and the stand-in `si428`, in `scratch-reports` beside the author lanes.
+- **Oracle proof:** At `c9e37d52` Check 1 exits 1 with six of its seven cases red. First failure, `worker: the claude process has CLAUDE_CODE_DISABLE_ADVISOR_TOOL='', expected '1'`. `codex` passes on the base: it holds what must not move. All pass on a disposable stand-in, on the host and in the Codex sandbox. Seventeen altered stand-ins each turned their named case red. Of twenty-five existing smokes that start or inspect a dispatch, Checks 3 to 7 among them, twenty-four exit 0 on the base and on the stand-in. The other, `verifier-host-access-contract-smoke.sh`, exits 1 on both with the same `panel` failure, so it is not a Check here. Check 4 names a quota policy because that smoke otherwise reads the live Codex quota and fails in a clean home; both of its agents are stand-ins, so no real dispatch is admitted by it. The receipts are author scratch, not committed: `m428.py` (the altered stand-ins), `reg428.list` and `reg.si428.*.log` (the existing smokes) and the stand-in `si428`, in `scratch-reports` beside the author lanes.
 - **Residual risk:** The test proves that the variables reach the process, not what Claude Code does with them: that rests on its documentation, and no live session was run. After landing, a Claude row in the cost log with `advisor_model` null (card 421) confirms the first. The limit covers the tool calls of one reply. A role can still start background commands, or several commands inside one shell call. The reminder itself still appears. A Claude Code older than 2.1.348 ignores the limit.
 - **Preparation receipt:** Harness card. Seats checked, every Claude launch searched for, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
