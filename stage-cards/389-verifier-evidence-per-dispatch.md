@@ -23,7 +23,7 @@
 - **Scope:** scripts/spawn-verifier.sh, scripts/tick.sh, templates/stage-card.md, docs/verification.md, scripts/verifier-evidence-per-dispatch-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 for one move in the launcher and one copy in the tick. Opus 5.6 independently checks that no evidence is lost and that neither step can stop a verdict.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at 95de3568; findings folded in at b6ede8cc: an archive number follows the highest one there and may be used again; an incoming FAIL is kept before its failure classes; contract and route refusals and a dry run of a panel are frozen, the other refusals are read in criterion 4; best effort is stated in the Objective; an unused test line is gone.
 
 ## Surfacing concern
 
