@@ -3,7 +3,7 @@
 # the subcommand wherever git's global options sit, and a fault that never
 # fires fails the smoke by name.
 #
-# Usage: landing-smoke-finds-the-rebase-contract-smoke.sh [landing | fires | quiet | missed ...]
+# Usage: landing-smoke-finds-the-rebase-contract-smoke.sh [landing | fires | quiet | forwards | missed ...]
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 scratch="$(mktemp -d)"
@@ -86,6 +86,12 @@ consume_verifier_artefact() {
   try quiet none -c maintenance.auto=false -C . rebase HEAD
   try quiet published -c maintenance.auto=false -C . rebase HEAD
   try quiet published -C . update-ref refs/heads/probe HEAD
+  # Every option, value, space and empty word reaches git as it was given.
+  LANDING_FAULT=rebase
+  { git -c 'probe.words=two  words' -C . config probe.words
+    git -C rebase rev-parse --show-prefix
+    git -c maintenance.auto=false -C . rev-parse --sq-quote 'two  words' '' last
+  } >"$PROBES.forwarded" 2>&1 || true
   echo done >>"$PROBES"
   kill -KILL "$$"
 }
@@ -105,6 +111,13 @@ judge() {
 }
 case_fires() { probe; judge fires 9; }
 case_quiet() { probe; judge quiet 7; }
+case_forwards() {
+  local want seen
+  probe
+  want="$(printf '%s\n' 'two  words' rebase/ " 'two  words' '' 'last'")"
+  seen="$(cat "$scratch/probes.forwarded")"
+  [[ "$seen" == "$want" ]] || die "git did not get its arguments unchanged: $(tr '\n' '|' <<<"$seen")"
+}
 
 # With the stand-in switched off the landing completes in one go. The smoke
 # must say so, and not stumble on a later read.
@@ -124,7 +137,7 @@ DRIVER
     die "$smoke does not name the fault that never fired: $(tail -n 1 "$scratch/missed.out")"
 }
 
-selected=("$@"); (( $# )) || selected=(fires quiet missed landing)
+selected=("$@"); (( $# )) || selected=(fires quiet forwards missed landing)
 reasons=()
 for case_name in "${selected[@]}"; do
   declare -F "case_$case_name" >/dev/null || fail "no such case: $case_name"
