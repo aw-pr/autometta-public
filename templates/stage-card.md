@@ -182,7 +182,7 @@ setting that does, such as `testpaths` in `pytest.ini`. -->
 The verifier checks each criterion except those declared in `Operator criteria`. Failure of any criterion assigned to the verifier is a failure of the stage.
 
 <!--
-Each criterion names the seat that judges it and the command that produces its evidence. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion.
+Each criterion names the seat that judges it and the command that produces its evidence. Ask for receipts, such as an output file with its digest, only from commands that produce a deliverable. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion.
 A scope criterion measures the working tree against the run worktree's `HEAD`, new files included.
 Use `git diff --name-only HEAD` with `git status --short --untracked-files=all`.
 A criterion proving a new file names its exact path and compares its content
