@@ -303,14 +303,37 @@ data leaves the prompt usable.
 
 Each dispatch that is shown a lesson leaves a receipt in
 `state/lesson-receipts/events.jsonl` in the subscriber, written by
-`scripts/lesson-receipts.sh`. Receipts hold ids, never advice text, prompts
-or notes. The block is parsed from the exact text the role received and is
-recorded at hand-over, immediately before the provider process is exec'd and
-after any `op-fetch` refusal point, so a dry run, an author preview or a
-refusal before hand-over records nothing. A provider that then fails to exec
-(a missing binary or a bad interpreter) keeps its exposure; that is a
-documented limit, as such a dispatch already fails loudly. Every worker start takes its own attempt
-ordinal; a rewind or redispatch is a new dispatch. A verifier dispatch is
+`scripts/lesson-receipts.sh`. Receipts hold lesson ids, never advice text,
+prompts or notes. The hand-over runs after any `op-fetch` refusal point.
+If the launcher has published the pid, the hand-over records the exposure
+before starting the provider. If the hand-over arrives first, the launcher
+records it when publishing the pid, after the stage record names the new
+dispatch. Neither waits for the other. Each publishes its half before
+checking for the other half in a private, temporary launch directory outside
+the repository. This directory holds the repository path, stage, role, pid
+and the exact advisory block received by the role. One side claims the
+record and removes the directory after recording. A dry run, author preview
+or refusal before hand-over records nothing. A provider that fails to exec
+keeps its recorded exposure.
+
+With the ledger lock free, the recorder appends the receipt to the ledger.
+With the lock held, it sets aside the resolved dispatch and lesson ids
+atomically in `state/lesson-receipts/pending/` without waiting. Both count
+as recording the exposure. The next writer holding the lock, reconcile or
+read merges set-aside receipts in recording order before adding its own
+events. Every worker start takes its own attempt ordinal in this order.
+A late pid therefore takes a later ordinal even if its hand-over came first.
+A rewind or redispatch is a new dispatch.
+
+A crash before both halves are published may lose the exposure. After both
+are published but before the claim, the other side records it if it has yet
+to check. Otherwise it is lost. A crash after the claim and before append or
+set-aside may also lose the exposure. Once appended or set aside, the
+exposure survives a crash. If a crash leaves a set-aside file after its
+merge, the next merge deduplicates its events. Abandoned launch directories
+are never revisited.
+
+A verifier dispatch is
 identified by `<verifier_attempts>:<verifier_started_at>`. A verifier panel
 writes no receipts, whether launched by the tick, read-only or a dry run; on a
 stage verified by a panel the worker's exposures keep a `null` verdict.
