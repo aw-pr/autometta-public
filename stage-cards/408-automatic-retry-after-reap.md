@@ -70,18 +70,17 @@ Do not read anything else unless you need to; keep your context lean.
 - green: bash scripts/auto-retry-smoke.sh
 - green: bash scripts/killed-and-refused-roles-are-accounted-contract-smoke.sh
 - green: bash scripts/preserve-failed-work-smoke.sh
-- green: bash scripts/stall-kill-smoke.sh
 
 ## Acceptance criteria
 
-The worker and the verifier run all seven Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
+The worker and the verifier run all six Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
 1. **A reaped attempt is retried once (P-20261222-8ac5).** `pinned` and `clean`: one worker starts from the base, the pin and the failure count stand, and the log names the commit. `once`: a second death is not retried.
 2. **Nothing unpinned is lost, and no fault is retried.** Check 2: commits left on the run branch, and a spend kill.
 3. **A standing worktree is treated as before.** Check 3: its work is preserved before the retry, and a failure to preserve stops it.
 4. **The retry is judged on its own errors.** `api_errors`: a retried Claude worker outlives its predecessor's API errors, and is still stalled for its own.
 5. **Guidance.** `docs` finds the retry sentence. The verifier reads both sentences against Deliverables 1 and 2.
-6. **Nothing else moves.** Checks 4 to 7 are green. Check 5 includes card 360's `api-error-worker-charged`.
+6. **Nothing else moves.** Checks 4 to 6 are green. Check 5 includes card 360's `api-error-worker-charged`. The verifier alone also runs `bash scripts/stall-kill-smoke.sh`, which exits 0: it needs the process table, which the worker's sandbox does not give.
 7. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
