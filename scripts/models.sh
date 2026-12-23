@@ -383,7 +383,7 @@ claude_dispatch_auth_pairs() {
 # operator's. This is the Codex twin of the `claude -p
 # --dangerously-skip-permissions` requirement in lessons.md gotcha 7.
 #
-# `never` is the whole fix, and the sandbox is deliberately untouched.
+# The sandbox is deliberately untouched.
 # `--dangerously-bypass-approvals-and-sandbox` would also stop the prompt and
 # must never be used here: the sandbox is the role boundary that makes worker
 # self-verification structurally impossible, and dropping it to silence a
@@ -392,13 +392,15 @@ claude_dispatch_auth_pairs() {
 # sandbox, which is the correct outcome for a role that was never meant to
 # have it.
 #
+# Ignore personal and project rules so commands face the same sandbox
+# restrictions as card-test's replay, regardless of the host's rules files.
 # AUTOMETTA_CODEX_APPROVAL_POLICY overrides the value for an operator who
-# needs a different one; unset it to nothing to emit no override at all.
+# needs a different one; set it to empty to omit the approval override.
 codex_approval_argv() {
-  AUTOMETTA_CODEX_APPROVAL_ARGV=()
+  AUTOMETTA_CODEX_APPROVAL_ARGV=(--ignore-rules)
   local policy="${AUTOMETTA_CODEX_APPROVAL_POLICY-never}"
   [[ -n "$policy" ]] || return 0
-  AUTOMETTA_CODEX_APPROVAL_ARGV=(-c "approval_policy=\"$policy\"")
+  AUTOMETTA_CODEX_APPROVAL_ARGV+=(-c "approval_policy=\"$policy\"")
 }
 
 codex_network_argv_for_card() {

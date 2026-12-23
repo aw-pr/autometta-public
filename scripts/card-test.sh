@@ -71,6 +71,7 @@ except OSError as exc:
 
 base = git(repo, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
 results = []
+outputs = {}
 
 
 def record(status, check, reason):
@@ -173,7 +174,7 @@ def checkout():
 
 def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
     helper = scripts / "worktree-readiness.sh"
-    rc, mode, _ = run(
+    rc, mode, _, _ = run(
         ["bash", "-c", 'source "$1" && worktree_dependency_mode "$2"',
          "card-test", str(helper), relative],
         clone, local_env, capture=True, deadline=deadline, phase="dependencies")
@@ -187,7 +188,7 @@ def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
             return
 
     try:
-        rc, detail, _ = run(
+        rc, detail, _, _ = run(
             ["bash", "-c", '''
 source "$1" || exit $?
 source_dir=$(worktree_dependency_source "$2") || exit $?
@@ -202,7 +203,8 @@ provision_worktree_dependencies "$source_dir" "$3"
         raise ImplicitDependenciesUnavailable(f"could not copy implicit worktree dependencies: {exc}") from exc
 
 
-def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None, phase=None):
+def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None, phase=None,
+        absence_marker=None):
     executable = argv[0]
     with replay_phase(phase or "launch", executable):
         log = tempfile.TemporaryFile()
@@ -252,13 +254,22 @@ def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=No
             witness = None
             if start_marker and end <= OUTPUT_TAIL_BYTES and output.startswith(start_marker):
                 witness = output.removeprefix(start_marker)
-            return rc, output.decode(errors="replace").strip(), witness
+            markers = [marker for marker in (start_marker, absence_marker) if marker]
+            tail = output
+            if markers:
+                # Leave enough room to remove entire marker lines before taking the byte tail.
+                log.seek(max(0, end - OUTPUT_TAIL_BYTES - sum(map(len, markers))))
+                tail = log.read()
+                for marker in markers:
+                    tail = tail.replace(marker, b"", 1)
+            receipt_output = tail[-OUTPUT_TAIL_BYTES:].decode(errors="replace").strip()
+            return rc, output.decode(errors="replace").strip(), witness, receipt_output
 
 
 def tool_result(check, argv, *, lint=False):
     try:
         with checkout() as (clone, local_env):
-            rc, output, _ = run(argv, clone, local_env, capture=True)
+            rc, output, _, _ = run(argv, clone, local_env, capture=True)
         if lint:
             plan = json.loads(output)
             reasons = [f"{key}: {message}" for key, message in plan["findings"]]
@@ -388,8 +399,8 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cau
                     raise ReplayError(f"invalid frozen test path: {test_file}")
                 if path.suffix == ".sh":
                     with replay_phase("syntax check", "bash"):
-                        syntax, detail, _ = run(["bash", "-n", str(path)], clone, local_env,
-                                                deadline=deadline, phase="syntax check")
+                        syntax, detail, _, _ = run(["bash", "-n", str(path)], clone, local_env,
+                                                   deadline=deadline, phase="syntax check")
                         if syntax:
                             raise ReplayError(f"invalid frozen shell test: {detail}")
                     argv = ["bash", str(path)]
@@ -409,12 +420,13 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cau
                     return
             else:
                 with replay_phase("syntax check", "bash"):
-                    syntax, detail, _ = run(["bash", "-n", "-c", command], clone, local_env,
-                                            deadline=deadline, phase="syntax check")
+                    syntax, detail, _, _ = run(["bash", "-n", "-c", command], clone, local_env,
+                                               deadline=deadline, phase="syntax check")
                     if syntax:
                         raise ReplayError(f"invalid shell command: {detail}")
                 with replay_phase("launch", codex if sandbox else "bash"):
                     argv, absence = check_command(command, gap_cause)
+            absence_marker = (absence[1] + "\n").encode() if absence else None
             if sandbox:
                 # A launcher refusal and a failing assertion can have the same
                 # exit code. Only the child inside the seat can attest it ran.
@@ -424,12 +436,16 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cau
                 seat = [codex, "sandbox", "-P", f":{sandbox}", "-C", str(clone), "--",
                         "bash", "-c", wrapper, "card-test", marker, *argv]
                 try:
-                    rc, detail, witness = run(seat, clone, local_env, start_marker=(marker + "\n").encode(),
-                                              deadline=deadline)
+                    rc, detail, witness, receipt_output = run(
+                        seat, clone, local_env, start_marker=(marker + "\n").encode(),
+                        deadline=deadline, absence_marker=absence_marker)
                 except (FileNotFoundError, PermissionError) as exc:
                     raise SandboxUnavailable(str(exc))
             else:
-                rc, detail, witness = run(argv, clone, local_env, deadline=deadline)
+                rc, detail, witness, receipt_output = run(
+                    argv, clone, local_env, deadline=deadline, absence_marker=absence_marker)
+            if rc >= 0 and receipt_output:
+                outputs[check] = receipt_output
         runner = codex if sandbox else argv[0]
         if rc == 127 and absence:
             executable, marker = absence
@@ -668,7 +684,8 @@ except (OSError, ReplayError, subprocess.CalledProcessError) as exc:
 
 receipt = dict(stage_id=stage, card=relative, card_sha256=hashlib.sha256(card_bytes).hexdigest(),
                base_commit=base, checked_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-               results=results)
+               results=results, outputs={row["check"]: outputs[row["check"]] for row in results
+                                         if row["check"] in outputs})
 directory = repo / "state" / "card-tests"
 directory.mkdir(parents=True, exist_ok=True)
 with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as stream:

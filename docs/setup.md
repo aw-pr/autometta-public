@@ -268,8 +268,10 @@ before queueing.
 
 The tick rechecks readiness before starting either an ordinary or pipelined
 worker. It clones the dependency files where supported or copies them and
-checks that relative symlinks stay inside the copy. For an unsafe link, restore
-the source with files or relative links that stay inside `node_modules`. For a
+checks the relative symlinks. A relative link may stay inside the copy or be a
+workspace link to a directory of the checkout that holds `package.json`. A
+workspace link reaches the run worktree's own package. For an unsafe link,
+restore the source with a relative link in one of those forms or a file. For a
 copy error, check source permissions and free space. The tick logs the cause
 and leaves the stage pending without consuming a worker attempt. A complete
 copy is moved into place in one step and excluded through Git's local
