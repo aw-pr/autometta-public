@@ -716,6 +716,94 @@ def claimed_owner_findings(claims_value, root, test_file):
     return findings
 
 
+def digest_pin_findings(claims_value, scope_value, checks, root, test_file):
+    claims = {os.path.normpath(claim.strip())
+              for value in (claims_value, scope_value)
+              for claim in (value or "").split(",") if claim.strip()}
+    own_test = os.path.normpath(test_file) if test_file is not None else None
+
+    def claimed(path):
+        return "." in claims or any(path == claim or path.startswith(claim + "/") for claim in claims)
+
+    def read_regular(path):
+        file = Path(root, path)
+        try:
+            if not inside(root, str(file)) or file.resolve() != file or not file.is_file():
+                return None
+            return file.read_bytes()
+        except (OSError, RuntimeError):
+            return None
+
+    def frozen(path, content):
+        if content is None or not path.endswith("-smoke.sh"):
+            return None
+        lines = content.split(b"\n")
+        begins = [index for index, line in enumerate(lines) if b"AUTOMETTA-CONTRACT-BEGIN" in line]
+        if len(begins) != 1:
+            return None
+        begin = begins[0]
+        owners = re.findall(rb"\bcard=(\S+)", lines[begin])
+        end = next((index for index in range(begin + 1, len(lines))
+                    if b"AUTOMETTA-CONTRACT-END" in lines[index]), None)
+        if len(owners) != 1 or end is None:
+            return None
+        printed = subprocess.run([gate, "print", os.path.join(root, path)],
+                                 stdin=subprocess.DEVNULL, capture_output=True)
+        if printed.returncode != 0 or not re.fullmatch(rb"sha256:[0-9a-f]{64}", printed.stdout.strip()):
+            return None
+        return os.path.normpath(os.fsdecode(owners[0])), b"\n".join(lines[begin + 1:end]), printed.stdout.strip()[7:]
+
+    amended = {}
+    for path in sorted(claims):
+        if path != own_test and path.endswith("-smoke.sh"):
+            block = frozen(path, read_regular(path))
+            if block is not None and claimed(block[0]):
+                amended[path] = block[2]
+    if not amended:
+        return []
+
+    files = {}
+    scripts = Path(root, "scripts")
+    if not scripts.is_symlink():
+        for directory, _, names in os.walk(scripts):
+            for name in names:
+                path = os.path.relpath(os.path.join(directory, name), root)
+                if path != own_test and (content := read_regular(path)) is not None:
+                    files[path] = content
+
+    pins = {}
+    pin_owners = {}
+    pending = list(amended)
+    for source in pending:
+        digest = amended[source]
+        for path, content in files.items():
+            if path == source or digest not in content:
+                continue
+            pins.setdefault(path, []).append(source)
+            block = frozen(path, content)
+            if block is not None and digest in block[1]:
+                owner, _, pin_digest = block
+                pin_owners[path] = owner
+                if path not in amended:
+                    amended[path] = pin_digest
+                    pending.append(path)
+
+    checked = {os.path.normpath(word) for _, command, *_ in checks
+               for words in shell_commands(command) for word in words}
+    findings = []
+    for path, sources in sorted(pins.items()):
+        missing = []
+        if not claimed(path):
+            missing.append("claim the pin in Path claims or Scope")
+        if path.endswith("-smoke.sh") and path not in checked:
+            missing.append("name the pin in Checks")
+        if path in pin_owners and not claimed(pin_owners[path]):
+            missing.append(f"claim its owner card '{pin_owners[path]}'")
+        if missing:
+            findings.append(("digest-pins", f"'{path}' pins {', '.join(sorted(sources))}: {'; '.join(missing)}"))
+    return findings
+
+
 def read_card(argument):
     try:
         with open(argument, encoding="utf-8", newline="") as handle:
@@ -962,6 +1050,7 @@ def lint_card(argument):
     if contract_finding is not None:
         findings.append(("contract-test", contract_finding))
     findings.extend(claimed_owner_findings(claims_value, root, test_file))
+    findings.extend(digest_pin_findings(claims_value, metadata_value(lines, "Scope"), checks, root, test_file))
 
     plan = {
         "checks": checks,
