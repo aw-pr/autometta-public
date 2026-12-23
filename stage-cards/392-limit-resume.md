@@ -12,7 +12,7 @@
 - **Proposal:** P-20261127-a4d1
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 391-fleet-fire-parallel
+- **Depends on:** 389-verifier-evidence-per-dispatch
 - **Worker effort:** high
 - **Verifier effort:** high
 - **Verifier panel:** false
@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes a bounded change to dispatch and recovery shell. Opus 5.6 verifies it from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at 20eaa5df; findings folded in at the commit titled "card(392): fold in the cold read": only the CLI's own refusal is forgiven, changed launch flags start afresh, a record for each preservation outcome, no usage charged twice in a shared second, housekeeping keeps the record, every gate exercised, citations for the cases left to reading.
 - **Scope:** scripts/tick.sh, scripts/spawn-worker.sh, scripts/requeue-stage.sh, docs/tick-loop.md, docs/lessons.md, scripts/limit-resume-contract-smoke.sh
 
 ## Surfacing concern
@@ -52,10 +52,10 @@ Earlier cards change `scripts/tick.sh` before this one. Find these by name, not 
 
 ## Deliverables
 
-1. `scripts/spawn-worker.sh`: a fresh Claude worker start chooses its session id (`claude --session-id UUID`) and records it with a digest of the card.
-2. `scripts/tick.sh`: when a limit exit is pinned and rewound, add the run branch tip and the stage's `dispatch_base_tip` to that record.
+1. `scripts/spawn-worker.sh`: a fresh Claude worker start chooses its session id (`claude --session-id UUID`) and records it with a digest of the card and one of its launch flags.
+2. `scripts/tick.sh`: when a limit exit after the first 60 seconds is rewound, add the run branch tip and the stage's `dispatch_base_tip` to that record.
 3. `scripts/tick.sh` and `scripts/spawn-worker.sh`: when the stage is next dispatched on its own, resume if the table below allows it.
-4. `scripts/requeue-stage.sh`: a requeue drops the record.
+4. `scripts/requeue-stage.sh`: a full requeue drops the record. `--worktree-only` keeps it.
 5. `docs/tick-loop.md` (the "Provider-limit refusal" paragraph) and `docs/lessons.md` (gotcha 23): say when a worker is resumed.
 
 ## Constraints
@@ -66,25 +66,38 @@ Keep the record in a file under `state/`, not in `state/state.yaml`, whose schem
 
 | Condition | Why |
 |---|---|
-| The worker is Claude and its last limit exit was pinned and rewound | Settled decision 1 |
+| The worker is Claude, and a limit exit after its first 60 seconds was rewound | Settled decision 1 |
 | The session's transcript file exists | the CLI refuses an id it has no transcript for |
 | The recorded commit exists and contains the recorded base | the files must be recoverable |
 | The recorded base is still on the base branch | a stacked start or rewritten base cannot be landed from |
 | The card's bytes are unchanged since that worker started | the session has read the old card |
-| The stage has not been requeued | a requeue means start again |
+| The launch flags are the same: model, effort, MCP flags, and the contents of the MCP file | the session was opened with the old ones |
+| The clock passes the second of the session's last recorded usage within 10 seconds | see "Tokens" below |
+| The stage has not had a full requeue | a requeue means start again. `requeue-stage.sh --worktree-only`, which the tick calls to rebuild a worktree, is housekeeping and keeps the record |
 | The stage is dispatched by `dispatch_pending_stage_if_available` | a pair tail or stacked start is cut from a different commit |
+
+A fresh start for any of these reasons counts no failure. The provider login route is not part of the flags comparison.
+
+**What the record holds.** Preservation can succeed without a new pin. In every case the recorded commit is the run branch tip after preservation.
+
+| Preservation outcome | Recorded commit | The resumed worker finds |
+|---|---|---|
+| New pin | the new `wip` commit | its files, uncommitted |
+| Nothing to pin | the original base | a clean worktree and its session |
+| Tip already pinned | that tip, which an earlier `wip` ref holds | those files, uncommitted |
 
 **What a resume does.**
 
 | Part | Rule |
 |---|---|
-| Gates | every hold, quota, budget, network and route gate runs first, unchanged |
+| Gates | the pause, operator hold, battery, quota, budget, network and route gates run first, unchanged |
 | Worktree | same path, built through `ensure_run_worktree` from the recorded commit |
 | Branch | `HEAD` and `dispatch_base_tip` are the original base; all the worker's changes are uncommitted, so the verifier sees the whole stage and the `wip` commit never lands |
 | `state/` | the shared link holds, and files the repo tracks under `state/` do not show as deleted |
 | Command | `--resume ID` with the same model, effort, permission, output and MCP flags; no `--session-id`, `--fork-session` or `--continue` |
 | Prompt | short: a usage limit stopped you, carry on; names the card, the worktree and the envelope to write; says ignored files that are not deliverables may be gone and nothing left running survived |
 | Log | the worker log starts again, so the old limit line is not matched twice |
+| Tokens | `budget_parse_tokens_from_transcript` counts usage from the whole second of `started_at` on, so `started_at` must be a later second than any usage already in the transcripts; wait for it if need be |
 | Finish | the envelope goes to a separate verifier, as after any start |
 
 **A resumed worker that stops again without an envelope.** The first matching row applies.
@@ -94,8 +107,8 @@ Keep the record in a file under `state/`, not in `state/state.yaml`, whose schem
 | At a limit, within 60 seconds of the resume | rewound and not counted, as today; the next dispatch resumes from the same recorded commit |
 | At a limit, later, `limit_rewinds` below 2 | pinned and counted, as today; the record moves to the new commit |
 | At a limit, later, `limit_rewinds` at 2 | stalls as a failure, as today; an automatic retry requeues, so it starts afresh |
-| No limit, within 60 seconds of the resume | the CLI refused the resume: the record is dropped and the stage returns to `pending` with no failure, retry or halt, so the next dispatch starts afresh |
-| Anything else | today's path for a dead worker |
+| Within 60 seconds, and the log holds the CLI's own `No conversation found with session ID: ID` for the recorded session | a refused resume: the record is dropped and the stage returns to `pending` with no failure, retry or halt, so the next dispatch starts afresh |
+| Anything else, a crash or bad command in the first minute included | today's path for a dead worker: one ordinary failed attempt, or the existing dispatch fault halt if its log shows one |
 
 - Any fresh worker start replaces or removes the record.
 - `ensure_run_worktree` called as it is today still cuts from the base branch: `scripts/limit-refusal-keeps-work-smoke.sh` freezes that.
@@ -122,19 +135,29 @@ Keep the record in a file under `state/`, not in `state/state.yaml`, whose schem
 
 Both seats run every Check. The verifier judges each criterion from its own runs on the candidate.
 
-1. P-20261127-a4d1: in `bash scripts/limit-resume-contract-smoke.sh`, all seven risk cases print PASS: `resumes-with-its-files`, `resume-keeps-the-start-flags`, `resume-is-charged-and-verified`, `refused-resume-is-tried-again`, `rejected-resume-starts-afresh`, `limit-bound-still-holds` and `docs-describe-the-resume`. Base: red at `resumes-with-its-files`.
-2. In the same run the controls `what-cannot-resume-starts-afresh`, `codex-starts-afresh` and `gates-come-first` print PASS, the run exits 0 with ten PASS cases, and `scripts/check-contract-test-gate.sh print` on the file prints the digest below. The remaining Checks exit 0.
-3. `git diff --name-only <dispatch-base-sha>`, with the recorded SHA, lists only Scope paths and the card outside `state/`. From the diff, cite the line that enforces each row of the three tables. No case covers a missing recorded commit, a pair tail or stacked start, a worker that made its own commits, the tick-log reason for a fresh start, the restarted worker log, or a verifier, fixer or referee never being resumed: judge those by reading, and fail this criterion if the code contradicts the card.
+1. P-20261127-a4d1: in `bash scripts/limit-resume-contract-smoke.sh`, all eleven risk cases print PASS: `resumes-with-its-files`, `resume-keeps-the-start-flags`, `resume-is-charged-and-verified`, `refused-resume-is-tried-again`, `rejected-resume-starts-afresh`, `crashed-resume-is-a-failure`, `a-shared-second-is-charged-once`, `resumes-when-nothing-new-was-pinned`, `housekeeping-keeps-the-record`, `limit-bound-still-holds` and `docs-describe-the-resume`. Base: red at `resumes-with-its-files`.
+2. In the same run the controls `what-cannot-resume-starts-afresh`, `codex-starts-afresh` and `gates-come-first` print PASS, the run exits 0 with fourteen PASS cases, and `scripts/check-contract-test-gate.sh print` on the file prints the digest below. The remaining Checks exit 0.
+3. `git diff --name-only <dispatch-base-sha>`, with the recorded SHA, lists only Scope paths and the card outside `state/`. From the diff, cite the line that enforces each row of the four tables under Constraints. Then cite the lines named here for what no case covers, and fail this criterion if the code contradicts the card.
+
+   | Not covered by a case | Cite |
+   |---|---|
+   | Pipeline pair tail | in `pipeline_try_dispatch_tail`, the `ensure_run_worktree` and `spawn_worker_for_stage` calls: neither is given a session or a recorded commit, so `spawn-worker.sh` replaces the record |
+   | Stacked start | the same two calls in `stacked_try_dispatch_tail`, and the check that the recorded base is on the base branch, for a stacked stage later dispatched alone |
+   | Missing recorded commit | the check that refuses it before any worktree is built |
+   | Reason for a fresh start | the `log` call that each failed condition reaches |
+   | Restarted worker log | the redirection in the `claude` branch of `spawn-worker.sh` that truncates it |
+   | Verifier, fixer or referee | the line that limits session handling to the worker role, and that `spawn-verifier.sh` is not in the diff |
+
 
 These named cases are the whole of criteria 1 and 2. Anything further goes in `additional_findings` and fails the stage only if it breaks a listed case or another criterion.
 
 ## Contract test
 
 - **Test file:** `scripts/limit-resume-contract-smoke.sh`
-- **Assertions digest:** `sha256:21a6cb068f96c8f180fc63c5a929246db352f5c216f25c9749e875e5bc66d9c8`
-- **Oracle proof:** At `dd62d7bc` the smoke exits 1: all seven risk cases fail and the three controls pass. First failure: `resumes-with-its-files: the second start did not resume session`. An uncommitted scratch stand-in passed all ten on the host and in the Codex sandbox. With card 391's stand-in alone it is still red, and with both stand-ins both cards' tests pass. Twenty-five mutants each failed at the intended case: the pin left in history, work discarded, a new base, tracked `state/` files deleted, `--continue`, a forked session, the opening prompt again, a dropped effort flag, the old clock, an uncounted limit, the verifier skipped, a refusal that forgets the record, a second limit that keeps the first commit, a first refusal at once resumed, no check of the transcript, card, base or requeue, Codex resumed (three edits together, because the transcript check alone also stops it), gates bypassed, a refused resume that stalls, repeats or counts as a failure, and no text in either document. Receipts `mut392.log` and `reg392.tsv` are author scratch, not committed.
+- **Assertions digest:** `sha256:5e1d9d7486a717693a2d73058b570f6b9dd333d17adc0e38e4d6b127fb373302`
+- **Oracle proof:** At `dd62d7bc` the smoke exits 1: all eleven risk cases fail and the three controls pass. First failure: `resumes-with-its-files: the second start did not resume session`. An uncommitted scratch stand-in passed all fourteen on the host and in the Codex sandbox. It also passes on the build clone's `dev` at `27451b48`, where card 389 has landed. Thirty-eight mutants each failed at the intended case: the pin left in history, work discarded, a new base, tracked `state/` files deleted, `--continue`, a forked session, the opening prompt again, a dropped effort flag, the old clock, an uncounted limit, the verifier skipped, a refusal that forgets the record, a second limit that keeps the first commit, a first refusal at once resumed, no check of the transcript, card, base or requeue, Codex resumed (four edits together, because the transcript and launch flag checks each stop it too), each of the six gates after the pause bypassed, any early exit taken for a refusal, launch flags or MCP contents not compared, no wait for the next second, no record when nothing or nothing new was pinned, housekeeping that drops the record, a refused resume that stalls, repeats or counts as a failure, and no text in either document. Receipts `mut392.log` and `reg392.tsv` are author scratch, not committed.
 - **Residual risk:** `claude` is a stub that follows the flags in `claude --help` (2.1.357): no case proves that the real CLI resumes a session cut off by a limit. If it refuses at once, the stage starts afresh at the next dispatch. The first turn of a resume reads its transcript without a warm cache. Ignored files that are not declared deliverables are not pinned, so a resumed worker may have to rebuild them.
-- **Preparation receipt:** Harness card. Claims closed, base red, stand-in, mutants and regression rehearsal done. Replay `autometta card-test` on the build clone once card 391 has landed there. The parent records the final replay and usage.
+- **Preparation receipt:** Harness card. Claims closed, base red, stand-in, mutants and regression rehearsal done. Replay `autometta card-test` on the build clone once card 389 has landed there. The parent records the final replay and usage.
 
 ## Out of scope
 

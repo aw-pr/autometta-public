@@ -54,6 +54,8 @@ def value(flag):
 where = os.path.join(os.environ["HOME"], ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
 session = value("--resume") or value("--session-id") or str(uuid.uuid4())
 path = os.path.join(where, session + ".jsonl")
+if value("--resume") and os.path.exists(fix + "/crash-resume"):
+    sys.exit("the worker crashed")
 if value("--resume") and (os.path.exists(fix + "/refuse-resume") or not os.path.exists(path)):
     sys.exit("No conversation found with session ID: " + session)
 os.makedirs(where, exist_ok=True)
@@ -91,11 +93,17 @@ export PATH="$scratch/bin:$PATH"
 source "$root/scripts/tick.sh"
 
 die() { printf '%s\n' "$1" >&2; exit 1; }
+# A gate is shut by a file of its name. Hold and budget are otherwise the real ones.
+eval "real_$(declare -f operator_hold_dispatch_gate)"
+eval "real_$(declare -f budget_gate_dispatch)"
+operator_hold_dispatch_gate() { [[ ! -e "$FIX/hold-shut" ]] && real_operator_hold_dispatch_gate "$@"; }
+budget_gate_dispatch() { [[ ! -e "$FIX/budget-shut" ]] && real_budget_gate_dispatch "$@"; }
+gui_battery_dispatch_gate() { [[ ! -e "$FIX/battery-shut" ]]; }
 quota_gate_role_dispatch() { QUOTA_GATE_RESOLVED_WINDOW=normal; [[ ! -e "$FIX/quota-shut" ]]; }
 probe_worker_quota() { [[ ! -e "$FIX/quota-shut" ]]; }
 quota_write_repo_state() { return 0; }
-network_preflight_ok() { NETWORK_PREFLIGHT_REASON=""; return 0; }
-worker_admission_routes_ok() { return 0; }
+network_preflight_ok() { NETWORK_PREFLIGHT_REASON=fixture; [[ ! -e "$FIX/network-shut" ]]; }
+worker_admission_routes_ok() { [[ ! -e "$FIX/route-shut" ]]; }
 commit_state_branch() { return 0; }
 ensure_tmux_viewer() { return 0; }
 spawn_verifier_for_stage() {
@@ -310,6 +318,82 @@ case_rejected_resume_starts_afresh() {
   [[ "$(row '.auto_retries // 0')$(row .limit_rewinds)" == 01 ]] || die "a refused resume moved a counter"
 }
 
+# Any other early death is an ordinary failed attempt.
+case_crashed_resume_is_a_failure() {
+  interrupted crashed
+  : >"$FIX/crash-resume"
+  launch 2
+  [[ -n "$(resumed 2)" ]] || die "the second start did not resume"
+  fire
+  [[ "$(row .status) $(jq .consecutive_failures "$budget") $(jq .halted "$budget")" == 'stalled 1 false' ]] \
+    || die "a crashed resume left the stage $(row .status) with $(jq .consecutive_failures "$budget") failures"
+}
+
+# The parser charges usage stamped in the start's own second. Here the first
+# start's last usage falls in a second the next fire has yet to reach.
+case_a_shared_second_is_charged_once() {
+  local last file
+  interrupted second
+  last="$(ago -7)"
+  for file in "$HOME"/.claude/projects/*/"$(session 1)".jsonl; do
+    jq -c --arg ts "$last" '.timestamp = $ts' "$file" >"$file.tmp"
+    mv "$file.tmp" "$file"
+  done
+  printf '700\n' >"$FIX/tokens"
+  act <<<':'
+  launch 2
+  [[ "$(resumed 2)" == "$(session 1)" ]] || die "the second start did not resume"
+  [[ "$(row .started_at)" > "$last" ]] || die "the resume started at $(row .started_at), not after usage stamped $last"
+  fire
+  [[ "$(jq .tokens_spent "$budget")" == 1700 ]] || die "two starts of 1000 and 700 tokens were charged $(jq .tokens_spent "$budget")"
+}
+
+pins() { git -C "$repo" for-each-ref --format='%(refname:short)' "refs/heads/wip/$stage-attempt-*" | tr '\n' ' '; }
+case_resumes_when_nothing_new_was_pinned() {
+  new_repo no-work "$opus" "$sol"
+  act <<<':'
+  launch 1
+  stopped
+  rewound 1
+  [[ -z "$(pins)" ]] || die "setup: a start with no work was pinned on $(pins)"
+  look
+  launch 2
+  [[ "$(resumed 2)" == "$(session 1)" ]] || die "a start with no work to pin was not resumed"
+  [[ "$(cat "$FIX/seen")" == "seed $cut" ]] || die "a start with no work resumed on '$(cat "$FIX/seen")'"
+
+  new_repo own-commits "$opus" "$sol"
+  act <<'ACT'
+printf 'committed\n' >result.txt
+git add result.txt
+git commit -qm 'the worker commits'
+ACT
+  launch 1
+  stopped
+  rewound 1
+  act <<ACT
+printf '%s %s\n' "\$(cat result.txt)" "\$(git rev-parse HEAD)" >"\$FIX/seen"
+git reset -q --hard wip/$stage-attempt-1
+ACT
+  launch 2
+  [[ "$(cat "$FIX/seen")" == "committed $cut" ]] || die "work the worker committed resumed as '$(cat "$FIX/seen")'"
+  stopped
+  rewound 2
+  [[ "$(pins)" == "wip/$stage-attempt-1 " ]] && grep -q 'is already pinned' "$FIX/fire.log" \
+    || die "setup: the second limit was not an already-pinned one: $(pins)"
+  look
+  launch 3
+  [[ "$(resumed 3)" == "$(session 1)" && "$(cat "$FIX/seen")" == "committed $cut" ]] \
+    || die "already-pinned work came back as '$(cat "$FIX/seen")' in session '$(resumed 3)'"
+}
+
+case_housekeeping_keeps_the_record() {
+  interrupted housekeeping
+  "$root/scripts/requeue-stage.sh" --worktree-only "$repo" "$stage" >>"$FIX/fire.log" 2>&1 || die "setup: the housekeeping was refused"
+  look
+  launch 2
+  [[ "$(resumed 2)" == "$(session 1)" ]] || die "after --worktree-only the stage did not resume"
+}
+
 case_limit_bound_still_holds() {
   sweep_repo_retention() { return 0; }
   interrupted bound
@@ -356,6 +440,25 @@ case_what_cannot_resume_starts_afresh() {
   launch 2
   afresh "a rewritten base" 2
 
+  new_repo mcp-changed "$opus" "$sol"
+  printf 'dispatch:\n  claude:\n    mcp_config: "%s"\n' "$repo/state/servers.json" >"$repo/.autometta.local.yaml"
+  printf '{"mcpServers":{}}\n' >"$repo/state/servers.json"
+  worked
+  launch 1
+  stopped
+  rewound 1
+  printf '{"mcpServers":{"new":{"command":"true"}}}\n' >"$repo/state/servers.json"
+  look
+  launch 2
+  afresh "a changed MCP file" 2
+
+  interrupted mcp-moved
+  printf '{"mcpServers":{}}\n' >"$repo/state/servers.json"
+  printf 'dispatch:\n  claude:\n    mcp_config: "%s"\n' "$repo/state/servers.json" >"$repo/.autometta.local.yaml"
+  look
+  launch 2
+  afresh "another MCP file" 2
+
   interrupted requeued
   "$root/scripts/requeue-stage.sh" "$repo" "$stage" >>"$FIX/fire.log" 2>&1 || die "setup: the requeue was refused"
   look
@@ -390,11 +493,14 @@ case_gates_come_first() {
   fire
   [[ "$(starts)" == 1 ]] || die "a paused repo started a worker"
   unpause
-  : >"$FIX/quota-shut"
-  fire
-  [[ "$(starts)" == 1 && "$(row .status)" == pending && "$(row .started_at)" == null ]] \
-    || die "with the quota gate shut there were $(starts) starts and the stage was $(row .status)"
-  rm "$FIX/quota-shut"
+  local gate
+  for gate in hold battery quota budget network route; do
+    : >"$FIX/$gate-shut"
+    fire
+    [[ "$(starts)" == 1 && "$(row .status)" == pending && "$(row .started_at)" == null ]] \
+      || die "with the $gate gate shut there were $(starts) starts and the stage was $(row .status)"
+    rm "$FIX/$gate-shut"
+  done
   launch 2
 }
 
@@ -406,7 +512,8 @@ case_docs_describe_the_resume() {
 }
 
 risks=(resumes-with-its-files resume-keeps-the-start-flags resume-is-charged-and-verified
-  refused-resume-is-tried-again rejected-resume-starts-afresh limit-bound-still-holds docs-describe-the-resume)
+  refused-resume-is-tried-again rejected-resume-starts-afresh crashed-resume-is-a-failure
+  a-shared-second-is-charged-once resumes-when-nothing-new-was-pinned housekeeping-keeps-the-record limit-bound-still-holds docs-describe-the-resume)
 controls=(what-cannot-resume-starts-afresh codex-starts-afresh gates-come-first)
 selected=()
 for case_id in "${risks[@]}" "${controls[@]}"; do
