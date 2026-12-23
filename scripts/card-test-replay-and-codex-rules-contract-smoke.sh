@@ -152,6 +152,26 @@ def case_outputs_fail_and_gap(s):
         require("no-such-tool" in text and "card-test-" not in text, f"{check}: card-test's own marker is kept: {text!r}")
 
 
+def case_outputs_edges(s):
+    (s.repo / "wide.sh").write_text('i=0\nwhile [ $i -lt 400 ]; do printf "\\342\\202\\254"; i=$((i+1)); done\n')
+    (s.repo / "bytes.sh").write_text('printf "  \\377 7 passed  \\n\\n"\n')
+    (s.repo / "blank.sh").write_text('printf "  \\n\\n"\n')
+    s.git("add", "-A")
+    s.git("commit", "-qm", "scripts")
+    _, rows, data = receipt(s, s.write("23-edges", checks=("bash wide.sh", "bash bytes.sh", "bash blank.sh",
+                                                           "no-such-tool --version", "if then")))
+    want = ["PASS", "PASS", "PASS", "FAIL", "FAIL"]
+    for prefix in ("check-", "sandbox-check-"):
+        got = [status(rows, f"{prefix}{n}") for n in range(1, 6)]
+        require(got == want, f"control: {prefix}rows read {got}, not {want}")
+        # 1,000 bytes hold 333 three-byte characters and the last byte of one more.
+        require(kept(data, prefix + "1") == "\ufffd" + "\u20ac" * 333, f"{prefix}1: a cut character: {data['outputs'][prefix + '1'][:9]!r}")
+        require(kept(data, prefix + "2") == "\ufffd 7 passed", f"{prefix}2: an invalid byte: {data['outputs'][prefix + '2']!r}")
+        require(prefix + "3" not in data["outputs"], f"{prefix}3: white space alone has an output entry")
+        require("no-such-tool" in kept(data, prefix + "4"), f"{prefix}4: the shell's own diagnostic is lost")
+        require(prefix + "5" not in data["outputs"], f"{prefix}5: a command that never started has an output entry")
+
+
 def case_outputs_frozen_test(s):
     test = s.repo / "red.sh"
     test.write_text("#!/usr/bin/env bash\n# AUTOMETTA-CONTRACT-""BEGIN card=stage-cards/21-frozen.md\n"
@@ -246,8 +266,18 @@ def case_links_still_refused(s):
         entry.unlink()
         require(result.returncode != 0 and f"Unsafe node_modules symlink {link} " in result.stderr,
                 f"{label} was not refused by name: exit {result.returncode}: {result.stderr.strip()}")
+        require("workspace link" in result.stderr, f"{label}: the refusal does not name the workspace form: {result.stderr.strip()}")
         require(not (work / "node_modules").exists() and not list(work.glob(".autometta-node-modules.*")),
                 f"{label}: the refusal left a dependency copy behind")
+
+
+def case_docs(s):
+    text = (root / "docs/setup.md").read_text()
+    section = " ".join(text.split("### Worktree dependencies", 1)[1].split("\n### ", 1)[0].split())
+    for old in ("checks that relative symlinks stay inside the copy.", "files or relative links that stay inside `node_modules`."):
+        require(old not in section, f"the section still says that every link must stay inside: {old}")
+    for term in ("workspace link", "package.json", "run worktree's own"):
+        require(term in section, f"the section does not say: {term}")
 
 
 cases = [(name, value) for name, value in list(globals().items()) if name.startswith("case_")]

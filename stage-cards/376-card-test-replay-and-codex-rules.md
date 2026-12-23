@@ -23,7 +23,7 @@
 - **Scope:** scripts/models.sh, scripts/card-test.sh, scripts/worktree-readiness.sh, docs/setup.md, scripts/card-test-replay-and-codex-rules-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 for three small changes whose hard part is the link rule. Opus 5.6 verifies from the other family, because a Codex verifier should not judge a change to its own launch flags.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at c9ffbffa; findings folded in at the commit titled "card(376): fold in the cold read".
 
 ## Surfacing concern
 
@@ -35,7 +35,7 @@ A card-test result should tell the author what the run will do. Three gaps remai
 
 ## Objective
 
-Every Codex launch ignores personal and project rules files, a card-test receipt keeps the last lines each command printed, and a private dependency copy accepts workspace links that reach the checkout's own packages.
+Every `codex exec` that the three spawn scripts start ignores personal and project rules files, a card-test receipt keeps the last lines each command printed, and a private dependency copy accepts workspace links that reach the checkout's own packages.
 
 ## Inputs (read these in your own context)
 
@@ -52,7 +52,7 @@ Read only: `scripts/spawn-worker.sh`, `scripts/spawn-verifier.sh` and `scripts/s
 1. `scripts/models.sh`: `codex_approval_argv` always adds `--ignore-rules`, also when `AUTOMETTA_CODEX_APPROVAL_POLICY` is empty. No spawn script changes. Say why in the comment above it.
 2. `scripts/card-test.sh`: the receipt gains a top-level `outputs` object, per the receipt table.
 3. `scripts/worktree-readiness.sh`: accept workspace links, per the link table. The refusal text names the third accepted form.
-4. `docs/setup.md`: in "Worktree dependencies", say that a workspace link to a package directory of the checkout is accepted and reaches the run worktree's own copy of that package.
+4. `docs/setup.md`: in "Worktree dependencies", replace the two statements that every link must stay inside `node_modules`. Say that a relative link may stay inside the copy or be a workspace link to a directory of the checkout that holds `package.json`, that a workspace link reaches the run worktree's own package, and that an unsafe link is restored in one of those forms or as a file.
 
 ## Constraints
 
@@ -60,8 +60,8 @@ Receipt:
 
 | Case | `outputs` |
 | --- | --- |
-| A command ran to an exit status and printed something: a Check on either seat, the frozen test, a criterion command | An entry under its check name, whether the row is PASS, FAIL or GAP. It holds the last 1,000 bytes at most, both streams, without card-test's own marker lines. |
-| It printed nothing, was skipped, timed out or never started | No entry |
+| The shell that card-test starts for a command ran to an exit status and something was printed: a Check on either seat, the frozen test, a criterion command | An entry under its check name, whether the row is PASS, FAIL or GAP. A missing executable counts, since its shell ran and printed a diagnostic. The entry is the text `run` returns today: the last 1,000 bytes of both streams, with a replacement character for an invalid or cut one and no white space at either end. The limit is on bytes read, before decoding. Card-test's own marker lines are left out. |
+| It printed nothing or only white space, was skipped, timed out, or its shell never started (a syntax error, a refused sandbox, dependencies that could not be prepared) | No entry |
 | The check has no row in `results` | No entry |
 
 - A row in `results` keeps exactly `check`, `status` and `reason`, with the same text as now. `scripts/add-stage.sh` and earlier frozen tests read them.
@@ -99,17 +99,17 @@ Links in a private copy. The first matching row decides.
 
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **Every Codex launch ignores rules files (P-20261222-9a34).** `rules_worker`, `rules_verifier`, `rules_panel` and `rules_without_policy` cover the worker, fixer, referee, verifier, failure classifier and panel member, over the subscription, API and local routes where they differ. `rules_claude`: a Claude launch gets no Codex flag.
-2. **The receipt keeps what was printed (P-20261220-2a0a).** `outputs` and `outputs_frozen_test`.
-3. **Workspace links are copied, others refused (P-20261218-a8ac).** `workspace_links`, `workspace_worktree` and `links_still_refused`.
+1. **Every Codex launch from the spawn scripts ignores rules files (P-20261222-9a34).** `rules_worker`, `rules_verifier`, `rules_panel` and `rules_without_policy` cover the worker, fixer, referee, verifier, failure classifier and panel member, over the subscription, API and local routes where they differ. `rules_claude`: a Claude launch gets no Codex flag.
+2. **The receipt keeps what was printed (P-20261220-2a0a).** `outputs`, `outputs_fail_and_gap`, `outputs_edges` and `outputs_frozen_test`.
+3. **Workspace links are copied, others refused (P-20261218-a8ac).** `workspace_links`, `workspace_worktree`, `links_still_refused` and `docs`.
 4. **Other replays and launches are unchanged.** Every Check after the first exits 0.
 5. **Scope.** The verifier runs `git diff --name-only HEAD` and `git status --short --untracked-files=all` in the run worktree, and `git diff --name-only <dispatch-base-sha> HEAD` for anything already committed. Only the files in Scope changed. It reads `docs/setup.md` against deliverable 4 and the content of `git diff HEAD` for the timed-out row of the receipt table, which no case covers, and confirms that both Codex launches in `scripts/spawn-verifier-panel.sh` still take the shared array, since the case runs the subscription one only. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/card-test-replay-and-codex-rules-contract-smoke.sh`
-- **Assertions digest:** `sha256:9fefd69eb815e7e6318f01ca7be731df8633c8a1cf1221c724a464b4703070ff`
-- **Oracle proof:** Red was proved at `7c1cc006`, the base without prerequisite 375; the parent proves it again at admission. Check 1 exits 1 there. First failure, `rules_worker: worker, subscription route: the launch does not pass --ignore-rules once`. Every other case is red too, each at its first missing piece, except `rules_claude`, a control that passes on the base. All eleven pass on a disposable stand-in on top of a stand-in of card 375, on the host and in the Codex sandbox. Thirty-four altered stand-ins each turned their named case red (`mut376.log`). Regression rehearsal on that stand-in: 73 existing smokes that launch a role, run card-test, copy dependencies or read `docs/setup.md` (`reg376.tsv`, `reg376b.tsv`, `reg376c.tsv`). 68 exit 0. `local-route-smoke.sh` and `local-worktree-write-smoke.sh` are among them: each failed once under host load and then passed twice when run alone, on the base as well. The second starts the real Codex CLI on local weights, so the flag is proved on a live launch. Four exit 1 on the base too, with the same first failure: `budget-fail-closed`, `dependency-graph`, `panel-receipts-contract` and `verifier-host-access-contract`. `sdk-cache-smoke.sh` needs an API key and did not run. Not rehearsed, for time on a loaded host: `limit-resume-contract` and `stacked-start-contract`, which start workers through stand-ins. The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:d6a27bcbaca0be2db9392bc5e4ac5b583839f3cbbf9d302decfb8a6a371a9f74`
+- **Oracle proof:** Red was proved at `7c1cc006`, the base without prerequisite 375; the parent proves it again at admission. Check 1 exits 1 there. First failure, `rules_worker: worker, subscription route: the launch does not pass --ignore-rules once`. Every other case is red too, each at its first missing piece, except `rules_claude`, a control that passes on the base. All thirteen pass on a disposable stand-in on top of a stand-in of card 375, on the host and in the Codex sandbox. Forty-five altered stand-ins each turned their named case red (`mut376.log`). Regression rehearsal on that stand-in: 73 existing smokes that launch a role, run card-test, copy dependencies or read `docs/setup.md` (`reg376.tsv`, `reg376b.tsv`, `reg376c.tsv`). 68 exit 0. `local-route-smoke.sh` and `local-worktree-write-smoke.sh` are among them: each failed once under host load and then passed twice when run alone, on the base as well. The second starts the real Codex CLI on local weights, so the flag is accepted on a live launch. That it suppresses rules was proved apart: codex-cli 0.180.0 on local weights, with a disposable Codex home whose only rule allows `ps`, ran `ps -p 1` under `workspace-write` without the flag and denied it with the flag. Four exit 1 on the base too, with the same first failure: `budget-fail-closed`, `dependency-graph`, `panel-receipts-contract` and `verifier-host-access-contract`. `sdk-cache-smoke.sh` needs an API key and did not run. Not rehearsed, for time on a loaded host: `limit-resume-contract` and `stacked-start-contract`, which start workers through stand-ins. After the cold read changed only the wording of the stand-in's `docs/setup.md`, the six existing smokes that read that file or the dependency copy ran again and exit 0 (`reg376d.tsv`). The logs are author scratch, not committed.
 - **Residual risk:** A command that worked only because the operator's rules let it out of the sandbox is now denied. Card-test already reports such a command, and `Requires host access` or `Requires GUI` is the declared way to allow it. The flag was proved with codex-cli 0.180.0; a release without it would refuse every Codex launch. `scripts/card-cold-read.sh` starts Codex by itself and still loads rules files. A workspace package's own nested `node_modules` is not copied.
 - **Preparation receipt:** Harness card. Seats checked, every caller of the three changed functions and every reader of the receipt searched for. Base red, stand-in green, altered stand-ins and existing smokes recorded above. Usage recorded by the parent.
 
