@@ -37,7 +37,7 @@ Evidence at `dd62d7bc` with git 2.56.1 on macOS:
 
 ## Objective
 
-A landing leaves no `objects/maintenance.lock` behind, and still lets git pack the repository from the main checkout.
+A landing leaves no `objects/maintenance.lock` behind. Where it moves the base with `git merge`, because the base is checked out in the main checkout or another worktree, that merge still lets git pack the repository.
 
 ## Inputs (read these in your own context)
 
@@ -59,7 +59,7 @@ A landing leaves no `objects/maintenance.lock` behind, and still lets git pack t
 
 ## Constraints
 
-- Both `git merge --ff-only` commands in `finalize_run_worktree` stay as they are. They run in a checkout that outlives the landing, and their maintenance is the only packing a repository touched by nothing but the tick ever gets.
+- Both `git merge --ff-only` commands in `finalize_run_worktree` stay as they are. They run in a checkout that outlives the landing, and after this change their maintenance is the only packing a landing starts. The `git update-ref` branch of the same function also stays as it is.
 - The setting reaches only the six commands. Do not export it, write it to any repository's git config, or set it for the whole tick.
 - The tick runs no `gc`, `repack`, `prune` or `maintenance` command of its own, and neither removes nor waits for a lock.
 - Commit authors, messages, trailers, hooks and exit handling at the six call sites do not change.
@@ -85,14 +85,14 @@ A landing leaves no `objects/maintenance.lock` behind, and still lets git pack t
    - `landing_lock`: one real fire of `scripts/tick.sh` lands a stage in a repository holding 12,000 loose objects, with no locale set. Afterwards the worktree is gone, no `objects/maintenance.lock` remains and the loose object count has more than halved.
    - `pass_commit`: a real landing fire starts no automatic maintenance from the run worktree and at least one from the main checkout.
    - `preserve_commit`, `landing_rebase`, `landing_rebase_abort`, `tail_rebase`, `tail_rebase_abort`: the named call site starts none from the run worktree.
-2. The verifier reads `git diff` against the recorded dispatch base. It confirms that `scripts/tick.sh` changes only at the six commands in Deliverable 1, that both merges in `finalize_run_worktree` are unchanged, and that every other Constraint holds, citing the line for each. The listed cases are the whole of criterion 1. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or a Constraint.
+2. The verifier reads `git diff` against the recorded dispatch base. It confirms that `scripts/tick.sh` changes only at the six commands in Deliverable 1, that `finalize_run_worktree` is unchanged, and that every other Constraint holds, citing the line for each. The listed cases are the whole of criterion 1. Anything further goes in `additional_findings` as a proposed follow-up with its reproduction, and fails the stage only when it breaks a listed case or a Constraint.
 
 ## Contract test
 
 - **Test file:** `scripts/landing-leaves-no-maintenance-lock-contract-smoke.sh`
 - **Assertions digest:** `sha256:21333f68f8eee6f303694ed741eebb91a9e284f41f211b398863df75d999f76f`
-- **Oracle proof:** On `dd62d7bc` the smoke exits 1 at `landing_lock: objects/maintenance.lock is still there after the landing`, on the host in 10 of 10 runs and in the Codex sandbox. It does not depend on winning a race: in a traced run the worktree was removed 0.7 seconds after the commit and the repack next needed its directory at 16 seconds. Run alone, each of the other six cases exits 1 at `git started automatic maintenance 1 time(s) from the run worktree (want 0)`. Every case first asserts that its landing, preservation, rebase or abort really ran. A stand-in of six one-option edits passes all seven cases on the host and in the sandbox. Restoring any one of the six edits turns only that call site's case red among the six, and switching maintenance off for the merge as well turns `pass_commit` red at `the merge in the main checkout started no maintenance`. Author scratch, not committed.
-- **Residual risk:** `landing_lock` fails on the base only on macOS, where git loses the lock with no locale. The other six cases count maintenance starts in git's own trace, so they do not depend on host, speed or locale. The merge into a base checked out in a second worktree is covered by criterion 2 alone. With git 2.56.1 a rebase that replays commits starts no maintenance; one that finds the branch up to date, or an abort, does. The two rebase cases therefore use an up-to-date branch.
+- **Oracle proof:** On `dd62d7bc` the smoke exits 1 at `landing_lock: objects/maintenance.lock is still there after the landing`, on the host in 10 of 10 runs and in the Codex sandbox. The fixture makes the repack slow but does not synchronise it with the worktree's removal: in one traced run on this host the worktree went 0.7 seconds after the commit and the repack next needed its directory at 16 seconds. The other six cases are the deterministic proof. Run alone, each of them exits 1 at `git started automatic maintenance 1 time(s) from the run worktree (want 0)`. Every case first asserts that its landing, preservation, rebase or abort really ran. A stand-in of six one-option edits passes all seven cases on the host and in the sandbox. Restoring any one of the six edits turns only that call site's case red among the six, and switching maintenance off for the merge as well turns `pass_commit` red at `the merge in the main checkout started no maintenance`. Author scratch, not committed.
+- **Residual risk:** `landing_lock` was seen red on the base only on this macOS host. A green `landing_lock` on the base on another host, or at another speed, does not clear the card: judge the candidate on all seven cases. When the base is checked out nowhere, `finalize_run_worktree` lands through `git update-ref`, which starts no maintenance, so this card does not pack a repository that only the tick touches and that lands that way. Before this card the only maintenance such a landing started was the PASS commit's, in the run worktree. That packed the store only if it finished before the worktree was removed, and otherwise it could leave the lock. The other six cases count maintenance starts in git's own trace, so they do not depend on host, speed or locale. The merge into a base checked out in a second worktree is covered by criterion 2 alone. With git 2.56.1 a rebase that replays commits starts no maintenance; one that finds the branch up to date, or an abort, does. The two rebase cases therefore use an up-to-date branch.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, stand-in and mutants ran. The regression rehearsal ran 22 existing smokes one at a time on the base and the stand-in: 21 exit 0 on both, and `retry-after-reap-smoke.sh` exits 1 on both at `(a) a preserved and reaped attempt was not retried`, so it is not a Check. The cold read and usage are the parent's.
 
 ## Out of scope
