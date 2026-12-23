@@ -12,7 +12,7 @@
 - **Proposal:** P-20261223-cc15
 - **Capabilities:** orchestration, card-authoring
 - **Dispatch:** serial
-- **Depends on:** 414-author-fixer-and-cutover-guidance
+- **Depends on:** 414-author-fixer-and-cutover-guidance, 426-oracle-race-values-and-neighbour-checks
 - **Scope:** scripts/tui-smoke.sh, skills/autometta-card-review/SKILL.md, scripts/timed-checks-hold-on-the-base-contract-smoke.sh
 - **Worker effort:** medium
 - **Verifier effort:** high
@@ -69,6 +69,7 @@ A card does not list a timed Check that the base itself misses, and this smoke f
 - green: bash scripts/card-review-interview-guidance-contract-smoke.sh
 - green: bash scripts/card-review-claims-scope-and-replay-contract-smoke.sh
 - red/green after 414-author-fixer-and-cutover-guidance: bash scripts/author-fixer-and-cutover-guidance-contract-smoke.sh
+- red/green after 426-oracle-race-values-and-neighbour-checks: bash scripts/oracle-race-values-and-neighbour-checks-contract-smoke.sh
 
 ## Acceptance criteria
 
@@ -84,9 +85,9 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 
 - **Test file:** `scripts/timed-checks-hold-on-the-base-contract-smoke.sh`
 - **Assertions digest:** `sha256:378bf97075243a94fc16aed2de2bde2da680e935e60f8dde8b7827513559ad91`
-- **Oracle proof:** Red was proved on `7c1cc006`, without the prerequisite card 414: Check 1 exits 1 with `slow_host_passes: a quit that takes 1.2 seconds longer fails tui-smoke.sh`. `skill` is red on its missing passage. `waiting_quit_fails` is a control and passes on the base. All three pass on a disposable stand-in, on the host and in the Codex worker sandbox. Six altered stand-ins each turned their named case red, among them the old limit, limits of six and sixty seconds and a rule with no consequence (`mut430.log`). A seventh, a limit of two seconds, passes: the test bounds the limit and does not fix it, so criterion 2 reads the diff for three. The 47 existing smokes run on a stand-in that holds this card and the other cards of its lane have the same exit there as on the base (`regall.log`), `scripts/tui-smoke.sh` among them, except two frozen lint fixtures that went red on an earlier form of card 429's finding and pass since it was corrected. Three of the 47 exit 1 on both and are not Checks. The logs and the stand-in are author scratch, not committed.
+- **Oracle proof:** Red was proved on `7c1cc006`, without the prerequisites, cards 414 and 426: Check 1 exits 1 with `slow_host_passes: a quit that takes 1.2 seconds longer fails tui-smoke.sh`. `skill` is red on its missing passage. `waiting_quit_fails` is a control and passes on the base. All three pass on a disposable stand-in, on the host and in the Codex worker sandbox. Six altered stand-ins each turned their named case red, among them the old limit, limits of six and sixty seconds and a rule with no consequence (`mut430.log`). A seventh, a limit of two seconds, passes: the test bounds the limit and does not fix it, so criterion 2 reads the diff for three. The 47 existing smokes run on a stand-in that holds this card and the other cards of its lane have the same exit there as on the base (`regall.log`), `scripts/tui-smoke.sh` among them, except two frozen lint fixtures that went red on an earlier form of card 429's finding and pass since it was corrected. Three of the 47 exit 1 on both and are not Checks. The logs and the stand-in are author scratch, not committed.
 - **Residual risk:** The smoke has other one-second limits, for frames, which card 73 also set. None has been seen to miss, so they stay. The frozen test repeats a run that fails at one of them, at most twice. Ten runs find a Check that misses 3 runs in 10 with a probability of 97%, and one that misses 1 in 20 with only 40%.
-- **Preparation receipt:** Harness card. Seats checked: the timing cases need a pseudo-terminal and Python's `curses`, no network and no browser. Readers of the skill searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. The parent re-proves on the base that holds card 414. Usage recorded by the parent.
+- **Preparation receipt:** Harness card. Seats checked: the timing cases need a pseudo-terminal and Python's `curses`, no network and no browser. Readers of the skill searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. The parent re-proves on the base that holds cards 414 and 426. Usage recorded by the parent.
 
 ## Out of scope
 
