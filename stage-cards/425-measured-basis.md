@@ -12,7 +12,7 @@
 - **Proposal:** P-20261223-49c6
 - **Capabilities:** orchestration, card-authoring
 - **Dispatch:** serial
-- **Depends on:** 418-digest-pins, 423-shared-files-between-clones
+- **Depends on:** 427-neighbour-checks, 423-shared-files-between-clones
 - **Scope:** scripts/card-lint.sh, skills/autometta-run-design/SKILL.md, scripts/measured-basis-contract-smoke.sh
 - **Worker effort:** medium
 - **Verifier effort:** high
@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for one advisory note in the linter and one passage. Opus 5.6 checks from the other family that the note blocks nothing.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `46037187`. Findings folded in at the commit titled `card(425): fold in the cold read`.
 
 ## Surfacing concern
 
@@ -52,10 +52,17 @@ An author who writes an unmeasured Spend basis is told so by lint, and a batch l
 
 | A card is named by | Not by |
 | --- | --- |
-| `card` or `cards` and its number, also in a list such as `cards 100, 207a and 374`, or its full stage id | A number without `card`, or part of a stage id |
-| when a file for it lies beside this card in the same directory | A number with no file, or this card itself |
+| `card` or `cards` and its number, also in a list such as `cards 100, 207a and 374`, or its full stage id | A number without `card`, or the number at the start of another stage id |
+| when a file for it lies beside this card in the same directory. One such card is enough in a list. | A number with no file, or this card itself |
 
-2. `skills/autometta-run-design/SKILL.md`, section 5: before the first card of a batch is queued, write one receipt with `autometta prep-usage --since START --source ROLE FAMILY FILE ...` to `state/prep-receipts/BATCH.json` in the target repo. It has a source for the parent chat, each author and each cold read; Claude Code keeps subagent transcripts under the session's `subagents/` directory. Name it in the handover, and write it again at hand-back so that attendance is counted.
+2. `skills/autometta-run-design/SKILL.md`, section 5: how a batch leaves its receipts, in at most three paragraphs together.
+
+| When | File in the target repo, whose directory the author makes | Sources |
+| --- | --- | --- |
+| Before the first card of the batch is queued | `state/prep-receipts/BATCH.json` | Role `preparation` for the parent chat and each author, `cold-read` for each cold read |
+| At hand-back, as a second receipt. The first is kept, as card review asks. | `state/prep-receipts/BATCH-hand-back.json` | Role `attendance` for the attending chat, from admission onwards |
+
+The command is `autometta prep-usage --since START --source ROLE FAMILY FILE ...`, with its output sent to that file. The passage says that Claude Code keeps subagent transcripts under the session's `subagents/` directory, and that the handover names the receipt. `ROLE` takes only the three words above.
 
 ## Constraints
 
@@ -78,7 +85,9 @@ An author who writes an unmeasured Spend basis is told so by lint, and a batch l
 - green: bash scripts/run-design-batch-preparation-contract-smoke.sh
 - green: bash scripts/preparation-tiers-contract-smoke.sh
 - green: bash scripts/preparation-trial-contract-smoke.sh
-- red/green after 418-digest-pins: bash scripts/digest-pins-contract-smoke.sh
+- green: bash scripts/digest-pins-contract-smoke.sh
+- red/green after 427-neighbour-checks: bash scripts/neighbour-checks-contract-smoke.sh
+- green: bash scripts/card-lint-checks-contract-smoke.sh
 
 ## Acceptance criteria
 
@@ -87,21 +96,21 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 1. **An unmeasured basis is noted, with the way to answer it (P-20261223-49c6).** `unmeasured`, which begins with the stock line ten cards shared.
 2. **A sourced one is not.** `measured`.
 3. **It is advice, for new cards only.** `advisory` and `older_cards`.
-4. **A batch leaves one receipt.** `receipt`. The verifier quotes the passage and confirms that its command matches `python3 scripts/lib/prep-usage.py --help`.
+4. **A batch leaves one receipt.** `receipt`. The verifier quotes the passage and confirms that its command and roles match `python3 scripts/lib/prep-usage.py --help`.
 5. **Nothing else about lint changes.** Every other Check exits 0.
 6. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work, new files included. Only files under Scope changed, and in the skill only the added passage. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/measured-basis-contract-smoke.sh`
-- **Assertions digest:** `sha256:c15caf8ae32b399ec69dd80db743eac6cbcb429b1cd5834de05158f0e573f9a7`
-- **Oracle proof:** Red was proved on `7c1cc006`, without the prerequisites: Check 1 exits 1 with `unmeasured: 0 notes, expected 1` for the stock line. `advisory`, `older_cards` (its last line) and `receipt` are red too. `measured` is a control and passes on the base. All five pass on a disposable stand-in built on card 423's, on the host and in the Codex worker sandbox. Nineteen altered stand-ins each turned their named case red, among them a finding in place of a note, a note on older cards and any card number taken as a source (`mut425.log`). The 47 existing smokes run on a stand-in that holds this card and the later cards of its chain have the same exit there as on the base (`regall.log`): all 0 except `scripts/card-check-contract-smoke.sh`, `scripts/shared-preflight-contract-smoke.sh` and `scripts/verifier-host-access-contract-smoke.sh`, which exit 1 on both and are not Checks. Two frozen fixtures went red there on an earlier form of card 429's lint finding only, which is not part of this card, and pass since it was corrected. The logs and the stand-in are author scratch, not committed. Card 418's test was not run with this change: the parent runs it on the base that holds both.
-- **Residual risk:** The note checks that a source is named, not that it is comparable or that its figure is right. The receipt is still an instruction: nothing reports a batch that has none. `autometta prep-usage` does not count the advisor model's tokens, so a receipt reads low until card 421 lands.
-- **Preparation receipt:** Harness card. Seats checked: no Check needs the process table, the network or a browser. Readers of lint output and of the skill searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. The parent re-proves on the base that holds cards 418 and 423. Usage recorded by the parent.
+- **Assertions digest:** `sha256:7cebd96a89ba80e73223ff7d6c6e167d08ded56f51d31a2a241c91a96bc182c8`
+- **Oracle proof:** Red was proved on `7c1cc006`, and again on the build clone's dev at `e2a86941` with cards 375, 418 and 426 landed, both without the prerequisites 427 and 423: Check 1 exits 1 with `unmeasured: 0 notes, expected 1` for the stock line. `advisory`, `older_cards` (its last line) and `receipt` are red too. `measured` is a control and passes on the base. All five pass on a disposable stand-in built on card 423's, on the host and in the Codex worker sandbox (`n425.log`). Twenty-four altered stand-ins each turned their named case red, among them a finding in place of a note, a note on older cards, any card number taken as a source and a hand-back that overwrites the first receipt (`mut425d.log`). On a second stand-in with card 418 landed, every Check that exists there passes, card 418's own test among them, and so do five further smokes that run the linter or `card-test` (`reg425e.log`). Card 427 had not landed: the parent runs its test with this change. The logs and the stand-ins are author scratch, not committed.
+- **Residual risk:** The note checks that a source is named, not that it is comparable or that its figure is right. The receipt is still an instruction: nothing reports a batch that has none, and the test reads the wording only. `autometta prep-usage` does not count the advisor model's tokens, so a receipt reads low until card 421 lands.
+- **Preparation receipt:** Harness card. Seats checked: no Check needs the process table, the network or a browser. Readers of lint output and of the skill searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. The parent re-proves on the base that holds cards 427 and 423. Cards 375 and 418 come first through 427. Usage recorded by the parent.
 
 ## Out of scope
 
-`scripts/lib/prep-usage.py` and `docs/cost-log.md`, which the other build clone owns: finding a session's subagents by itself, and counting the advisor. `templates/stage-card.md`, which cards 375 and 414 change. A finding or gate on either subject, and correcting older cards.
+`scripts/lib/prep-usage.py` and `docs/cost-log.md`, which the other build clone owns: finding a session's subagents by itself, and counting the advisor. `templates/stage-card.md`, which other cards own. A finding or gate on either subject, and correcting older cards.
 
 ## Budget
 

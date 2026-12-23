@@ -37,19 +37,20 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def lint(basis, *flags, authored="2026-12-24", stage="90-subject"):
+def lint(basis, *flags, authored="2026-12-24", stage="90-subject", decisions="none"):
     path = cards / f"{stage}.md"
+    dated = "" if authored is None else f"- **Authored:** {authored}\n"
     row = "" if basis is None else f"- **Spend basis:** {basis}\n"
     path.write_text(f"""# Stage card {stage}: fixture
 
 ## Metadata
 
-- **Authored:** {authored}
+{dated}- **Orchestrator:** Fixture <owner@local>
 - **Worker:** GPT-6.2 Sol <gpt-6-2-sol@local>
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Path claims:** docs/a.md
 - **Pairing rationale:** Cross-family.
-- **Open decisions:** none
+- **Open decisions:** {decisions}
 
 ## Objective
 
@@ -98,6 +99,7 @@ def case_unmeasured():
                   "4M cache-inclusive tokens, from 3.6M measured for card 999.",
                   "4M cache-inclusive tokens, from 3.6M measured for card 37.",
                   "4M cache-inclusive tokens, from 3.6M measured for 90-subject.",
+                  "4M cache-inclusive tokens, from 3.6M measured for card 374-another-name.",
                   "4M cache-inclusive tokens, from 3.6M in 374 lines of code."):
         got = notes(basis)
         require(len(got) == 1, f"{len(got)} notes, expected 1, for: {basis}")
@@ -110,6 +112,7 @@ def case_measured():
                   "2.5M cache-inclusive tokens. Wording cards 100, 207a and 374 recorded 0.9M to 2.1M.",
                   "9M cache-inclusive tokens, below card 207a's 10M.",
                   "5M cache-inclusive tokens. No comparable card has landed.",
+                  "5M cache-inclusive tokens, with NO COMPARABLE CARD to go by.",
                   "5M cache-inclusive tokens,\n  from 3.6M measured\n  for card 374."):
         require(notes(basis) == [], f"a note for a basis that gives its source: {basis}")
 
@@ -117,12 +120,14 @@ def case_measured():
 def case_advisory():
     result = lint(STOCK, "--strict")
     require(result.returncode == 0, f"strict lint exits {result.returncode} for a note, expected 0")
+    broken = lint(STOCK, "--strict", decisions="which colour?")
+    require(broken.returncode == 1, f"strict lint exits {broken.returncode} for a card with a finding and a note, expected 1")
     lines = [line for line in (result.stdout + result.stderr).splitlines() if KEY in line]
     require(len(lines) == 1 and lines[0].startswith("card-lint: NOTE "), f"note lines: {lines}")
 
 
 def case_older_cards():
-    for authored in ("2026-12-23", "2026-08-01", "undated"):
+    for authored in ("2026-12-23", "2026-08-01", "undated", None):
         require(notes(STOCK, authored=authored) == [], f"a card authored {authored} is noted")
     require(notes(None) == [], "a card with no Spend basis line is noted")
     require(len(notes(STOCK, authored="2027-01-02")) == 1, "a later card is not noted")
@@ -133,9 +138,12 @@ def case_receipt():
     section = re.search(r"^## 5\. Spend plan\n(.*?)(?=^## )", text, re.M | re.S)
     require(section, "run-design lost its Spend plan section")
     blocks = [" ".join(re.sub(r"[*`]", "", b).split()) for b in re.split(r"\n\s*\n", section[1])]
-    want = (r"autometta prep-usage --since", r"> ?state/prep-receipts/", r"[Bb]efore (?:its|the) first card is queued",
-            r"each author", r"each cold read", r"subagents/", r"hand-?back")
-    require(any(all(re.search(p, b) for p in want) for b in blocks),
+    windows = [" ".join(blocks[n:n + 3]) for n in range(len(blocks))]
+    want = (r"autometta prep-usage --since", r"state/prep-receipts/", r"[Bb]efore (?:its|the) first card is queued",
+            r"\bpreparation\b[^.]*parent chat|parent chat[^.]*\bpreparation\b", r"each author",
+            r"\bcold-read\b[^.]*each cold read|each cold read[^.]*\bcold-read\b", r"\battendance\b", r"subagents/",
+            r"(?i)hand-?back[^.]*(?:second|new|another) receipt|(?:second|new|another) receipt[^.]*hand-?back")
+    require(any(all(re.search(p, w) for p in want) for w in windows),
             "run-design section 5 does not say when, where and from which transcripts a batch receipt is written")
 
 
