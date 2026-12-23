@@ -85,7 +85,7 @@ The assertion on `held_lines 03-c 02-b` becomes these two lines:
 
 - The pair is resolved once per fault: one tick-log line says that it dropped to serial.
 - The repo still halts as `dispatch-configuration-fault`, and nothing moves until the operator resets it. The stopped stage is not started again, and no attempt or failure count changes.
-- Dispatch this card only from a base that carries card 432. Until then the worker prompt forbids any edit to a frozen block.
+- Dispatch this card only from a base that carries card 432, which is on the other build clone, so not before the clones merge. Until then the worker prompt forbids any edit to a frozen block.
 - Nothing else in card 340's frozen block changes, and nothing in card 340 but the digest line and the new note.
 - Card 407 changes how an open fix loop waits for its tail. It does not touch these two paths, because a stage in an open loop keeps its place. Leave its rules alone.
 
