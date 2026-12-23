@@ -74,10 +74,14 @@ To summarise a run at its finish or halt boundary, `scripts/run-summary.sh REPO 
 ### First-attempt history
 
 `scripts/first-attempt-history.sh <repo>` and `autometta first-attempts <repo>`
-list landed stages and the first-attempt clean rate. A stage is clean only when
-its history has no failed WIP attempt, no `## Re-brief` section in its card and
-no phat-controller re-brief commit. The command reads git history and cards
-only, so its rate also covers eras before `state/cost-log.jsonl`.
+list landed stages and the first-attempt clean rate. A stage is clean when
+it has no further worker attempts, fixer rounds, referee changes, card
+re-briefs or controller re-brief commits. The landing's token trailer, card
+and ancestral commits supply these counts where a trailer exists, with a
+separate rate for older landings judged from local WIP history, re-brief
+commits and the current card. Verifier and referee dispatch counts from the
+attempt ledgers are labelled as checkout-local information independent of
+the clean rate.
 
 ### Stage attempt ledger
 
@@ -364,8 +368,10 @@ first when the width will not hold them all, never truncation by the
 terminal, never a fixed 40-column guess. The itemised failures list moved out
 of the live pane entirely: `scripts/failures-history.sh <repo-path>`
 (`autometta failures <repo-path>`) prints every terminal-status stage and
-every non-pass dispatch on demand, reading the same one aggregated JSON so it
-never disagrees with the ticker's SPEND AND LOSS totals.
+dispatch loss on demand, using the same aggregated JSON as the ticker's
+SPEND AND LOSS totals. It also reads the repo's cost log and attempt ledgers
+to report recovered failures, their causes and extra tokens from this
+checkout's records. The recovered spend has its own total.
 
 `scripts/agent-ticker.sh` and `scripts/status-ticker.sh` (the ALERTS / SPEND /
 ACTIVE / LIVE / RECENT / SCHEDULED ticker and the status-plus-COMPLETED pane
@@ -416,7 +422,9 @@ subject; the other rows are the fleet view's business) and TOTALS narrows to
 that repo's own figures. The itemised failures list and the per-role spend
 breakdown moved to `scripts/failures-history.sh --fleet`
 (`autometta failures --fleet`), the fleet-wide sibling of the per-repo command
-card 63 shipped.
+card 63 shipped. The fleet report also reads each enabled repo's cost log
+and attempt ledgers to list stages that landed after failures, with causes
+and extra spend drawn from those checkouts' records.
 
 A separate tmux background job runs the existing dashboard aggregator every
 `AUTOMETTA_FLEET_REFRESH_INTERVAL` seconds (default 120), feeding the

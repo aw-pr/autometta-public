@@ -313,10 +313,11 @@ identity that render whole and a trailing detail column that carries the
 ellipsis budget. A repo with nothing outstanding earns no ESCALATIONS row.
 The itemised failures list and the per-role spend breakdown moved to
 `scripts/failures-history.sh --fleet` (`autometta failures --fleet`), the
-fleet-wide sibling of the per-repo command card 63 shipped -- it is reachable
-on demand and reads the same aggregated JSON, so it never disagrees with the
-live pane. An active drain is named in the header with its effective cap and
-expiry.
+fleet-wide sibling of the per-repo command card 63 shipped. It reads the same
+aggregated JSON for terminal stages and dispatch losses, plus each enabled
+repo's cost log and attempt ledgers for recovered failures, their causes and
+extra tokens from those checkouts' records. Recovered spend has its own total.
+An active drain is named in the header with its effective cap and expiry.
 
 The renderer is `scripts/lib/fleet-ticker-render.py`, the sibling of
 `scripts/lib/repo-ticker-render.py` (card 63) one level up: it reuses the same
