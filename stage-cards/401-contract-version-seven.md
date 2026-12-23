@@ -13,7 +13,7 @@
 - **Capabilities:** orchestration
 - **Dispatch:** serial
 - **Depends on:** 363-preserved-work-and-candidate-leaks
-- **Scope:** docs/dispatch-contract.md, scripts/contract-version-seven-contract-smoke.sh
+- **Scope:** docs/dispatch-contract.md
 - **Worker effort:** medium
 - **Verifier effort:** high
 - **Verifier panel:** false
@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium for three edits with fixed text. Opus 5.6 independently checks the text against what card 251 built.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at e3f9f5bb; findings folded in at the commit titled "card(401): fold in the cold read": row 7 limits the PASS rule to a single verifier report, as `docs/verification.md` does, the frozen test was re-frozen to that sentence before queueing, and Scope names the one file the worker edits.
 
 ## Surfacing concern
 
@@ -50,7 +50,7 @@ The contract's stated version and its history account for card 251.
    - the table gains this row after row 6, word for word:
 
 ```text
-| 7 | 2026-12-08 | A criterion's verdict may also be `NOT JUDGED`, which blocks an overall PASS, or `OPERATOR`, for a criterion the card assigns to the operator with the new `Operator criteria` line. Recorded here by card 401. See [Verdict values](verification.md#verdict-values). |
+| 7 | 2026-12-08 | A criterion's verdict may also be `NOT JUDGED`, which blocks an overall PASS in a single verifier report, or `OPERATOR`, for a criterion the card assigns to the operator with the new `Operator criteria` line. Recorded here by card 401. See [Verdict values](verification.md#verdict-values). |
 ```
 
    - after the paragraph on version 3, this paragraph, word for word:
@@ -63,6 +63,7 @@ Version 7 is additive. A card without an `Operator criteria` line, and a report 
 
 - The rule, rows 1 to 6 and the paragraphs on versions 2 and 3 stay as written.
 - Card 363 edits other sections of the same document. Leave its text alone.
+- The worker creates no file and edits only `docs/dispatch-contract.md`. The frozen smoke is already committed with this card.
 - No change to a schema, script, template or any other document.
 
 ## Checks
@@ -85,8 +86,8 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/contract-version-seven-contract-smoke.sh`
-- **Assertions digest:** `sha256:8892110fe1589f985020fe3c6766525bf3c0a7cd15d3f5d2d728536a4ad0cf7e`
-- **Oracle proof:** Red was proved at `be8a6371`, which is `5994a536` plus card 363's card and test, without card 363's change. Check 1 exits 1. First failure, `version: the document still states version 6`. `additive` fails on the missing paragraph. `history` is a control and passes on the base. All three cases pass on a disposable stand-in, on the host and in the Codex sandbox (`ct401-si.log`). Thirteen altered copies turned their named case red (`mutants-401.log`). The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:361f74461b0c2675b31d4b892d27e400e6753f71568134ad8fdb9f759db141ed`
+- **Oracle proof:** Red was proved at `e3f9f5bb` with the corrected smoke. The document there is the one at `5994a536`, without card 363's change. The smoke was re-frozen once before queueing, from `sha256:8892110f...`, to add "in a single verifier report" to row 7. Check 1 exits 1. First failure, `version: the document still states version 6`. `additive` fails on the missing paragraph. `history` is a control and passes on the base. All three cases pass on a disposable stand-in, on the host and in the Codex sandbox (`ct401-si.log`). Fourteen altered copies, one of them without that qualifier, turned their named case red (`mutants-401.log`). The logs are author scratch, not committed.
 - **Residual risk:** The section covers card 251 alone. Later cards also added optional card lines and records, such as `Requires host access` (card 354) and an operator's acceptance of a FAIL (card 366). Whether each of those should have moved the number is a separate question.
 - **Preparation receipt:** Harness card. Seats checked, readers of the version searched for in scripts, schemas, templates, skills and docs, base red and stand-in green recorded. Six smokes that read the document keep their exit status on the stand-in (`reh401.log`). Usage recorded by the parent.
 

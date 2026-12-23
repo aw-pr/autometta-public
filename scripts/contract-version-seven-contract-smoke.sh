@@ -17,7 +17,7 @@ root = Path(sys.argv[1])
 doc = (root / "docs/dispatch-contract.md").read_text()
 section = doc.split("\n## Contract version\n", 1)[1].split("\n## ", 1)[0]
 rows = re.findall(r"(?m)^\| (\d+) \| (.*?) \| .* \|$", section)
-SEVEN = ("| 7 | 2026-12-08 | A criterion's verdict may also be `NOT JUDGED`, which blocks an overall PASS, or `OPERATOR`, "
+SEVEN = ("| 7 | 2026-12-08 | A criterion's verdict may also be `NOT JUDGED`, which blocks an overall PASS in a single verifier report, or `OPERATOR`, "
          "for a criterion the card assigns to the operator with the new `Operator criteria` line. Recorded here by card 401. "
          "See [Verdict values](verification.md#verdict-values). |")
 ADDITIVE = ("Version 7 is additive. A card without an `Operator criteria` line, and a report with only `PASS` and `FAIL` verdicts, "
