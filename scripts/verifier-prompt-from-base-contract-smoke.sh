@@ -4,11 +4,11 @@
 # candidate that edits templates/verifier-prompt.md is not judged by its own
 # words.
 #
-# The real spawn-verifier.sh renders every prompt: in dry-run mode, and once
-# into the argv of a stand-in for op-fetch. No agent, network or provider.
+# The real spawn-verifier.sh renders every prompt: in dry-run mode, and for each
+# kind of candidate edit into the argv of a stand-in for op-fetch. No agent, network or provider.
 #
 # Usage: verifier-prompt-from-base-contract-smoke.sh [case ...]
-#   cases: edited committed unusable deleted added rebased missing_base unchanged no_base
+#   cases: edited committed unusable deleted added bad_base rebased unrelated missing_base unchanged no_base
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 scratch="$(mktemp -d)"
@@ -28,6 +28,9 @@ mkdir -p "$HOME" "$TMPDIR" "$AUTOMETTA_HOME" "$AUTOMETTA_ESCALATIONS" "$scratch/
 export ARGV="$scratch/argv"
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"$ARGV.tmp"\nmv "$ARGV.tmp" "$ARGV"\n' >"$scratch/bin/op-fetch"
 printf '#!/bin/sh\nexit 0\n' >"$scratch/bin/claude"
+# python3 runs as it is, and leaves its arguments behind.
+export CALLS="$scratch/calls"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$CALLS"\nexec "%s" "$@"\n' "$(command -v python3)" >"$scratch/bin/python3"
 chmod +x "$scratch"/bin/*
 export PATH="$scratch/bin:$PATH"
 die() { printf '%s: %s\n' "$case_name" "$1" >&2; exit 1; }
@@ -78,49 +81,78 @@ from_base() {
   ! grep -qF 'A rule that landed later.' "$scratch/prompt" || die "$1: the prompt comes from the tip of dev, not from the dispatch base"
   grep -qF "$base_rule" "$scratch/prompt" || die "$1: the prompt does not carry the dispatch base's rule"
 }
-says_so() {
-  grep -F "$note" "$scratch/err" | grep -F "${tip:0:8}" | grep -F "$template" | grep -qF "$id" ||
-    die "$1: the log does not name the stage, the base and the template"
-}
-
-case_edited() {
+# launch: a real dispatch; the prompt is the one that the agent receives.
+launch() {
   local i
-  fixture; candidate
-  render; from_base 'an uncommitted edit'; says_so 'an uncommitted edit'
-  # The prompt that an agent receives, not only the one a dry run prints.
-  "$root/scripts/spawn-verifier.sh" "$work/stage-cards/$id.md" "$repo" "$work" >/dev/null 2>"$scratch/err" </dev/null || die "setup: the dispatch failed: $(tail -n 1 "$scratch/err")"
+  rm -f "$ARGV"; rc=0
+  "$root/scripts/spawn-verifier.sh" "$work/stage-cards/$id.md" "$repo" "$work" >/dev/null 2>"$scratch/err" </dev/null || rc=$?
+  (( rc == 0 )) || return 0
   for i in $(seq 200); do [[ ! -e "$ARGV" ]] || break; sleep 0.1; done
   [[ -s "$ARGV" ]] || die "setup: no agent was started"
   mv "$ARGV" "$scratch/prompt"
-  from_base 'a launched verifier'; says_so 'a launched verifier'
+}
+says_so() {
+  local line
+  line="$(grep -F "$note" "$scratch/err" || true)"
+  [[ -n "$line" ]] || die "$1: the log does not say that the template was changed"
+  [[ "$line" != *$'\n'* ]] || die "$1: the log says it more than once"
+  [[ "$line" == "$note"* ]] || die "$1: the log line does not start with '$note'"
+  [[ "$line" == *"${tip:0:8}"* && "$line" == *"$template"* && "$line" == *"$id"* ]] ||
+    die "$1: the log does not name the stage, the base and the template"
+}
+# both WHAT: the prompt of a dry run and the prompt that an agent receives.
+both() {
+  render; from_base "$1"; says_so "$1"
+  launch; from_base "$1, launched"; says_so "$1, launched"
+}
+
+case_edited() {
+  fixture; candidate
+  both 'an uncommitted edit'
 }
 # A repair candidate is a commit, and its row carries a reassessment.
 case_committed() {
   fixture; candidate
   git -C "$work" commit -qam candidate
-  render; from_base 'a committed edit'; says_so 'a committed edit'
+  both 'a committed edit'
   row $'    reassessment:\n      candidate: fixture\n'
-  render; from_base 'a reassessed commit'; says_so 'a reassessed commit'
+  both 'a reassessed commit'
 }
 # The field check reads the text that is rendered, so an edit that no renderer
 # understands is for the verifier to judge, not a launch failure.
 case_unusable() {
   fixture; candidate
   printf '\n<<unknown-field>>\n' >>"$work/$template"
-  render; from_base 'a candidate with an unknown field'
+  both 'a candidate with an unknown field'
 }
 case_deleted() {
   fixture; rm "$work/$template"
-  render; from_base 'a deleted template'; says_so 'a deleted template'
+  both 'a deleted template'
 }
 # The base has no template, so the harness's own is the fallback it always was.
 case_added() {
+  local how
   fixture no-template; candidate
+  for how in render launch; do
+    "$how"
+    (( rc == 0 )) || die "$how: the dispatch was refused: $(tail -n 1 "$scratch/err")"
+    ! grep -qF "$own_rule" "$scratch/prompt" || die "$how: the prompt carries the rule of a template that the candidate added"
+    grep -qF '## Output contract' "$scratch/prompt" || die "$how: the prompt does not come from the harness's template"
+    says_so "$how: an added template"
+  done
+}
+# The field check still guards the text that is rendered: a base whose own
+# template holds an unknown field is refused, whatever the candidate did to it.
+case_bad_base() {
+  fixture
+  printf '\n<<unknown-field>>\n' >>"$work/$template"
+  git -C "$work" commit -qam 'unusable base'
+  tip="$(git -C "$work" rev-parse HEAD)"; row ''
+  candidate
   render
-  (( rc == 0 )) || die "the dispatch was refused: $(tail -n 1 "$scratch/err")"
-  ! grep -qF "$own_rule" "$scratch/prompt" || die "the prompt carries the rule of a template that the candidate added"
-  grep -qF '## Output contract' "$scratch/prompt" || die "the prompt does not come from the harness's template"
-  says_so 'an added template'
+  (( rc != 0 )) || die "a base with an unknown field was rendered"
+  ! grep -q '[^[:space:]]' "$scratch/prompt" || die "a base with an unknown field still prints a prompt"
+  grep -qF '<<unknown-field>>' "$scratch/err" || die "the refusal does not name the unknown field"
 }
 # land RULE: another stage lands a rule in the template on dev.
 land() {
@@ -131,8 +163,12 @@ land() {
 # leaves dispatch_base_tip at the old commit. The tail is judged by the template
 # it now sits on, and a rule that the head landed is not the tail's edit.
 case_rebased() {
-  local head
-  fixture
+  local head old
+  # The contract check still gets the recorded tip, by the option it had.
+  passes() {
+    [[ "$(grep -F -- --contract-context "$CALLS" | tail -n 1)" == *" $1 $2" ]] || die "$3: the contract check was not given $1 and the recorded tip"
+  }
+  fixture; old="$tip"
   head="$(git -C "$repo" rev-parse HEAD)"
   land 'A rule that landed beside the head.'
   git -C "$work" rebase -q dev
@@ -150,16 +186,44 @@ case_rebased() {
   ! grep -qF "$own_rule" "$scratch/prompt" || die "a rebased tail: the prompt carries the candidate's own rule"
   grep -qF 'A rule that landed beside the head.' "$scratch/prompt" || die "an edited rebased tail is not judged by the template it sits on"
   says_so 'an edited rebased tail'
+  passes --base-tip "$old" 'a rebased tail'
+  launch
+  (( rc == 0 )) || die "the launch of an edited tail was refused: $(tail -n 1 "$scratch/err")"
+  ! grep -qF "$own_rule" "$scratch/prompt" || die "a rebased tail, launched: the prompt carries the candidate's own rule"
+  says_so 'an edited rebased tail, launched'
+  head="$tip"; tip="$old"
+  row "    pair_rebased_onto: \"$head\""$'\n    reassessment:\n      candidate: fixture\n'
+  render
+  (( rc == 0 )) || die "a reassessed tail was refused: $(tail -n 1 "$scratch/err")"
+  passes --reassessment-base-tip "$old" 'a reassessed tail'
+}
+# A rebased tail that shares no commit with its base branch has no base to name,
+# so the refusal names the branch.
+case_unrelated() {
+  fixture; candidate
+  row "    pair_rebased_onto: \"$tip\""$'\n'
+  git -C "$repo" checkout -q --orphan elsewhere
+  git -C "$repo" commit -qm unrelated
+  git -C "$repo" branch -q -f dev elsewhere
+  render
+  (( rc == 1 )) || die "a tail with no merge base exits $rc, not 1"
+  ! grep -q '[^[:space:]]' "$scratch/prompt" || die "a tail with no merge base still renders a prompt"
+  grep -F "$template" "$scratch/err" | grep -F "$id" | grep -qw dev || die "the refusal does not name the stage, its base branch and the template"
+  ! grep -qF "${tip:0:8}" "$scratch/err" || die "the refusal blames the recorded tip, which can be read"
 }
 # A recorded base that git cannot read is not a reason to trust the candidate.
 case_missing_base() {
   fixture; candidate
+  local head="$tip" fields
   tip="$(printf '%040d' 7)"
-  row ''
-  render
-  (( rc == 1 )) || die "an unreadable dispatch base exits $rc, not 1"
-  ! grep -q '[^[:space:]]' "$scratch/prompt" || die "an unreadable dispatch base still renders a prompt"
-  grep -F "$tip" "$scratch/err" | grep -qF "$template" || die "the refusal does not name the base and the template"
+  # A rebased tail has a merge base that can be read. It is refused all the same.
+  for fields in '' "    pair_rebased_onto: \"$head\""$'\n'; do
+    row "$fields"
+    render
+    (( rc == 1 )) || die "an unreadable dispatch base exits $rc, not 1"
+    ! grep -q '[^[:space:]]' "$scratch/prompt" || die "an unreadable dispatch base still renders a prompt"
+    grep -F "$tip" "$scratch/err" | grep -qF "$template" || die "the refusal${fields:+ of a rebased tail} does not name the base and the template"
+  done
 }
 
 # Controls. A candidate that leaves the template alone renders as before, with
@@ -178,7 +242,7 @@ case_no_base() {
   ! grep -qF "$note" "$scratch/err" || die "the log names a dispatch base where none is recorded"
 }
 
-selected=("$@"); (( $# )) || selected=(edited committed unusable deleted added rebased missing_base unchanged no_base)
+selected=("$@"); (( $# )) || selected=(edited committed unusable deleted added bad_base rebased unrelated missing_base unchanged no_base)
 reasons=()
 for case_name in "${selected[@]}"; do
   declare -F "case_$case_name" >/dev/null || fail "no such case: $case_name"
