@@ -88,7 +88,20 @@ case_fresh() { local t; for t in "${targets[@]}"; do run_smoke "$t" fresh; done;
 case_exhausted() { local t; for t in effort-flags state-writable local-route; do run_smoke "$t" exhausted; done; }
 case_refs() { run_smoke verifier-route-matrix refs; }
 
-cases=(fresh exhausted refs)
+# The one reserve override at the base stays in capture_dispatch, and no other joins it.
+case_override() {
+  local t found
+  for t in "${targets[@]}"; do
+    found="$(awk '/^[a-z_]+\(\) *\{/ { fn = $1 } /AUTOMETTA_IGNORE_RESERVE/ { print fn } /^\}/ { fn = "top level" }' "$root/scripts/$t-smoke.sh" | paste -sd, -)"
+    if [[ "$t" == effort-flags ]]; then
+      [[ "$found" == 'capture_dispatch()' ]] || fail "override: effort-flags-smoke.sh sets the reserve override in: ${found:-no place}"
+    else
+      [[ -z "$found" ]] || fail "override: $t-smoke.sh sets the reserve override in: $found"
+    fi
+  done
+}
+
+cases=(override fresh exhausted refs)
 if (( $# > 0 )); then
   [[ " ${cases[*]} " == *" $1 "* ]] || fail "no such case: $1"
   cases=("$1")

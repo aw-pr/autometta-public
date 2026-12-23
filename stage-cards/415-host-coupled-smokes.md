@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium for a few fixture lines in four smokes. Opus 5.6 independently checks that no assertion was lost and no quota gate was switched off to get there.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `4fa6693f`. Findings folded in at the commit titled `card(415): fold in the cold read`.
 
 ## Surfacing concern
 
@@ -49,9 +49,9 @@ The four smokes give the same result whatever quota reading and credential refer
 
 ## Constraints
 
-- Admission runs as normal. No smoke gains a quota, pace or reserve override. The `AUTOMETTA_IGNORE_RESERVE=1` already in the panel helper of `scripts/effort-flags-smoke.sh` stays where it is.
+- Admission runs as normal. No smoke gains a quota, pace or reserve override. The `AUTOMETTA_IGNORE_RESERVE=1` already in `capture_dispatch` in `scripts/effort-flags-smoke.sh`, the helper for single dispatches, stays there and nowhere else.
 - Snapshot times are relative to the run, never a fixed date.
-- Every existing assertion, stub and `AUTOMETTA-CONTRACT-NONE` line stays. The frozen block in `scripts/effort-flags-smoke.sh` belongs to card 101 and does not change; card 301's test pins its digest.
+- The four smokes only gain lines. Every existing assertion, stub and `AUTOMETTA-CONTRACT-NONE` line stays. The frozen block in `scripts/effort-flags-smoke.sh` belongs to card 101 and does not change; card 301's test pins its digest.
 - Everything a smoke adds lies in the temporary tree its existing EXIT trap removes.
 - No change to the spawn scripts, the quota reader, the route guard, `op-refs.sh` or `scripts/card-test.sh`.
 
@@ -65,20 +65,21 @@ The four smokes give the same result whatever quota reading and credential refer
 - green: bash scripts/smoke-isolation-contract-smoke.sh
 - green: bash scripts/smokes-isolate-controller-home-contract-smoke.sh static
 - green: bash scripts/owner-digest-preflight-contract-smoke.sh owner
+- green: bash scripts/host-coupled-smokes-contract-smoke.sh override
 
 ## Acceptance criteria
 
-The worker and the verifier run all eight Checks from the checkout root, one at a time. Each exits 0 after the change. Checks 2 to 5 are red in card-test's fresh home, which is the defect; on a seat with a current quota reading and the operator's references they may already be green.
+The worker and the verifier run all nine Checks from the checkout root, one at a time. Each exits 0 after the change. Checks 2 to 5 are red in card-test's fresh home, which is the defect; on a seat with a current quota reading and the operator's references they may already be green.
 
 1. **The caller's state does not decide the result (P-20261211-cccc).** Check 1. `fresh`: all four smokes exit 0 in the environment card-test gives, with an empty quota directory and no reference file. `exhausted`: the three quota smokes exit 0 while the caller's snapshots read 100% used. `refs`: the route matrix exits 0 while the caller's reference file holds the unfilled placeholder.
-2. **Nothing was given up for it.** Check 1 also requires that each smoke makes the same assertions as at the base, that its workers were really started, and that no spawn sees the caller's quota directory, a live read or a new gate override. Checks 6 to 8 stay green.
+2. **Nothing was given up for it.** Check 1 also requires that each smoke prints the same PASS lines as at the base, that it calls `spawn-worker.sh`, and that no spawn sees the caller's quota directory, a live read or a new gate override. The unchanged PASS lines about the stub's arguments are what show that a worker got past admission. Checks 6 to 9 stay green. A PASS line can outlive a weakened assertion, so the verifier also runs `git diff --numstat <dispatch-base-sha>` over the four smokes, quotes it, requires 0 deleted lines in each, and reads the added lines for anything that redefines a helper or an expected value.
 3. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only claimed paths changed. It reads the diff and confirms the Constraints. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/host-coupled-smokes-contract-smoke.sh`
-- **Assertions digest:** `sha256:4f693a3dc06e0b4df50454562bc4e3d67b72f5a5e9b1d5ddcfd48395a9c50afd`
-- **Oracle proof:** At `7c1cc006` Check 1 exits 1: `fresh: effort-flags-smoke.sh exits 1: FAIL: codex worker passes -c and model_reasoning_effort=high separately`. `exhausted` fails at the same smoke and `refs` at the route matrix's `a manifest sdk plus subscription resolves to cli (got sdk (manifest))`. All three cases pass on a disposable stand-in, on the host in 72 seconds and in the Codex sandbox. Thirteen altered stand-ins each turned their named case red: in each quota smoke the caller's directory, a gate override and a live read; the caller's reference file, twice; a dropped assertion; a reserve override (`mut415.log`). Checks 6 to 8 exit 0 on the base and on the stand-in (`reg415.log`). Both logs are author scratch, not committed.
+- **Assertions digest:** `sha256:aa550a277ef1a443da67c9462a8bbfe0b9e70c366055651383db7a1cffd27414`
+- **Oracle proof:** At `7c1cc006` Check 1 exits 1: `fresh: effort-flags-smoke.sh exits 1: FAIL: codex worker passes -c and model_reasoning_effort=high separately`. `exhausted` fails at the same smoke and `refs` at the route matrix's `a manifest sdk plus subscription resolves to cli (got sdk (manifest))`. `override` is a control and passes on the base. All four cases pass on a disposable stand-in, on the host in 72 seconds and in the Codex sandbox. Sixteen altered stand-ins each turned their named case red: in each quota smoke the caller's directory, a gate override and a live read; the caller's reference file, twice; a dropped assertion; a reserve override; the override at top level, moved to the panel helper and removed (`mut415.log`, `mut415b.log`). Checks 6 to 8 exit 0 on the base and on the stand-in (`reg415.log`). These logs and the stand-in are author scratch, not committed.
 - **Residual risk:** The test holds a count and a hash of each smoke's PASS lines, so a later card that adds an assertion to one of the four must amend it. The line about `agent-whoami` is left out because that tool lives outside the repo. Other smokes that read the caller's state were not searched for: the proposal names these four.
 - **Preparation receipt:** Harness card. Seats checked, consumers of the four smokes searched for, base red and stand-in green recorded, mutants run, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
