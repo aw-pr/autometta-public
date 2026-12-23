@@ -8,7 +8,7 @@ The contract is family-agnostic. The same shape works for a Claude Code worker, 
 
 ## Contract version
 
-**Contract version: 6** (2026-12-01).
+**Contract version: 7** (2026-12-08).
 
 A change to the shape of the contract is a versioned decision, so the shape carries a number and a reason. Anything that alters what the roles owe each other, what a stage card must carry, or the set of states a stage can be in, bumps it. Wording, examples and typo fixes do not.
 
@@ -20,11 +20,14 @@ A change to the shape of the contract is a versioned decision, so the shape carr
 | 4 | 2026-11-30 | Adds the fixer role and a separately counted round of repair on a preserved commit. |
 | 5 | 2026-11-30 | The tick can dispatch and collect fixers in a bounded fix loop and send each accepted candidate to a fresh verifier. |
 | 6 | 2026-12-01 | A cross-family referee rules on unresolved failures. Changes to the contract require an operator flag and independent verification. |
+| 7 | 2026-12-08 | A criterion's verdict may also be `NOT JUDGED`, which blocks an overall PASS in a single verifier report, or `OPERATOR`, for a criterion the card assigns to the operator with the new `Operator criteria` line. Recorded here by card 401. See [Verdict values](verification.md#verdict-values). |
 
 Version 2 is additive. A `state.yaml` written against version 1 validates and ticks identically under version 2; there is no migration step.
 
 Version 3 tightens queue-time validation for new cards. Historic queued cards
 without claims remain serial, and existing state needs no migration.
+
+Version 7 is additive. A card without an `Operator criteria` line, and a report with only `PASS` and `FAIL` verdicts, mean what they did under version 6. There is no migration step.
 
 ## Why a contract, and not a framework
 
