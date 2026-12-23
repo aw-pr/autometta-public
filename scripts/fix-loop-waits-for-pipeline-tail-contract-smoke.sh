@@ -163,9 +163,10 @@ landed() { # <stage> <file>
     die "$1 is $(field "$1" .status), not completed ($(events fix_loop_closed | jq -r '"loop closed " + .reason' | tail -n 1))"
   git -C "$repo" cat-file -e "dev:$2" || die "$1 did not land $2"
 }
-# The refusal reached all four places, with no local path in it.
+# One refusal, on one line and with no local path, reached all four places.
 quoted() { # <close reason> <text>
-  local where text
+  local where text kept
+  kept="$(field "$head" '.fix_loop.refusal // ""')"
   [[ "$(events fix_loop_closed | jq -r .reason)" == "$1" ]] || die "the loop did not close once as $1: $(events fix_loop_closed)"
   for where in ledger stage log escalation; do
     case "$where" in
@@ -175,10 +176,13 @@ quoted() { # <close reason> <text>
       escalation) text="$(escalation)" ;;
     esac
     grep -Fq -- "$2" <<<"$text" || die "$where: the refusal is not given: ${text:-nothing}"
-    [[ "$where" == escalation ]] || ! grep -Fq -- "$scratch" <<<"$text" || die "$where: the refusal names a local path"
+    [[ "$text" == *"$kept" || "$where" == escalation && "$text" == *"$kept"* ]] || die "$where: the refusal is not the stage's own: $text"
   done
+  [[ "$kept" != *$'\n'* ]] || die "the refusal has more than one line"
+  [[ "$(events fix_loop_closed | jq -r .refusal)" == "$kept" ]] || die "the ledger and the stage give different refusals"
+  [[ "$kept" != *"$scratch"* ]] || die "the refusal names a local path"
 }
-strayed() { edit '.stages += [{id:$id,status:"in_progress",worker_pid:99999999}]' --arg id "$stray"; }
+strayed() { edit '.stages += [{id:$id,status:"in_progress",worker_pid:$pid}]' --arg id "$stray" --argjson pid "${1:-99999999}"; }
 
 case_waits() {
   fixture waits
@@ -210,14 +214,18 @@ case_tail_loop() {
   edit '.pipeline_pair = {head:$tail,tail:$head,base_tip:$base,phase:"tail-rebased",rebase_required:false}
     | (.stages[] | select(.id == $tail)) |= (.status = "completed" | .commit = $base | .integration = {state:"merged",head:$base,base_branch:"dev"}
         | del(.lands_after, .worker_pid))
-    | (.stages[] | select(.id == $head)).pair_rebased_onto = $base' --arg tail "$tail" --arg head "$head" --arg base "$base"
+    | (.stages[] | select(.id == $head)) |= (.pair_rebased_onto = $base | .lands_after = $tail)' --arg tail "$tail" --arg head "$head" --arg base "$base"
   fire 6
   landed "$head" head.txt
 }
-# The wait ends with the tail's own wall clock.
+# The wait ends with the tail's own wall clock: its budget of 5 minutes and
+# the usual half again.
 case_clock() {
   fixture clock
   tail_works
+  edit '(.stages[] | select(.id == $id)).started_at = $at' --arg id "$tail" --arg at "$(date -u -r $(( $(date +%s) - 360 )) +%Y-%m-%dT%H:%M:%SZ)"
+  fire 2
+  kill -0 "$worker" 2>/dev/null && [[ "$(field "$tail" .status)" == in_progress ]] || die "the tail's worker was ended inside its grace: $(field "$tail" .status)"
   edit '(.stages[] | select(.id == $id)).started_at = $at' --arg id "$tail" --arg at "$(date -u -r $(( $(date +%s) - 7200 )) +%Y-%m-%dT%H:%M:%SZ)"
   fire 2
   [[ "$(field "$tail" .status)" == stalled ]] || die "the tail's worker ran past its wall clock behind the open loop: $(field "$tail" .status)"
@@ -225,10 +233,33 @@ case_clock() {
   fire 6
   landed "$head" head.txt
 }
+# It ends with that worker's silence limit too.
+case_silence() {
+  fixture silence
+  tail_works
+  mkdir -p "$repo/state/active-agents"
+  printf 'quiet\n' >"$repo/state/logs/$tail-worker.log"
+  touch -t "$(date -r $(( $(date +%s) - 300 )) +%Y%m%d%H%M.%S)" "$repo/state/logs/$tail-worker.log"
+  jq -n --argjson pid "$worker" --arg id "$tail" --arg who "$sol" --arg log "$repo/state/logs/$tail-worker.log" --arg wd "$(worktree_path_for_stage "$repo" "$tail")" \
+    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{pid:$pid,family:"codex",role:"worker",identity:$who,stage_id:$id,card_path:($id + ".md"),
+      log_path:$log,started_at:$at,budget_seconds:300,working_dir:$wd,log_streams:true}' >"$repo/state/active-agents/$worker.json"
+  system_wake_epoch() { :; }
+  export AUTOMETTA_SILENCE_KILL_SECONDS=120
+  fire 2
+  [[ "$(field "$tail" .status)" == stalled ]] || die "the tail's silent worker was left running behind the open loop: $(field "$tail" .status)"
+}
 case_refused_fixer() {
   fixture refused_fixer
-  strayed
-  fire 3
+  # An unrelated live worker is waited for as well, and then refuses.
+  sleep 600 &
+  worker=$!
+  echo "$worker" >>"$scratch/pids"
+  edit 'del(.pipeline_pair) | .stages |= map(select(.id == $id))' --arg id "$head"
+  strayed "$worker"
+  fire 2
+  [[ "$(field "$head" .fix_loop.state)" == open ]] || die "the loop did not wait for an unrelated live worker"
+  kill "$worker"; wait "$worker" 2>/dev/null || true
+  fire 2
   [[ "$(calls fixer)" == 0 ]] || die "a fixer started beside an unrelated stage in progress"
   quoted fix-refused 'repo already has active work'
 }
@@ -285,8 +316,15 @@ def check(schema, value, inside):
 bad = check("state.yaml.json", json.load(open(state)), "fix_loop")
 for line in open(ledger):
     bad += check("attempt-ledger.json", json.loads(line), "")
-for name, path in (("state.yaml.json", "fix_loop"), ("attempt-ledger.json", "fix_loop_closed")):
-    if '"refusal"' not in open(f"{root}/schemas/{name}").read():
+def described(node, field):
+    if isinstance(node, dict):
+        if "refusal" in (node.get("properties") or {}) and field in node["properties"]:
+            return True
+        return any(described(value, field) for value in node.values())
+    return isinstance(node, list) and any(described(value, field) for value in node)
+# Beside a field that only the loop, or only its close event, has.
+for name, field in (("state.yaml.json", "referee_next"), ("attempt-ledger.json", "reassessment_refused")):
+    if not described(json.load(open(f"{root}/schemas/{name}")), field):
         bad.append(name + " does not describe refusal")
 print("\n".join(bad), file=sys.stderr)
 sys.exit(bool(bad))
@@ -299,6 +337,20 @@ case_guards() {
   edit '.pipeline_pair |= (.head = "88-first" | .tail = "89-second") | .stages |= map(select(.id == $id))' --arg id "$head"
   fire 3
   [[ "$(calls fixer)" == 0 && "$(field "$head" .fix_loop.reason)" == fix-refused ]] || die "a fixer started over another pair's integration"
+  # A returned tail whose verifier is alive is still active work.
+  fixture judged
+  sleep 600 &
+  worker=$!
+  echo "$worker" >>"$scratch/pids"
+  edit '(.stages[] | select(.id == $id)).verifier_pid = $pid' --arg id "$tail" --argjson pid "$worker"
+  fire 3
+  [[ "$(calls fixer)" == 0 && "$(field "$head" .fix_loop.reason)" == fix-refused ]] || die "a fixer started beside the tail's live verifier"
+  # A stacked dependant on its snapshot does not hold the loop, live or not.
+  fixture stacked
+  tail_works
+  edit 'del(.pipeline_pair) | (.stages[] | select(.id == $id)).stacked = {head:$head,cut_commit:$base}' --arg id "$tail" --arg head "$head" --arg base "$base"
+  fire 2
+  [[ "$(calls fixer)" == 1 ]] || die "the loop waited for a stacked dependant's worker"
   # Outside a loop, a tail in progress is still active work.
   fixture closed
   fire
@@ -320,7 +372,7 @@ if "fix_loop.refusal" not in text:
 PY
 }
 
-cases=(waits returned tail_loop clock refused_fixer refused_path refused_candidate refused_brief schema docs guards)
+cases=(waits returned tail_loop clock silence refused_fixer refused_path refused_candidate refused_brief schema docs guards)
 failed=0 ran=0
 for name in "${cases[@]}"; do
   [[ -z "$only" || "$only" == "$name" ]] || continue

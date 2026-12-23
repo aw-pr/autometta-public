@@ -22,7 +22,7 @@
 - **Scope:** scripts/tick.sh, scripts/lib/reassessment.py, scripts/escalations.sh, schemas/state.yaml.json, schemas/attempt-ledger.json, docs/tick-loop.md, scripts/fix-loop-waits-for-pipeline-tail-contract-smoke.sh
 - **Pairing rationale:** Astra 6.3 at high effort, one tier up, because the change joins the two hardest state machines in the tick, the fix loop and the pipeline pair, and a wrong order loses a tail's work or stops a repo. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `0aa49ec1`; findings folded in at the commit titled "card(407): fold in the cold read": the table is read from the top and says which row wins, the tail's clock is the usual budget with half again, `silence` is a new case, `guards` holds a tail with a live verifier and a live stacked dependant, `tail_loop` keeps its `lands_after`, the refusal is compared whole and as one line in all four places, and criterion 3 claims only the loop's part of the state schema.
 
 ## Surfacing concern
 
@@ -52,13 +52,15 @@ Do not read anything else unless you need to; keep your context lean.
 4. `schemas/state.yaml.json` and `schemas/attempt-ledger.json`: the new field.
 5. `docs/tick-loop.md`, "Fix loop": the wait and the field `fix_loop.refusal`.
 
+The first row that fits decides, after the stacked dependants in the first row are set aside. So an unrelated stage with a live worker is waited for, and refuses only once that worker has ended.
+
 | When the tick reaches an open loop | Result |
 | --- | --- |
-| Another stage in progress has a live worker | Start, collect and close nothing. Log one line that names both stages. Enforce that worker's wall clock and silence limit, as is done today for a stacked dependant. The fire charges a work tick |
-| The other stage is a stacked dependant still on its snapshot | As today: it does not hold the loop |
+| The other stage is a stacked dependant still on its snapshot | As today: it does not hold the loop, its worker alive or not |
+| Another stage in progress has a live worker | Start, collect and close nothing. Log one line that names both stages. Enforce that worker's wall clock and silence limit through `supervise_worker_clock`, unchanged: the card's budget with half again, paused time left out. The fire charges a work tick |
 | The only other stage in progress is this stage's own pair tail, and its worker and verifier are gone | Go ahead. The tail stays as it is, and takes its turn when the head's verdict is settled, as in any pair |
 | This stage is the tail of the recorded pair, and its head has landed | Go ahead |
-| Any other stage in progress, or another pair's record | Refuse as today |
+| Any other stage in progress, a pair tail with a live verifier included, or another pair's record | Refuse as today |
 
 ## Constraints
 
@@ -83,19 +85,19 @@ Do not read anything else unless you need to; keep your context lean.
 
 The worker and the verifier run all seven Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **The loop waits, then runs (P-20261222-5dac).** `waits`: no fixer, no close, no counted failure and no escalation while the tail's worker lives; afterwards one round repairs the head, and head and tail land in order. `clock`: the wait ends at the tail's own wall clock.
+1. **The loop waits, then runs (P-20261222-5dac).** `waits`: no fixer, no close, no counted failure and no escalation while the tail's worker lives; afterwards one round repairs the head, and head and tail land in order. `clock` and `silence`: the wait ends when the tail's worker overruns its budget and grace, and not before, or goes silent.
 2. **A returned tail does not refuse its head's repair, nor a landed head its tail's.** `returned` and `tail_loop`.
-3. **A refusal is quoted (P-20261222-5dac).** `refused_fixer`, `refused_candidate`, `refused_brief` and `refused_path`: ledger, stage, log and escalation each give it, with no local path. `schema`: state and ledger validate, and both schemas describe the field.
+3. **A refusal is quoted (P-20261222-5dac).** `refused_fixer`, `refused_candidate`, `refused_brief` and `refused_path`: ledger, stage, log and escalation each give the same line, with no local path. `refused_fixer` also waits for an unrelated live worker first. `schema`: the ledger and the loop's part of the state validate, and both schemas describe the field beside the loop's others.
 4. **Guidance.** `docs` finds both passages. The verifier reads them against the table.
-5. **The other refusals stand.** Check 2: another pair's integration, and a tail in progress when no loop is open.
+5. **The other refusals stand.** Check 2: another pair's integration, a tail whose verifier is alive, and a tail in progress when no loop is open. A stacked dependant still does not hold the loop.
 6. **Nothing else moves.** Checks 3 to 7 are green. The verifier reads the diff and confirms that `loop_open` guards every relaxed refusal in `scripts/lib/reassessment.py`.
 7. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/fix-loop-waits-for-pipeline-tail-contract-smoke.sh`
-- **Assertions digest:** `sha256:7abcc2b9a4b7514a640642c47bdbd5602673b50b78963335f8a1272a559b39bc`
-- **Oracle proof:** At `5994a536`, without cards 363 and 390, Check 1 exits 1. First failure, `waits: the loop did not wait for the tail's worker: fix-refused`, which is the event of 22 December. The other nine cases for new behaviour are red too. `guards` is a control and passes on the base. All eleven pass on a disposable stand-in, on the host (`both407.log`) and in the Codex workspace sandbox (`sb-standin407.log`). Twenty-two altered stand-ins each turned their named case red (`mut407.log`). Eighteen existing smokes on the loop, the pair, the referee, the repair guards and the escalation gave the same exit on the base and on the stand-in (`regbase407.log`, `reg407.log`). `ready-siblings-contract-smoke.sh` and `dependency-graph-smoke.sh` exit 1 on both and are not Checks. The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:c1be44198c53c05b927ebd2fee15cfcf34b4ed6d1845f2cb9403b1ef36c453ff`
+- **Oracle proof:** At `b5ac7700`, which holds card 363 and not card 390, Check 1 exits 1. First failure, `waits: the loop did not wait for the tail's worker: fix-refused`, which is the event of 22 December. The other ten cases for new behaviour are red too. `guards` is a control and passes on the base. All twelve pass on a disposable stand-in on that base, on the host (`both407b.log`) and in the Codex workspace sandbox (`sb407b.log`). Twenty-nine altered stand-ins each turned their named case red, one of them for the work tick that a waiting fire charges (`mut407b.log`). At `5994a536` eighteen existing smokes on the loop, the pair, the referee, the repair guards and the escalation gave the same exit on the base and on the stand-in (`regbase407.log`, `reg407.log`). `ready-siblings-contract-smoke.sh` and `dependency-graph-smoke.sh` exit 1 on both and are not Checks. The logs are author scratch, not committed.
 - **Residual risk:** The fixer and verifier are stand-ins, and the pair is written into the state rather than formed by a dispatch. A tail that has returned waits for all the head's rounds, which can be hours. Its verdict then rests on the usual rebase. A heartbeat kill of a waiting tail is not covered here.
 - **Preparation receipt:** Harness card. Seats checked, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
@@ -116,4 +118,4 @@ Record revision, command, exit and the printed result line for each Check. The v
 
 ## Family-specific notes
 
-Use Bash, Git, jq, yq and Python 3 with `jsonschema`. Check 1 takes about two minutes. Repositories and agents are disposable stand-ins. No network or live credentials.
+Use Bash, Git, jq, yq and Python 3 with `jsonschema`. Check 1 takes about three minutes. Repositories and agents are disposable stand-ins. No network or live credentials.
