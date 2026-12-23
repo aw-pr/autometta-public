@@ -20,7 +20,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 changes process handling in one script and one smoke's cleanup against a closed frozen test. Opus 5.6 checks signal timing and process ids from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `fea4d088`; findings folded in at the commit named next: the stage is recorded before any panellist starts, frozen with panellists that vote at once; the smoke's wait set at five seconds; the panel's own cleanup shown to finish before the tick's KILL; exactly one report line for each recorded survivor; a signal during the launch frozen; the guide's promise of a synthesis from every panel removed.
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `fea4d088`; findings folded in at `f56f02d8`: the stage is recorded before any panellist starts, frozen with panellists that vote at once; the smoke's wait set at five seconds; the panel's own cleanup shown to finish before the tick's KILL; exactly one report line for each recorded survivor; a signal during the launch frozen; the guide's promise of a synthesis from every panel removed.
 
 ## Surfacing concern
 
