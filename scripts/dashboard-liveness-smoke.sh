@@ -24,7 +24,7 @@
 #      way.
 #   5. The failure message names the staleness, not just the error.
 #
-# Exit 0 on all-pass, 1 on any assertion failure.
+# Exit 0 on all-pass, 1 on any assertion failure, 77 when node is missing.
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -32,7 +32,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 dashboard_js="$repo_root/dashboard/dashboard.js"
 
-command -v node >/dev/null 2>&1 || { echo "SKIP: node is not on PATH" >&2; exit 0; }
+command -v node >/dev/null 2>&1 || { echo "SKIP: node is not on PATH" >&2; exit 77; }
 [[ -f "$dashboard_js" ]] || { echo "FAIL: $dashboard_js is missing" >&2; exit 1; }
 
 node --check "$dashboard_js" || { echo "FAIL: dashboard.js does not parse" >&2; exit 1; }
