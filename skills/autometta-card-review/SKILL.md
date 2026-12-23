@@ -235,6 +235,11 @@ enough that its diff fits one sentence:
    defect. Record environment gaps in the baseline evidence and give each
    replay GAP a disposition before the cold read.
 
+   Before a card lists as green a Check that can fail on its own time limit,
+   run it ten times in a row on the base and record any misses with the load
+   from `uptime`. If any run misses, leave the Check out or have its limit
+   repaired first.
+
    Run every other command documented on the card, including fixture,
    capture and reference setup, as written from the seat that will use it.
    `card-test` replays only the Checks and literal criterion commands.
