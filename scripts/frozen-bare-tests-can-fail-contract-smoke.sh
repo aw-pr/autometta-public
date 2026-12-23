@@ -62,6 +62,8 @@ DEAD = [row.split(" ", 3) for row in r"""
 229 tick-loop-signals-contract-smoke.sh /ready [[ "$(st 03-tail .dispatch_base_tip)" == "$(dev_tip)" ]]
 """.strip().split("\n")]
 
+WORDS = "yes to the ten frozen blocks and 391 and approced all you list"
+
 def dead_lines(lines):
     """Card 355's rule: a bare test counts where ShellCheck finds that errexit ignores `! :`."""
     bare, text = {}, []
@@ -99,7 +101,9 @@ def owners():
         require(declared == [after], f"{name} declares {declared}")
         note = re.search(r"\n#{2,3} Amendment, \d{1,2} [A-Z][a-z]+ \d{4}\n(?:(?!\n#).)*\Z", text, flags=re.S)
         require(note, f"{name} does not end with a dated Amendment section")
-        for want in ("ard 436", "P-20261222-782d", "yes to the ten frozen blocks", smoke, before, after):
+        moved = [condition for card, _, _, condition in DEAD if card == name.split("-")[0]]
+        extra = {"187": ["dispatch base tip", "red by design"], "364": ["card 228", "`owners`"]}.get(name.split("-")[0], [])
+        for want in ("ard 436", "P-20261222-782d", WORDS, smoke, before, after, *moved, *extra):
             require(want in note[0], f"the Amendment on {name} does not name {want}")
 
 def history():
