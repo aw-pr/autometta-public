@@ -36,6 +36,8 @@ Dispatch happens in an ephemeral worktree cut from the base branch (`git worktre
 - **Requires agent home:** <<true if a role spawns an agent session that needs to write under the Claude home directory, for example the per-session directory Claude Code creates at startup; omit otherwise. Reads of $HOME are already permitted, so this grants write access only, to the `session-env` directory inside it, and the sandbox mode is unchanged. Without it an SDK session dies on "EPERM ... mkdir '~/.claude/session-env/<session-id>'".>>
 <!-- Add `- **Worktree dependencies:** local-copy` under Metadata when the
 worker and verifier need a private copy of the subscriber's node_modules.
+A Codex seat that runs npx, vitest, vite or tsc needs local-copy because a
+linked node_modules can fail with EPERM in the sandbox.
 Omit it to use the usual worktree setup. Card-test gives each declared Check
 a fresh private copy when that setup would supply the subscriber's node_modules.
 If an implicit copy cannot be prepared safely, the affected Checks earn a WARN.
@@ -181,6 +183,8 @@ The verifier checks each criterion except those declared in `Operator criteria`.
 
 <!--
 Each criterion names the seat that judges it and the command that produces its evidence. Every acceptance command has been run once on the clean base, and its result (red or green) is recorded beside the criterion.
+A scope criterion measures the working tree against the run worktree's `HEAD`, new files included.
+Use `git diff --name-only HEAD` with `git status --short --untracked-files=all`.
 A criterion proving a new file names its exact path and compares its content
 with the base using a hash or byte comparison. Stacked replay stages files, so
 use index staging only when staging itself is a deliverable. Record the status

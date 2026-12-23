@@ -167,6 +167,22 @@ def outside_fences(lines):
     return result
 
 
+def section_content(lines):
+    text = re.sub(r"<!--.*?(?:-->|\Z)", lambda match: "\n" * match[0].count("\n"),
+                  "\n".join(lines), flags=re.DOTALL)
+    fence = ""
+    for line in text.splitlines():
+        if fence:
+            if re.fullmatch(rf"{fence[0]}{{{len(fence)},}}", line.strip()):
+                fence = ""
+            else:
+                yield True, line
+        elif marker := re.match(r"[ \t]*(`{3,}|~{3,})", line):
+            fence = marker[1]
+        else:
+            yield False, line
+
+
 def inline_code_spans(text, *, skip_unmatched=False):
     spans = []
     position = 0
@@ -295,6 +311,100 @@ def shell_tokens(command):
         yield command[start:position], variables
 
 
+def shell_commands(command):
+    # Placeholders in card commands are words, not shell redirections.
+    command = re.sub(r"<[^<>\s]+(?:[ \t]+[^<>\s]+)*>", "PLACEHOLDER", command)
+    words = []
+    for word, _ in shell_tokens(command):
+        if word in shell_operators:
+            if words:
+                yield words
+                words = []
+            continue
+        try:
+            parts = shlex.split(word)
+        except ValueError:
+            parts = []
+        words.append(parts[0] if len(parts) == 1 else word)
+    if words:
+        yield words
+
+
+def command_without_assignments(words):
+    for index, word in enumerate(words):
+        if not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word):
+            return words[index:]
+    return []
+
+
+def code_commands(text):
+    for _, _, _, content in inline_code_spans(text, skip_unmatched=True):
+        yield re.sub(r"\s*\n\s*", " ", content).strip()
+
+
+scope_guidance = "use git diff --name-only HEAD with git status --short --untracked-files=all to check scope"
+
+
+def criterion_scope_findings(criteria, operator):
+    for number, body in criteria:
+        if number in operator:
+            continue
+        commits_only = False
+        working_tree = False
+        for command in code_commands(body):
+            for words in shell_commands(command):
+                words = command_without_assignments(words)
+                if words[:2] == ["git", "status"]:
+                    working_tree = True
+                if words[:2] != ["git", "diff"]:
+                    continue
+                args = words[2:words.index("--")] if "--" in words else words[2:]
+                options = {word for word in args if word.startswith("-")}
+                revisions = [word for word in args if not word.startswith("-")]
+                if options & {"--name-only", "--name-status"} and (
+                    revisions[1:2] == ["HEAD"]
+                    or any(re.search(r"\.\.\.?(?:HEAD)?$", revision) for revision in revisions)
+                ):
+                    commits_only = True
+                if (len(revisions) <= 1 and not any(".." in revision for revision in revisions)
+                        and not options & {"--cached", "--staged"}):
+                    working_tree = True
+        if commits_only and not working_tree:
+            yield "scope-base", f"criterion {number} lists committed changes only. Instead, {scope_guidance}"
+
+
+def index_step(deliverables):
+    content = list(section_content(deliverables))
+    prose = "\n".join(line for fenced, line in content if not fenced)
+    commands = [(command, False) for command in code_commands(prose)]
+    commands.extend((line.strip(), True) for fenced, line in content if fenced)
+    for command, fenced in commands:
+        groups = list(shell_commands(command))
+        for words in groups:
+            for index in range(len(words) - 1):
+                if words[index] != "git" or words[index + 1] not in {"rm", "mv", "update-index"}:
+                    continue
+                if (not fenced and len(groups) == 1 and index == 0
+                        and ("--" not in words or words[-1] == "--")
+                        and all(word.startswith("-") for word in words[2:])):
+                    continue
+                return command
+    return None
+
+
+def node_tool_command(checks, criteria):
+    check_content = section_content([command for _, command, *_ in checks])
+    commands = [(line.strip(), False) for fenced, line in check_content if not fenced]
+    commands.extend((command, True) for _, body in criteria for command in code_commands(body))
+    for command, criterion in commands:
+        for words in shell_commands(command):
+            words = command_without_assignments(words)
+            if words and os.path.basename(words[0]) in {"npx", "vitest", "vite", "tsc"}:
+                if not criterion or len(words) > 1:
+                    return command
+    return None
+
+
 def is_criterion_command(tokens, root):
     words = iter(tokens)
     for word, _ in words:
@@ -389,11 +499,34 @@ def path_token(value):
 
 
 def path_tokens(lines):
-    for _start, _end, delimiter, value in inline_code_spans("\n".join(outside_fences(lines))):
+    text = "\n".join(line for fenced, line in section_content(lines) if not fenced)
+    bare_text = []
+    position = 0
+    for start, end, delimiter, value in inline_code_spans(text):
+        # Preserve the code-span boundary without exposing words inside the span.
+        bare_text.extend((text[position:start], "`"))
+        position = end
         if len(delimiter) != 1:
             continue
         token = path_token(value)
         if token is not None:
+            yield token
+    bare_text.append(text[position:])
+    for line in "".join(bare_text).splitlines():
+        item = re.match(r"^\s*(?:[-+*]|\d+[.)])\s+(.+)", line)
+        if item is None:
+            continue
+        found_path = False
+        for word in re.split(r"[\s,]+", item[1].partition("`")[0]):
+            if found_path and word in ("and", "or"):
+                continue
+            value = word.rstrip(".,:;!?)]}")
+            if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", value) or value.startswith("www."):
+                break
+            token = path_token(value)
+            if token is None:
+                break
+            found_path = True
             yield token
 
 
@@ -614,10 +747,9 @@ def lint_card(argument):
         notes.setdefault(argument, []).append(("checks", "no checks declared"))
     elif any(re.match(r"\s*git\s+diff\s+--name-only\s+dev(?=$|\s|[;&|])", command)
              for _, command, *_ in checks):
-        findings.append((
-            "scope-base",
-            "use the recorded dispatch SHA as the scope diff base, or the dev/HEAD merge base if it still identifies the fork point",
-        ))
+        findings.append(("scope-base", scope_guidance))
+    criteria = list(criterion_items(lines))
+    findings.extend(criterion_scope_findings(criteria, set(reassessment.operator_criteria(Path(card_path)))))
     seat_gaps = declared_seat_gaps(metadata_rows, len(checks), findings)
     host_access = declared_host_access(lines, metadata_rows, findings)
     optional_field = re.compile(r"^- \*\*(Fixer|Referee|Referee effort|Fixer effort|Amendment authority):\*\*.*<<.*>>")
@@ -654,6 +786,20 @@ def lint_card(argument):
     if authority is not None and authority not in ("park", "decide-and-flag"):
         findings.append(("authority", "choose park or decide-and-flag for Amendment authority"))
     verifier_family = family(metadata_value(lines, "Verifier"))
+    card_metadata = [line.rstrip() for fenced, line in section_content(section_with_prefix(sections, "Metadata") or [])
+                     if not fenced]
+    if (metadata_value(card_metadata, "Worktree dependencies") is None
+            and "Requires GUI" not in requires_fields(card_metadata)
+            and (family(metadata_value(card_metadata, "Worker")) == "codex"
+                 or (family(metadata_value(card_metadata, "Verifier")) == "codex"
+                     and metadata_value(card_metadata, "Requires host access") != "verifier"))):
+        command = node_tool_command(checks, criteria)
+        if command is not None:
+            notes.setdefault(argument, []).append((
+                "local-copy",
+                f"'{command}' can fail with EPERM through linked node_modules in a Codex sandbox. "
+                "Add '- **Worktree dependencies:** local-copy' under Metadata.",
+            ))
     rationale = metadata_value(lines, "Pairing rationale") or ""
     if (
         worker_family is not None
@@ -758,6 +904,9 @@ def lint_card(argument):
 
     claims_value = metadata_value(lines, "Path claims")
     deliverables = section_with_prefix(sections, "Deliverables") or []
+    command = index_step(deliverables)
+    if command is not None:
+        findings.append(("index-step", f"'{command}' changes the Git index. The orchestrator runs it before queueing."))
     deliverable_paths = []
     for line in outside_fences(deliverables):
         match = re.match(r"^\s*\d+\.\s+`([^`]+)`", line)
