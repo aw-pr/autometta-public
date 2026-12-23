@@ -447,6 +447,11 @@ all you can use, say so in the card's Surfacing concern.
 If a folded item changes what a criterion requires, freeze it again as an
 assertion or write it as a named verifier check.
 
+Turn every gap the cold read names in the card or its test into a frozen
+case or a verifier probe named on the card, with its input and expected
+result. Do not leave a gap to the verifier's reading. A limit of the cold
+reader's own seat belongs under SEAT and is not a gap.
+
 ## 4. Lint, then queue
 
 If tools need private dependencies in the run worktree, declare

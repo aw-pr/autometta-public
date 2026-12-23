@@ -98,6 +98,11 @@ exemption for a card with executable acceptance.
    - For each “never” or “does not” constraint, list every level or state
      it covers and freeze a case that measures each one. Record any
      uncovered level or state as a gap on the card.
+   - For each input a criterion reads, list every kind of value from the
+     schema and a real record, including each enum value, absence, and each
+     class and its boundaries for an open range. Treat a new position or a
+     repeated value as a kind in its own right. Give each kind a frozen case
+     or a verifier probe named on the card.
    - For each negative assertion such as “does not contain X” or “never X”,
      check whether a later positive case requires X on any of the same rows.
      Prove the later case reachable in the base red's environment or record
@@ -180,6 +185,15 @@ exemption for a card with executable acceptance.
    of the dispatch baseline unless it is deliberately delivered as a separate
    implementation change.
 
+   For a case that sends a signal or depends on the order of concurrent work,
+   use two conforming stand-ins that do the work in different orders and
+   prove ten passing runs on each. The fixture writes its witness before
+   sending the signal. If the cold read adds or changes such a case, repeat
+   the ten runs on each stand-in.
+
+   The existing operator-authorised coverage exception applies to the twenty
+   runs and the other coverage rules in steps 4, 6 and 7 and the cold read.
+
    Before freezing a case that loops through many settled page loads or
    otherwise takes a long time, time a green-path run against a passing
    build or a stub, or require an explicit timeout sized to the loop.
@@ -194,6 +208,16 @@ exemption for a card with executable acceptance.
    carries `Test file`, `Assertions digest` and an `Oracle proof` line:
    which assertion fails today and why. Fill in `## Checks` with the literal
    commands and their expected base outcomes. Commit the test and card together.
+
+   Use `git log` to find the last five cards that landed on each file this
+   card changes. Include their Checks wherever they exercise that file.
+
+   If the card changes how a command is called, include every smoke that
+   stubs that command in its Checks.
+
+   Omit any smoke found by these two searches from Checks only after it has
+   run in the regression rehearsal, or under an authorised coverage exception.
+   Record the reason on the card in either case.
 
 8. **Lint and queue.** `scripts/card-lint.sh --strict <<card>>` must exit 0;
    it checks that the block names this card, carries no NONE marker and
