@@ -60,6 +60,8 @@ def case_amendment_is_named():
 def case_own_block_is_closed():
     """Nothing in the rule opens the card's own block, and the way out stays."""
     has(rule(), r"\bfrozen\b", r"\b(?:do not|never|no)\b", r"\bautometta-contract-end\b", r"\bchang\w+ your implementation\b", r"\bsurface a blocker\b")
+    opened = re.search(r"\b(?:except|unless|only)\b[^.]*\b(?:own|yours|(?:this|the|your) card['\u2019]s)\b", rule())
+    require(not opened, f"{TEMPLATE}: the exception reaches the card's own frozen block: {rule()}")
 
 
 def case_cap_is_met():
