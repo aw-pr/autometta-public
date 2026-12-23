@@ -37,9 +37,11 @@ case_record() {
   done
 }
 case_history() {
-  local before
-  before="$(awk -v h="$heading" '$0 == h {exit} {print}' "$card")"
-  [[ "$(printf '%s' "$before" | shasum -a 256)" == "1d3eb6bc9585357e7e91aca8b466818321378f5574f991b70e0ffa7c66a552ea "* ]] || die "card 183 changed above the note"
+  # Byte for byte: the card as it was, then one blank line where the note begins.
+  local want=9b52349a658049125609641fe784e75cb711fcaf3b7a721281b6ad502774066e above
+  if grep -qFx "$heading" "$card"; then want=d26e8ef8246c330ac847d0c59d3908672e2813104918f99df09de63c33156997; fi
+  above="$(awk -v h="$heading" '$0 == h {exit} {print}' "$card" | shasum -a 256)"
+  [[ "${above%% *}" == "$want" ]] || die "card 183 changed above the note"
 }
 case_replaced() {
   local gate="$root/scripts/check-contract-test-gate.sh"

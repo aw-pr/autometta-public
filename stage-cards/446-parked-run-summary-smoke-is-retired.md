@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for one deletion and one note. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `851e1fe4`. Findings folded in at the commit titled `card(446): fold in the cold read`: criterion 1 exempts this card's own test, `history` compares every byte above the note, and the note cites the last attempt as the Recovery log records it.
 
 ## Surfacing concern
 
@@ -45,8 +45,8 @@ Do not read anything else unless you need to; keep your context lean.
 ## Deliverables
 
 1. Delete `scripts/commit-run-summary-contract-smoke.sh`.
-2. `stage-cards/183-commit-run-summary.md`: add one last section, `## Retired contract test, 23 December 2026`. It says:
-   - card 183 was parked after three failed attempts and `scripts/commit-run-summary.sh` never landed; its last attempt stays at `63643f8b502d178bf421a5822d10620d8255c876`;
+2. `stage-cards/183-commit-run-summary.md`: after the last line leave one blank line and add one last section, `## Retired contract test, 23 December 2026`. It says:
+   - card 183 was parked after three failed attempts and `scripts/commit-run-summary.sh` never landed; the Recovery log records its last attempt as `63643f8b502d178bf421a5822d10620d8255c876`;
    - the operator approved the retirement, in the words of the Source line above;
    - which test was deleted, `scripts/commit-run-summary-contract-smoke.sh`, by card 446, and that 14 of the dead assertions in P-20261222-782d went with it;
    - what took over: the opt-in history on `refs/autometta/run-history` (P-20261122-7d2c, commit `e723bf87`), tested by `scripts/run-history-smoke.sh`, with the report still made by `182-portable-run-summary`;
@@ -72,9 +72,9 @@ Do not read anything else unless you need to; keep your context lean.
 
 The worker and the verifier run all five Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **The test is gone.** `gone`: the file is deleted, and nothing under `scripts/`, `bin/`, `skills/`, `templates/` or `tests/` names it.
+1. **The test is gone.** `gone`: the file is deleted, and nothing under `scripts/`, `bin/`, `skills/`, `templates/` or `tests/` names it, except this card's own frozen test, which has to.
 2. **The record says what replaced it.** `record`. The verifier reads the note against Deliverable 2, card 183's Recovery log and the "Private run history" section of `docs/setup.md`.
-3. **History stands.** Check 2: the rest of card 183 is unchanged.
+3. **History stands.** Check 2: every byte of card 183 above the note is unchanged, but for the one blank line before it.
 4. **What took over is there and works.** Checks 3 and 4.
 5. **The gate accepts the deletion.** Check 5 is green, and the verifier also runs it with `--base <dispatch-base-sha>` added, which exits 0.
 6. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, together with `git status --short`, new files included. Only files under Path claims changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
@@ -82,9 +82,9 @@ The worker and the verifier run all five Checks from the checkout root, one at a
 ## Contract test
 
 - **Test file:** `scripts/parked-run-summary-smoke-is-retired-contract-smoke.sh`
-- **Assertions digest:** `sha256:ad66a85bb9ef8a5c0ff52953f33527a5c6302f56e15a5d839c12684faf150c8c`
-- **Oracle proof:** Red was proved at `2e756412`. The test exits 1 there, first at `gone: scripts/commit-run-summary-contract-smoke.sh is still there`. `gone` and `record` are red; the controls `history` and `replaced` pass. The retired smoke exits 1 on the same revision with `FAIL: halted run has no private summary commit`. All four cases pass on a disposable stand-in, on the host and in the Codex workspace sandbox. Twelve altered stand-ins each turned their named case red. On the stand-in, with the deletion committed, the gate passes with and without the dispatch base. The logs are author scratch, not committed.
-- **Regression list:** No test names the retired smoke. Six that read the whole set of smokes or the gate, and `scripts/run-history-smoke.sh`, were compared on the base and the stand-in (`reg446.log`, author scratch). `contract-optout-smoke.sh`, `gate-consistency-smoke.sh`, `smokes-isolate-controller-home-contract-smoke.sh`, `spend-authority-dropped-smoke.sh`, `contract-gate-reliable-contract-smoke.sh` and `run-history-smoke.sh` exit 0 on both. `smokes-keep-their-mode-contract-smoke.sh` exits 1 on both with the same failure, because card 429 has not landed; the retired smoke is not among the files it lists. This card gives no full-suite baseline.
+- **Assertions digest:** `sha256:6446cd96dc9155200e9e7fe8fa2c976a6d49b34360c3e30be6e8f3c4c9ee0aee`
+- **Oracle proof:** Red was proved at `2e756412` and again at `1e83cb95`, where card 436 is queued and not landed. The test exits 1 there, first at `gone: scripts/commit-run-summary-contract-smoke.sh is still there`. `gone` and `record` are red; the controls `history` and `replaced` pass. The retired smoke exits 1 on the same revision with `FAIL: halted run has no private summary commit`. All four cases pass on a disposable stand-in, on the host and in the Codex workspace sandbox. Thirteen altered stand-ins each turned their named case red. On the stand-in, with the deletion committed, the gate passes with and without the dispatch base. The logs are author scratch, not committed.
+- **Regression list:** No test names the retired smoke, apart from this card's own. Six that read the whole set of smokes or the gate, and `scripts/run-history-smoke.sh`, were compared on the base and the stand-in (`reg446.log`, author scratch). `contract-optout-smoke.sh`, `gate-consistency-smoke.sh`, `smokes-isolate-controller-home-contract-smoke.sh`, `spend-authority-dropped-smoke.sh`, `contract-gate-reliable-contract-smoke.sh` and `run-history-smoke.sh` exit 0 on both. `smokes-keep-their-mode-contract-smoke.sh` exits 1 on both with the same failure, because card 429 has not landed; the retired smoke is not among the files it lists. This card gives no full-suite baseline.
 - **Residual risk:** The `record` case looks for names and phrases. Whether the note is true is the verifier's reading under criterion 2. `scripts/run-history-smoke.sh` is not frozen, so a later card can change it without an amendment.
 - **Preparation receipt:** Harness card. The earlier retirement on card 223 and card 435's draft were read for the form, and the gate was run on a committed deletion. Usage recorded by the parent.
 
