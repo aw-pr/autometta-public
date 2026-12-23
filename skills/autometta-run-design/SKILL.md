@@ -98,6 +98,12 @@ Allow for one independent cross-family cold read by default and record any
 authorised pairing exception. A larger test, reference implementation, code
 map or conventions survey needs a named risk on the card first.
 
+In each card's `Dispatch envelope`, tell the worker and the verifier to run
+its Checks with `scripts/run-checks.sh --out FILE CARD` and repeat the same
+call while it exits 3. The command runs the Checks one at a time. Put FILE
+in the verifier's evidence directory or the worker's temporary directory,
+never among the deliverables.
+
 **Instrumentation and alarm cards dispatch first.** The 2026-08-25 run
 queued the outlier alarm behind the heavy refactor it should have been
 watching, and a 76.5M-token dispatch ran unremarked (run-lessons entry 18).
