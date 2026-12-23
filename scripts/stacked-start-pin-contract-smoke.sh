@@ -18,7 +18,6 @@ mkdir -p "$HOME" "$TMPDIR" "$AUTOMETTA_HOME"
 gate="$root/scripts/check-contract-test-gate.sh"
 pinned=ready-siblings-landing-contract-smoke.sh
 old_pin=sha256:80898b9b7af1d00c2e5bb56affb4a9626af612f9fbb656a645fd44e54a19922b
-new_pin=sha256:946d0e9c50e79e63a4cb9ed84136f17dc566738b58ef45b47ce1d7f23b8c8a8e
 before=sha256:d3c6b131b65cd50af8a21b4fef50193b35036dec397024a5bfc4201cb93a4d7a
 after=sha256:9ac50d5dbf212a62adbd85afdcaa1edf21461f467e9399fc2f225de300fa5962
 die() { printf '%s: %s\n' "$case_name" "$1" >&2; exit 1; }
@@ -36,28 +35,43 @@ case_pin() {
   [[ "$rc" != 0 ]] && grep -qF "card 194's frozen test changed" "$scratch/out" || die "frozen-others accepts a changed card 194 test (exit $rc)"
 }
 
-# The digest covers the whole block, so one value proves that only the pin moved.
+# Card 206 had two Amendment sections before this one. The third is the note.
+card206="$root/stage-cards/206-stacked-start.md"
+history_sha=64ce07925ffb1b509f200378f1a14aeb9524b875d9962470bc81bb21a4fd1b33
+history() {
+  local text
+  text="$(awk '/^## Amendment, / {n++} n > 2 {exit} {sub(/^- \*\*Assertions digest:\*\* `sha256:[0-9a-f]+`/, "- **Assertions digest:** `-`"); print}' "$card206")"
+  printf '%s\n' "$text" | shasum -a 256 | cut -d' ' -f1
+}
+note_text() {
+  cat <<'NOTE'
+Card 404 (P-20261223-42a8, approved on 23 December 2026 under the operator's words of 22 December 2026, "Approve non-policy, report after (Recommended)"). It corrects what card 364 (P-20261222-b0ee) left behind: that card amended card 194's frozen test, and this test still pinned the old digest. In `frozen-others` the digest pinned for `scripts/ready-siblings-landing-contract-smoke.sh` moves from `sha256:80898b9b7af1d00c2e5bb56affb4a9626af612f9fbb656a645fd44e54a19922b` to `sha256:946d0e9c50e79e63a4cb9ed84136f17dc566738b58ef45b47ce1d7f23b8c8a8e`. Nothing else in the block changes. The case still proves that card 194's and card 195's frozen tests are the recorded ones.
+
+Digest before: `sha256:d3c6b131b65cd50af8a21b4fef50193b35036dec397024a5bfc4201cb93a4d7a`. Digest after: `sha256:9ac50d5dbf212a62adbd85afdcaa1edf21461f467e9399fc2f225de300fa5962`.
+NOTE
+}
+
+# The digest covers the whole block, so one value proves that only the pin
+# moved. The note is compared word for word; its date is the worker's.
 case_owners() {
-  local card="$root/stage-cards/206-stacked-start.md" printed declared note want
+  local printed declared note
   printed="$("$gate" print "$root/scripts/stacked-start-contract-smoke.sh")" || die "cannot digest card 206's smoke"
   [[ "$printed" != "$before" ]] || die "card 206's smoke is not amended"
   [[ "$printed" == "$after" ]] || die "card 206's smoke changed beyond the one pin: $printed"
-  declared="$("$gate" --read-declaration "$card" | jq -r '.[1]')" || die "cannot read card 206's digest"
+  declared="$("$gate" --read-declaration "$card206" | jq -r '.[1]')" || die "cannot read card 206's digest"
   [[ "$declared" == "$after" ]] || die "card 206 declares $declared and its smoke is $printed"
-  note="$(awk '/^## / {on=0} /^## Amendment, [0-9]+ [A-Z][a-z]+ [0-9]+$/ {on=1; text=""} on {text=text $0 "\n"} END {printf "%s", text}' "$card")"
-  for want in 'ard 404' 'ard 364' P-20261222-b0ee frozen-others "$old_pin" "$new_pin" "$before" "$after"; do
-    [[ "$note" == *"$want"* ]] || die "card 206's last Amendment section does not name $want"
-  done
+  note="$(awk '/^## Amendment, / {n++} n > 2' "$card206")"
+  [[ "${note%%$'\n'*}" =~ ^##\ Amendment,\ [0-9]+\ [A-Z][a-z]+\ [0-9]{4}$ ]] || die "card 206 has no third dated Amendment section"
+  [[ "${note#*$'\n'}" == $'\n'"$(note_text)" ]] || die "card 206's note is not the text on card 404"
 }
 
-# Control: what cards 195 and 206 recorded when they landed is left as written.
+# Control: all that card 206 said before, its digest line apart, is left as
+# written, and card 195 still records the digest it landed with.
 case_records() {
-  local card
-  for card in 195-tail-verifier-waits-for-its-rebase 206-stacked-start; do
-    grep -F "\`scripts/$pinned\` \`$old_pin\`" "$root/stage-cards/$card.md" >/dev/null ||
-      grep -F "scripts/$pinned\`, unchanged at \`$old_pin\`" "$root/stage-cards/$card.md" >/dev/null ||
-      die "card ${card%%-*} no longer records the digest it landed with"
-  done
+  local now; now="$(history)"
+  [[ "$now" == "$history_sha" ]] || die "card 206's earlier text changed: $now"
+  grep -qF "scripts/$pinned\`, unchanged at \`$old_pin\`" "$root/stage-cards/195-tail-verifier-waits-for-its-rebase.md" ||
+    die "card 195 no longer records the digest it landed with"
 }
 
 selected=("$@"); (( $# )) || selected=(pin owners records)
