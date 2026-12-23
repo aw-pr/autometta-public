@@ -17,7 +17,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 adds four small readers to one script whose helpers already parse criteria, code spans and shell words. Opus 5.6 checks from the other family that good cards stay unreported.
 - **Open decisions:** none
@@ -130,3 +130,25 @@ Record revision, command, exit and the printed result line for each Check. The v
 ## Family-specific notes
 
 Use Bash, Git and Python 3. Fixture cards and homes are disposable. No network or live credentials.
+
+## Recovery log
+
+- Attempt 1, dispatched 2026-12-23T15:44:51Z from `20d288402d76ca7600df1defae2e8fdc1ccaf7aa`. The GPT-6.2 Sol worker reported pass at 15:52Z. The independent Claude Opus 5.6 verifier returned FAIL at 16:14:51Z on criterion 1 and on two entries it added for the Constraints (its entries 8 and 9); criteria 2 to 7 passed, the contract check passed at the recorded digest and all 12 Checks exited 0. Every failed entry is classed `implementation`. The tick preserved the work on `wip/375-card-lint-checks-attempt-1` at `0981ec3d84fab7222a42378ddefa003bd8886052`. The tick opened its fix loop and closed it as `fix-refused` with no round run, because another stage was in progress on the clone (P-20261222-5dac); no fixer round was used. The card as dispatched, the envelope, the verdict, both logs and the verifier's reproduction are checksummed in `state/uat/375-card-lint-checks/attempt-1/`. The pair used 3,957,587 cache-inclusive tokens (worker 2,509,300, verifier 1,448,287) against the 3M basis. Diagnosis: two bounded defects, set out in the re-brief below. No requirement, threshold or frozen assertion changed. Next attempt is 2.
+
+Re-brief for attempt 2.
+
+Start from the preserved work. Apply it as a patch onto the dispatch base: `git diff 0981ec3d84fab7222a42378ddefa003bd8886052^ 0981ec3d84fab7222a42378ddefa003bd8886052 -- scripts/card-lint.sh templates/stage-card.md | git apply`. Keep this card and the frozen test from the dispatch base. Everything else the verdict checked passed, so confine changes to the two defects below, both in `scripts/card-lint.sh`. Leave `templates/stage-card.md` as attempt 1 wrote it. Reproduce each defect red before its fix and green after it, and put both outputs in the envelope. Line numbers refer to attempt 1's patched file.
+
+Each defect is named by its class. No frozen case covers either, so a green Check 1 does not show the repair. The verifier will look for other members of each class.
+
+1. A placeholder that contains a space is still one revision (criterion 1 and the Constraint "A `<placeholder>` counts as one revision"). `shell_commands` (line 316) replaces only `<[^<>\s]+>`, so `<dispatch base>` is split at the angle brackets and the listing is read as a working-tree diff. Each of these criterion texts must report `scope-base` once, as the same text with `<dispatch-base>` does today:
+   - `git diff --name-only <dispatch base> HEAD` lists only claimed paths.
+   - `git diff --name-only <dispatch base>..HEAD` lists only claimed paths.
+   - `git diff --name-only $base HEAD` and `git diff --name-only <dispatch base> HEAD` list claimed paths.
+
+   A criterion that pairs any of them with `git status` in the same criterion stays silent. Real cards with the spaced form: criterion 5 of `stage-cards/329-failure-cap-counts-a-stage-once.md`, and `templates/fixer-prompt.md` and `docs/dispatch-contract.md` write the placeholder this way.
+2. A word inside a code span is not a bare path (the Constraint on the `inputs` row and the Objective's "stays silent on the good forms"). The bare-path reading in `path_tokens` (from line 501) splits the item on whitespace without regard to code spans. An Inputs item that starts with a code span of several words, such as one beginning `scripts/proposals.sh show` inside single backticks, is read as the bare path `scripts/proposals.sh` with a stray opening backtick and reported missing although the file exists. Required: the bare reading covers only words outside code spans and ends at the first code span; the backtick reader keeps reading a single-backtick span that is wholly a path, as now. `path_token`, `criterion_items` and `inline_code_spans` return what they return today. Strict lint of `stage-cards/232-oracle-and-card-review-guidance.md`, `stage-cards/233-escalations-and-yolo-guidance.md` and `stage-cards/234-verifier-prompt-wording.md` prints OK again, as it does on the dispatch base. A fixture item `- src/present.txt add and its options.` with the first three words in one single-backtick span reports nothing when `src/present.txt` exists.
+
+The verifier's reproduction is kept at `state/uat/375-card-lint-checks/attempt-1/repro.py` with its output in `repro.log` beside it; it takes the repository root and a scratch fixture repository. Its three FOLLOW-UP notes (a reading inside a command substitution, a bare list that wraps onto a second line, and `sh -c` with a quoted script) failed no entry and are outside this attempt.
+
+Both seats run all 12 Checks again, one at a time. The independent verifier repeats both reproductions with fresh fixtures, tries at least two further members of each class, lints cards 232, 233, 234 and 329 on the dispatch base and on the candidate, and confirms that the diff against the dispatch base still touches only the claimed paths.
