@@ -12,7 +12,6 @@
 - **Proposal:** P-20261127-4625
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 363-preserved-work-and-candidate-leaks
 - **Worker effort:** high
 - **Verifier effort:** high
 - **Verifier panel:** false
@@ -98,7 +97,7 @@ The worker and the verifier run all nine Checks from the checkout root, one at a
 
 - **Test file:** `scripts/unwatched-fleet-escalates-contract-smoke.sh`
 - **Assertions digest:** `sha256:df639460ca9b6759d758e5932125f52ae2238cb6bbf513608b9c18944b0c6c96`
-- **Oracle proof:** At `5994a536`, without card 363, Check 1 exits 1. First failure, `raised: a lapsed owner and queued work: 0 fleet-unwatched escalations written, not 1`. The other eight cases for new behaviour are red too, each at its first missing piece. `quiet` is a control and passes on the base. All ten pass on a disposable stand-in, on the host (`sb390.log`) and in the Codex workspace sandbox (`sb-standin.log`). Twenty-six altered stand-ins each turned their named case red, every row of the table and the controls among them (`mut390.log`). Seventeen existing smokes that read the picture, write escalations or run `main` gave the same exit on the base and on the stand-in (`regbase.log`, `reg390.log`). `budget-fail-closed-smoke.sh` exits 1 on both with the same first failure and is not a Check. The logs are author scratch, not committed.
+- **Oracle proof:** At `5994a536`, and again at `b5ac7700`, where card 363 has landed, Check 1 exits 1. First failure, `raised: a lapsed owner and queued work: 0 fleet-unwatched escalations written, not 1`. The other eight cases for new behaviour are red too, each at its first missing piece. `quiet` is a control and passes on the base. All ten pass on a disposable stand-in, on the host (`sb390.log`) and in the Codex workspace sandbox (`sb-standin.log`). Twenty-six altered stand-ins each turned their named case red, every row of the table and the controls among them (`mut390.log`). Seventeen existing smokes that read the picture, write escalations or run `main` gave the same exit on the base and on the stand-in (`regbase.log`, `reg390.log`). `budget-fail-closed-smoke.sh` exits 1 on both with the same first failure and is not a Check. The logs are author scratch, not committed.
 - **Residual risk:** The check looks at the lease, not the chat: a master whose session has died is missed until its lease ends, at most 48 hours. A signal that comes and goes changes the digest each time, so an acknowledgement without a new master can be followed by another escalation. Each read inside the picture already has its own 60 second limit, but the whole has none, and a slow picture delays the end of the fire.
 - **Preparation receipt:** Harness card. Seats checked, every reader of pending escalations searched for, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
