@@ -21,7 +21,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Astra 6.3 because the change joins the controller, the claim record and the tick's idle path, and its failure modes are races between them; a cheaper tier has the test to follow but not the judgement on what else may start. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
-- **Open decisions:** none
+- **Open decisions:** While one repair waits, may it hold back pipeline tails and stacked starts, for up to 24 hours, with its repair claim extended to its deadline? Recommended: yes to all three. The choices and their costs are under Operator decision.
 - **Cold read:** pending, parent
 
 ## Surfacing concern
@@ -67,6 +67,16 @@ Do not read anything else unless you need to; keep your context lean.
 | Repo paused, or held by a budget gate | Kept |
 | Idle, and every check passes | Armed. A later fire starts the verifier through its usual gates |
 | Deadline passed, claim lost or held by another session, a digest differs, or any check of `reassess` fails | Dropped: the request is removed, the stage is untouched, and an escalation and a tick-log line give the reason. The queue goes on |
+
+## Operator decision
+
+The proposal asks for a handoff at the next idle slot. These three limits are the author's. The frozen test follows the recommended column.
+
+| Limit | Recommended, and its cost | Alternative, and its cost |
+| --- | --- | --- |
+| What stands still | No tail and no stacked start begins while a request waits. The running work goes on, and the queue is serial until it ends. The repair is then armed before the next card. A paused repo starts nothing with or without a request | Hold back only the stage and its dependants. No overlap is lost, but a chain of tails can keep the repo busy until the request expires, which is the fault this card is for |
+| Longest wait | 24 hours, so one request covers a night. A request nobody attends can cost overlap for that long at most | 4 hours. Less overlap at risk, but a long stage or a pause overnight outlasts it and the chat must ask again |
+| Repair claim | Extended to the deadline. No other chat can take the repair until then unless the owner releases it | Not extended, and the request lapses with the claim after its usual half hour. The claim frees itself sooner, but the chat must renew it, which is the watching this card removes |
 
 ## Constraints
 
@@ -119,7 +129,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 - **Test file:** `scripts/reassessment-waits-for-idle-contract-smoke.sh`
 - **Assertions digest:** `sha256:81ae45b512ad1a1964d7927f68fc16c43977a081043caa22280a5c89a3760d8a`
 - **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites. First failing assertion: `waits: a ready repair could not be left waiting`. All ten cases are red there. They pass on a disposable stand-in. 22 altered stand-ins each turned their named case red. Neighbouring smokes are compared between base and stand-in before queueing. Logs are author scratch, not committed.
-- **Residual risk:** The agents are stand-ins, and the other stage is ended by retiring it in the state file, not by landing it. While a repair waits, the queue behind the running stage is held, for at most the request's own deadline. A chat that ends without releasing its claim leaves the request to be armed or to expire.
+- **Residual risk:** The agents are stand-ins, and the other stage is ended by retiring it in the state file, not by landing it. While a repair waits, no pipeline tail or stacked card overlaps the running stage, for at most the request's own deadline. A chat that ends without releasing its claim leaves the request to be armed or to expire.
 - **Preparation receipt:** Harness card. Seats checked, the readers of the repair claim and both callers that start a tail closed over, base red and stand-in green recorded. Usage recorded by the parent.
 
 ## Out of scope
