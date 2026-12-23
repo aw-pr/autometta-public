@@ -7,8 +7,8 @@ description: >-
   assertion on the card. Use whenever a card's Contract test section is about to be filled,
   or the operator says "write the contract test", "freeze the oracle",
   "digest for card NN", "assertions for this card", or asks why a card has
-  no digest. Orchestrator seat only: the worker never authors or edits the
-  frozen block. Not for interviewing or reviewing the whole card
+  no digest. Orchestrator seat only: the worker never authors or edits its
+  own card's frozen block. Not for interviewing or reviewing the whole card
   (autometta-card-review) or planning a batch (autometta-run-design).
 ---
 
@@ -169,11 +169,12 @@ exemption for a card with executable acceptance.
    guards, and confirm that the case goes red there. The base red alone
    cannot establish this.
 
-6. **Scale positive proof to the recorded risk.** Base red and assertion review
-   are the default proof. When the card names a risk that needs a positive
-   control, use the smallest passing fixture that addresses it and record its
-   result. If the operator accepts a bounded attempt before
-   complete proof, record the exact coverage exception and remaining evidence
+6. **Prove each case can pass.** Every frozen case must have passed once
+   against a positive control before recording its digest. Use the smallest
+   passing fixture and record its result, whether a stub, a throwaway
+   conforming build or a stub of a missing prerequisite. A red on the base
+   does not show that a case can pass. If the operator accepts a bounded attempt
+   before complete proof, record the exact coverage exception and remaining evidence
    gate. Preserve useful scratch results; never discard the only evidence or
    imply that a reference passed when it did not. Keep reference behaviour out
    of the dispatch baseline unless it is deliberately delivered as a separate
@@ -213,6 +214,9 @@ the production range, and retain the behavioural assertions across later tuning.
 
 ## Browser cases
 
+- For a test that intercepts a route, call
+  `page.unrouteAll({ behavior: 'ignoreErrors' })` before the case ends, because
+  a late prefetch can reach a closed page.
 - Register listeners and response waits before the navigation, reload or
   click that triggers the event. A listener registered afterwards can miss
   hydration.
@@ -315,8 +319,13 @@ also has implementation defects, account for each before independent acceptance.
 
 ## Superseding frozen assertions
 
-- The orchestrator supersedes assertions before queueing the new card. A
-  worker never edits the frozen block.
+- The orchestrator decides which assertions are superseded before queueing
+  the new card. A worker never edits its own card's frozen block. The worker
+  may edit an earlier card's frozen block only under an amendment the new card
+  names, identifying the earlier card, its test and the old digest, with every
+  assertion that moves listed with its old and new expectation and no others
+  permitted to move. The new card freezes an `owners` case that checks the new
+  digest, and the verifier compares the diff with the amendment's list.
 - Quote the operator's written words naming the new behaviour on the new
   card. Those words constitute approval and cover only the assertions that
   the new behaviour contradicts.
@@ -331,7 +340,8 @@ also has implementation defects, account for each before independent acceptance.
   its own old digest.
 - Change only the assertions that move in the earlier test. Record the date,
   reason, new card and old and new digests in an amendment on the earlier card.
-- The amended test stays red until the new card lands. Declare it as a red
+- If the orchestrator amends the test before queueing, the amended test stays
+  red until the new card lands. Declare it as a red
   Check on that card and do not include it as a green Check on any other card.
 
 ## Done when
@@ -339,6 +349,8 @@ also has implementation defects, account for each before independent acceptance.
 - Every criterion and constraint maps to a frozen assertion or an explicitly
   authorised supplemental evidence gate with a seat and command.
 - The test fails on the base at a named assertion for the card's reason.
+- Every frozen case has passed once against a positive control, or an
+  authorised coverage exception names the cases that have not.
 - Each real-script fixture case has a recorded reachability witness.
 - Test, digest and Oracle proof are on the card, in one commit with the
   test.

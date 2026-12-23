@@ -40,8 +40,9 @@ choice; record it as a risk or deliverable, not as an endless readiness blocker.
 ## Preparation must earn its cost
 
 The default is strict lint, one frozen case per criterion and testable
-constraint, a recorded base red and digest, and one independent cross-family
-cold read. Honour an authorised pairing exception and record it on the card.
+constraint, a recorded base red, a positive control for every frozen case and
+digest, and one independent cross-family cold read. Honour an authorised pairing
+exception and record it on the card.
 A larger test, reference implementation, code map or conventions survey
 needs a named risk on the card first.
 
@@ -144,7 +145,7 @@ rehearsal in [2. The oracle](#2-the-oracle) and the default cold read in
 Apply the corresponding completion checks when those steps run.
 
 Every card still requires strict lint (`card-lint.sh --strict`), `card-test`,
-base-red proof and the oracle's negative-case cross-check.
+base-red proof, a positive control and the oracle's negative-case cross-check.
 
 Prepare each batch in a fresh chat. Every card carries a preparation receipt
 naming the steps that ran.
@@ -353,6 +354,9 @@ first.
 
 If the card earns a contract test, run `autometta-oracle` now; the answers
 above are its input.
+
+A frozen case with no positive control, including one waiting until a
+prerequisite lands, is an open decision for the operator, never a note.
 
 For browser, timed or reference-build cases, check the card against
 `Browser cases`, `Timed cases` and `Reference builds` in `autometta-oracle`.

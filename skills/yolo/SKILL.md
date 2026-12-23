@@ -251,6 +251,14 @@ without spending an implementation attempt.
 - **Keep restored trees separate.** Put a restored source or executable
   snapshot outside the subscriber checkout, every run worktree and `state/`,
   which run worktrees link to. Record its location in the run log.
+- **Rehearse cutover merges.** For a build clone whose branch will later merge
+  into a live branch, rehearse the merge after each landing and once more just
+  before the cutover, because the live branch can move after the last landing.
+  Fetch the live branch, check it out in a detached throwaway worktree and
+  merge the build branch into it with `git merge --no-commit --no-ff <build-branch>`.
+  With `--no-commit` alone a fast-forward is still possible. Report any
+  conflict to the operator then, naming the files. Never resolve or commit
+  the rehearsal merge, move a live branch or push under this authority.
 - **Park and move on.** Parking leaves the stage as it stands, preserves its
   work, and writes the decision the operator must make with your
   recommendation. A parked stage costs the morning one answer; a wrong repair

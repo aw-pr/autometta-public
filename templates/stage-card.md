@@ -200,7 +200,7 @@ Required for any stage with executable acceptance (see the autometta-oracle skil
 - **Test file:** <<contract-test-path-or-None>>
 - **Assertions digest:** <<sha256-of-frozen-block-or-None>>
 <!--
-Oracle proof records the assertion that fails on the base and why. Add positive proof if a named risk on the card calls for it. -->
+Oracle proof records the assertion that fails on the base and why. Name the positive control for every frozen case. -->
 - **Oracle proof:** <<base-assertion-and-observed-failure>>
 
 ## Out of scope
