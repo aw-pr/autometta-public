@@ -11,7 +11,7 @@
 # network or provider.
 #
 # Usage: verifier-evidence-per-dispatch-contract-smoke.sh [case ...]
-#   cases: archive panel not_started blocked report rewritten kept unwritable template
+#   cases: archive panel not_started blocked report rewritten failing kept unwritable template
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 scratch="$(mktemp -d)"
@@ -28,9 +28,10 @@ export AUTOMETTA_CODEX_MODE=subscription AUTOMETTA_CLAUDE_MODE=subscription AUTO
 export AUTOMETTA_RESERVE_GATED=1 AUTOMETTA_IGNORE_RESERVE=1 AUTOMETTA_IGNORE_PACE=1 AUTOMETTA_PANEL_POLL_INTERVAL=1
 unset AUTOMETTA_DRY_RUN AUTOMETTA_VERIFIER_PANEL AUTOMETTA_DISPATCH_LESSONS
 mkdir -p "$HOME" "$TMPDIR" "$AUTOMETTA_HOME/log" "$AUTOMETTA_HOME/subscribers" "$AUTOMETTA_ESCALATIONS" "$scratch/bin"
-# The agent stand-in only says that it was started.
-export STARTS="$scratch/starts"
-printf '#!/bin/sh\nprintf "started\\n" >>"$STARTS"\n' >"$scratch/bin/op-fetch"
+# The agent stand-in says that it was started and, where a case gives it an
+# answer, writes that answer to the file the classifier is asked for.
+export STARTS="$scratch/starts" ANSWER="" ANSWER_TO=""
+printf '#!/bin/sh\nprintf "started\\n" >>"$STARTS"\n[ -z "$ANSWER" ] || printf "%%s\\n" "$ANSWER" >"$ANSWER_TO"\n' >"$scratch/bin/op-fetch"
 printf '#!/bin/sh\nexit 0\n' | tee "$scratch/bin/codex" >"$scratch/bin/claude"
 chmod +x "$scratch"/bin/*
 export PATH="$scratch/bin:$PATH"
@@ -117,12 +118,18 @@ case_archive() {
   mkdir -p "$evidence"
   start
   [[ "$(ls -A "$archive" | sort | tr '\n' ' ')" == '1 2 ' ]] || die "a dispatch that left no evidence was archived: $(ls -A "$archive" | tr '\n' ' ')"
-  # A number is never used twice, whatever has been cleared away.
+  # The next number follows the highest one there, so no archive that is still
+  # there is ever written to. Removing the highest frees its number.
   rm -rf "$archive/1"
   leave fourth
   start
   holds "$archive/2" second "after archive 1 was removed"
   holds "$archive/3" fourth "after archive 1 was removed"
+  rm -rf "$archive/3"
+  leave fifth
+  start
+  holds "$archive/2" second "after the highest archive was removed"
+  holds "$archive/3" fifth "after the highest archive was removed"
 }
 
 case_panel() {
@@ -154,6 +161,21 @@ case_not_started() {
   "$root/scripts/spawn-verifier.sh" --classify "$card" "$repo" "$repo" "state/verifiers/$id.json" '[]' >/dev/null 2>&1 || true
   [[ -s "$STARTS" ]] || die "setup: the classifier did not start"
   holds "$evidence" first "after a classification"
+  # The three refusals of a single dispatch, and a dry run of a panel.
+  refused() {
+    rc=0; "$root/scripts/spawn-verifier.sh" "$card" "$repo" >"$scratch/refused.log" 2>&1 || rc=$?
+    (( rc != 0 )) && grep -qF "$2" "$scratch/refused.log" || die "setup: $1 did not refuse the dispatch (exit $rc): $(tail -n 1 "$scratch/refused.log")"
+    holds "$evidence" first "after $1 refused the dispatch"
+  }
+  sed 's/^- \*\*Test file:\*\* None$/- **Test file:** `missing-contract.sh`/' "$card" >"$scratch/card"
+  cp "$card" "$scratch/card.first"; cp "$scratch/card" "$card"
+  refused 'the contract check' 'required contract check failed'
+  cp "$scratch/card.first" "$card"
+  AUTOMETTA_CLAUDE_MODE_VERIFIER=api OP_REF_ANTHROPIC_API_KEY='' refused 'the route' verifier-route-refused
+  sed 's/^## Acceptance criteria$/- **Verifier panel:** true\n\n&/' "$scratch/card.first" >"$card"
+  AUTOMETTA_DRY_RUN=1 "$root/scripts/spawn-verifier.sh" "$card" "$repo" >"$scratch/dry.log" 2>&1 || die "setup: the panel's dry run failed: $(tail -n 1 "$scratch/dry.log")"
+  grep -q '^panel-2:' "$scratch/dry.log" || die "setup: the dry run was not a panel's"
+  holds "$evidence" first "after a panel's dry run"
   [[ ! -e "$archive" ]] || die "a call that starts no verifier made an archive"
 }
 
@@ -207,6 +229,18 @@ case_rewritten() {
   cmp -s "$scratch/written.json" "$evidence/verifier-report.json" || die "the copy is not the report as the verifier wrote it"
   holds "$evidence" first "beside the report"
 }
+# A FAIL that names no failure class is asked for one, and the answer is merged
+# into the report. The copy is the report as it came in.
+case_failing() {
+  fixture
+  report '{criteria:[{id:1,name:"work",verdict:"FAIL",evidence:"check.sh: exit 1"}],overall:"FAIL"}'
+  printf 'the verifier ran\n' >"$repo/state/logs/$id-verifier.log"
+  ANSWER='{"criteria":[{"id":1,"failure_class":"implementation","defect_class":"wrong output","breaks":"criterion 1"}]}'
+  ANSWER_TO="$repo/state/verifiers/$id-classify.json"
+  consume
+  [[ "$(jq -r '.criteria[0].failure_class' "$repo/state/verifiers/$id.json")" == implementation ]] || die "setup: no failure class was added: $(tail -n 1 "$scratch/tick.log")"
+  cmp -s "$scratch/written.json" "$evidence/verifier-report.json" || die "the copy of a FAIL is not the report as it came in, before failure classes were added"
+}
 # A paused repo reads one report twice. The first copy stands.
 case_kept() {
   fixture
@@ -236,7 +270,6 @@ text = open(sys.argv[1]).read()
 above = re.search(r"<!--((?:(?!<!--).)*?)-->\s*\n## Checks\n", text, re.S)
 if not above:
     sys.exit("no comment stands directly above Checks")
-paragraphs = [" ".join(p.split()) for p in re.split(r"\n\s*\n|(?<=[.])\n", above[1])]
 flat = " ".join(above[1].split())
 for want in ("discover", "state/uat/", "maintained test", "testpaths"):
     if want not in flat:
@@ -244,7 +277,7 @@ for want in ("discover", "state/uat/", "maintained test", "testpaths"):
 PY
 }
 
-selected=("$@"); (( $# )) || selected=(archive panel not_started blocked report rewritten kept unwritable template)
+selected=("$@"); (( $# )) || selected=(archive panel not_started blocked report rewritten failing kept unwritable template)
 reasons=()
 for case_name in "${selected[@]}"; do
   declare -F "case_$case_name" >/dev/null || fail "no such case: $case_name"

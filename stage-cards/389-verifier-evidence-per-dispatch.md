@@ -33,7 +33,7 @@
 
 ## Objective
 
-What a verifier leaves behind, its report included, survives every later dispatch of the stage, and no suite collects it by accident.
+What a verifier leaves behind, its report included, survives every later dispatch of the stage, and no suite collects it by accident. Keeping it is best effort, because verification never waits on it. If a move or a copy fails, the log says so and the dispatch and the verdict go ahead. The next verifier can then start in the old files, and its report can go uncopied.
 
 ## Inputs (read these in your own context)
 
@@ -58,8 +58,10 @@ Read only: `stage-cards/265-verifier-writes-card-named-evidence.md` (decisions 2
 | --- | --- |
 | A verifier or a panel is about to start and the directory holds anything, hidden files included | The whole directory moves to `verifier-archive/<n>/`. The next verifier starts with none of it. |
 | The directory is missing or empty | Nothing moves and no archive is made |
-| Which `<n>` | One more than the highest number there, starting at 1, so that a number is not reused after an archive is cleared |
-| A dry run, `--classify`, or a dispatch refused by the template check, the contract check or the route | Nothing moves. For a panel, whose own checks run after the hand-over, the move may come first. |
+| Which `<n>` | One more than the highest number there, starting at 1, so nothing that is still there is written to. Gaps are not filled. If the highest archive is removed by hand, its number is used again; keep no counter. |
+| A dry run of a single verifier or a panel, or `--classify` | Nothing moves |
+| A single dispatch refused by the template check, the contract check or the route | Nothing moves |
+| A panel that its own script refuses after the hand-over, or a local Codex model that fails its preflight | The move may already have been made |
 | The move fails | The files stay, one log line names the stage and `verifier-archive`, and the verifier starts |
 
 ### Report
@@ -97,17 +99,17 @@ The report is copied whole, not only `additional_findings`. An SDK seat also put
 
 The worker and the verifier run all eleven Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **Evidence survives the next dispatch (P-20261220-8c2f).** `archive` and `panel`: each dispatch's files are found whole in an archive of their own, and the next verifier starts without them. `not_started` and `blocked`: the rest of the archive table.
-2. **The report is kept with it (P-20261220-8c2f).** `report`, `rewritten`, `kept` and `unwritable`: the report table, for a seat that wrote no files among others.
+1. **Evidence survives the next dispatch (P-20261220-8c2f).** `archive` and `panel`: each dispatch's files are found whole in an archive of their own, and the next verifier starts without them. `not_started` and `blocked`: the rest of the archive table. No case runs its row for late refusals, where either result is accepted.
+2. **The report is kept with it (P-20261220-8c2f).** `report`, `rewritten`, `failing`, `kept` and `unwritable`: the report table, for a seat that wrote no files among others.
 3. **Retained evidence stays out of discovery (P-20261115-b3cd).** `template` finds the rule in the comment directly above `## Checks`. The verifier reads it for the three points in Deliverable 3.
-4. **Nothing else moves.** Checks 2 to 11 are green. The verifier reads the diff and confirms that the archive step stands after the dry-run exit and the template, contract and route refusals on the single path, that the copy stands before `collect_missing_failure_classes`, and that Deliverable 4 says what the code does.
+4. **Nothing else moves.** Checks 2 to 11 are green. The verifier reads the diff and confirms three things. On the single path the archive step stands after the whole of `prepare_verifier_route`, whose other refusals (a transport that fails closed, a Codex home that does not validate, no `op-fetch`) no case causes. The copy stands before every statement in `consume_verifier_artefact` that can rewrite the report. Deliverable 4 says what the code does.
 5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work. Only the files in Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/verifier-evidence-per-dispatch-contract-smoke.sh`
-- **Assertions digest:** `sha256:b4440661aa63d208e6305f776dd3fc6d7e6d77a8f0fbf2d9d910ef1a88659226`
-- **Oracle proof:** At `dd62d7bc` Check 1 exits 1. First failure, `archive: after a second dispatch: state/uat/20-check/verifier-archive/1/run.log does not hold 'first'`. `panel`, `blocked`, `report`, `rewritten`, `kept`, `unwritable` and `template` are red too, each at its first missing piece. `not_started` is a control and passes on the base. All nine pass on a disposable stand-in on top of a stand-in of card 388, on the host and in the Codex sandbox (`sb389.log`). Twenty-six altered stand-ins each turned their named case red (`mut389.log`). On a stand-in of this card and card 397 together, 88 existing smokes that dispatch a verifier or settle a verdict exit 0 (`regU.log`, `regV.log`, `regW.log`). `budget-fail-closed`, `card-check-contract`, `commit-run-summary-contract`, `dependency-graph` and `panel-receipts-contract` exit 1 there and on the base with the same first failure, and are not Checks (`regbase.log`). The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:c71a83668786a1afe9db7b9b518e1ec2183f240536f95094ad677b8378ffc144`
+- **Oracle proof:** At `dd62d7bc` Check 1 exits 1. First failure, `archive: after a second dispatch: state/uat/20-check/verifier-archive/1/run.log does not hold 'first'`. `panel`, `blocked`, `report`, `rewritten`, `failing`, `kept`, `unwritable` and `template` are red too, each at its first missing piece. `not_started` is a control and passes on the base. All ten pass on a disposable stand-in on top of a stand-in of card 388, on the host and in the Codex sandbox (`sb389.log`). Thirty-two altered stand-ins each turned their named case red (`mut389.log`). On a stand-in of this card and card 397 together, 88 existing smokes that dispatch a verifier or settle a verdict exit 0 (`regU.log`, `regV.log`, `regW.log`); the seven nearest the final stand-in's last change, a panel's dry run, were run again (`reg389b.log`). `budget-fail-closed`, `card-check-contract`, `commit-run-summary-contract`, `dependency-graph` and `panel-receipts-contract` exit 1 there and on the base with the same first failure, and are not Checks (`regbase.log`). The logs are author scratch, not committed.
 - **Residual risk:** A report's citations name `verifier/`, so after the next dispatch the files they mean are in the highest archive made since. A process that a killed verifier left running can still write to the path after the move. If the move itself fails, the next report is not copied either, because an older copy stands in its place; the log says why. Archives are not pruned.
 - **Preparation receipt:** Harness card. Seats checked, every reader and writer of the directory searched for, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
