@@ -12,7 +12,7 @@
 - **Proposal:** P-20261223-19a6
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 425-measured-basis
+- **Depends on:** 418-digest-pins, 425-measured-basis
 - **Scope:** scripts/card-lint.sh, scripts/install-homebrew-local.sh, scripts/smokes-keep-their-mode-contract-smoke.sh, scripts/cap-and-hold-verbs-contract-smoke.sh, scripts/card-review-claims-scope-and-replay-contract-smoke.sh, scripts/card-review-interview-guidance-contract-smoke.sh, scripts/card-test-group-teardown-contract-smoke.sh, scripts/card-test-phase-and-tmux-gap-contract-smoke.sh, scripts/card-test-replays-criterion-commands-contract-smoke.sh, scripts/failed-add-does-not-complete-a-stage-contract-smoke.sh, scripts/fixer-collection-refusal-reason-contract-smoke.sh, scripts/ignored-build-output-is-not-a-deliverable-contract-smoke.sh, scripts/landing-leaves-no-maintenance-lock-contract-smoke.sh, scripts/overtaken-smokes-contract-smoke.sh, scripts/referee-missing-ruling-reason-contract-smoke.sh, scripts/small-truth-ups-contract-smoke.sh, scripts/verify-collected-fix-contract-smoke.sh
 - **Worker effort:** medium
 - **Verifier effort:** high
@@ -61,7 +61,7 @@ This adds a refusal to a gate, which is the operator's to grant.
 ## Constraints
 
 - A test file elsewhere, or with another name, may have any mode. A card without a test file, with an earlier date or with no date is unaffected: card 224's frozen lint fixture has a smoke without the bit, on an undated card, and must still pass.
-- `scripts/verifier-host-access-contract-smoke.sh`, the fifteenth, is left alone: card 413 in the other build clone claims it.
+- `scripts/verifier-host-access-contract-smoke.sh`, the fifteenth, is left alone: card 413 in the other build clone claims it, and does not mention its mode.
 - British English, no em dashes, and none of the words delve, leverage, seamless, robust.
 
 ## Checks
@@ -77,6 +77,7 @@ This adds a refusal to a gate, which is the operator's to grant.
 - green: bash scripts/declared-seat-gaps-contract-smoke.sh
 - green: bash scripts/card-test-contract-smoke.sh
 - red/green after 425-measured-basis: bash scripts/measured-basis-contract-smoke.sh advisory
+- red/green after 418-digest-pins: bash scripts/digest-pins-contract-smoke.sh
 
 ## Acceptance criteria
 
@@ -85,15 +86,15 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 1. **The modes are set (P-20261223-19a6).** `bits`. The verifier runs `git diff --summary <dispatch-base-sha>` and finds fourteen lines `mode change 100644 => 100755` and no other mode change.
 2. **An install changes no mode.** `installer_leaves_modes`, on a copied tree with a stand-in for `brew`.
 3. **Lint refuses a smoke without the bit and says how to repair it.** `lint_refuses`.
-4. **It refuses nothing else.** `lint_silent` and Checks 4 to 11.
+4. **It refuses nothing else.** `lint_silent` and Checks 4 to 12.
 5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work, new files included. Only files under Scope changed, and the fourteen smokes by mode alone. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/smokes-keep-their-mode-contract-smoke.sh`
 - **Assertions digest:** `sha256:e40c3b7d6779c3fe40643c41756354a9d49c0e6284f56cbcb0613410ea05809c`
-- **Oracle proof:** Red was proved on `7c1cc006`, without the prerequisite card 425: Check 1 exits 1 with `bits: cap-and-hold-verbs-contract-smoke.sh is not executable`. `installer_leaves_modes` fails with sixteen changed modes and `lint_refuses` with `exit 0, findings []`. `lint_silent` is a control and passes on the base. All four pass on a disposable stand-in built on card 425's, on the host and in the Codex worker sandbox. Ten altered stand-ins each turned their named case red, among them a smoke left out, a narrower `chmod`, a finding on an older or undated card and a refusal for a test outside `scripts/` (`mut429.log`). The 47 existing smokes run on a stand-in that holds this card and the later cards of its chain have the same exit there as on the base (`regall.log`): all 0 except `scripts/card-check-contract-smoke.sh`, `scripts/shared-preflight-contract-smoke.sh` and `scripts/verifier-host-access-contract-smoke.sh`, which exit 1 on both and are not Checks. Two frozen fixtures, of cards 224 and 301, went red there on an earlier form of card 429's lint finding, and pass now that it applies to dated cards only. The logs and the stand-in are author scratch, not committed.
-- **Residual risk:** A smoke that is not a card's named test file is not looked at. Until card 413 commits the fifteenth bit, that file keeps mode 100644, which nothing depends on.
+- **Oracle proof:** Red was proved on `7c1cc006`, without the prerequisite card 425: Check 1 exits 1 with `bits: cap-and-hold-verbs-contract-smoke.sh is not executable`. `installer_leaves_modes` fails with sixteen changed modes and `lint_refuses` with `exit 0, findings []`. `lint_silent` is a control and passes on the base. All four pass on a disposable stand-in built on card 425's, on the host and in the Codex worker sandbox. Ten altered stand-ins each turned their named case red, among them a smoke left out, a narrower `chmod`, a finding on an older or undated card and a refusal for a test outside `scripts/` (`mut429.log`). The 47 existing smokes run on a stand-in that holds this card and the later cards of its chain have the same exit there as on the base (`regall.log`): all 0 except `scripts/card-check-contract-smoke.sh`, `scripts/shared-preflight-contract-smoke.sh` and `scripts/verifier-host-access-contract-smoke.sh`, which exit 1 on both and are not Checks. Two frozen fixtures, of cards 224 and 301, went red there on an earlier form of card 429's lint finding, and pass now that it applies to dated cards only. `scripts/check-contract-test-gate.sh` accepts the fourteen mode changes in all three of its forms. Card 418's test was not run with this change: the parent runs it on the base that holds both. The logs and the stand-in are author scratch, not committed.
+- **Residual risk:** A smoke that is not a card's named test file is not looked at. The fifteenth smoke keeps mode 100644 until a later card sets it. Nothing depends on that.
 - **Preparation receipt:** Harness card. Seats checked: no Check needs the process table, the network or a browser. Callers of the installer and fixtures that lint a card with a test file searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. The parent re-proves on the base that holds card 425. Usage recorded by the parent.
 
 ## Out of scope
