@@ -23,7 +23,7 @@
 - **Scope:** scripts/tick.sh, docs/tick-loop.md, scripts/automatic-retry-after-reap-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 at medium effort for one condition, one time bound and two sentences. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `0aa49ec1`; findings folded in at the commit titled "card(408): fold in the cold read": the rule that no second pin is made is limited to a reaped worktree, "started" is the stage's `started_at` and bounds errors and tool calls alike, `clean` now asserts the log line, the failure count and the start, and `api_errors` covers a predecessor's tool call and an unreadable start.
 
 ## Surfacing concern
 
@@ -50,13 +50,13 @@ Do not read anything else unless you need to; keep your context lean.
 ## Deliverables
 
 1. `scripts/tick.sh`, `auto_retry_dead_workers`: when the stage's run worktree does not exist, go on to the requeue without preserving. When it does exist, preserve first, and stop there if that fails, as today.
-2. `scripts/tick.sh`, the API-error stall rule: count only errors written since the current worker started, inside the same window. An unreadable start leaves the window as it is.
+2. `scripts/tick.sh`, the API-error stall rule: read only transcript rows, errors and tool calls alike, stamped at or after the stage's `started_at`, inside the same window. An unreadable `started_at` leaves the window as it is.
 3. `docs/tick-loop.md`: "Automatic retry" says what happens once the worktree has been reaped, and "Worker stall" says whose errors count.
 
 ## Constraints
 
 - The requeue stays `requeue-stage.sh --keep-budget`, without `--discard`. It refuses when the run branch holds commits that no other ref keeps, and the stage then stays stalled.
-- The pinned commit and its `wip/` branch do not change, no second pin is made, and the retry's log line names the pinned commit, or says there is none.
+- When the worktree has been reaped, the pinned commit and its `wip/` branch do not change and no second pin is made. A standing worktree is preserved as today, which can add one. The retry's log line names the pinned commit, or says there is none.
 - Every other rule of the retry stands: once per stage, terminal stall markers, the card's recovery allowance, a halt, a live process, an envelope.
 - Five errors, ten minutes and no tool call remain the rule for a worker's own errors. `claude_api_error_stall_count` keeps its first three arguments, which `scripts/stall-kill-smoke.sh` uses.
 - `preserve_failed_work`, the reaper and the requeue do not change.
@@ -75,10 +75,10 @@ Do not read anything else unless you need to; keep your context lean.
 
 The worker and the verifier run all six Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **A reaped attempt is retried once (P-20261222-8ac5).** `pinned` and `clean`: one worker starts from the base, the pin and the failure count stand, and the log names the commit. `once`: a second death is not retried.
+1. **A reaped attempt is retried once (P-20261222-8ac5).** `pinned` and `clean`: one worker starts from the base and the failure count stands. `pinned`: the pin stands and the log names the commit. `clean`: nothing is pinned and the log says that there is none. `once`: a second death is not retried.
 2. **Nothing unpinned is lost, and no fault is retried.** Check 2: commits left on the run branch, and a spend kill.
 3. **A standing worktree is treated as before.** Check 3: its work is preserved before the retry, and a failure to preserve stops it.
-4. **The retry is judged on its own errors.** `api_errors`: a retried Claude worker outlives its predecessor's API errors, and is still stalled for its own.
+4. **The retry is judged on its own errors.** `api_errors`: a retried Claude worker outlives its predecessor's API errors, and is still stalled for its own, even when the worker before it left a tool call in the same transcript. An unreadable start changes nothing.
 5. **Guidance.** `docs` finds the retry sentence. The verifier reads both sentences against Deliverables 1 and 2.
 6. **Nothing else moves.** Checks 4 to 6 are green. Check 5 includes card 360's `api-error-worker-charged`. The verifier alone also runs `bash scripts/stall-kill-smoke.sh`, which exits 0: it needs the process table, which the worker's sandbox does not give.
 7. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
@@ -86,14 +86,14 @@ The worker and the verifier run all six Checks from the checkout root, one at a 
 ## Contract test
 
 - **Test file:** `scripts/automatic-retry-after-reap-contract-smoke.sh`
-- **Assertions digest:** `sha256:ce46a31592f70d3ffeebd626aa613787d393958cd8eeae88bc42baec1fe9855c`
-- **Oracle proof:** Red was proved on `5994a536`, which does not hold this card's prerequisites 363, 390 and 407. The test exits 1 there. First failure: `pinned: a pinned and reaped attempt: not retried (status stalled)`, with the tick's own line `automatic retry skipped: preservation failed (worker_envelope_missing_after_exit)`. The five cases for new behaviour are red, and the controls `held` and `standing` pass (`both408.log`). All seven pass on a disposable stand-in, on the host (`both408.log`) and in the Codex workspace sandbox (`sb-standin408.log`). Fourteen altered stand-ins each turned their named case red (`mut408.log`). Fifteen existing smokes on retries, preservation, stalls and requeues exit 0 on the stand-in; `retry-after-reap-smoke.sh`, the test of card 163, exits 1 on the base and on the stand-in and is not a Check (`regbase408.log`, `reg408.log`, `regbase408b.log`, `reg408b.log`). The logs are author scratch, not committed.
-- **Residual risk:** The spawn is a stand-in. A stage that is already stalled with a reaped worktree when this lands gets its one retry at the next fire; no enabled subscriber had one on 23 December. A requeue that refuses is tried and logged again at every fire, as before. The escalation written when the stage stalls stays pending after a retry succeeds.
+- **Assertions digest:** `sha256:9fa7b33aa980908cc2b18c080a307b1e92cee4f2fd3f388ef98139f2f050c13d`
+- **Oracle proof:** At `b5ac7700`, which holds card 363 and not cards 390 and 407, Check 1 exits 1. First failure, `pinned: a pinned and reaped attempt: not retried (status stalled)`, with the tick's own line `automatic retry skipped: preservation failed (worker_envelope_missing_after_exit)`. The five cases for new behaviour are red, and the controls `held` and `standing` pass. The author of card 363 met the same fault in card 163's test: `(a) a preserved and reaped attempt was not retried (status stalled)`. All seven pass on a disposable stand-in on that base, on the host (`both408b.log`) and in the Codex workspace sandbox (`sb408b.log`). Eighteen altered stand-ins each turned their named case red (`mut408b.log`). At `5994a536` fifteen existing smokes on retries, preservation, stalls and requeues exit 0 on the stand-in; `retry-after-reap-smoke.sh`, the test of card 163, exits 1 on the base and on the stand-in and is not a Check (`regbase408.log`, `reg408.log`, `regbase408b.log`, `reg408b.log`). The logs are author scratch, not committed.
+- **Residual risk:** An error stamped in the very second of the new start counts as the new worker's. The spawn is a stand-in. A stage that is already stalled with a reaped worktree when this lands gets its one retry at the next fire; no enabled subscriber had one on 23 December. A requeue that refuses is tried and logged again at every fire, as before. The escalation written when the stage stalls stays pending after a retry succeeds.
 - **Preparation receipt:** Harness card. The skip was reproduced with whole fires and the real reaper before the test was frozen. Base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 
 ## Out of scope
 
-`scripts/retry-after-reap-smoke.sh`, the frozen test of card 163. It is red before and after this card, because it expects a kill record of another shape than the one card 360 landed. Retiring it needs the operator's word.
+`scripts/retry-after-reap-smoke.sh`, the frozen test of card 163. It is red before and after this card, because it expects a kill record of another shape than the one card 360 landed. The operator approved retiring it on 23 December 2026, and card 435 does that.
 
 ## Budget
 

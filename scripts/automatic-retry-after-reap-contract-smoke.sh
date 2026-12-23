@@ -133,6 +133,8 @@ case_clean() {
   fire
   retried "a clean and reaped attempt"
   [[ "$(pins)" == 0 ]] || die "the retry pinned a clean attempt"
+  grep 'automatic retry 1' "$log_file" | grep -q 'preserved commit none' || die "the retry's log line does not say that no commit was kept"
+  [[ "$(jq .consecutive_failures "$repo/state/budget.json")" == 1 && "$(cat "$work/result.txt")" == seed ]] || die "the retry of a clean attempt moved the failure count or did not start from the base"
 }
 case_once() {
   new_repo once
@@ -163,11 +165,22 @@ case_api_errors() {
   second="$(row .worker_pid)"
   fire
   [[ "$(row .status)" == in_progress ]] && kill -0 "$second" 2>/dev/null || die "the retried worker was ended for its predecessor's API errors: $(row .status), $(grep -c 'api errors' "$log_file") API-error stalls"
-  # Its own errors still count.
+  # Its own errors still count, whatever the worker before it did in the same
+  # transcript, as a resumed session has it.
   sleep 1
   api_errors 0 second
+  local own; own="$(cat "$AUTOMETTA_CLAUDE_PROJECTS_DIR/${work//\//-}/second.jsonl")"
+  { jq -nc --arg ts "$(date -u -r $(( $(date +%s) - 240 )) +%Y-%m-%dT%H:%M:%SZ)" '{type:"assistant",timestamp:$ts,message:{content:[{type:"tool_use",name:"Bash"}]}}'
+    printf '%s\n' "$own"; } >"$AUTOMETTA_CLAUDE_PROJECTS_DIR/${work//\//-}/second.jsonl"
   fire
   gone "$second" && [[ "$(row .status)" == stalled ]] || die "the retried worker's own API errors no longer stall it"
+  # A start that cannot be read leaves the ten-minute window as it was.
+  new_repo unread_start "$opus"
+  second="$(live_pid)"
+  set_row ".worker_pid = $second | .started_at = \"not a time\""
+  api_errors 60 first
+  fire
+  gone "$second" && [[ "$(row .status)" == stalled ]] || die "with an unreadable start the API errors no longer stall the worker"
 }
 case_docs() {
   python3 - "$root/docs/tick-loop.md" <<'PY' || exit 1
