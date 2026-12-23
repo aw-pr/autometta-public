@@ -8,10 +8,12 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/401-contract-version-seven
-- **Source:** Weekly review, 22 December 2026.
+- **Source:** Weekly review, 22 December 2026. The bump to version 7 was put to the operator as the recommendation. On 23 December 2026 the operator wrote "okay I'll take your recomednations please", which the yolo log `20261222T1300Z-autometta-batch`, entry 55, records as "bump the contract to version 7".
 - **Proposal:** P-20261211-0522
 - **Capabilities:** orchestration
-- **Path claims:** docs/dispatch-contract.md, scripts/contract-version-seven-contract-smoke.sh
+- **Dispatch:** serial
+- **Depends on:** 363-preserved-work-and-candidate-leaks
+- **Scope:** docs/dispatch-contract.md, scripts/contract-version-seven-contract-smoke.sh
 - **Worker effort:** medium
 - **Verifier effort:** high
 - **Verifier panel:** false
@@ -19,12 +21,12 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium for three edits with fixed text. Opus 5.6 independently checks the text against what card 251 built.
-- **Open decisions:** 1. Does card 251 bump the contract version? Recommended: yes, to 7, as drafted here. Alternative: no. Version 6 stays, and one sentence under the table says that card 251 only added optional values, so the number did not move. That answer needs another frozen test.
+- **Open decisions:** none
 - **Cold read:** pending, parent
 
 ## Surfacing concern
 
-`docs/dispatch-contract.md` states version 6, from card 202. Card 251 landed on 8 December 2026 (`19fe8187`). It let a verifier record `NOT JUDGED` and `OPERATOR`, and let a card assign criteria to the operator with `Operator criteria`. The review of 11 December left the number alone as the operator's decision.
+`docs/dispatch-contract.md` states version 6, from card 202. Card 251 landed on 8 December 2026 (`19fe8187`). It let a verifier record `NOT JUDGED` and `OPERATOR`, and let a card assign criteria to the operator with `Operator criteria`. The review of 11 December left the number alone as the operator's decision, and the operator has now chosen version 7.
 
 The document's rule is: "Anything that alters what the roles owe each other, what a stage card must carry, or the set of states a stage can be in, bumps it." Card 251 adds no line that a card must carry and no stage state. It does alter what the roles owe each other: the verifier owes a new verdict, the tick owes a `NOT JUDGED` stage to the referee where the fix loop is allowed, and the operator owes a check on the criteria assigned to them. Version 2 is the precedent for bumping on an additive change.
 
@@ -60,6 +62,7 @@ Version 7 is additive. A card without an `Operator criteria` line, and a report 
 ## Constraints
 
 - The rule, rows 1 to 6 and the paragraphs on versions 2 and 3 stay as written.
+- Card 363 edits other sections of the same document. Leave its text alone.
 - No change to a schema, script, template or any other document.
 
 ## Checks
@@ -75,7 +78,7 @@ The worker and the verifier run all three Checks from the checkout root. Named c
 1. **Version 7 is stated and explained (P-20261211-0522).** `version`: the stated version and date are the last row's, the rows run from 1 without a gap, and row 7 is the text above. A later version 8 keeps the case green.
 2. **It is additive, and the document says so.** `additive` finds the paragraph and the four verdicts in `schemas/verifier.json`.
 3. **History stays.** Check 2, and Check 3 stays green.
-4. **By reading.** The verifier compares row 7 and the paragraph with card 251's Objective and `docs/verification.md`, and runs `git diff <dispatch-base-sha> HEAD` with the recorded dispatch base: `docs/dispatch-contract.md` changed only in the three places, and only claimed paths changed.
+4. **By reading.** The verifier compares row 7 and the paragraph with card 251's Objective and `docs/verification.md`, and runs `git diff <dispatch-base-sha> -- docs/dispatch-contract.md` with the recorded dispatch base: the document changed only in the three places. `git diff --name-only <dispatch-base-sha> HEAD` together with `git status --short`, new files included, lists only Scope paths and the card outside `state/`.
 
 This list is the whole of the criteria. Put anything further in `additional_findings`.
 
@@ -83,9 +86,9 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 - **Test file:** `scripts/contract-version-seven-contract-smoke.sh`
 - **Assertions digest:** `sha256:8892110fe1589f985020fe3c6766525bf3c0a7cd15d3f5d2d728536a4ad0cf7e`
-- **Oracle proof:** At `dd62d7bc`, Check 1 exits 1. First failure, `version: the document still states version 6`. `additive` fails on the missing paragraph. `history` is a control and passes on the base. All three cases pass on a disposable stand-in, on the host and in the Codex sandbox (`ct-stand401.log`). Thirteen altered copies turned their named case red (`mutants-401.log`). The logs are author scratch, not committed.
+- **Oracle proof:** Red was proved at `be8a6371`, which is `5994a536` plus card 363's card and test, without card 363's change. Check 1 exits 1. First failure, `version: the document still states version 6`. `additive` fails on the missing paragraph. `history` is a control and passes on the base. All three cases pass on a disposable stand-in, on the host and in the Codex sandbox (`ct401-si.log`). Thirteen altered copies turned their named case red (`mutants-401.log`). The logs are author scratch, not committed.
 - **Residual risk:** The section covers card 251 alone. Later cards also added optional card lines and records, such as `Requires host access` (card 354) and an operator's acceptance of a FAIL (card 366). Whether each of those should have moved the number is a separate question.
-- **Preparation receipt:** Harness card. Seats checked, readers of the version searched for in scripts, schemas, templates, skills and docs, base red and stand-in green recorded. Usage recorded by the parent.
+- **Preparation receipt:** Harness card. Seats checked, readers of the version searched for in scripts, schemas, templates, skills and docs, base red and stand-in green recorded. Six smokes that read the document keep their exit status on the stand-in (`reh401.log`). Usage recorded by the parent.
 
 ## Out of scope
 
