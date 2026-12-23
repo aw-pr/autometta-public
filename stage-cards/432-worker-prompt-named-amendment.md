@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/432-worker-prompt-named-amendment
-- **Source:** Weekly backlog, 23 December 2026. The author of card 414 put two questions to the operator. The first was whether a worker may edit an earlier card's frozen block under an amendment the new card names. The operator answered on 23 December 2026: "yes to both on 431, and run 402 and 413 as recommended". 431 was a working number for those two questions, which card 414 carries.
+- **Source:** Weekly backlog, 23 December 2026. The author of card 414 put two questions to the operator. The first was whether a worker may edit an earlier card's frozen block under an amendment the new card names. The operator answered on 23 December 2026: "yes to both on 431, and run 402 and 413 as recommended". 431 was a working number for those two questions, which card 414 carries. The two replacement sentences under Deliverables were then put to the operator, who answered on 23 December 2026: "yes to 428 and take your reconmednations". Confirming the two sentences as drafted was one of the recommendations then open.
 - **Proposal:** P-20261222-9b86, which card 414 closes for the oracle skill
 - **Capabilities:** orchestration
 - **Worker effort:** medium
@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Path claims:** templates/worker-prompt.md, scripts/worker-prompt-named-amendment-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 rewrites two short passages of a prompt against a frozen test. Opus 5.6 reads them for meaning from the other family. Both use subscription routes.
-- **Open decisions:** Held: the operator confirms the two replacement sentences before this is queued.
+- **Open decisions:** none
 - **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `3e9690a9`. It found a scope criterion that could not show which lines of an uncommitted tree changed, a miscounted sentence, a wrong step number and a test that did not reject an exception for the worker's own block, and asked about landing order. All are folded in by the commit that adds this line.
 
 ## Surfacing concern
@@ -47,7 +47,7 @@ Two passages of `templates/worker-prompt.md` change: the opening bold sentence o
 1. The bold sentence that opens the paragraph on the frozen test speaks of this card's block. The rest of that paragraph stays as it is.
 2. The hard-rule bullet, both of its sentences, says that a worker edits no frozen block except an earlier card's, and that one only where this card names the amendment. It keeps both marker names, and it still tells the worker to change the implementation or surface a blocker for its own card's test.
 
-This wording fits, at 10,996 bytes. The worker may use it or better it:
+The operator confirmed this wording. Use it as written. The file is then 10,996 bytes:
 
 > **Do not edit this card's frozen assertion block.**
 
@@ -83,7 +83,7 @@ Seat for criteria 1 to 3: worker and verifier, from the checkout root, one comma
 1. **The prompt allows a named amendment and nothing wider (P-20261222-9b86).** Check 1 exits 0. `old_rule_gone`: every sentence that forbids editing a frozen block says whose block it means. `amendment_is_named`: the hard rule opens an earlier card's block only where the card names the amendment. Baseline: both red.
 2. **The rest of the rule and the size limit hold.** Checks 2 and 3, `own_block_is_closed` and `cap_is_met`, pass before and after.
 3. **Nothing beside it is lost.** Every other green Check exits 0, card 333's among them.
-4. **It says what it means.** The verifier quotes both changed passages and confirms that neither lets a worker edit its own card's frozen block, or an earlier card's without an amendment on the card.
+4. **It says what it means.** The verifier quotes both changed passages, confirms that they are the wording under Deliverables, and confirms that neither lets a worker edit its own card's frozen block, or an earlier card's without an amendment on the card.
 5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, together with `git status --short`, new files included. Only the two claimed files changed. It then reads `git diff <dispatch-base-sha> -- templates/worker-prompt.md`, which compares the base with the working tree, and confirms that only the opening bold sentence and the hard-rule bullet differ.
 
 Criteria 4 and 5 are the whole of the verifier's own judgement. Anything further goes in `additional_findings`.
