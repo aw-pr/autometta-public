@@ -67,6 +67,7 @@ STUB
 #   votehang  vote PASS and never exit
 #   hang      never vote, never exit
 #   stubborn  as hang, with a child that ignores TERM
+#   signal    as hang, but sends TERM to the panel before anything else
 cat >"$scratch/bin/op-fetch" <<'STUB'
 #!/usr/bin/env bash
 while [[ $# -gt 0 && "$1" != -- ]]; do shift; done
@@ -85,6 +86,10 @@ else
 fi
 name="FIXTURE_$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]')"
 mode="${!name}"
+if [[ "$mode" == signal ]]; then
+  until [[ -s "$FIXTURE/pids/panel" ]]; do sleep 0.05; done
+  kill -TERM "$(cat "$FIXTURE/pids/panel")"
+fi
 echo 'Total tokens: 1000'
 python3 -c 'import os; print(os.getpgrp())' >"$FIXTURE/groups/$role"
 if [[ "$mode" != vote ]]; then
@@ -212,6 +217,15 @@ case_finished() {
   silent finished "$repo/err"
 }
 
+# The card gives a signalled panel two seconds. Four allows for whole-second
+# counting and a busy host. tick_stop holds the panel to the tick's own KILL.
+panel_limit=4
+# The panel's last word, written once its own cleanup is over.
+said_stopped() {
+  [[ "$(grep -c '^panel: stopped by ' "$3")" == 1 ]] && grep -qxF "panel: stopped by $2" "$3" ||
+    fail "$1: the panel did not say once 'panel: stopped by $2' after its cleanup"
+}
+
 # A panel told to stop takes its panellists with it and gives no verdict.
 signalled() {
   local name="$1" number="$2" rc=0
@@ -221,10 +235,11 @@ signalled() {
   started "$name"
   [[ -n "$(find "$repo/tmp" -name opus.json)" ]] || fail "signal_$name: fixture: no temporary artefacts to clean up"
   builtin kill "-$name" "$panel"
-  within 10 ended "$panel" || fail "signal_$name: the panel was still running 10 seconds after $name"
+  within "$panel_limit" ended "$panel" || fail "signal_$name: the panel was still running two seconds after $name"
   wait "$panel" || rc=$?
   stopped "signal_$name"
   [[ "$rc" == "$number" ]] || fail "signal_$name: the stopped panel exited $rc, not $number"
+  said_stopped "signal_$name" "$name" "$repo/err"
   [[ ! -s "$repo/out" ]] || fail "signal_$name: a stopped panel printed a verdict"
   [[ -z "$(ls -A "$repo/tmp")" ]] || fail "signal_$name: a stopped panel left its temporary artefacts"
   silent "signal_$name" "$repo/err"
@@ -232,6 +247,33 @@ signalled() {
 case_signal_TERM() { signalled TERM 143; }
 case_signal_INT() { signalled INT 130; }
 case_signal_HUP() { signalled HUP 129; }
+
+# The signal arrives while the panel is still launching: its first panellist sends
+# it. A slow prompt render keeps the launch open for half a second more.
+case_signal_launching() {
+  fixture signal-launching 60 signal hang hang
+  export AUTOMETTA_PANEL_POLL_INTERVAL=1
+  mkdir "$repo/bin"
+  cat >"$repo/bin/sed" <<'STUB'
+#!/bin/sh
+case "$*" in *'<<artefact-path>>'*) sleep 0.5 ;; esac
+exec /usr/bin/sed "$@"
+STUB
+  chmod +x "$repo/bin/sed"
+  local rc=0
+  PATH="$repo/bin:$PATH"
+  start_read_only
+  within 20 test -s "$repo/groups/opus" || fail "signal_launching: fixture: the first panellist did not start"
+  within "$panel_limit" ended "$panel" || fail "signal_launching: the panel was still running two seconds after TERM"
+  wait "$panel" || rc=$?
+  sleep 1 # a panellist that was still starting has recorded itself by now
+  for f in "$repo"/pids/*.leader "$repo"/pids/*.child; do
+    [[ ! -e "$f" ]] || gone "$(basename "$f")" || fail "signal_launching: $(basename "$f") outlived the panel"
+  done
+  [[ "$rc" == 143 ]] || fail "signal_launching: the stopped panel exited $rc, not 143"
+  said_stopped signal_launching TERM "$repo/err"
+  [[ ! -s "$repo/out" ]] || fail "signal_launching: a stopped panel printed a verdict"
+}
 
 # The tick's own stop: TERM to the recorded pid, then KILL two seconds later.
 # The default poll interval is ten seconds, so the panel cannot wait it out.
@@ -244,48 +286,76 @@ case_tick_stop() {
   (
     source "$root/scripts/tick.sh" >/dev/null 2>&1
     terminate_process_tree "$panel"
-  ) 2>/dev/null
+  ) 2>/dev/null &
+  local tick=$! f
+  # The line comes from the panel, so the panel finished before the tick's KILL,
+  # and it comes after the cleanup, so nothing may be left when it appears.
+  within 5 grep -qxF 'panel: stopped by TERM' "$verifier_log" ||
+    fail "tick_stop: the panel did not finish its own cleanup before the tick's KILL"
+  for f in "$repo"/pids/*.leader "$repo"/pids/*.child; do
+    gone "$(basename "$f")" || { sleep 0.2; gone "$(basename "$f")"; } ||
+      fail "tick_stop: the panel said it had stopped while $(basename "$f") was running"
+  done
+  wait "$tick"
   within 3 ended "$panel" || fail "tick_stop: fixture: the tick did not stop the panel"
   stopped tick_stop
   [[ ! -e "$verdict" ]] || fail "tick_stop: a stopped panel wrote a verdict"
   silent tick_stop "$verifier_log"
 }
 
-# The stage record cannot be written once the panellists are up.
-control_unrecorded() {
-  fixture unrecorded 60 votehang votehang hang
-  export AUTOMETTA_PANEL_POLL_INTERVAL=1
+# The stage is recorded before any panellist starts. This record write takes five
+# seconds and then fails. Panellists that vote at once would have published by then.
+fake_yq() {
   mkdir "$repo/bin"
-  cat >"$repo/bin/yq" <<'STUB'
+  cat >"$repo/bin/yq" <<STUB
 #!/usr/bin/env bash
-[[ "$*" == *verifier_pid* ]] || exit 1
-printf '%s\n' "$PID" >"$FIXTURE/pids/panel"
-for _ in {1..200}; do
-  [[ -s "$FIXTURE/pids/opus.leader" && -s "$FIXTURE/pids/sonnet.leader" && -s "$FIXTURE/pids/codex.leader" ]] && break
-  sleep 0.1
-done
-exit 1
+[[ "\$*" == *verifier_pid* ]] || exit 1
+printf '%s\n' "\$PID" >"\$FIXTURE/pids/panel"
+$1
 STUB
   chmod +x "$repo/bin/yq"
+}
+nothing_started() {
+  [[ ! -e "$verdict" ]] || fail "$1: a panel that was never recorded published a verdict"
+  [[ -z "$(ls "$repo/groups")" ]] || fail "$1: panellists started before the stage was recorded: $(ls "$repo/groups" | tr '\n' ' ')"
+}
+case_unrecorded() {
+  fixture unrecorded 60 vote vote vote
+  export AUTOMETTA_PANEL_POLL_INTERVAL=1
+  fake_yq 'for _ in {1..50}; do [[ ! -e "$FIXTURE/state/verifiers/01-panel.json" ]] || break; sleep 0.1; done
+exit 1'
   local rc=0
   PATH="$repo/bin:$PATH" bash "$root/scripts/spawn-verifier-panel.sh" "$card" "$repo" >"$repo/out" 2>"$repo/err" || rc=$?
-  all_started || fail "unrecorded: fixture: the three panellists did not start"
+  [[ -s "$repo/pids/panel" ]] || fail "unrecorded: fixture: the record was not attempted"
   [[ "$rc" == 1 ]] || fail "unrecorded: a panel that could not be recorded exited $rc, not 1"
-  stopped unrecorded 5
-  gone panel || fail "unrecorded: the unrecorded panel is still running"
-  [[ ! -e "$verdict" ]] || fail "unrecorded: the unrecorded panel wrote a verdict"
+  within 3 gone panel || fail "unrecorded: the unrecorded panel is still running"
+  nothing_started unrecorded
+}
+# The launcher dies while it writes the record: nobody will ever release the panel.
+case_launcher_dies() {
+  fixture launcher-dies 60 vote vote vote
+  export AUTOMETTA_PANEL_POLL_INTERVAL=1
+  fake_yq 'until [[ -s "$FIXTURE/pids/launcher" ]]; do sleep 0.05; done
+kill -KILL "$(cat "$FIXTURE/pids/launcher")"
+exit 1'
+  PATH="$repo/bin:$PATH" bash "$root/scripts/spawn-verifier-panel.sh" "$card" "$repo" >"$repo/out" 2>"$repo/err" &
+  local launcher=$!
+  echo "$launcher" >"$repo/pids/launcher"
+  within 20 test -s "$repo/pids/panel" || fail "launcher_dies: fixture: the record was not attempted"
+  within 5 ended "$launcher" || fail "launcher_dies: fixture: the launcher did not die"
+  within 5 gone panel || fail "launcher_dies: the panel is still waiting for a launcher that died"
+  nothing_started launcher_dies
 }
 
 # Signals to the Codex panellist are refused; everything else is delivered.
 refuse_codex() {
   kill() {
-    local arg probe=0 hit=0 group pid
-    group="$(cat "$FIXTURE/groups/codex" 2>/dev/null)"
+    local arg probe=0 hit=0 group="" leader="" child=""
+    # Builtins only: the panel probes often, inside a two-second limit.
+    { read -r group <"$FIXTURE/groups/codex"; read -r leader <"$FIXTURE/pids/codex.leader"; read -r child <"$FIXTURE/pids/codex.child"; } 2>/dev/null
     [[ "$1" != -0 && "$1 ${2:-}" != "-s 0" && "$1 ${2:-}" != "-n 0" ]] || probe=1
     for arg in "$@"; do
-      for pid in "-$group" "$group" "$(cat "$FIXTURE/pids/codex.leader" 2>/dev/null)" "$(cat "$FIXTURE/pids/codex.child" 2>/dev/null)"; do
-        [[ -z "${pid#-}" || "$arg" != "$pid" ]] || hit=1
-      done
+      case "${arg#-}" in "${group:-none}"|"${leader:-none}"|"${child:-none}") hit=1 ;; esac
     done
     if (( hit && ! probe )); then echo 'kill: Operation not permitted' >&2; return 1; fi
     builtin kill "$@"
@@ -331,8 +401,9 @@ case_report_stop() {
   start_read_only
   started report_stop
   builtin kill -TERM "$panel"
-  within 10 ended "$panel" || fail "report_stop: the panel waited for a panellist it could not stop"
+  within "$panel_limit" ended "$panel" || fail "report_stop: the panel was still running two seconds after TERM"
   reported report_stop "$repo/err"
+  said_stopped report_stop TERM "$repo/err"
   stopped report_stop 3 codex
 }
 
@@ -364,7 +435,8 @@ STUB
   done
   : >"$repo/refuse"
   builtin kill -TERM "$smoke"
-  within 20 ended "$smoke" || fail "$1: the interrupted smoke was still running after 20 seconds"
+  # The card lets the smoke wait five seconds; the other five are for a busy host.
+  within 10 ended "$smoke" || fail "$1: the interrupted smoke was still running after its five seconds and five more"
   wait "$smoke"
 }
 smoke_panel_up() {
@@ -381,16 +453,28 @@ case_smoke_interrupted() {
   silent smoke_interrupted "$repo/err"
 }
 case_smoke_report() {
-  local f pid
+  local f want got
   run_tree_smoke smoke-report
-  for f in "$repo"/pids/agent.*; do
-    pid="$(cat "$f")"
-    alive "$pid" || continue
-    grep -qxF "panel-run-tree-smoke: incomplete cleanup: process $pid is still running" "$repo/err" ||
-      fail "smoke_report: the smoke did not name process $pid, which outlived it"
-    f=seen
+  for f in "$repo"/pids/agent.* "$repo"/pids/sleeper.*; do
+    alive "$(cat "$f")" || fail "smoke_report: fixture: $(basename "$f") did not survive the refused signals"
   done
-  [[ "$f" == seen ]] || fail "smoke_report: fixture: nothing outlived the smoke"
+  # The smoke recorded the panel and its three panellists. The sleepers below them
+  # are not in its records, so it names each of the four once and nothing else.
+  want="$(for f in "$repo"/pids/agent.*; do
+    printf 'panel-run-tree-smoke: incomplete cleanup: process %s is still running\n' "$(cat "$f")"
+  done | sort)"
+  got="$(grep -i 'incomplete cleanup' "$repo/err" | sort)"
+  [[ "$(wc -l <<<"$want" | tr -d ' ')" == 4 ]] || fail "smoke_report: fixture: the smoke did not record four processes"
+  [[ "$got" == "$want" ]] || fail "smoke_report: want one line for each of the four recorded processes, got: $(tr '\n' ';' <<<"$got")"
+}
+
+# The guide no longer promises a synthesis from every panel, and names both lines.
+case_guidance() {
+  local guide="$root/docs/verifier-panel.md" text
+  text="$(tr -s '[:space:]' ' ' <"$guide")"
+  [[ "$text" != *"panel always writes a synthesis"* ]] || fail "guidance: docs/verifier-panel.md still says the panel always writes a synthesis"
+  [[ "$text" == *"panel: incomplete cleanup:"* ]] || fail "guidance: docs/verifier-panel.md does not name the incomplete cleanup line"
+  [[ "$text" == *"panel: stopped by"* ]] || fail "guidance: docs/verifier-panel.md does not name the stopped line"
 }
 
 # Controls: true before the change and after it.
@@ -453,9 +537,10 @@ control_owner() {
     fail "owner: the frozen block of card 170 in scripts/panel-run-tree-smoke.sh changed"
 }
 
-cases=(case_deadline case_stubborn case_finished case_signal_TERM case_signal_INT case_signal_HUP case_tick_stop
-  case_report_deadline case_report_background case_report_stop case_smoke_interrupted case_smoke_report)
-controls=(control_ordinary control_unrecorded control_bystanders control_exited control_owner)
+cases=(case_deadline case_stubborn case_finished case_signal_TERM case_signal_INT case_signal_HUP case_signal_launching case_tick_stop
+  case_unrecorded case_launcher_dies
+  case_report_deadline case_report_background case_report_stop case_smoke_interrupted case_smoke_report case_guidance)
+controls=(control_ordinary control_bystanders control_exited control_owner)
 if [[ "${1:-}" == controls ]]; then
   selected=("${controls[@]}")
 elif [[ $# -gt 0 ]]; then
