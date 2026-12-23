@@ -142,6 +142,10 @@ def case_move(work):
     r = Repo(work / "by-hand")
     r.sourced(f'budget_pause_until "$repo" {at(8)[1]} "set by a chat" false scheduled')
     r.accepted("a start that a chat set by hand", at(4))
+    r = Repo(work / "moved-by-hand")
+    for hours in (6, 8):
+        r.sourced(f'budget_pause_until "$repo" {at(hours)[1]} "set by a chat" false scheduled')
+    r.accepted("a start that a chat moved by hand", at(4))
 
 
 def case_hold(work):
@@ -181,10 +185,62 @@ def case_limits(work):
     r.accepted("a start", at(5))
     r.sourced(f'budget_pause_until "$repo" {limit} "You have hit your weekly limit" true weekly')
     r.refused("before a limit that replaced a start", 1, "--at", at(3)[0], words=(full(limit),))
+    r = Repo(work / "ledger")
+    r.update(pause_windows=[dict(started_at=at(-1)[1], until=limit, reason="You have hit your session limit")])
+    r.refused("before a recorded refusal ends", 1, "--at", at(3)[0], words=(full(limit),))
     r = Repo(work / "past")
     r.update(paused_until=at(-2)[1], paused_reason="an old limit",
              pause_windows=[dict(started_at=at(-3)[1], until=at(-2)[1], reason="an old limit")])
     r.accepted("limits that are over", at(1))
+
+
+def case_covered(work):
+    """A start that replaced a limit remembers when the limit ends."""
+    limit = at(4)[1]
+    quota = f'budget_pause_until "$repo" {limit} "quota reserve: claude 5-hour; resets at {full(limit)}" true 5-hour'
+    r = Repo(work / "later")
+    r.sourced(quota)
+    r.accepted("a start after a quota pause", at(6))
+    r.refused("moved before the quota pause ends", 1, "--at", at(3)[0], words=(full(limit),))
+    r.accepted("moved later still", at(8))
+    r.accepted("the same time with a reason", at(8), "--reason", "go", reason="scheduled start: go")
+    r.refused("moved back after two moves", 1, "--at", at(3)[0], words=(full(limit),))
+    r.accepted("moved to its end", at(4))
+    r.refused("moved back from its end", 1, "--at", at(3)[0], words=(full(limit),))
+    r = Repo(work / "same-end")
+    r.accepted("a start", at(4))
+    r.sourced(quota)
+    r.refused("before a limit with the end of the start it replaced", 1, "--at", at(3)[0], words=(full(limit),))
+    r.accepted("the time of both", at(4))
+    r.refused("moved back from the time of both", 1, "--at", at(3)[0], words=(full(limit),))
+    r = Repo(work / "two")
+    r.sourced(quota)
+    r.accepted("a start", at(6))
+    r.sourced(f'budget_pause_until "$repo" {at(2)[1]} "You have hit your session limit" true 5-hour')
+    r.refused("before the later of two limits", 1, "--at", at(3)[0], words=(full(limit),))
+    r = Repo(work / "lifted")
+    r.sourced(quota)
+    r.accepted("a start", at(6))
+    r.update(paused_until=None, paused_reason=None)
+    r.accepted("no pause is active any more", at(3))
+    r.accepted("moved earlier", at(2))
+
+
+def case_schema(work):
+    """The schema refuses undeclared fields, so it declares what is written."""
+    schema = json.loads((root / "schemas/budget.json").read_text())["properties"]
+    declared = schema.get("dispatch_pause", {}).get("properties", {})
+    missing = {"id", "until_epoch", "window", "reason", "notified", "started"} - set(declared)
+    require(not missing, f"dispatch_pause does not declare {sorted(missing)}")
+    r = Repo(work)
+    r.sourced(f'budget_pause_until "$repo" {at(4)[1]} "quota reserve: claude 5-hour; resets at soon" true 5-hour')
+    r.accepted("a start after a quota pause", at(6))
+    require(not set(r.read()) - set(schema), f"undeclared: {sorted(set(r.read()) - set(schema))}")
+    extra = set(r.read()["dispatch_pause"]) - set(declared)
+    require(not extra, f"undeclared in dispatch_pause: {sorted(extra)}")
+    for name in ("paused_until", "paused_reason"):
+        require("scheduled start" in schema[name]["description"] or "autometta schedule" in schema[name]["description"],
+                f"{name} is still described as a provider limit only")
 
 
 def case_starts(work):
@@ -264,6 +320,7 @@ def case_guide(work):
     passage = next((line for line in docs.splitlines() if line.startswith("**Scheduled start.**")), "")
     for words in ("autometta schedule REPO --at", "move", "operator_hold", "provider or quota pause", "a verifier included"):
         require(words in passage, f"the Scheduled start paragraph lacks {words!r}")
+    require(any(line.startswith("| `autometta schedule REPO --at UTC") for line in docs.splitlines()), "the table of verbs has no row for schedule")
     notice = docs[docs.index("- A repo-scoped `dispatch_paused` notice"):]
     require("autometta schedule" in notice[:notice.index("\n- ")], "the dispatch_paused notice does not name the verb")
 
