@@ -751,8 +751,15 @@ state_json() {
 
 ensure_yq_or_halt() {
   local repo_root="$1"
+  local miss="$repo_root/state/yq-missing"
   if command -v yq >/dev/null 2>&1; then
+    rm -f "$miss" || return 1
     return 0
+  fi
+  if [[ ! -e "$miss" ]]; then
+    : >"$miss" || return 1
+    log "yq is missing, skipping this tick for ${repo_root}"
+    return 2
   fi
   log "yq is required but missing, halting tick for ${repo_root}"
   budget_halt "$repo_root" "yq-missing"
@@ -1953,6 +1960,28 @@ worker_admission_routes_ok() {
   return 0
 }
 
+card_requires_gui() {
+  [[ -f "$1" ]] && grep -Eq '^- \*\*Requires GUI:\*\*[[:space:]]+true[[:space:]]*$' "$1"
+}
+
+gui_battery_dispatch_gate() {
+  local repo_root="$1" stage_id="$2" card_path="$3" source settings
+  card_requires_gui "$card_path" || return 0
+  source="$(pmset -g batt 2>/dev/null)" || return 0
+  [[ "$source" == *"'Battery Power'"* ]] || return 0
+  settings="$(pmset -g 2>/dev/null)" || return 0
+  # An assertion can expire or be overridden by closing the lid.
+  if awk '
+    $1 == "sleep" && $2 ~ /^[0-9]+$/ && $2 > 0 { enabled = 1 }
+    $1 == "SleepDisabled" && $2 == 1 { disabled = 1 }
+    END { exit !(enabled && !disabled) }
+  ' <<<"$settings"; then
+    log "dispatch held: ${stage_id} requires GUI and the host is on battery with sleep enabled"
+    charge_held_start "$repo_root"
+    return 1
+  fi
+}
+
 spawn_worker_for_stage() {
   local card_path="$1" repo_root="$2" work_dir="$3"
   AUTOMETTA_RESERVE_GATED=1 "$script_dir/spawn-worker.sh" "$card_path" "$repo_root" "$work_dir"
@@ -2381,6 +2410,7 @@ pipeline_try_dispatch_tail() {
   local card_path work_dir now_iso base_tip dispatch_base_tip worktree_rc=0
   card_path="$(stage_card_for_id "$repo_root" "$tail_stage" "$manifest_path")"
   [[ -n "$card_path" ]] || { log "pipeline pair ${head_stage} + ${tail_stage} refused: tail card missing"; return 1; }
+  gui_battery_dispatch_gate "$repo_root" "$tail_stage" "$card_path" || return 1
   if ! quota_gate_role_dispatch "$repo_root" "$state_yaml" "$tail_stage" worker; then
     log "pipeline pair ${head_stage} + ${tail_stage} refused: provider-window reserve held"
     return 1
@@ -3016,6 +3046,8 @@ stacked_try_dispatch_tail() {
     reason="network preflight failed (${NETWORK_PREFLIGHT_REASON})"
   elif ! validate_stage_id "$tail" || ! card_path="$(stage_card_for_id "$repo_root" "$tail" "$manifest_path")" || [[ -z "$card_path" ]]; then
     reason="dependant card missing or invalid"
+  elif ! gui_battery_dispatch_gate "$repo_root" "$tail" "$card_path"; then
+    return 1
   elif [[ ! "$snapshot" =~ ^[0-9a-f]{40}$ ]] ||
        [[ "$(git -C "$repo_root" rev-parse -q --verify "refs/autometta/stacked/${head}")" != "$snapshot" ]] ||
        ! tree="$(git -C "$repo_root" rev-parse --verify "${snapshot}^{tree}" 2>/dev/null)"; then
@@ -5873,6 +5905,67 @@ collect_missing_failure_classes() (
   fi
 )
 
+host_sleep_verdict_key() {
+  local row="$1" worker_epoch verifier_epoch pid
+  worker_epoch="$(stage_started_epoch "$(jq -r '.started_at // empty' <<<"$row")" 2>/dev/null)" || return 1
+  verifier_epoch="$(stage_started_epoch "$(jq -r '.verifier_started_at // empty' <<<"$row")" 2>/dev/null)" || return 1
+  pid="$(jq -r '.verifier_pid // 0' <<<"$row")"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  printf '%s-%s-%s.json\n' "$worker_epoch" "$verifier_epoch" "$pid"
+}
+
+host_sleep_verdict_destination() {
+  local repo="$1" yaml="$2" stage="$3" artefact="$4" card="$5" row="$6" written="$7"
+  local key kept_dir kept verifier_epoch
+  card_requires_gui "$card" || return 1
+  jq -e '.reassessment == null' <<<"$row" >/dev/null || return 1
+  [[ -z "$(fix_loop_stage "$yaml")" ]] || return 1
+  jq -e '.overall == "FAIL" and any(.criteria[]?;
+    .verdict == "FAIL" and .failure_class == "environment")' "$repo/$artefact" >/dev/null 2>&1 || return 1
+  [[ "$written" =~ ^[0-9]+$ ]] || return 1
+  key="$(host_sleep_verdict_key "$row")" || return 1
+  kept_dir="$repo/state/uat/$stage/host-sleep"
+  # The worker start, rather than the verifier attempt, owns this allowance.
+  for kept in "$kept_dir/${key%%-*}-"*.json; do
+    [[ ! -f "$kept" ]] || return 1
+  done
+  verifier_epoch="${key#*-}"
+  verifier_epoch="${verifier_epoch%%-*}"
+  (( written >= verifier_epoch )) || return 1
+  # Read the expensive power log only once every other condition is met.
+  pmset -g log 2>/dev/null | python3 -c '
+import datetime
+import re
+import sys
+
+start, end = map(int, sys.argv[1:])
+pattern = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{2}:?\d{2})\s+Sleep\s+Entering Sleep state(?:\s|$)")
+slept = False
+for line in sys.stdin:
+    match = pattern.match(line)
+    if match:
+        try:
+            at = datetime.datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S %z").timestamp()
+        except ValueError:
+            continue
+        if start <= at <= end:
+            slept = True
+sys.exit(0 if slept else 1)
+' "$verifier_epoch" "$written" || return 1
+  printf '%s/%s\n' "$kept_dir" "$key"
+}
+
+finish_host_sleep_set_aside() {
+  local yaml="$1" stage="$2"
+  state_apply_json "$yaml" \
+    '(.stages[] | select(.id == $id)) |= (
+      .verifier_attempts = ([((.verifier_attempts // 0) - 1), 0] | max)
+      | .verifier_pid = null | .verifier_artefact = null | .verifier_started_at = null
+      | .verifier_completed_at = null | .verifier_completed_receipt = null)' \
+    --arg id "$stage" || return 1
+  log "stage ${stage}: the host slept during verification; verdict set aside for a fresh verifier"
+}
+
 # Consume one completed verifier artefact using the same accounting and
 # pipeline-resolution sequence whether it is the displayed current stage or
 # an in-progress stage found by the verdict backstop.
@@ -5884,6 +5977,7 @@ consume_verifier_artefact() {
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier artefact" || return 1
 
   local landing_receipt dispatch_charge card operator_criteria row defer_classification=false
+  local verdict_written="" sleep_destination
   row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
   landing_receipt="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || return 1
   if [[ -n "$landing_receipt" ]]; then
@@ -5896,6 +5990,11 @@ consume_verifier_artefact() {
       end | join(":")' <<<"$row")" || return 1
   fi
   card="$(stage_card_for_id "$repo_root" "$stage_id" "$manifest_path")"
+  if card_requires_gui "$card"; then
+    # Intake may rewrite the file, but a later sleep cannot explain its verdict.
+    verdict_written="$(stat -f '%m' "$repo_root/$artefact" 2>/dev/null)" ||
+      verdict_written="$(stat -c '%Y' "$repo_root/$artefact" 2>/dev/null || true)"
+  fi
   verifier_work_dir_acct="$(worktree_path_for_stage "$repo_root" "$stage_id")"
   if [[ "$paused" != true ]]; then
     collect_missing_failure_classes "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$card" "$verifier_work_dir_acct" ||
@@ -5953,6 +6052,12 @@ consume_verifier_artefact() {
   fi
   if [[ "$paused" != true ]]; then
     costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" "$verifier_result" "$verifier_work_dir_acct" "$dispatch_charge" || return 1
+  fi
+  if sleep_destination="$(host_sleep_verdict_destination "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$card" "$row" "$verdict_written")"; then
+    mkdir -p "${sleep_destination%/*}" || return 1
+    mv "$repo_root/$artefact" "$sleep_destination" || return 1
+    finish_host_sleep_set_aside "$state_yaml" "$stage_id"
+    return $?
   fi
   pipeline_report_untried_pair "$repo_root" "$state_yaml" "$stage_id" "$manifest_path" || true
   settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" "$verifier_result" "$operator_criteria" "$paused"
@@ -6146,13 +6251,17 @@ reap_paused_roles() {
   fi
 }
 
+charge_held_start() {
+  # Reaping or an automatic requeue earlier in this fire still counts as work.
+  if [[ -n "${state_before_dispatch:-}" && "$(cksum < "$1/state/state.yaml")" == "$state_before_dispatch" ]]; then
+    start_tick_kind=idle
+  fi
+}
+
 operator_hold_dispatch_gate() {
   if budget_hold_in_force "$1"; then
     log "operator hold: refusing start for $2"
-    # Reaping or an automatic requeue earlier in this fire still counts as work.
-    if [[ -n "${state_before_dispatch:-}" && "$(cksum < "$1/state/state.yaml")" == "$state_before_dispatch" ]]; then
-      start_tick_kind=idle
-    fi
+    charge_held_start "$1"
     return 1
   fi
 }
@@ -6215,6 +6324,8 @@ dispatch_pending_stage_if_available() {
   fi
   if [[ -z "$card_path" ]]; then
     log "stage card missing for ${next_stage} in ${repo_root}"
+  elif ! gui_battery_dispatch_gate "$repo_root" "$next_stage" "$card_path"; then
+    return 0
   elif ! quota_gate_role_dispatch "$repo_root" "$state_yaml" "$next_stage" worker; then
     log "not dispatching worker for ${next_stage}: provider-window reserve held"
   elif ! budget_gate_dispatch "$repo_root" "worker dispatch for ${next_stage}"; then
@@ -6611,9 +6722,13 @@ _process_repo_locked() {
   local manifest_path="${2:-}"
   local state_yaml="$repo_root/state/state.yaml"
 
-  if ! ensure_yq_or_halt "$repo_root"; then
-    return 1
-  fi
+  local yq_rc=0
+  ensure_yq_or_halt "$repo_root" || yq_rc=$?
+  case "$yq_rc" in
+    0) ;;
+    2) return 0 ;; # A single miss is a skipped fire.
+    *) return "$yq_rc" ;;
+  esac
 
   "$script_dir/lesson-receipts.sh" reconcile "$repo_root" >/dev/null 2>&1 || true
 
@@ -6889,6 +7004,17 @@ _process_repo_locked() {
     local killed_role="" completed_worker_envelope artefact on_snapshot=false
     completed_worker_envelope="$(worker_envelope_path "$repo_root" "$current_stage")"
     artefact="$(jq -r '.verifier_artefact // empty' <<<"$current_row")"
+    # If the tick stopped after moving a slept verdict, finish returning its
+    # attempt. The kept file identifies that exact verifier dispatch.
+    local sleep_key
+    if [[ -n "$artefact" && ! -e "$repo_root/$artefact" ]] &&
+       sleep_key="$(host_sleep_verdict_key "$current_row")" &&
+       [[ -f "$repo_root/state/uat/$current_stage/host-sleep/$sleep_key" ]]; then
+      finish_host_sleep_set_aside "$state_yaml" "$current_stage"
+      budget_increment_tick "$repo_root" work
+      commit_state_branch "$repo_root"
+      return 0
+    fi
     if [[ "$current_stage" != "$loop_stage" && -f "$repo_root/state/kills/$current_stage.json" ]]; then
       if [[ ! -f "$completed_worker_envelope" ]] &&
          heartbeat_spend_kill_matches "$repo_root" "$current_stage" worker "$worker_pid" "$started_at"; then
@@ -7352,6 +7478,11 @@ _process_repo_locked() {
            any(.stages[]; .id == $id and
              (.reassessment != null or ($attempts == 0 and .stacked.rebased_onto != null)))' >/dev/null &&
          ! operator_hold_dispatch_gate "$repo_root" "$current_stage"; then
+        budget_increment_tick "$repo_root" "$start_tick_kind"
+        commit_state_branch "$repo_root"
+        return 0
+      fi
+      if ! gui_battery_dispatch_gate "$repo_root" "$current_stage" "$card_path"; then
         budget_increment_tick "$repo_root" "$start_tick_kind"
         commit_state_branch "$repo_root"
         return 0

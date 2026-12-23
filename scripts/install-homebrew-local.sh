@@ -107,6 +107,42 @@ if ! command -v brew >/dev/null 2>&1; then
   exit 1
 fi
 
+# The installer and tick share the subscriber lock, including stale-lock
+# recovery. Acquire in registry order before changing the installation.
+# shellcheck source=subscribers.sh
+. "$script_dir/subscribers.sh"
+locked_repos=()
+release_install_locks() {
+  local repo
+  for repo in ${locked_repos[@]+"${locked_repos[@]}"}; do
+    release_repo_lock "$repo"
+  done
+}
+trap release_install_locks EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+lock_wait_seconds="${AUTOMETTA_INSTALL_LOCK_WAIT_SECONDS:-120}"
+if [[ ! "$lock_wait_seconds" =~ ^[0-9]+$ ]]; then
+  printf 'Invalid AUTOMETTA_INSTALL_LOCK_WAIT_SECONDS: %s\n' "$lock_wait_seconds" >&2
+  exit 1
+fi
+while IFS= read -r subscriber; do
+  [[ "$(read_subscriber_field "$subscriber" enabled)" == true ]] || continue
+  repo="$(read_subscriber_field "$subscriber" repo_path)"
+  [[ -n "$repo" && -d "$repo/state" ]] || continue
+  deadline=$((SECONDS + 10#$lock_wait_seconds))
+  while ! acquire_repo_lock "$repo"; do
+    if (( SECONDS >= deadline )); then
+      printf 'ERROR: timed out waiting for tick lock for %s\n' "$repo" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  locked_repos+=("$repo")
+done < <(sort_subscribers)
+
 mkdir -p "$formula_dir"
 
 chmod +x "$autometta_root"/scripts/*.sh
