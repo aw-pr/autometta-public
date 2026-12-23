@@ -22,7 +22,7 @@
 - **Scope:** scripts/lib/verifier_exit_wake.py, scripts/tick.sh, schemas/attempt-ledger.json, docs/observability.md, scripts/dead-verifier-exit-is-recorded-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 at medium effort: one more event from an observer that already runs, and one log line. Opus 5.6 judges it from the other family. No Check needs the process table or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `0aa49ec1`; findings folded in at the commit titled "card(409): fold in the cold read": the record survives a tick that reached the dead verifier first, with `late` as its case, `schema` tests all five fields, the log sentence is compared whole, and criteria 3 and 5 claim only what their cases show.
 
 ## Surfacing concern
 
@@ -60,6 +60,7 @@ Do not read anything else unless you need to; keep your context lean.
 - The event carries `pid`, `identity` and `started_at` from the registration, and `exit_status` and `signal` from the table. All five are required by the schema. Its key is made from the PID and the registered start.
 - The log line reads `verifier <pid> for <stage> ended without a verdict: ...` and names `state/logs/<stage>-verifier.log`.
 - `NOTE_EXITSTATUS` is `0x04000000` in the system header, and Python does not name it. If the kernel refuses it, watch for the exit alone.
+- The record does not depend on the tick. If the timer's tick finds the dead verifier before the observer has recorded it, the tick says `exit not observed` and goes on, and the observer still appends the event.
 - Recording is advisory. A record that cannot be written does not stop the scan request, and the observer still changes no stage state.
 - No attempt, cap, refund, re-dispatch or stall rule changes. Refusals and configuration faults, which the tick already explains, keep their own lines.
 - British English in prose, no em dashes, repo-relative paths only.
@@ -76,18 +77,18 @@ Do not read anything else unless you need to; keep your context lean.
 
 The worker and the verifier run all five Checks from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **The end is recorded (P-20261117-fc38).** `status`, `signal`, `gone` and `status_refused`: one event for each row of the table, from a real process and the real observer. `schema`: the ledger validates and the schema requires the fields.
+1. **The end is recorded (P-20261117-fc38).** `status`, `signal`, `gone` and `status_refused`: one event for each row of the table, from a real process and the real observer. `late`: the event is there although the tick had already cleared the PID. `schema`: the ledger validates and the schema requires the fields.
 2. **The tick says it before it starts another verifier.** `status`, `signal`, `gone` and `unwatched`.
-3. **Nothing is recorded otherwise, and the wake-up stands.** Check 2: a verifier with a report, a worker, and a ledger that cannot be written.
+3. **No other end is recorded as this event, and the wake-up stands.** Check 2: a verifier with a report and a worker leave no `verifier_exited`, and a ledger that cannot be written does not cost the scan request.
 4. **Guidance.** `docs` finds the row. The verifier reads it against the table.
-5. **Nothing else moves.** Checks 3 to 5 are green.
+5. **The neighbours stand.** Checks 3 to 5 are green: the wake-up, the ledger and the verifier cap. The verifier reads the diff and confirms that no attempt, cap, refund, re-dispatch or stall rule changed.
 6. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/dead-verifier-exit-is-recorded-contract-smoke.sh`
-- **Assertions digest:** `sha256:0c82714ae5c2d01ac402a9d0b43a1c301cee278db3caa750cc8fc7e8feeb02a7`
-- **Oracle proof:** Red was proved on `5994a536`, which does not hold this card's prerequisites 363, 390, 407 and 408. The test exits 1 there, and its first failure is `FAIL: 409-dead-verifier-exit-is-recorded: status: exit:7: the ledger records nothing`. The seven new cases are red and the control `quiet` passes (`both409.log`). All eight pass on a disposable stand-in, on the host (`both409.log`) and in the Codex workspace sandbox (`sb-standin409.log`). Sixteen altered stand-ins each turned their named case red (`mut409.log`). Ten existing smokes on wake-ups, attempts and verifier caps exit 0 on the base and on the stand-in (`regbase409.log`, `reg409.log`). The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:0535404a6bf4fbbbf2a98e8e42bfaf0ceafa7e5808cbe67bcf7161886980fbb1`
+- **Oracle proof:** At `b5ac7700`, which holds card 363 and not cards 390, 407 and 408, Check 1 exits 1. First failure, `status: exit:7: the ledger records nothing`. The eight cases for new behaviour are red, and the control `quiet` passes. All nine pass on a disposable stand-in on that base, on the host (`both409b.log`) and in the Codex workspace sandbox (`sb409b.log`). Nineteen altered stand-ins each turned their named case red (`mut409b.log`). At `5994a536` ten existing smokes on wake-ups, attempts and verifier caps exit 0 on the base and on the stand-in (`regbase409.log`, `reg409.log`). The logs are author scratch, not committed.
 - **Residual risk:** The recorded process is the dispatch wrapper, so a signal that ended only the CLI inside it can appear as `exit status 137` rather than `signal 9`. Panel members have no observer. Apple documents the status as given to a parent; it was given for unrelated processes of the same user on this host, and if a later system stops that, the event says null. The cause of the 17 November death stays unknown.
 - **Preparation receipt:** Harness card. The kernel's behaviour was probed before the design was fixed. Base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
 

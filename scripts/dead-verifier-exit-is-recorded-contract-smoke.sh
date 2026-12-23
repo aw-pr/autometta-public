@@ -84,7 +84,7 @@ verifier() {
   echo "$pid" >>"$scratch/pids"
   state_apply_json "$yaml" "(.stages[] | select(.id == \"$stage\")).${role}_pid = $pid"
   [[ "$how" != gone ]] || { kill "$pid"; wait "$pid" 2>/dev/null || true; }
-  "$root/scripts/register-agent.sh" "$repo" "$pid" "$role" claude "$opus" "$card" "$repo/state/logs/$stage-$role.log" 60 "$repo" >/dev/null 2>&1 ||
+  PATH="${observer_path:+$observer_path:}$PATH" "$root/scripts/register-agent.sh" "$repo" "$pid" "$role" claude "$opus" "$card" "$repo/state/logs/$stage-$role.log" 60 "$repo" >/dev/null 2>&1 ||
     die "setup: the $role was not registered"
   sleep "$2"
   case "$how" in
@@ -113,7 +113,7 @@ told() { # <text>
   local line
   line="$(sed -n '/fixture starts another verifier/q;p' "$tick_log" | grep -F "verifier $pid " | tail -n 1 || true)"
   grep -q 'fixture starts another verifier' "$tick_log" || die "the tick started no other verifier: $(tail -n 1 "$tick_log")"
-  grep -Fq -- "$1" <<<"$line" || die "before the next verifier the tick log does not say \"$1\" of verifier $pid: ${line:-nothing}"
+  [[ "$line" == *"verifier $pid for $stage ended without a verdict: "*"$1"* ]] || die "before the next verifier the tick log does not say \"$1\" of verifier $pid: ${line:-nothing}"
   grep -Fq "state/logs/$stage-verifier.log" <<<"$line" || die "the line does not name the dead verifier's log"
 }
 # ended <how> <jq test> <text>: a loaded host can start the observer late, and
@@ -144,6 +144,24 @@ case_gone() {
     die "an end nobody saw is recorded as $(exits | grep . || echo nothing)"
   fire
   told 'exit not observed'
+}
+# The timer's tick can reach the dead verifier first and clear its PID. The
+# observer's second look at the state is held back until that has happened.
+case_late() {
+  fixture late
+  local slow="$scratch/late" real _
+  real="$(command -v yq)"
+  mkdir "$slow/bin"
+  printf '#!/usr/bin/env bash\nprintf x >>"%s/looks"\nif [[ "$(cat "%s/looks")" == xx* ]]; then\n  for ((i = 0; i < 300; i++)); do [[ -e "%s/release" ]] && break; sleep 0.1; done\nfi\nexec "%s" "$@"\n' \
+    "$slow" "$slow" "$slow" "$real" >"$slow/bin/yq"
+  chmod +x "$slow/bin/yq"
+  observer_path="$slow/bin" verifier exit:7 6
+  for _ in $(seq 1 100); do [[ "$(cat "$slow/looks" 2>/dev/null)" == xx* ]] && break; sleep 0.1; done
+  fire
+  told ''
+  touch "$slow/release"
+  for _ in $(seq 1 100); do [[ -n "$(exits)" ]] && break; sleep 0.1; done
+  exits | jq -es 'length == 1 and .[0].exit_status == 7' >/dev/null || die "an end seen after the tick had moved on is recorded as $(exits | grep . || echo nothing)"
 }
 # No observer at all, as off macOS or in a repo that is not enabled.
 case_unwatched() {
@@ -193,7 +211,7 @@ check = jsonschema.Draft202012Validator(json.load(open(sys.argv[1])))
 rows = [json.loads(line) for line in open(sys.argv[2])]
 bad = [e.message for row in rows for e in check.iter_errors(row)]
 row = next(r for r in rows if r["event"] == "verifier_exited")
-for name in ("pid", "started_at", "exit_status", "signal"):
+for name in ("pid", "identity", "started_at", "exit_status", "signal"):
     if check.is_valid({k: v for k, v in row.items() if k != name}):
         bad.append(name + " is not required")
 print("\n".join(bad), file=sys.stderr)
@@ -225,7 +243,7 @@ case_quiet() {
   [[ -z "$(exits)" ]] || die "a worker's end is recorded as a verifier's"
 }
 
-cases=(status signal gone unwatched status_refused schema docs quiet)
+cases=(status signal gone late unwatched status_refused schema docs quiet)
 failed=0 ran=0
 for name in "${cases[@]}"; do
   [[ -z "$only" || "$only" == "$name" ]] || continue
