@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/413-panel-fixture-has-a-stage-record
-- **Source:** Weekly backlog, 23 December 2026. Carded on the operator's words of that day: "I'l take you recomednatios on what to run and you can run it /yolo if anything does noeed approval, cardit and i'll approve when i return."
+- **Source:** Weekly backlog, 23 December 2026. Carded on the operator's words of that day: "I'l take you recomednatios on what to run and you can run it /yolo if anything does noeed approval, cardit and i'll approve when i return." The operator approved this card's named amendment to card 354's frozen panel fixture, as recommended, on 23 December 2026 at about 16:00Z: "yes to both on 431, and run 402 and 413 as recommended".
 - **Proposal:** P-20261223-c0c0
 - **Capabilities:** orchestration
 - **Path claims:** scripts/verifier-host-access-contract-smoke.sh, stage-cards/354-verifier-host-access.md, scripts/panel-fixture-has-a-stage-record-contract-smoke.sh
@@ -19,7 +19,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium for two lines of a test fixture and one card note. Opus 5.6 independently checks that the fixture moved and no assertion did.
-- **Open decisions:** 1. May this card amend card 354's frozen test? Recommended: yes. The amendment adds a stage record to one fixture and changes no assertion. The cost is that a hand-run `spawn-verifier.sh` with the panel on, which `docs/verifier-panel.md` describes under "How to enable it", stays refused for a stage that is not in `state.yaml`, while a single verifier is not. `autometta panel <stage-id>` needs no record but is only a partial substitute: it is read-only, prints its verdict instead of saving it, and judges the main checkout, not a run worktree. The alternative is to let a panel launch when no stage record exists. It would leave card 354's test alone, but `scripts/spawn-verifier-panel.sh` would have to tell a missing stage from a failed write, card 394's rule and its sentence in `docs/verifier-panel.md` would change, and a panel nobody recorded could write `state/verifiers/<stage-id>.json`, with no `verifier_pid` for the tick to stop.
+- **Open decisions:** none
 - **Cold read:** pending, parent
 
 ## Surfacing concern
@@ -29,6 +29,8 @@
 The fixture's `state/state.yaml` holds `stages: []`, so the case sends a panel at a stage that does not exist. Before card 394 the record write changed nothing, `yq` still exited 0 and the panel ran unrecorded. Card 394 reads the record back and starts no panellist without it. That is its rule: "no panellist starts until the stage names the panel in `verifier_pid`".
 
 The rule is right and the fixture is wrong. The tick only dispatches stages it holds. `docs/verifier-panel.md` already says that a panel whose stage record was never written gives no synthesis, and `autometta panel`, the read-only hand route, skips the record. Card 354's case is about the sandbox of the Codex panel member, not about stage records. The case is also the only frozen test of that row of card 354's reach table, and while it is red it tests nothing.
+
+The approved choice has a cost. A hand-run `spawn-verifier.sh` with the panel on, which `docs/verifier-panel.md` describes under "How to enable it", stays refused for a stage that is not in `state.yaml`, while a single verifier is not. `autometta panel <stage-id>` needs no record but is only a partial substitute: it is read-only, prints its verdict instead of saving it, and judges the main checkout, not a run worktree. The alternative was to let a panel launch when no stage record exists. `scripts/spawn-verifier-panel.sh` would have had to tell a missing stage from a failed write, card 394's rule and its guide sentence would have changed, and a panel nobody recorded could write a verdict with no `verifier_pid` for the tick to stop.
 
 ## Objective
 
