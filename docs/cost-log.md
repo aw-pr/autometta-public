@@ -71,16 +71,17 @@ subscription-observation fields. The ledger retains historical rows as written.
 | `output_tokens` | int or null | Generated output tokens. Null when no full breakdown was recovered. |
 | `cache_creation_input_tokens` | int or null | Aggregate cache-write tokens, already included in `input_tokens`. Null when the breakdown is unavailable. |
 | `cache_write_short_tokens`, `cache_write_long_tokens` | int or null | Observed short and long writes. Unavailable splits in recorded usage contribute zero matched writes. Both fields are null when the breakdown is unavailable. |
-| `total_tokens` | int or null | Input including cached input, plus output. This remains populated for a `total_only` row. Null means usage could not be read. |
+| `total_tokens` | int or null | Primary-model input including cached input, plus output. This remains populated for a `total_only` row. Null means usage could not be read. |
 | `usage_status` | string | `recorded` for a full breakdown, `total_only` when only a real aggregate was recovered, or `unknown` when no usage signal was readable. |
 | `wall_clock_s` | int | Estimated wall-clock seconds for the role. |
 | `pricing` | object | Duration-aware pricing for the primary model, with status `exact`, `partial` or `unknown`. See [Duration-aware API estimates](#duration-aware-api-estimates). |
 | `cost_usd_est` | float or null | Standard API equivalent for the primary model, with a legacy tier estimate when the model lacks a listed rate and the counts are valid. Zero on recorded local runs. Null when the breakdown is unavailable or pricing cannot use it. |
-| `advisor_model` | string or null | Model named on the `advisor:` line an SDK verifier logs when it ran with `--advisor` ([sdk-verifier.md](sdk-verifier.md)). Null when the role used no advisor. |
+| `advisor_model` | string or null | Model of the latest usable advisor reply by timestamp, or the model named on the fallback `advisor:` log line. Undated replies precede dated replies. Null without a recorded advisor. |
 | `advisor_tier` | string or null | Tier derived from `advisor_model`. Null when there was no advisor. |
-| `advisor_input_tokens` | int | Advisor input tokens from that log line; 0 without an advisor. No cache breakdown is recorded for the advisor. |
+| `advisor_input_tokens` | int | Advisor fresh input plus cache writes, summed over replies. Zero without an advisor. |
+| `advisor_cached_input_tokens` | int | Advisor cache reads. Zero without an advisor or on the fallback `advisor:` log line. |
 | `advisor_output_tokens` | int | Advisor output tokens; 0 without an advisor. |
-| `advisor_cost_usd_est` | float | Advisor tokens priced at the advisor model's own rate, falling back to its tier rate; 0 without an advisor. |
+| `advisor_cost_usd_est` | float | Sum of estimates for each reply at its own model's standard rates, including duration-aware cache writes. Unlisted models use the tier rate with writes valued at base input. Zero without an advisor. |
 | `total_cost_usd_est` | float or null | `cost_usd_est` plus `advisor_cost_usd_est`. Null whenever `cost_usd_est` is null. |
 | `metered_api_usd_est` | float or null | Estimated API spend including the advisor once. Numeric only when `auth_route` resolves to `api` and `pricing.service_usd` is available, including partial estimates. |
 | `cache_hit_rate` | float or null | `cached_input_tokens / (input_tokens + cached_input_tokens)`, 0 when recorded input was genuinely zero, null when the breakdown is unavailable. |
@@ -201,14 +202,25 @@ to structured stdout. Transcript selection is scoped to the dispatch working
 directory and start time, so a reused worktree does not re-bill an earlier
 run.
 
-| Route | Usage signal | What we get |
-|---|---|---|
-| Codex CLI (`codex exec`) | Latest valid cumulative `total_token_usage` or `thread_token_usage` in the matching Codex session JSONL | Full breakdown. Codex `input_tokens` includes cached input, so the producer records fresh input as `input_tokens - cached_input_tokens`, cached input separately, and output as emitted. The three fields reconcile to Codex `total_tokens`. |
-| Claude CLI (`claude -p`) | Per-message usage in the matching Claude Code transcript | Full breakdown, deduplicated by request and summed from dispatch start. Cache creation is included in input, short and long writes are captured when present, and cache reads remain separate. |
-| SDK verifier (`verify-sdk.py`) | `cache: write=W read=R input=I output=O` | Full breakdown. `input_tokens = I + W`, `cached_input_tokens = R`, `output_tokens = O`. |
-| Claude CLI with stream JSON output | The final `result` line's `usage` object with `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` | Full breakdown when present in stdout. `claude-token-log.sh` also reads that result line to write `Total tokens: N`; this is a fallback when the matching Claude transcript is unavailable. |
-| Terminal fallback | Codex `tokens used` or Claude `Total tokens: <N>` | `usage_status: "total_only"`, the real aggregate in `total_tokens`, and null breakdown, cost and cache-rate fields. |
-| No readable signal | Missing transcript usage and no terminal total | `usage_status: "unknown"` with null token, cost and cache-rate fields. The tick logs a `WARNING: usage unknown` line and does not charge an invented value to the budget. |
+| Route | Usage signal | What we get | Advisor source |
+|---|---|---|---|
+| Codex CLI (`codex exec`) | Latest valid cumulative `total_token_usage` or `thread_token_usage` in the matching Codex session JSONL | Full breakdown. Codex `input_tokens` includes cached input, so the producer records fresh input as `input_tokens - cached_input_tokens`, cached input separately, and output as emitted. The three fields reconcile to Codex `total_tokens`. | None when the transcript supplies usage. |
+| Claude CLI (`claude -p`) | Per-message usage in the matching Claude Code transcript | Full breakdown, deduplicated by request and summed from dispatch start. Cache creation is included in input, short and long writes are captured when present, and cache reads remain separate. | `advisor_message` entries in `message.usage.iterations`. The log line is used only when no matched request has an iterations list. |
+| SDK verifier (`verify-sdk.py`) | `cache: write=W read=R input=I output=O` | Full breakdown. `input_tokens = I + W`, `cached_input_tokens = R`, `output_tokens = O`. | The last `advisor: model=M input=I output=O` log line, with input valued as fresh tokens. |
+| Claude CLI with stream JSON output | The final `result` line's `usage` object with `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` | Full breakdown when present in stdout. `claude-token-log.sh` also reads that result line to write `Total tokens: N`; this is a fallback when the matching Claude transcript is unavailable. | The `advisor:` log line if present. |
+| Terminal fallback | Codex `tokens used` or Claude `Total tokens: <N>` | `usage_status: "total_only"`, the real aggregate in `total_tokens`, and null breakdown, primary cost and cache-rate fields. | The `advisor:` log line if present. |
+| No readable signal | Missing transcript usage and no terminal total | `usage_status: "unknown"` with null token, primary cost and cache-rate fields. The tick logs a `WARNING: usage unknown` line and does not charge an invented value to the budget. | The `advisor:` log line if present. |
+
+Claude dispatch advisor usage follows the budget token parser's request
+selection across all JSONL transcripts under the project directory, including
+subagents. Requests dated before the role start are excluded. Requests with
+missing or unreadable times remain eligible, and repeats are deduplicated by
+request ID or message ID when available. If any matched request has an
+iterations list, the transcript supplies all advisor usage, even when the
+list contains no advisor replies. An unusable reply is skipped with a
+`WARNING` naming the stage and role. A usable reply names a model and has
+non-negative integer counts, excluding booleans, with any duration split
+within total cache writes. Absent cache counts contribute zero.
 
 Zero remains a measured fact. A complete transcript that reports zero records
 numeric zeroes and `usage_status: "recorded"`. Missing data never becomes zero.
@@ -247,9 +259,13 @@ Recorded local usage retains zero primary cost, unknown nested pricing and
 a null metered estimate. Local tokens still count towards the budget.
 Subscription rows with priceable usage carry an API equivalent and a null
 metered estimate. A resolved API route with priceable usage carries a metered
-estimate. Advisor input and output are valued separately at standard rates.
-The advisor is added once to each available total. Dollar fields are rounded
-to six decimal places after calculating the amounts and totals.
+estimate. Advisor usage is priced separately for each reply at the standard
+model rates, including cache reads and writes. The advisor is added once to
+`total_cost_usd_est` and any available `metered_api_usd_est`. Dollar fields
+are rounded to six decimal places after calculating the amounts and totals.
+Advisor figures are recorded for reporting. `total_tokens`, `cost_usd_est`,
+the dispatch token charges and fix-loop spend continue to measure the
+primary session. Advisor usage is charged to no budget or quota cap.
 
 ### Duration-aware API estimates
 
@@ -369,6 +385,22 @@ only for complete usage with exact pricing, including at the receipt root.
 Rows with partial or unknown pricing include `known_subtotal` with observed
 token counts and the sum of available estimates. Receipts are read-only.
 
+Each role and the combined totals also report `advisor_input_tokens`,
+`advisor_cached_input_tokens`, `advisor_output_tokens`,
+`advisor_cost_usd_est` and `total_cost_usd_est`. The advisor entries use the
+same request selection and deduplication as the receipt's Claude session
+usage and the same duration-aware reply pricing as the dispatch log. Roles
+with no advisor record zero advisor tokens and cost. `total_cost_usd_est`
+includes the session and advisor costs once. The original token and price
+fields, `pricing_status` and `pricing_complete` continue to describe the
+session itself. An advisor model without a listed price is named in a
+diagnostic, and the advisor and combined cost estimates are null. The
+receipt still exits successfully if the usage is complete. Unusable advisor
+entries make the affected role and combined receipt incomplete, with all
+token and dollar figures null, `pricing_status` unknown and exit 1.
+`known_subtotal` retains the observed session and usable advisor figures
+under their respective keys.
+
 ### Daily cost headroom
 
 ```sh
@@ -402,7 +434,9 @@ coverage incomplete. A historical numeric equivalent without a `pricing`
 object contributes at its recorded value and leaves equivalent coverage
 incomplete. Recorded local zero costs need no pricing. The cap is a shadow
 estimate for the selected day's API dispatches.
-Subscription, local and preparation values have no effect on the cap or live
+Subscription, local and preparation values have no effect on the cap.
+Advisor estimates contribute to the report's API headroom through metered
+API rows. The report is run by the operator and has no effect on live
 admission. Actual incremental charges require provider billing records.
 
 The per-card metric expresses daily workload per touched landing. Its
@@ -413,8 +447,9 @@ while current state determines which of those stages count as landings.
 
 With `--prep`, supply one receipt scoped to the same UTC day. The caller
 must choose non-overlapping usage and exclude transcript activity already
-counted by the dispatch ledger. The report adds `totals.cost_usd_est` as
-supplied without trimming the receipt's interval. Null cost, explicitly
+counted by the dispatch ledger. The report adds `totals.total_cost_usd_est`
+when present, falling back to `totals.cost_usd_est` for older receipts. It
+uses the supplied amount without trimming the receipt's interval. Null cost, explicitly
 false `pricing_complete`, or partial or unknown receipt pricing makes
 `per_landed_usd` null.
 

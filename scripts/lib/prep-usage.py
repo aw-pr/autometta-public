@@ -13,6 +13,7 @@ import subprocess
 from typing import Optional
 
 from cost_estimate import price_usage
+from advisor_usage import AdvisorUsage, advisor_entries
 
 
 ROLES = ("preparation", "cold-read", "attendance")
@@ -63,6 +64,7 @@ class Observation:
     tokens: tuple
     cache_creation: int = 0
     write_durations: Optional[tuple] = (0, 0)
+    advisor_iterations: object = None
 
 
 @dataclass
@@ -123,7 +125,7 @@ class Source:
                 token_fields(split, (), CLAUDE_DURATION_FIELDS) if isinstance(split, dict) else None
             )
             observation = Observation(message.get("model"), (fresh + writes, cached, output),
-                                      writes, durations)
+                                      writes, durations, usage.get("iterations"))
             self.observations.append((at, key, observation))
         if not self.observations:
             self.problem("no usable Claude usage at or before the end of the interval")
@@ -254,6 +256,7 @@ class Usage:
     cost: float = 0.0
     complete: bool = True
     pricing_status: str = "exact"
+    advisor: AdvisorUsage = field(default_factory=AdvisorUsage)
 
     def merge_pricing(self, status):
         self.pricing_status = max(self.pricing_status, status, key=PRICING_ORDER.__getitem__)
@@ -261,6 +264,14 @@ class Usage:
     def record(self, source, entries, diagnostics):
         for observation in entries:
             self.tokens.update(dict(zip(TOKEN_FIELDS, observation.tokens)))
+            for entry in advisor_entries(observation.advisor_iterations):
+                try:
+                    model, amount = self.advisor.record(entry)
+                except ValueError as error:
+                    source.problem(f"unusable advisor reply: {error}")
+                    continue
+                if amount is None:
+                    diagnostics.append(f"{source.role} {source.family} {source.path}: no list price for advisor {model!r}")
             durations = observation.write_durations
             invalid_split = durations is None or sum(durations) > observation.cache_creation
             if not any(observation.tokens) and not invalid_split:
@@ -292,10 +303,13 @@ class Usage:
         subtotal = {field: self.tokens[field] for field in TOKEN_FIELDS}
         subtotal["total_tokens"] = sum(subtotal.values())
         subtotal["cost_usd_est"] = round(self.cost, 6)
+        subtotal.update(self.advisor.report(self.cost, known=True))
         report = {key: value if self.complete else None for key, value in subtotal.items()}
         status = self.pricing_status if self.complete else "unknown"
         if status == "unknown":
             report["cost_usd_est"] = None
+        if self.complete:
+            report.update(self.advisor.report(self.cost if status != "unknown" else None))
         report.update(elapsed_seconds=elapsed, complete=self.complete, pricing_status=status,
                       pricing_complete=status == "exact")
         if status != "exact":
@@ -340,6 +354,7 @@ def main():
     for usage in roles.values():
         totals.tokens.update(usage.tokens)
         totals.cost += usage.cost
+        totals.advisor.merge(usage.advisor)
         totals.complete &= usage.complete
         totals.merge_pricing(usage.pricing_status)
 

@@ -150,7 +150,8 @@ def prep_equivalent(path):
         totals = receipt.get("totals")
         if not isinstance(totals, dict):
             raise ValueError("expected a receipt with a totals object")
-        cost = amount(totals.get("cost_usd_est"), "totals.cost_usd_est")
+        key = "total_cost_usd_est" if "total_cost_usd_est" in totals else "cost_usd_est"
+        cost = amount(totals.get(key), f"totals.{key}")
         if any(
             record.get("pricing_complete") is False
             or record.get("pricing_status") in ("partial", "unknown")
