@@ -86,12 +86,22 @@ HOOK
     chmod +x "$hooks/reference-transaction"
   fi
   git() {
-    if [[ "$1 ${2:-}" == 'update-ref HEAD' ]]; then
+    local -a args=("$@")
+    local index=0
+    while (( index < $# )); do
+      case "${args[$index]}" in
+        -C|-c) index=$((index + 2)) ;;
+        -*) index=$((index + 1)) ;;
+        *) break ;;
+      esac
+    done
+    local subcommand="${args[$index]:-}" ref="${args[$((index + 1))]:-}"
+    if [[ "$subcommand" == update-ref && "$ref" == HEAD ]]; then
       case "$LANDING_FAULT" in checkout|chmod|conflict|unrelated) crash_tick ;; esac
     fi
     command git "$@" || return $?
-    if [[ "$1 ${2:-}" == 'update-ref HEAD' && "$LANDING_FAULT" == published ]] ||
-       [[ "${3:-}" == rebase && "$LANDING_FAULT" == rebase ]]; then
+    if [[ "$subcommand" == update-ref && "$ref" == HEAD && "$LANDING_FAULT" == published ]] ||
+       [[ "$subcommand" == rebase && "$LANDING_FAULT" == rebase ]]; then
       crash_tick
     fi
   }
@@ -134,7 +144,10 @@ HOOK
     echo "PASS $fault and authorised requeue"
     continue
   fi
-  [[ "$result" != 0 && -d "$work" ]]
+  if [[ "$result" == 0 || ! -d "$work" ]]; then
+    echo "FAIL $fault: the fault did not fire"
+    exit 1
+  fi
   LANDING_FAULT=none
   case "$fault" in
     chmod) chmod 700 "$work/memory/facts.jsonl" ;;
