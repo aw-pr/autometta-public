@@ -184,6 +184,14 @@ def scope():
     row = Role({"a.jsonl": old + TYPICAL, "b.jsonl": fork, "a/subagents/agent-x.jsonl":
                 request("r7", "08:21:00", advice(300, 30))}).append()
     same(advisor(row)[2:5], (156599, 0, 20439), "advice within the dispatch, once per request")
+    # The token parser counts a line with no time, and every line with no id.
+    undated, unnamed = request("r6", "08:22:00", advice(7, 3)), request("r5", "08:23:00", advice(20, 2), blocks=2)
+    undated = [{k: v for k, v in line.items() if k != "timestamp"} for line in undated]
+    unnamed = [dict({k: v for k, v in line.items() if k != "requestId"},
+                    message={k: v for k, v in line["message"].items() if k != "id"}) for line in unnamed]
+    row = Role({"a.jsonl": TYPICAL + undated + unnamed}).append()
+    same((row["output_tokens"], *advisor(row)[2:5]), (565 + 3 * 519, 156336, 0, 20415),
+         "advice in the lines that the token parser counts")
 
 
 def cached():
@@ -216,9 +224,14 @@ def source():
     same(advisor(row)[:6], (FABLE, "T0", 70, 0, 7, 0.00084), "an advisor line beside a transcript with no iterations")
 
 
+# The last one splits five cache writes by duration out of a total of four.
+BROKEN = (dict(advice(1, 1), input_tokens=None), dict(advice(1, 1), output_tokens=-4), dict(advice(1, 1), model=None),
+          dict(advice(1, 1), input_tokens=True), dict(advice(1, 1), cache_read_input_tokens=-1),
+          dict(advice(1, 1, five=2, hour=3), cache_creation_input_tokens=4))
+
+
 def unreadable():
-    for broken in (dict(advice(1, 1), input_tokens=None), dict(advice(1, 1), output_tokens=-4),
-                   dict(advice(1, 1), model=None)):
+    for broken in BROKEN:
         role = Role({"a.jsonl": TYPICAL + request("r3", "08:30:00", broken)})
         same(advisor(role.append())[2:5], (156289, 0, 20408), "advice beside an unreadable reply")
         check(any("WARNING" in line and "advisor" in line and f"{STAGE}/verifier" in line
@@ -279,6 +292,13 @@ def prep_unchanged():
         return {k: strip(v) for k, v in value.items() if k not in PREP} if isinstance(value, dict) else value
     same(strip(receipt(("preparation", TYPICAL))), strip(receipt(("preparation", without_advice(TYPICAL)))),
          "a receipt outside its advisor fields")
+    # What the reader printed for this session before it knew about advisors.
+    before = dict(input_tokens=9129, cached_input_tokens=471329, output_tokens=565, total_tokens=481023,
+                  cost_usd_est=0.176129, complete=True, pricing_status="exact", pricing_complete=True)
+    got = receipt(("preparation", TYPICAL))
+    for name, row in (("role", got["roles"]["preparation"]), ("totals", got["totals"])):
+        same({key: row.get(key) for key in before}, before, f"the {name} figures of an advised session")
+    same(got["diagnostics"], [], "the diagnostics of an advised session")
 
 
 def prep_unknown():
@@ -287,10 +307,15 @@ def prep_unknown():
     same(figures(row), (1000, 0, 100, None, None), "an advisor with no list price")
     check(row["cost_usd_est"] is not None and row["pricing_status"] == "exact", "an unpriced advisor hides the session's own price")
     check(any("claude-opus-9" in text for text in unlisted["diagnostics"]), "an unpriced advisor is not named")
-    broken = receipt(("preparation", TYPICAL + request("r3", "08:30:00", dict(advice(1, 1), input_tokens=None))), code=1)
-    same((broken["complete"], figures(broken["totals"])), (False, (None,) * 5), "a receipt with an unreadable reply")
-    same(figures(broken["totals"]["known_subtotal"])[:4], (156289, 0, 20408, 2.066632), "the known subtotal")
-    check(any("advisor" in text for text in broken["diagnostics"]), "an unreadable advisor reply is not named")
+    for entry in BROKEN:
+        broken = receipt(("preparation", TYPICAL + request("r3", "08:30:00", entry)), code=1)
+        totals = broken["totals"]
+        same((broken["complete"], figures(totals)), (False, (None,) * 5), "a receipt with an unreadable reply")
+        same((totals["cost_usd_est"], totals["pricing_status"]), (None, "unknown"), "its own price beside an unreadable reply")
+        known = totals["known_subtotal"]
+        same(figures(known)[:4], (156289, 0, 20408, 2.066632), "the known subtotal")
+        same(known["output_tokens"], 565 + 519, "the session's own part of the known subtotal")
+        check(any("advisor" in text for text in broken["diagnostics"]), "an unreadable advisor reply is not named")
 
 
 def headroom():
