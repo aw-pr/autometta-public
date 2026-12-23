@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium for one line and one card note. Opus 5.6 independently checks that the pin moved and nothing else did.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at a13d551a; findings folded in: the approval is cited, card 206's note is given word for word and `owners` checks all of it, `records` freezes card 206's earlier text, and the receipts are named.
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at a13d551a; findings folded in at ba4c8216: the approval is cited, card 206's note is given word for word and `owners` checks all of it, `records` freezes card 206's earlier text, and the receipts are named.
 
 ## Surfacing concern
 
