@@ -79,10 +79,12 @@ def card(claims="docs/none.md", inputs="", checks="- red: true", field="Path cla
 
 
 def shared(path, *clones, code=0):
-    before = {p: p.read_bytes() for p in scratch.rglob("*") if p.is_file()}
+    def snapshot():
+        return {p: (p.stat().st_mode, p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None) for p in scratch.rglob("*")}
+    before = snapshot()
     result = subprocess.run(["bash", str(TOOL), "--shared", str(path), *(str(scratch / c) for c in clones)], cwd=scratch,
                             stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=60)
-    require(before == {p: p.read_bytes() for p in scratch.rglob("*") if p.is_file()}, "the comparison wrote a file")
+    require(before == snapshot(), "the comparison wrote something")
     require(result.returncode == code and "Traceback" not in result.stderr,
             f"exit {result.returncode}, expected {code}: {' '.join(result.stderr.split())[-160:]}")
     if code:
@@ -131,6 +133,17 @@ def case_groups_cards():
            "one row for a file that several cards change")
 
 
+def case_overlap():
+    mine = write("over-a", "50-one", card("scripts/a.sh, ./scripts/tick.sh", "- `scripts/a.sh`"))
+    path = write("over-b", "60-two", card("scripts/a.sh", "- `./scripts/tick.sh`\n- `scripts/lib`", "- green: bash scripts/tick.sh"))
+    path.write_text(path.read_text().replace("- **Path claims:** scripts/a.sh\n", "- **Path claims:** scripts/a.sh\n- **Scope:** scripts/lib/x.py\n"))
+    expect(shared(mine, "over-b"), [("scripts/a.sh", "Path claims", ["50-one"], ["60-two"]), ("scripts/a.sh", "Inputs", ["60-two"], ["50-one"]),
+                                    ("scripts/tick.sh", "Inputs", ["50-one"], ["60-two"]), ("scripts/tick.sh", "Checks", ["50-one"], ["60-two"])],
+           "a file in several places has a row for each")
+    third = write("over-c", "70-three", card("docs/a.md", "- `scripts/lib`"))
+    expect(shared(third, "over-b"), [("scripts/lib/x.py", "Inputs", ["60-two"], ["70-three"])], "Path claims and Scope on one card, a directory without its slash")
+
+
 def case_silent():
     mine = write("quiet-a", "50-one", card("scripts/a.sh, scripts/only-a-deliverable.sh, scripts/out-of-scope.sh", "- `scripts/read.sh`"))
     both = card("scripts/a.sh", "- `scripts/a.sh`")
@@ -147,6 +160,11 @@ def case_refuses():
     shared(mine, code=2)
     for path, clone in ((scratch / "bad-a/stage-cards/99-absent.md", "bad-a"), (mine, "bad-absent"), (mine, "bad-empty")):
         shared(path, clone, code=1)
+    (scratch / "bad-bytes/stage-cards").mkdir(parents=True)
+    broken = scratch / "bad-bytes/stage-cards/61-broken.md"
+    broken.write_bytes(b"# Stage card \xff\n")
+    shared(mine, "bad-bytes", code=1)
+    shared(broken, "bad-a", code=1)
 
 
 def case_skill():

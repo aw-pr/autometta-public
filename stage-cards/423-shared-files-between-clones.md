@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for one read-only option in an existing script and one passage. Opus 5.6 checks its precision from the other family.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `46037187`. Findings folded in at the commit titled `card(423): fold in the cold read`.
 
 ## Surfacing concern
 
@@ -51,7 +51,9 @@ Before a card is queued in one clone, one command lists every file on which it a
 | Relies on | A path anywhere in the text of `## Inputs`, in backticks or not, or in a command under `## Checks`. A trailing line number is not part of it. HTML comments and other sections are not read. |
 | Meet | The same path, or a file under a directory that the other side names. A longer name that begins the same is another file. |
 
-Each row is one file, one way round, with every card it concerns:
+A path is a run of letters, digits, `.`, `_`, `-` and `/`; a leading `./` or a trailing `/` makes no difference. A path with a space is not supported. A card with both `Path claims` and `Scope` has both read.
+
+Each row is one file, one `where` and one direction, with every card it concerns. A file that a card names in both Inputs and Checks, or both changes and relies on, therefore has a row for each:
 
 | Key | Value |
 | --- | --- |
@@ -59,7 +61,7 @@ Each row is one file, one way round, with every card it concerns:
 | `where` | `Path claims` when both change it. Otherwise `Inputs` or `Checks`, where the card that relies on it names it. |
 | `changed_by`, `used_by` | Lists of stage ids, sorted. CARD is `changed_by` in a `Path claims` row. |
 
-It prints one JSON object, `{"mode": "shared", "card": ..., "rows": [...]}`, and exits 0 with or without rows. An absent card or an OTHER without `stage-cards/` is refused with exit 1 in the script's present form. Too few arguments print the usage and exit 2.
+It prints one JSON object, `{"mode": "shared", "card": ..., "rows": [...]}`, and exits 0 with or without rows. An absent card or an OTHER without `stage-cards/` is refused with exit 1, and so is a card that is not readable UTF-8 text. The message has the form of the script's other refusals, `card-lanes: <reason> <detail>`. Too few arguments print the usage and exit 2.
 
 ## Constraints
 
@@ -86,7 +88,7 @@ It prints one JSON object, `{"mode": "shared", "card": ..., "rows": [...]}`, and
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
 1. **The clash of 23 December is found from either side (P-20261223-9b14).** `the_real_pair`, built from the lines of cards 354 and 394.
-2. **Every meeting is one row.** `both_change`, `directories` and `groups_cards`.
+2. **Every meeting has its row.** `both_change`, `directories`, `groups_cards` and `overlap`.
 3. **Nothing else is.** `silent`.
 4. **It refuses what it cannot read, and its other forms are unchanged.** `refuses` and Checks 2 to 6.
 5. **The reader meets it before queueing and knows what a row asks.** `skill`. The verifier quotes the passage.
@@ -96,8 +98,8 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/shared-files-between-clones-contract-smoke.sh`
-- **Assertions digest:** `sha256:d62a6b203a6de93bbf9f20aae86ae61c59688122fd6c868f7f0e310f32d6cac4`
-- **Oracle proof:** Red was proved on `7c1cc006`, without the prerequisite card 422: Check 1 exits 1 with `the_real_pair: exit 1, expected 0: card-lanes: invalid-source '--shared'`. Every other case is red the same way, `skill` on its missing passage. All seven pass on a disposable stand-in built on card 422's, on the host and in the Codex worker sandbox. Eighteen altered stand-ins each turned their named case red, among them one that compares in one direction only, one that matches a longer name and one that reads the whole card (`mut423.log`, `mut423b.log`). The 47 existing smokes run on a stand-in that holds this card and the later cards of its chain have the same exit there as on the base (`regall.log`): all 0 except `scripts/card-check-contract-smoke.sh`, `scripts/shared-preflight-contract-smoke.sh` and `scripts/verifier-host-access-contract-smoke.sh`, which exit 1 on both and are not Checks. Two frozen fixtures went red there on an earlier form of card 429's lint finding only, which is not part of this card, and pass since it was corrected. The logs and the stand-in are author scratch, not committed.
+- **Assertions digest:** `sha256:bcb9fbe941e6d9d243c3bede7b694d881c9fc4d8fa9af2c94a3ff45e7dd46be1`
+- **Oracle proof:** Red was proved on `7c1cc006`, and again on the build clone's dev at `4bc39495`, both without the prerequisite card 422: Check 1 exits 1 with `the_real_pair: exit 1, expected 0: card-lanes: invalid-source '--shared'`. Every other case is red the same way, `skill` on its missing passage. All eight pass on a disposable stand-in built on card 422's, on the host and in the Codex worker sandbox (`n423.log`). Twenty-three altered stand-ins each turned their named case red, among them one that compares in one direction only, one that matches a longer name, one that reads the whole card, one that merges a file's places into one row and one that leaves a file behind (`mut423d.log`). The five cases of `scripts/card-lanes-contract-smoke.sh` pass on that stand-in (`lanes423.log`). The 47 existing smokes run on an earlier form of the stand-in, which also held the later cards of the chain, had the same exit there as on the base (`regall.log`): all 0 except `scripts/card-check-contract-smoke.sh`, `scripts/shared-preflight-contract-smoke.sh` and `scripts/verifier-host-access-contract-smoke.sh`, which exit 1 on both and are not Checks, and two lint fixtures that went red on an earlier form of card 429, which is not part of this card. The logs and the stand-in are author scratch, not committed.
 - **Residual risk:** It knows only what a card names. A test that reaches a file through another script is found only if its card lists that file. A card that both clones hold is taken as shared history and skipped. A card that names a whole directory such as `scripts/` under Inputs gets a row for every file the other cards change in it. A row is a prompt to look, not a proof of a clash. Run back over the 40 cards of the last batch, each card of one clone against all of the other's, it gave 20 rows for 22 cards, with none for 10 of them (`noise/out.jsonl`, author scratch, not committed).
 - **Preparation receipt:** Harness card. Seats checked: no Check needs the process table, the network or a browser. Readers of the skill and callers of the script searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. The parent re-proves on the base that holds card 422. Usage recorded by the parent.
 
@@ -118,4 +120,4 @@ Record revision, command, exit and the printed result line for each Check. The v
 
 ## Family-specific notes
 
-Use Bash, Git and Python 3. Everything runs offline in temporary directories. Do not run the command on the live checkout or on a build clone.
+Use Bash, Git and Python 3. Everything runs offline in temporary directories. For these Checks and criteria, do not run the command on the live checkout or on a build clone. Its users will.
