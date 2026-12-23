@@ -486,6 +486,34 @@ def metadata_value(lines, name):
     return None
 
 
+def spend_basis_has_source(basis, card_path):
+    if re.search(r"\bno comparable card\b", basis, re.IGNORECASE):
+        return True
+
+    # The estimate itself cannot serve as the measured figure.
+    figure = r"\d+(?:,\d{3})*(?:\.\d+)?"
+    reasoning = re.sub(rf"^\s*{figure}\s*[kKmM]?", "", basis, count=1)
+    if not re.search(rf"(?<![\w.]){figure}(?:\s*[kKmM]\b|\s+tokens?\b)", reasoning, re.IGNORECASE):
+        return False
+
+    number = r"[0-9]{2,}[a-z]*"
+    number_reference = rf"{number}(?![\w-]|\.\d)"
+    separator = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+)"
+    numbers = set()
+    for match in re.finditer(rf"\bcards?\s+({number_reference}(?:{separator}{number_reference})*)", basis):
+        numbers.update(re.findall(number, match[1]))
+    stages = set(re.findall(rf"(?<![\w-]){stage_id_pattern}(?![\w-])", basis))
+
+    current = Path(card_path)
+    for sibling in current.parent.glob("*.md"):
+        stage = sibling.stem
+        if sibling == current or not sibling.is_file() or not re.fullmatch(stage_id_pattern, stage):
+            continue
+        if stage in stages or stage.split("-", 1)[0] in numbers:
+            return True
+    return False
+
+
 def path_token(value):
     value = re.sub(r":\d+(?:-\d+)?$", "", value)
     if "/" not in value or value.startswith(("/", "~")):
@@ -1076,6 +1104,15 @@ def lint_card(argument):
         findings.append(
             ("spend-basis", f"{exc}; begin Spend basis with a token figure such as 4M or 1.5M, then the reasoning")
         )
+
+    basis = metadata_value(lines, "Spend basis")
+    if (basis is not None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", authored)
+            and authored >= "2026-12-24" and not spend_basis_has_source(basis, card_path)):
+        notes.setdefault(argument, []).append((
+            "basis-source",
+            "Name a landed comparable card and its measured tokens "
+            "(autometta attempts show REPO STAGE), or say that there is no comparable card.",
+        ))
 
     claims_value = metadata_value(lines, "Path claims")
     deliverables = section_with_prefix(sections, "Deliverables") or []

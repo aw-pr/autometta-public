@@ -389,6 +389,19 @@ verification and final acceptance instead of paying for a full implementation
 in a preparation session. Explain material differences between dashboard
 predictions and historical estimates before using them for the cost comparison.
 
+Before the first card is queued, write one receipt for the batch in the
+target repo at `state/prep-receipts/BATCH.json`, creating the directory if
+needed. Run `autometta prep-usage --since START --source ROLE FAMILY FILE ...`
+and send its output to that file. Include a source with role `preparation`
+for the parent chat and each author, and role `cold-read` for each cold read.
+Claude Code keeps subagent transcripts under the session's `subagents/`
+directory.
+
+At hand-back, write a second receipt at
+`state/prep-receipts/BATCH-hand-back.json` using the same command with the
+role `attendance` for the attending chat, from admission onwards. Keep the
+first receipt as requested by card review. Name both receipts in the handover.
+
 Before queue review, run
 `scripts/readiness-headroom.sh REPO CARD BATCH RETRY WORK_TICKS`
 for each card against the same batch, retry and work tick estimates. CARD
