@@ -58,6 +58,12 @@ def case_amendment_is_named():
         require(re.search(pattern, lines[0]), f"{TEMPLATE}: the exception lacks {pattern}: {lines[0]}")
 
 
+def case_only_listed_assertions():
+    """Inside the earlier block, the fixer stays within what the amendment lists."""
+    limits = [part for part in sentences(rule()) if re.search(r"\b(?:only\b[^.]*\bassertions?|no other assertions?|nothing)\b[^.]*\bamendment\b[^.]*\b(?:lists?|names?|covers?|allows?|leaves out|omits?)\b", part)]
+    require(limits, f"{TEMPLATE}: the exception is not limited to the assertions the amendment lists: {rule()}")
+
+
 def case_own_card_is_closed():
     """The fixer's own card and its block stay shut, and no exception reaches them."""
     own = [part for part in sentences(rule()) if re.search(r"\b(?:do not|never)\b[^.]*\bedit (?:the|this|your)(?: own)? card\b(?!['\u2019]s)[^.]*\bfrozen\b", part)]
