@@ -235,6 +235,21 @@ def ordered_run_stages(payload):
     return active + queued + finished
 
 
+def latest_failed_stage(payload):
+    stages = payload.get("stages") or []
+    newest_run = max((s["run_id"] for s in stages if s.get("run_id")), default=None)
+    if newest_run is None:
+        return None
+    return next((s for s in reversed(stages)
+                 if s.get("run_id") == newest_run
+                 and s.get("status") in ALERT_STAGE_STATUSES), None)
+
+
+def recorded_run_totals(payload):
+    totals = (current_run(payload) or {}).get("run_totals")
+    return totals if totals is not None and totals.get("stages") != 0 else None
+
+
 class TuiState:
     def __init__(self, interval=5.0):
         self.interval = float(interval)
@@ -260,6 +275,7 @@ class TuiState:
         self.polling = False
 
     def update(self, payload, observed_at=None, data_started_at=None):
+        previous_run = (current_run(self.payload) or {}).get("id")
         self.payload = payload or {}
         stamp = float(observed_at if observed_at is not None else time.monotonic())
         self._now_anchor = int(self.payload.get("_now") or time.time())
@@ -279,11 +295,17 @@ class TuiState:
                 points.append((stamp, total))
                 del points[:-9]
         ids = [s.get("id") for s in ordered_run_stages(self.payload)]
-        if self.pinned_stage not in ids:
-            preferred = self.payload.get("current_stage")
-            self.pinned_stage = preferred if preferred in ids else (ids[0] if ids else None)
-        if self.pinned_stage in ids and not self.selection[2]:
-            self.selection[2] = ids.index(self.pinned_stage)
+        run = current_run(self.payload)
+        previous_pin = self.pinned_stage
+        if run:
+            if self.pinned_stage not in ids or run["id"] != previous_run:
+                preferred = self.payload.get("current_stage")
+                self.pinned_stage = preferred if preferred in ids else (ids[0] if ids else None)
+        else:
+            self.pinned_stage = (latest_failed_stage(self.payload) or {}).get("id")
+        self.selection[2] = ids.index(self.pinned_stage) if self.pinned_stage in ids else 0
+        if self.pinned_stage != previous_pin:
+            self.card_offset = 0
         history_ids = [row.get("id") for row in history_cards(self.payload)]
         if history_ids:
             self.history_selection = min(self.history_selection, len(history_ids) - 1)
@@ -346,6 +368,12 @@ class TuiState:
             return escalation_rows(self.payload)
         return [self.payload]
 
+    def detail_stage(self):
+        if not current_run(self.payload):
+            return latest_failed_stage(self.payload)
+        return next((stage for stage in ordered_run_stages(self.payload)
+                     if stage.get("id") == self.pinned_stage), None)
+
     def key(self, key):
         if key not in ("o", "O"):
             self.card_notice = ""
@@ -359,8 +387,7 @@ class TuiState:
             # with, which may well be an editor. They are separate keys rather
             # than one, because a card a worker is mid-dispatch on must not
             # become editable by a keystroke meant to read it.
-            stage = next((item for item in ordered_run_stages(self.payload)
-                          if item.get("id") == self.pinned_stage), None)
+            stage = self.detail_stage()
             if not stage:
                 self.card_notice = "no stage selected"
                 return None
@@ -717,7 +744,16 @@ def draw_box(canvas, rect, title, lines, focused=False):
     canvas.put(x + 1, y, label[:max(0, width - 2)], REVERSE if focused else BOLD)
     inner = max(0, height - 2)
     visible = list(lines)
-    if len(visible) > inner:
+    if inner == 1 and len(visible) > 1:
+        text, spans = visible[0]
+        count = "%d more" % (len(visible) - 1)
+        first_width = max(0, width - 4 - len(count) - 1)
+        text = text[:first_width].ljust(first_width)
+        spans = [(start, min(end, first_width), attr)
+                 for start, end, attr in spans if start < first_width]
+        visible = [content_line(text + " " + count,
+                                spans + [(first_width + 1, width - 4, DIM)])]
+    elif len(visible) > inner:
         keep = max(0, inner - 1)
         hidden = len(visible) - keep
         visible = visible[:keep] + [content_line("and %d more" % hidden, [(0, len("and %d more" % hidden), DIM)])]
@@ -880,7 +916,7 @@ def accounting_lines(fields, inner_width):
 def run_lines(state, inner_width):
     payload = state.payload
     lines = []
-    totals = (current_run(payload) or {}).get("run_totals")
+    totals = recorded_run_totals(payload)
     if totals is not None:
         fields = attempt_total_fields(totals)
         if totals["fixer_rounds"] > 0:
@@ -1192,8 +1228,7 @@ def stage_queue_line(payload, stage):
 
 
 def detail_lines(state, inner_width, inner_height=None, compact=False):
-    stages = ordered_run_stages(state.payload)
-    stage = next((item for item in stages if item.get("id") == state.pinned_stage), None)
+    stage = state.detail_stage()
     if not stage:
         return [content_line("No card selected", [(0, 16, DIM)])]
     glyph, status, _ = stage_state(state.payload, stage)
@@ -1249,13 +1284,15 @@ def detail_lines(state, inner_width, inner_height=None, compact=False):
         fields.append("fix loops " + (fix_loops if rounds > 0 else "-"))
         lines.extend(accounting_lines(fields, inner_width))
     totals = stage.get("stage_totals")
-    if totals is not None:
-        lines.extend(accounting_lines(attempt_total_fields(totals), inner_width))
-    verifier_line = "verifier runs %s of %s" % (verifier_runs, cap)
+    total_fields = attempt_total_fields(totals) if totals is not None else []
+    queue_fields = ["verifier runs %s of %s" % (verifier_runs, cap),
+                    stage_queue_line(state.payload, stage)]
     if compact:
-        # Give the accounting summary the first rows of a short terminal.
-        lines.append(content_line(verifier_line))
-        verifier_line = None
+        # Share the accounting row with the verifier count to leave room for
+        # every figure and the overflow marker in a four-row pane.
+        lines.extend(accounting_lines(total_fields + queue_fields, inner_width))
+    else:
+        lines.extend(accounting_lines(total_fields, inner_width))
     if ledger is None and totals is None:
         lines.append(content_line(""))
     for label, identity in (("worker", stage.get("worker") or "-"),
@@ -1265,9 +1302,8 @@ def detail_lines(state, inner_width, inner_height=None, compact=False):
             lines.append(content_line(combined))
         else:
             lines.extend((content_line(label), content_line("  " + identity)))
-    # The verifier count and queue share a row to leave room for the card.
-    queue_line = stage_queue_line(state.payload, stage)
-    lines.append(content_line(verifier_line + " · " + queue_line if verifier_line else queue_line))
+    if not compact:
+        lines.extend(accounting_lines(queue_fields, inner_width))
     lines.extend([
         # The budget line keeps its exact shape -- tui-smoke pins it literally --
         # and the run clock rides on the end of it rather than taking a row of
@@ -1448,9 +1484,11 @@ def render(state, width, height):
                  detail_lines(state, right_width - 4, max(0, usable - 2)),
                  state.focus == 0)
     else:
-        accounting = ((current_run(state.payload) or {}).get("run_totals") is not None
+        detail_stage = state.detail_stage()
+        accounting_stages = stages if stages else ([detail_stage] if detail_stage else [])
+        accounting = (recorded_run_totals(state.payload) is not None
                       or any(s.get("attempts_ledger") is not None or s.get("stage_totals") is not None
-                             for s in stages))
+                             for s in accounting_stages))
         minimum = [4, 5, 3, 3, 3, 8 if accounting else 6]
         available = usable - 5
         gap = 1
@@ -1458,7 +1496,8 @@ def render(state, width, height):
             # Keep the run and its pinned summary on screen before spending
             # rows on gaps or the tails of the other panels.
             gap = 0
-            heights = fit_heights([3, 6, 3, 3, 3, 8], [2, 4, 2, 2, 2, 5],
+            compact_minimum = [3, 5, 3, 3, 3, 6] if usable >= 23 else [2, 4, 2, 2, 2, 5]
+            heights = fit_heights([3, 5, 3, 3, 3, 8], compact_minimum,
                                   usable, [4, 2, 3, 0, 1, 5])
         else:
             detail_desired = 22 if accounting else 18

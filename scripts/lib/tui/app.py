@@ -13,8 +13,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from render import (ACTIVE, ALERT, BOLD, DIM, NORMAL, REVERSE, TuiState,
-                    ordered_run_stages, render)
+from render import (ACTIVE, ALERT, BOLD, DIM, NORMAL, REVERSE, TuiState, render)
 from pending_escalations import read_pending_count
 from status_updates import read_status_updates
 
@@ -131,8 +130,7 @@ def ensure_card_body(state, repo_root):
     so it stays a pure function of state: the file read lives here and the card
     is handed over as data.
     """
-    stage = next((item for item in ordered_run_stages(state.payload)
-                  if item.get("id") == state.pinned_stage), None)
+    stage = state.detail_stage()
     if not stage:
         if state.card_body_stage is not None:
             state.card_body = []
@@ -296,6 +294,7 @@ def interactive(args):
                 if apply_poll_result(state, result, latest_generation):
                     if result["error"] is None:
                         refresh_local_state(state, args.repo_root)
+                        ensure_card_body(state, args.repo_root)
                     dirty = True
             if now >= next_poll and in_flight_generation is None:
                 latest_generation += 1
@@ -309,7 +308,6 @@ def interactive(args):
                            args.repo_root, payload)
                 in_flight_generation = latest_generation
                 next_poll = started_at + args.interval
-                ensure_card_body(state, args.repo_root)
                 dirty = True
             if dirty:
                 height, width = stdscr.getmaxyx()

@@ -188,6 +188,10 @@ card detail pane, which carries the stage card under the metadata and scrolls
 with `j`/`k`; `o` pages that card read-only in a tmux window, and `O` opens it in
 the desktop's default viewer, which can usually write to it. The escalations
 panel title carries the pending count from `scripts/escalations.sh list`.
+When no run is current, Card detail pins the last failed, verifier-failed or
+stalled stage in the payload order of the greatest run ID, if any, ignoring
+stages with no run ID. This run and Escalations retain their current-run
+scope, and Card detail follows the run again when one becomes current.
 
 The pinned card shows `attempts_ledger.attempts` against
 `attempts_ledger.ceiling` (`?` if unknown) with up to the last twelve
@@ -208,6 +212,12 @@ and any fixer rounds from `current_run.run_totals`. In both totals, tokens
 are displayed in thousands. A `+` marks a lower bound for tokens when some
 dispatch usage was unread, or for cost when some rows could not be priced.
 A null cost is omitted.
+When none of a run's stages has a recorded cost row, the TUI omits its total
+and uses the same layout as a payload without run totals.
+
+A box with one content row keeps its first line and shows the number of hidden
+lines beside it, cutting the first line at its right-hand end if necessary to
+fit the whole count.
 
 The `[3] Agents` panel shows live agents followed by the queued next stages.
 Queued rows come from the aggregate payload's `queue` field and are display-only;
