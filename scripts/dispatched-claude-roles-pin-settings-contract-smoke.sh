@@ -64,14 +64,17 @@ fixture() {
 }
 
 # dispatch NAME COMMAND...: run one real launch and wait for the agent to
-# leave. A launch prints the agent's PID, and nothing else, on stdout.
+# leave. A launch prints the agent's PID, and nothing else, on stdout. The
+# failure-class question waits for its agent itself and prints nothing.
 dispatch() {
-  local name="$1" i pid
+  local name="$1" i pid rc=0 printed='^[1-9][0-9]*$'
   shift
+  [[ " $* " != *" --classify "* ]] || printed='^$'
   rm -f "$scratch/seen"
-  "$@" >"$scratch/pid" 2>"$scratch/said" || true
+  "$@" >"$scratch/pid" 2>"$scratch/said" || rc=$?
+  [[ "$rc" == 0 ]] || die "$name: the launch exited $rc: $(tail -n 3 "$scratch/said")"
   pid="$(<"$scratch/pid")"
-  [[ "$pid" =~ ^[0-9]*$ ]] || die "$name: stdout is not a PID: $pid"
+  [[ "$pid" =~ $printed ]] || die "$name: stdout is '$pid', expected to match $printed"
   for i in $(seq 1 200); do
     if [[ -f "$scratch/seen" ]] && { [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; }; then return 0; fi
     sleep 0.1
@@ -104,30 +107,28 @@ failed_once() {
   export AUTOMETTA_FIX_BASE AUTOMETTA_FIX_START="$AUTOMETTA_FIX_BASE" AUTOMETTA_FIX_ROUND=1
   export AUTOMETTA_FIX_VERDICT="state/verifiers/$stage.json"
 }
-case_fixer() {
-  failed_once
-  dispatch fixer "$root/scripts/spawn-worker.sh" --role fixer "$card" "$repo"
-  pinned fixer
-}
-case_referee() {
+fixer() { failed_once; dispatch "$1" "$root/scripts/spawn-worker.sh" --role fixer "$card" "$repo"; }
+referee() {
   failed_once
   export AUTOMETTA_REFEREE_IDENTITY="$opus" AUTOMETTA_REFEREE_RULING="state/referee/ruling.json"
   export AUTOMETTA_REFEREE_BUDGET_SECONDS=60 AUTOMETTA_REFEREE_DIGEST=none AUTOMETTA_REFEREE_TRIGGER=class
   export AUTOMETTA_REFEREE_AUTHORITY=park
-  dispatch referee "$root/scripts/spawn-worker.sh" --role referee "$card" "$repo"
-  pinned referee
+  dispatch "$1" "$root/scripts/spawn-worker.sh" --role referee "$card" "$repo"
 }
-case_classify() {
+classify() {
   failed_once
-  dispatch classify "$root/scripts/spawn-verifier.sh" --classify "$card" "$repo" "$repo" "state/verifiers/$stage.json" 1
-  pinned classify
+  dispatch "$1" "$root/scripts/spawn-verifier.sh" --classify "$card" "$repo" "$repo" "state/verifiers/$stage.json" 1
 }
+case_fixer() { fixer fixer; pinned fixer; }
+case_referee() { referee referee; pinned referee; }
+case_classify() { classify classify; pinned classify; }
 # What the operator's own shell exports does not reach a role.
 case_shell() {
+  local role
   export CLAUDE_CODE_DISABLE_ADVISOR_TOOL=0 CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=8
-  fixture "$opus"
-  worker "shell: the worker"; pinned "shell: the worker"
-  verifier "shell: the verifier"; pinned "shell: the verifier"
+  for role in worker verifier fixer referee classify; do
+    ( fixture "$opus"; "$role" "shell: the $role"; pinned "shell: the $role" ) || exit 1
+  done
 }
 # A Codex role has neither setting, and is not said to.
 case_codex() {
