@@ -22,7 +22,7 @@
 - **Scope:** scripts/spawn-verifier.sh, scripts/verifier-prompt-from-base-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 for one template choice in the launcher. Opus 5.6 independently checks that no candidate text reaches the instructions and that other dispatches render as before.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at 95de3568; findings folded in at 773e1028: an unreadable recorded tip is refused for every stage and a tail with no merge base by its branch name; the branch tip is never selected directly; every kind of edit is checked in a launch too; exactly one log line; a bad template on the base and the options given to the contract check are frozen.
 
 ## Surfacing concern
 
