@@ -8,40 +8,40 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/429-smokes-keep-their-mode
-- **Source:** Weekly backlog, 23 December 2026. Carded on the operator's words of 23 December 2026: "I'l take you recomednatios on what to run and you can run it /yolo if anything does noeed approval, cardit and i'll approve when i return."
+- **Source:** Weekly backlog, 23 December 2026. Carded on the operator's words of 23 December 2026: "I'l take you recomednatios on what to run and you can run it /yolo if anything does noeed approval, cardit and i'll approve when i return." On 23 December 2026 the operator answered the open question of this card, whether strict lint may refuse a card dated 2026-12-24 or later whose own smoke is not executable, with "yes to 428 and take your reconmednations"; the recommendation was yes.
 - **Proposal:** P-20261223-19a6
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 418-digest-pins, 425-measured-basis
-- **Scope:** scripts/card-lint.sh, scripts/install-homebrew-local.sh, scripts/smokes-keep-their-mode-contract-smoke.sh, scripts/cap-and-hold-verbs-contract-smoke.sh, scripts/card-review-claims-scope-and-replay-contract-smoke.sh, scripts/card-review-interview-guidance-contract-smoke.sh, scripts/card-test-group-teardown-contract-smoke.sh, scripts/card-test-phase-and-tmux-gap-contract-smoke.sh, scripts/card-test-replays-criterion-commands-contract-smoke.sh, scripts/failed-add-does-not-complete-a-stage-contract-smoke.sh, scripts/fixer-collection-refusal-reason-contract-smoke.sh, scripts/ignored-build-output-is-not-a-deliverable-contract-smoke.sh, scripts/landing-leaves-no-maintenance-lock-contract-smoke.sh, scripts/overtaken-smokes-contract-smoke.sh, scripts/referee-missing-ruling-reason-contract-smoke.sh, scripts/small-truth-ups-contract-smoke.sh, scripts/verify-collected-fix-contract-smoke.sh
+- **Depends on:** 425-measured-basis
+- **Scope:** scripts/card-lint.sh, scripts/install-homebrew-local.sh, scripts/smokes-keep-their-mode-contract-smoke.sh, scripts/cap-and-hold-verbs-contract-smoke.sh, scripts/card-lint-checks-contract-smoke.sh, scripts/card-test-replay-and-codex-rules-contract-smoke.sh, scripts/card-review-claims-scope-and-replay-contract-smoke.sh, scripts/card-review-interview-guidance-contract-smoke.sh, scripts/card-test-group-teardown-contract-smoke.sh, scripts/card-test-phase-and-tmux-gap-contract-smoke.sh, scripts/card-test-replays-criterion-commands-contract-smoke.sh, scripts/failed-add-does-not-complete-a-stage-contract-smoke.sh, scripts/fixer-collection-refusal-reason-contract-smoke.sh, scripts/ignored-build-output-is-not-a-deliverable-contract-smoke.sh, scripts/landing-leaves-no-maintenance-lock-contract-smoke.sh, scripts/overtaken-smokes-contract-smoke.sh, scripts/referee-missing-ruling-reason-contract-smoke.sh, scripts/small-truth-ups-contract-smoke.sh, scripts/verify-collected-fix-contract-smoke.sh
 - **Worker effort:** medium
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
 - **Amendment authority:** park
-- **Pairing rationale:** Sol 6.2 at medium effort for one lint finding, one removed line and fourteen modes. Opus 5.6 checks from the other family that lint refuses nothing else.
-- **Open decisions:** May strict lint refuse a new card whose own `scripts/*-smoke.sh` test is not executable? Recommended: yes, as written here. Set out below.
+- **Pairing rationale:** Sol 6.2 at medium effort for one lint finding, one removed line and sixteen modes. Opus 5.6 checks from the other family that lint refuses nothing else.
+- **Open decisions:** none
 - **Cold read:** pending, parent
 
 ## Surfacing concern
 
-`scripts/install-homebrew-local.sh` runs `chmod +x` on every script in the checkout it packages. Fifteen smokes are committed without the executable bit, so each install leaves fifteen uncommitted mode changes. On 23 December 2026 one of them blocked the fast-forward that puts a batch live. Every other script already has the bit in Git.
+`scripts/install-homebrew-local.sh` runs `chmod +x` on every script in the checkout it packages. Fifteen smokes were committed without the executable bit when it last ran, so it left fifteen uncommitted mode changes. Two more have landed since, from cards 375 and 376. On 23 December 2026 one of them blocked the fast-forward that puts a batch live. Every other script already has the bit in Git.
 
-All fifteen came in with a card, committed by its author or with the batch's cards before dispatch. A gate on a worker's change would have seen none of them.
+All seventeen came in with a card, committed by its author or with the batch's cards before dispatch. A gate on a worker's change would have seen none of them.
 
 ## Objective
 
 An install leaves the checkout as it found it, and a card's smoke cannot be queued without its executable bit.
 
-## The decision for the operator
+## The operator's decision
 
-This adds a refusal to a gate, which is the operator's to grant.
+This adds a refusal to a gate, which was the operator's to grant. They chose A on 23 December 2026.
 
 | Option | Effect |
 | --- | --- |
-| **A. Strict lint refuses (recommended, written here)** | The author is told the one command that repairs it, before the card is queued. It covers `scripts/*-smoke.sh` only, on cards dated 2026-12-24 or later. |
-| B. No refusal | Delete deliverable 3 and the cases `lint_refuses` and `lint_silent`. The installer no longer changes modes, so a missing bit is untidy but blocks nothing: the harness runs smokes through `bash`. |
+| **A. Strict lint refuses (chosen)** | The author is told the one command that repairs it, before the card is queued. It covers `scripts/*-smoke.sh` only, on cards dated 2026-12-24 or later. |
+| B. No refusal (not chosen) | The installer no longer changes modes, so a missing bit is untidy but blocks nothing: the harness runs smokes through `bash`. |
 
 `scripts/check-contract-test-gate.sh`, which the proposal named, is not the place. It acts when a stage lands, too late for a file the author committed, and it also runs in subscriber repositories.
 
@@ -54,14 +54,14 @@ This adds a refusal to a gate, which is the operator's to grant.
 
 ## Deliverables
 
-1. The fourteen smokes under Scope have mode 100755. Their content does not change.
+1. The sixteen smokes under Scope have mode 100755. Their content does not change.
 2. `scripts/install-homebrew-local.sh`: the `chmod` line is removed and nothing takes its place. The installer changes no file's mode in the checkout.
 3. `scripts/card-lint.sh`: when a card is dated 2026-12-24 or later under `Authored`, and its `Test file` is `scripts/<name>-smoke.sh` and is not executable, a `contract-test` finding gives the repair: run `chmod +x` on that path and commit the mode with the card.
 
 ## Constraints
 
 - A test file elsewhere, or with another name, may have any mode. A card without a test file, with an earlier date or with no date is unaffected: card 224's frozen lint fixture has a smoke without the bit, on an undated card, and must still pass.
-- `scripts/verifier-host-access-contract-smoke.sh`, the fifteenth, is left alone: card 413 in the other build clone claims it, and does not mention its mode.
+- `scripts/verifier-host-access-contract-smoke.sh`, the seventeenth, is left alone: card 413 in the other build clone claims it, and does not mention its mode.
 - British English, no em dashes, and none of the words delve, leverage, seamless, robust.
 
 ## Checks
@@ -71,30 +71,31 @@ This adds a refusal to a gate, which is the operator's to grant.
 - green: bash scripts/halt-guards-contract-smoke.sh
 - green: bash scripts/card-lint-smoke.sh
 - green: bash scripts/card-lint-gaps-contract-smoke.sh
+- green: bash scripts/card-lint-checks-contract-smoke.sh
 - green: bash scripts/contract-gate-end-marker-contract-smoke.sh
 - green: bash scripts/tier-checks-contract-smoke.sh
 - green: bash scripts/owner-digest-preflight-contract-smoke.sh
 - green: bash scripts/declared-seat-gaps-contract-smoke.sh
 - green: bash scripts/card-test-contract-smoke.sh
 - red/green after 425-measured-basis: bash scripts/measured-basis-contract-smoke.sh advisory
-- red/green after 418-digest-pins: bash scripts/digest-pins-contract-smoke.sh
+- green: bash scripts/digest-pins-contract-smoke.sh
 
 ## Acceptance criteria
 
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **The modes are set (P-20261223-19a6).** `bits`. The verifier runs `git diff --summary <dispatch-base-sha>` and finds fourteen lines `mode change 100644 => 100755` and no other mode change.
+1. **The modes are set (P-20261223-19a6).** `bits`. The verifier runs `git diff --summary <dispatch-base-sha>` and finds sixteen lines `mode change 100644 => 100755` and no other mode change.
 2. **An install changes no mode.** `installer_leaves_modes`, on a copied tree with a stand-in for `brew`.
 3. **Lint refuses a smoke without the bit and says how to repair it.** `lint_refuses`.
-4. **It refuses nothing else.** `lint_silent` and Checks 4 to 12.
-5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work, new files included. Only files under Scope changed, and the fourteen smokes by mode alone. This list is the whole of the criterion. Put anything further in `additional_findings`.
+4. **It refuses nothing else.** `lint_silent` and Checks 4 to 13.
+5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short --untracked-files=all` for uncommitted work, new files included. Only files under Scope changed, and the sixteen smokes by mode alone. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/smokes-keep-their-mode-contract-smoke.sh`
-- **Assertions digest:** `sha256:e40c3b7d6779c3fe40643c41756354a9d49c0e6284f56cbcb0613410ea05809c`
-- **Oracle proof:** Red was proved on `7c1cc006`, without the prerequisite card 425: Check 1 exits 1 with `bits: cap-and-hold-verbs-contract-smoke.sh is not executable`. `installer_leaves_modes` fails with sixteen changed modes and `lint_refuses` with `exit 0, findings []`. `lint_silent` is a control and passes on the base. All four pass on a disposable stand-in built on card 425's, on the host and in the Codex worker sandbox. Ten altered stand-ins each turned their named case red, among them a smoke left out, a narrower `chmod`, a finding on an older or undated card and a refusal for a test outside `scripts/` (`mut429.log`). The 47 existing smokes run on a stand-in that holds this card and the later cards of its chain have the same exit there as on the base (`regall.log`): all 0 except `scripts/card-check-contract-smoke.sh`, `scripts/shared-preflight-contract-smoke.sh` and `scripts/verifier-host-access-contract-smoke.sh`, which exit 1 on both and are not Checks. Two frozen fixtures, of cards 224 and 301, went red there on an earlier form of card 429's lint finding, and pass now that it applies to dated cards only. `scripts/check-contract-test-gate.sh` accepts the fourteen mode changes in all three of its forms. Card 418's test was not run with this change: the parent runs it on the base that holds both. The logs and the stand-in are author scratch, not committed.
-- **Residual risk:** A smoke that is not a card's named test file is not looked at. The fifteenth smoke keeps mode 100644 until a later card sets it. Nothing depends on that.
+- **Assertions digest:** `sha256:79c55e7a9eb0167bf23d8bedeb04d10d997c8394dda3924040e89d458853624f`
+- **Oracle proof:** Red was proved on `7c1cc006`, and again on the build clone's dev at `15079871` with cards 375, 376 and 418 landed, both without the prerequisite card 425: Check 1 exits 1 with `bits: cap-and-hold-verbs-contract-smoke.sh is not executable`. `installer_leaves_modes` fails on the changed modes and `lint_refuses` with `exit 0, findings []`. `lint_silent` is a control and passes on the base. All four pass on a disposable stand-in built on card 425's, on the host and in the Codex worker sandbox (`n429.log`). Ten altered stand-ins each turned their named case red, among them a smoke left out, a narrower `chmod`, a finding on an older or undated card and a refusal for a test outside `scripts/` (`mut429d.log`). Every other Check passes there, and so do two further smokes that run `card-test` (`reg429d.log`). Two frozen fixtures, of cards 224 and 301, went red on an earlier form of the finding, and pass now that it applies to dated cards only. `scripts/check-contract-test-gate.sh` accepted the mode changes in all three of its forms. The logs and the stand-in are author scratch, not committed.
+- **Residual risk:** A smoke that is not a card's named test file is not looked at. The seventeenth smoke keeps mode 100644 until a later card sets it. Nothing depends on that.
 - **Preparation receipt:** Harness card. Seats checked: no Check needs the process table, the network or a browser. Callers of the installer and fixtures that lint a card with a test file searched for. Base red, stand-in green on both seats, altered stand-ins and existing smokes recorded above. The parent re-proves on the base that holds card 425. Usage recorded by the parent.
 
 ## Out of scope
@@ -103,7 +104,7 @@ Running the installer on this machine. `scripts/check-contract-test-gate.sh`. Mo
 
 ## Before the cutover
 
-An installed checkout already has these fifteen modes as uncommitted changes, and this commit changes the same files, so the fast-forward would be refused. The operator's chat clears them first, once it has seen that they are mode changes only. That is a step for that chat, not for the worker or the verifier.
+An installed checkout already has modes of this kind as uncommitted changes, and this commit changes the same files, so the fast-forward would be refused. The operator's chat clears them first, once it has seen that they are mode changes only. That is a step for that chat, not for the worker or the verifier.
 
 ## Budget
 

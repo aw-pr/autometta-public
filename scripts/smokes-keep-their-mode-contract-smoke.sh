@@ -21,7 +21,7 @@ from pathlib import Path
 root, scratch, only = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 LINT = root / "scripts/card-lint.sh"
 GATE = root / "scripts/check-contract-test-gate.sh"
-MISSING = """cap-and-hold-verbs card-review-claims-scope-and-replay card-review-interview-guidance card-test-group-teardown
+MISSING = """cap-and-hold-verbs card-lint-checks card-test-replay-and-codex-rules card-review-claims-scope-and-replay card-review-interview-guidance card-test-group-teardown
 card-test-phase-and-tmux-gap card-test-replays-criterion-commands failed-add-does-not-complete-a-stage
 fixer-collection-refusal-reason ignored-build-output-is-not-a-deliverable landing-leaves-no-maintenance-lock
 overtaken-smokes referee-missing-ruling-reason small-truth-ups verify-collected-fix""".split()
@@ -34,7 +34,7 @@ def require(condition, message):
 
 
 def case_bits():
-    require(len(MISSING) == 14, "the list of smokes changed")
+    require(len(MISSING) == 16, "the list of smokes changed")
     for name in MISSING:
         path = root / f"scripts/{name}-contract-smoke.sh"
         require(os.access(path, os.X_OK), f"{path.name} is not executable")
