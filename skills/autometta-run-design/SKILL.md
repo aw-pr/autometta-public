@@ -349,6 +349,13 @@ expected result, include every card that runs that regression in the batch
 dependency check. Each of those cards declares `Depends on` for the card
 that re-pinned it.
 
+### Two build clones
+
+Run `bash scripts/merged-checks.sh --out DIR LIVE CLONE_A CLONE_B` whenever
+both clones are idle and always before a cutover. Use a fresh report
+directory outside the checkouts. Report the reds to the operator. A red
+blocks nothing by itself; the operator decides about the cutover.
+
 ## 5. Spend plan
 
 Size preparation by card tier according to

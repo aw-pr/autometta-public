@@ -75,7 +75,9 @@ def card_checkout(arguments, env):
     return root, cards
 
 
-def read_checks(linter, root, cards, env):
+def read_checks(linter, root, cards, env, skipped=None):
+    if not cards:
+        return []
     check_running()
     result = subprocess.run(["bash", linter, "--json", *map(str, cards)], cwd=root,
                             env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -88,15 +90,41 @@ def read_checks(linter, root, cards, env):
             raise ValueError("wrong number of cards")
         declared = []
         for card, plan in zip(cards, plans):
-            if not plan["checks"] or any(kind == "checks" for kind, _ in plan["findings"]):
-                raise Refusal(f"{card}: missing or malformed Checks")
+            relative = str(card.relative_to(root))
             commands = [row[1] for row in plan["checks"]]
-            if any(not isinstance(command, str) or not command.strip() or "\0" in command for command in commands):
-                raise Refusal(f"{card}: malformed Check command")
-            declared.append(dict(path=str(card.relative_to(root)), commands=commands))
+            problem = None
+            if not commands or any(kind == "checks" for kind, _ in plan["findings"]):
+                problem = "missing or malformed Checks"
+            elif any(not isinstance(command, str) or not command.strip() or "\0" in command for command in commands):
+                problem = "malformed Check command"
+            if problem:
+                if skipped is None:
+                    raise Refusal(f"{card}: {problem}")
+                skipped.append(relative)
+                continue
+            declared.append(dict(path=relative, commands=commands))
         return declared
     except (KeyError, TypeError, ValueError, IndexError) as error:
         raise Refusal(f"invalid card-lint output: {error}") from None
+
+
+def collect_plan(linter, root, arguments, out, env):
+    cards, skipped = [], []
+    for argument in arguments:
+        card = root / argument
+        try:
+            if not card.resolve().is_relative_to(root) or not card.is_file():
+                raise OSError("card is absent or outside the checkout")
+            card.read_text(encoding="utf-8")
+        except (OSError, UnicodeError, RuntimeError):
+            skipped.append(argument)
+        else:
+            cards.append(card)
+    declared = read_checks(linter, root, cards, env, skipped)
+    with out.open("x", encoding="utf-8") as stream:
+        json.dump(dict(cards=declared, skipped=skipped), stream)
+        stream.write("\n")
+    return 0
 
 
 def check_plan(cards):
@@ -156,14 +184,28 @@ def valid_header(header):
     if not isinstance(header, dict) or set(header) != {"format", "checkout", "cards", "tree"}:
         return False
     if (header["format"] != format_name or not isinstance(header["checkout"], str)
-            or not os.path.isabs(header["checkout"]) or not is_digest(header["tree"])
-            or not isinstance(header["cards"], list) or not header["cards"]):
+            or not os.path.isabs(header["checkout"]) or not is_digest(header["tree"])):
+        return False
+    return valid_cards(header["cards"])
+
+
+def valid_cards(cards):
+    if not isinstance(cards, list) or not cards:
         return False
     return all(isinstance(card, dict) and set(card) == {"path", "commands"}
                and isinstance(card["path"], str) and card["path"] and not os.path.isabs(card["path"])
                and isinstance(card["commands"], list) and card["commands"]
                and all(isinstance(command, str) and command.strip() for command in card["commands"])
-               for card in header["cards"])
+               for card in cards)
+
+
+def saved_plan(path):
+    plan = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(plan, dict) or not valid_cards(plan.get("cards")):
+        raise Refusal(f"invalid Check plan: {path}")
+    # The merged pass runs distinct commands even when only one card landed.
+    return [dict(path=card["path"], commands=list(dict.fromkeys(card["commands"])))
+            for card in plan["cards"]]
 
 
 def nonnegative_number(value):
@@ -279,8 +321,7 @@ def report(rows, total):
     return int(any(row["exit"] != 0 for row in rows))
 
 
-def run(args, linter, root, cards, out, env):
-    declared = read_checks(linter, root, cards, env)
+def run(args, root, declared, out, env):
     checks = check_plan(declared)
     header, rows, unfinished = read_results(out)
     tree = fingerprint(root, out, env)
@@ -300,7 +341,7 @@ def run(args, linter, root, cards, out, env):
                 if unfinished is not None:
                     stream.truncate(unfinished)
                 stream.seek(0, os.SEEK_END)
-            deadline = time.monotonic() + args.stop_after
+            deadline = math.inf if args.stop_after is None else time.monotonic() + args.stop_after
             while len(rows) < len(checks) and time.monotonic() < deadline:
                 check_running()
                 before = fingerprint(root, out, env)
@@ -326,17 +367,40 @@ def main():
     parser = argparse.ArgumentParser(prog="run-checks.sh", allow_abbrev=False)
     parser.add_argument("--out", required=True, metavar="FILE")
     parser.add_argument("--timeout", type=positive_integer, default=600)
-    parser.add_argument("--stop-after", type=positive_integer, default=300)
-    parser.add_argument("cards", nargs="+", metavar="CARD")
+    parser.add_argument("--stop-after", type=positive_integer,
+                        help="stop starting Checks after this many seconds (default: 300 in card mode)")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--collect", action="store_true",
+                       help="save a Check plan from CARD paths relative to --checkout, listing unreadable cards")
+    modes.add_argument("--plan", metavar="FILE",
+                       help="run the saved Check plan in --checkout, with no default stop-after limit")
+    parser.add_argument("--checkout", metavar="DIR", help="checkout for --collect or --plan")
+    parser.add_argument("cards", nargs="*", metavar="CARD")
     args = parser.parse_args(sys.argv[2:])
+    if bool(args.checkout) != bool(args.collect or args.plan):
+        parser.error("--checkout is required with --collect or --plan")
+    if args.plan and args.cards:
+        parser.error("CARD arguments cannot accompany --plan")
+    if not (args.collect or args.plan) and not args.cards:
+        parser.error("at least one CARD is required")
+    if args.stop_after is None and not args.plan:
+        args.stop_after = 300
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, interrupt)
     try:
         env = os.environ.copy()
         for name in git_read(None, env, "rev-parse", "--local-env-vars").decode().splitlines():
             env.pop(name, None)
-        root, cards = card_checkout(args.cards, env)
         out = Path(args.out).resolve()
+        if args.checkout:
+            root = Path(args.checkout).resolve()
+            top = os.fsdecode(git_read(root, env, "rev-parse", "--show-toplevel")).removesuffix("\n")
+            if Path(top).resolve() != root:
+                raise Refusal("--checkout must be the root of a checkout")
+            if args.collect:
+                return collect_plan(sys.argv[1], root, args.cards, out, env)
+        else:
+            root, cards = card_checkout(args.cards, env)
         # The directory descriptor provides a checkout-wide lock without
         # writing a lock file or leaving a stale lock after an interruption.
         descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
@@ -345,7 +409,8 @@ def main():
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Refusal(f"another run is live in {root}") from None
-            return run(args, sys.argv[1], root, cards, out, env)
+            declared = saved_plan(args.plan) if args.plan else read_checks(sys.argv[1], root, cards, env)
+            return run(args, root, declared, out, env)
         finally:
             os.close(descriptor)
     except Interrupted:
