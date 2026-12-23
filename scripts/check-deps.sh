@@ -115,8 +115,8 @@ if command -v python3 >/dev/null 2>&1; then
   check_python_packages
 fi
 
-# agent-whoami is required by tick.sh to attribute state-branch commits to
-# the correct per-agent author. It ships from mcp-hub/scripts; if missing,
+# agent-whoami is required by spawn-verifier-panel.sh to resolve panellist
+# identities. It ships from mcp-hub/scripts; if missing,
 # install it on PATH (see mcp-hub-dev-rules.md) or symlink from this repo.
 if command -v agent-whoami >/dev/null 2>&1; then
   pass "agent-whoami"

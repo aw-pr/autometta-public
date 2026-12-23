@@ -224,7 +224,7 @@ scripts/register-agent.sh "$repo" "$pid" worker codex "$identity" "$card" "$log"
 scripts/watch-agent.sh "$repo" "$pid" "stage-NN-worker"
 ```
 
-`watch-agent.sh` exit code: `0` clean, `2` STUCK, `3` bad input. STUCK escalates when the heartbeat first flags `silent` and the grace window expires (defaults 60s poll, 120s grace, both env-overridable). For the `claude` family swap the launch line for `( cd "$repo" && op-fetch $auth_pairs -- claude -p "$prompt" </dev/null >log 2>&1 ) &` and pass `claude` as the family arg to `auth-route.sh` and `register-agent.sh`.
+`watch-agent.sh` exit code: `0` clean, `2` STUCK, `3` bad input. STUCK escalates when the heartbeat first flags `silent` and the grace window expires (defaults 60s poll, 120s grace, both env-overridable). For the `claude` family swap the launch line for `( cd "$repo" && op-fetch $auth_pairs -- claude -p --dangerously-skip-permissions "$prompt" </dev/null >log 2>&1 ) &` and pass `claude` as the family arg to `auth-route.sh` and `register-agent.sh`.
 
 A manual dispatch through `scripts/spawn-worker.sh` uses the same quota admission
 as the tick. Codex subscription cards may start below 100% in every fresh usage
