@@ -958,6 +958,28 @@ dispatch. Current repair ownership by a chat, or a refusal by an existing
 dispatch gate, holds the round. The tick claims each round as
 `autometta-tick` and releases it when collection finishes or the loop stops.
 
+An open loop waits for the pipeline tail's worker or any other live worker
+on another stage in progress. A stacked dependant still on this head's
+snapshot is exempt. Each waiting fire names both stages in the log, charges
+one work tick and checks the worker's silence limit and wall clock. The
+worker gets its card budget plus half again, excluding paused time. The
+tick starts, collects and closes nothing in the loop on that fire.
+
+Once the tail's worker and verifier are both gone, the head's loop can
+proceed. The tail stays in progress until the head's verdict is settled.
+The tail can have its own repair once the head has landed. A live tail
+verifier, unrelated work still in progress or another pair's integration
+still bars repair, even after all workers have returned. Outside an open
+loop the usual repair guards apply.
+
+If a repair verb refuses to start a fixer (including one requested in a
+referee's brief) or to reassess a fixed candidate, the closed loop keeps
+the message in `fix_loop.refusal`. The tick redacts local paths and folds
+the message onto one line, using the exit status if the verb was silent.
+The same line ends the closing log entry, appears as `refusal` on the
+`fix_loop_closed` event and accompanies the `verifier_failed` escalation.
+Exit 75 and dispatch gates hold the round without recording a refusal.
+
 Before the fixer starts, the controller saves the worker envelope and evidence
 file digests in `state/uat/<stage>/fix/<round>/evidence-before.json`. A failed
 dispatch removes the snapshot. A moved `HEAD` still causes refusal. If the

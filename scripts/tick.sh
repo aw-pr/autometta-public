@@ -5105,10 +5105,23 @@ fix_loop_forecast_reason() {
   fi
 }
 
+fix_loop_record_refusal() {
+  local repo="$1" stage="$2" diagnostic="$3" fallback="$4" refusal
+  refusal="$(printf '%s' "$diagnostic" | redact_stage_paths "$repo" "$stage" refusal)" || refusal=""
+  state_apply_json "$repo/state/state.yaml" '(.stages[] | select(.id == $id)).fix_loop.refusal = $refusal' \
+    --arg id "$stage" --arg refusal "${refusal:-$fallback}"
+}
+
 fix_loop_spawn_fixer() {
-  local repo="$1" stage="$2" prior_pid
+  local repo="$1" stage="$2" prior_pid diagnostic rc=0
   prior_pid="$(fix_loop_row "$repo/state/state.yaml" "$stage" | jq -r '.fixer_pid // empty')" || prior_pid=unknown
-  pc_fix_locked "$@" || return $?
+  diagnostic="$(pc_fix_locked "$@" 2>&1)" || rc=$?
+  if (( rc != 0 && rc != 75 )); then
+    fix_loop_record_refusal "$repo" "$stage" "$diagnostic" "fix exited $rc" || return 1
+    return "$rc"
+  fi
+  [[ -z "$diagnostic" ]] || printf '%s\n' "$diagnostic" >&2
+  (( rc == 0 )) || return "$rc"
   if [[ "$prior_pid" != unknown ]] && fix_loop_row "$repo/state/state.yaml" "$stage" |
     jq -e --arg prior "$prior_pid" '.fixer_pid != null and (.fixer_pid | tostring) != $prior' >/dev/null; then
     budget_dispatch_started "$repo" "$stage" fixer
@@ -5239,7 +5252,7 @@ fix_loop_referee_handoff() {
 }
 
 fix_loop_close() {
-  local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5" row opened rounds
+  local repo="$1" yaml="$2" stage="$3" reason="$4" spent="$5" row opened rounds refusal
   case "$reason" in
     passed|allowance|forecast|rounds-spent|no-progress|class|dispute|blocked|no-envelope|fixer-timeout|fix-refused|repeated-refusals|environment-reverify) ;;
     *) log "invalid fix loop stop reason for $stage: $reason"; return 1 ;;
@@ -5248,6 +5261,7 @@ fix_loop_close() {
   opened="$(jq -r '.fix_loop | select(.state == "open") | .opened_at' <<<"$row")" || return 1
   [[ -n "$opened" ]] || return 0
   rounds="$(jq -r '.fixer_round // 0' <<<"$row")" || return 1
+  refusal="$(jq -r '.fix_loop.refusal // empty' <<<"$row")" || return 1
   state_apply_json "$yaml" '
     (.stages[] | select(.id == $id)) |= (
       .fix_loop |= (.state = "closed" | .reason = $reason | .spend_tokens = $spent
@@ -5264,9 +5278,9 @@ fix_loop_close() {
   fix_loop_event "$repo" "$stage" "$opened" fix_loop_closed \
     "$(jq -c --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" \
       '{reason:$reason, rounds:$rounds, spend_tokens:$spend}
-        + (.fix_loop | {reassessment_refused} | map_values(values))
+        + (.fix_loop | {reassessment_refused, refusal} | map_values(values))
         + (if $reason == "forecast" then {forecast:.fix_loop.forecast} else {} end)' <<<"$row")"
-  log "stage $stage closed its fix loop: $reason ($rounds rounds, $spent tokens)"
+  log "stage $stage closed its fix loop: $reason ($rounds rounds, $spent tokens)${refusal:+: $refusal}"
 }
 
 # Rounds spent bars another fixer. A fixed final round still needs its
@@ -5552,10 +5566,14 @@ fix_loop_drive() {
     elif [[ "$outcome" == fixed ]]; then
       # Check for chat ownership before arming a candidate held across fires.
       python3 -B "$claim" tick-claim "$repo" "$stage" || return 0
-      pc_reassessment_locked reassess "$repo" "$stage" "$repo/state/uat/$stage/fix/$round/decision.json" || rc=$?
+      local diagnostic
+      diagnostic="$(pc_reassessment_locked reassess "$repo" "$stage" "$repo/state/uat/$stage/fix/$round/decision.json" 2>&1)" || rc=$?
       python3 -B "$claim" tick-release "$repo" "$stage" || return 1
       if (( rc != 0 && rc != 75 )); then
+        fix_loop_record_refusal "$repo" "$stage" "$diagnostic" "reassessment exited $rc" || return 1
         fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" fix-refused "$spent"
+      elif [[ -n "$diagnostic" ]]; then
+        printf '%s\n' "$diagnostic" >&2
       fi
     else
       state_apply_json "$yaml" 'del((.stages[] | select(.id == $id)).fix_loop.collection)' --arg id "$stage"
@@ -5578,6 +5596,7 @@ fix_loop_drive() {
   fix_loop_spawn_fixer "$repo" "$stage" >/dev/null || rc=$?
   if (( rc != 0 )); then
     python3 -B "$claim" tick-release "$repo" "$stage" || return 1
+    (( rc != 75 )) || return 0
     fix_loop_stop_between_verdicts "$repo" "$yaml" "$stage" fix-refused "$spent"
   fi
 }
@@ -7279,18 +7298,26 @@ _process_repo_locked() {
   state_before_dispatch="$(cksum < "$state_yaml")"
   loop_stage="$(fix_loop_stage "$state_yaml")"
   if [[ -n "$loop_stage" ]]; then
+    local workers other pid snapshot started waiting="" worker_clock_stalled=false
+    workers="$(state_json "$state_yaml" | jq -r --arg id "$loop_stage" '
+      .stages[] | select(.id != $id and .status == "in_progress" and .worker_pid != null)
+      | [.id, .worker_pid, (.stacked.head == $id and .stacked.cut_commit != null
+          and .dispatch_base_tip == .stacked.cut_commit), (.started_at // "")] | @tsv')" || return 1
+    while IFS=$'\t' read -r other pid snapshot started; do
+      [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || continue
+      supervise_worker_clock "$repo_root" "$state_yaml" "$other" "$manifest_path" "$pid" "$started"
+      if [[ "$snapshot" != true ]]; then
+        waiting="${waiting:+$waiting, }$other"
+      fi
+    done <<<"$workers"
+    if [[ -n "$waiting" ]]; then
+      log "stage $loop_stage fix loop waiting for worker on $waiting"
+      budget_increment_tick "$repo_root" work
+      commit_state_branch "$repo_root"
+      return 0
+    fi
     loop_row="$(fix_loop_row "$state_yaml" "$loop_stage")"
     if [[ "$(jq -r .status <<<"$loop_row")" == verifier_failed ]]; then
-      local dependant dep_row dep_pid worker_clock_stalled=false
-      dependant="$(stacked_active_dependant "$state_yaml" "$loop_stage")"
-      if [[ -n "$dependant" ]]; then
-        dep_row="$(fix_loop_row "$state_yaml" "$dependant")"
-        dep_pid="$(jq -r '.worker_pid // empty' <<<"$dep_row")"
-        if [[ -n "$dep_pid" ]] && kill -0 "$dep_pid" 2>/dev/null; then
-          supervise_worker_clock "$repo_root" "$state_yaml" "$dependant" "$manifest_path" "$dep_pid" \
-            "$(jq -r '.started_at // empty' <<<"$dep_row")"
-        fi
-      fi
       fix_loop_drive "$repo_root" "$state_yaml" "$loop_stage" "$loop_row" "$manifest_path"
       # Only an armed reassessment of this stage can continue. Its prior
       # verifier artefact has been archived and neither role needs reaping.

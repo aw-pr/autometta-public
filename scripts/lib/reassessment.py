@@ -916,15 +916,29 @@ def main():
         require(report, f"missing matching FAIL. {searched}")
     loop_open = (row.get("fix_loop") or {}).get("state") == "open"
     active = [r for r in state["stages"] if r["status"] == "in_progress"]
+    pair = state.get("pipeline_pair") or {}
     if loop_open:
+        from repair_activity import live_pid
+
         def on_head_snapshot(other):
             stacked = other.get("stacked") or {}
             return (stacked.get("head") == stage and stacked.get("cut_commit") and
                     stacked["cut_commit"] == other.get("dispatch_base_tip"))
 
         active = [r for r in active if not on_head_snapshot(r)]
+        if pair.get("head") == stage:
+            # The tail cannot be verified until the head's verdict is settled.
+            active = [r for r in active if r["id"] != pair.get("tail")
+                      or live_pid(r.get("worker_pid")) or live_pid(r.get("verifier_pid"))]
+            pair = {}
+        elif pair.get("tail") == stage:
+            # Rebase can already have removed lands_after.
+            head = next((s for s in state["stages"] if s["id"] == pair.get("head")), {})
+            if (head.get("status") == "completed" and (head.get("integration") or {}).get("state") == "merged"
+                    and head.get("commit")):
+                pair = {}
     require(not active and not state.get("current_stage"), "repo already has active work")
-    require(not state.get("pipeline_pair") and
+    require(not pair and
             (row.get("integration") or {}).get("state") != "merged", "resolve the prior integration first")
     if row.get("lands_after"):
         head = next((s for s in state["stages"] if s["id"] == row["lands_after"]), {})

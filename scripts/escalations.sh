@@ -295,6 +295,8 @@ escalations_scan() (
           admission:(if .status == "verifier_failed" and .fix_loop_admission then .fix_loop_admission |
             "No fix loop opened: \(.rule). \(.detail)" + (if (.unclassified | length) > 0 then
               " Unclassified criteria: \(.unclassified | join(", "))." else "" end)
+            elif .status == "verifier_failed" and .fix_loop.refusal then
+              "Repair refused: \(.fix_loop.refusal)"
             else "" end),
           episode:[.id, .status, .started_at, .verifier_attempts, .stall_marker]}]')" \
       || { stages='[]'; result=1; }

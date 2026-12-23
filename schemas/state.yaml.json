@@ -343,6 +343,7 @@
                 }
               },
               "referee_next": {"enum": ["reassess", "fix"]},
+              "refusal": {"type": "string", "minLength": 1, "maxLength": 512, "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"},
               "reassessment_refused": {
                 "type": "object",
                 "required": ["decision", "reason"],
