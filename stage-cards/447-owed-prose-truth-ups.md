@@ -65,7 +65,7 @@ Do not read anything else unless you need to; keep your context lean.
 4. `skills/autometta-escalations/SKILL.md`, "Choose a recovery route before spending an attempt": one short paragraph. When another stage may still be running, add `--when-idle` to `phat-controller reassess`. It needs the repair claim and `dispatch_before` at most 24 hours ahead, and until that deadline a busy repo starts no pending card.
 5. The same file, Procedure step 2: name `Worker starts:` and `Fixer rounds used:` with the other facts, as facts that appear when there is something to report.
 6. `skills/autometta-requeue/SKILL.md`, Procedure:
-   - The first command passes `--keep-budget`. The plain form may stay, after a sentence that says that without `--keep-budget` it clears the repo's halt and consecutive failures.
+   - The first command passes `--keep-budget`. The plain form `requeue-stage.sh <repo-root> <stage-id>` stays in the section, spelled so (card 289's frozen test reads it), after a sentence that says that without `--keep-budget` it clears the repo's halt and consecutive failures.
    - The sentence that says the script clears the halt says which form does.
    - The `--discard` command passes `--keep-budget`.
    - "re-run the plain command" now means the same command again.
