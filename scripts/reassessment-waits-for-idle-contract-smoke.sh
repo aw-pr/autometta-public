@@ -253,6 +253,14 @@ case_refuses() {
   claim
   jq '.episode.verifier_attempts = 9' "$form" >"$form.next" && mv "$form.next" "$form"
   refused 'stale episode' "a decision about another failure"
+  # The tick runs an open loop and hands its repairs over in the same fire.
+  new_repo open-loop
+  plan "$(later 7200)"
+  claim
+  state_apply_json "$state" '(.stages[] | select(.id == $id)).fix_loop = {state:"open",opened_at:"2026-01-01T00:00:00Z",rounds_limit:3,allowance_tokens:9000000,spend_tokens:0,reason:null,cost_offset:0,failure_streaks:{}}' --arg id "$stage"
+  if ask; then die "a request from a stage in an open fix loop was accepted"; fi
+  grep -Fq 'fix loop' "$out" || die "an open fix loop: the refusal does not say so: $(tail -n 1 "$out")"
+  [[ ! -e "$repo/state/pending-reassessment.json" ]] || die "an open fix loop: the refused request was kept"
 }
 # One repair waits at a time.
 case_one_at_a_time() {

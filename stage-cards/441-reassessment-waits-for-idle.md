@@ -57,13 +57,13 @@ Do not read anything else unless you need to; keep your context lean.
 | Claim | The caller holds the current repair claim |
 | Deadline | The decision has `dispatch_before`, at most 24 hours ahead |
 | Number | One per repo. A second stage is refused with the name of the first. The same stage replaces its own |
-| Stage | Not a member of the running pair |
+| Stage | Not a member of the running pair, and not in an open fix loop, whose repairs the tick hands over itself |
 
 ### What the tick does with it
 
 | At the fire | Result |
 | --- | --- |
-| Other work in progress | Kept. No pending card, pipeline tail or stacked start begins |
+| Other work in progress, or a fix loop open | Kept. No pending card, pipeline tail or stacked start begins |
 | Repo paused, or held by a budget gate | Kept |
 | Idle, and every check passes | Armed. A later fire starts the verifier through its usual gates |
 | Deadline passed, claim lost or held by another session, a digest differs, or any check of `reassess` fails | Dropped: the request is removed, the stage is untouched, and an escalation and a tick-log line give the reason. The queue goes on |
@@ -107,6 +107,11 @@ The proposal asks for a handoff at the next idle slot. These three limits are th
 - green: bash scripts/preserved-work-and-candidate-leaks-contract-smoke.sh
 - green: bash scripts/landing-leaves-no-maintenance-lock-contract-smoke.sh
 - green: bash scripts/landing-subject-from-card-contract-smoke.sh
+- green: bash scripts/automatic-retry-after-reap-contract-smoke.sh
+- green: bash scripts/dead-verifier-exit-is-recorded-contract-smoke.sh
+- green: bash scripts/fix-loop-waits-for-pipeline-tail-contract-smoke.sh
+- green: bash scripts/unwatched-fleet-escalates-contract-smoke.sh
+- green: bash scripts/fleet-fire-parallel-contract-smoke.sh
 
 ## Acceptance criteria
 
@@ -114,12 +119,12 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 
 1. **A ready repair waits and is armed (P-20261217-aa23).** `waits`: a plain `reassess` is still refused, the request changes nothing, and after the other stage ends one fresh verifier starts on the preserved commit, before the queued card and with the decision as it was left. `idle_now`: an idle repo arms at once.
 2. **An idle fire comes.** `no_new_tail`: no pipeline tail starts while a repair waits. The verifier cites the line that holds a stacked start.
-3. **A request is bound.** `refuses` and `one_at_a_time` cover the first table but its last row, and a decision about another failure. The verifier cites the line for a member of the pair.
+3. **A request is bound.** `refuses` and `one_at_a_time` cover the first table and a decision about another failure, except a member of the running pair, for which the verifier cites the line.
 4. **Every check is repeated.** `drops` has a case for the deadline, the claim, each digest, the verdict and the run worktree. Each leaves the stage alone, writes an escalation with the reason and lets the queue go on.
 5. **The claim.** `claim_kept`: it lasts until the deadline. `release`: letting it go withdraws the request without an escalation.
 6. **A pause keeps the request.** `paused`. The verifier cites the line for a budget gate.
 7. **Told.** `docs`: the usage text and `docs/tick-loop.md`. The verifier compares that text with the two tables.
-8. **Neighbours stay green.** Checks 2 to 19.
+8. **Neighbours stay green.** Checks 2 to 24.
 9. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed.
 
 This list is the whole of the criteria. Put anything further in `additional_findings`.
@@ -127,8 +132,8 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/reassessment-waits-for-idle-contract-smoke.sh`
-- **Assertions digest:** `sha256:81ae45b512ad1a1964d7927f68fc16c43977a081043caa22280a5c89a3760d8a`
-- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites. First failing assertion: `waits: a ready repair could not be left waiting`. All ten cases are red there. They pass on a disposable stand-in. 22 altered stand-ins each turned their named case red. Twenty-nine neighbouring smokes, among them those of the last cards to change each file, exited 0 on base and stand-in. The stand-in passes in the sandbox too. Logs are author scratch, not committed.
+- **Assertions digest:** `sha256:03c037260060856b071d05133fcacb8f7cd2bcad8d55c4e1c7738d04c466a59e`
+- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, and again on `dev` at `5c2197ab`, which has every prerequisite but 442. First failing assertion: `waits: a ready repair could not be left waiting`. All ten cases are red there. They pass on a disposable stand-in. 23 altered stand-ins each turned their named case red. Thirty-four neighbouring smokes, among them those of the last cards to change each file, exited 0 on base and stand-in: the five newest, with `reassessment-smoke.sh` and `reassess-same-visit-contract-smoke.sh` again, on that later revision, and the rest on the older one. The stand-in passes in the sandbox too. Card-test has not run. Logs are author scratch, not committed.
 - **Residual risk:** The agents are stand-ins, and the other stage is ended by retiring it in the state file, not by landing it. While a repair waits, no pipeline tail or stacked card overlaps the running stage, for at most the request's own deadline. A chat that ends without releasing its claim leaves the request to be armed or to expire.
 - **Preparation receipt:** Harness card. Seats checked, the readers of the repair claim and both callers that start a tail closed over, base red and stand-in green recorded. Usage recorded by the parent.
 
