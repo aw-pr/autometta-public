@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/458-questions-go-up-to-the-fleet-chat
-- **Source:** Backlog after the 24 December cutover. The operator said on 24 December 2026: "please look at the back log there was one about upwards delegation in yolo, orcestartors should be able to mediate and see if there is anything else in the back log while we have tokens." The ledger has no entry for this yet; the parent adds it.
+- **Source:** Backlog after the 24 December cutover. The operator said on 24 December 2026: "please look at the back log there was one about upwards delegation in yolo, orcestartors should be able to mediate and see if there is anything else in the back log while we have tokens." The ledger has no entry for this yet; the parent adds it. The operator approved every open decision on this card as recommended on 24 December 2026 at 22:27Z: "accept your recomedations". The record is under Operator decisions.
 - **Capabilities:** orchestration
 - **Dispatch:** serial
 - **Depends on:** 456-answers-from-another-chat, 457-routine-landing-conflicts
@@ -20,7 +20,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 places agreed wording against a frozen test. Opus 5.6 reads it from the other family for conflicts with the rest of the skill. No Check needs the process table, a socket or the network.
-- **Open decisions:** (1) May a yolo chat act on a fleet chat's advice about two kinds of question, and on nothing else: which class or recovery route fits when both are already within its own authority, and whether a failure shares a cause with one in another repo? Recommended: yes. (2) An earlier draft also let the fleet chat grant one more `failure-cap` clear after a second halt. It is left out, and a second halt still ends the run. Is that right? Recommended: yes, leave it out, since it would widen what an unattended run absorbs. (3) Is the list of what never goes up complete? Recommended: yes as written. (4) Is one hour the right wait before a question lapses to the operator? Recommended: yes.
+- **Open decisions:** none
 - **Cold read:** GPT-6.1 Sol, 24 December 2026, read-only at `0fa43868`. Folded in by the commit titled `card(458): fold in the cold read`: the extra halt clear is gone, an answer is advice only, and a question lapses at a clock time.
 
 ## Surfacing concern
@@ -49,7 +49,7 @@ Do not read anything else unless you need to; keep your context lean.
 
 ## Deliverables
 
-The wording is what the operator is asked to agree, so place it word for word. Line wrapping is free.
+The operator agreed this wording, so place it word for word. Line wrapping is free.
 
 1. `skills/yolo/SKILL.md`: a new section `## Asking the fleet chat`, just before "Parking an open fix loop":
 
@@ -218,3 +218,14 @@ Both seats run the Checks with `scripts/run-checks.sh --out FILE CARD`, FILE out
 ## Family-specific notes
 
 None.
+
+## Operator decisions
+
+The parent put each question to the operator with its recommendation. The operator answered all of them on 24 December 2026 at 22:27Z: "accept your recomedations".
+
+| Question | Answer |
+| --- | --- |
+| May a yolo chat act on a fleet chat's advice about the two kinds of question in Deliverable 1, and on nothing else? | Yes |
+| May the fleet chat grant one more `failure-cap` clear after a second halt? | No. It is left out, and a second halt still ends the run |
+| Is the list of what never goes up complete? | Yes, as written |
+| How long does a question wait before it lapses to the operator? | One hour |
