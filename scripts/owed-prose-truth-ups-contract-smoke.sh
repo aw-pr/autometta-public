@@ -154,6 +154,9 @@ def case_episode_facts():
     step = body[body.index("2. **Read each one"):body.index("3. **Classify.")]
     for label in ("`Attempt:`", "`Worker starts:`", "`Fixer rounds used:`", "`Pinned:`", "`Spent:`", "`Failed criteria:`"):
         require(label in " ".join(step.split()), f"{ESCALATIONS}: step 2 does not name {label}")
+    for label in ("`Worker starts:`", "`Fixer rounds used:`"):
+        require(any(label in s and re.search(r"\b(?:when|where|if)\b", plain(s)) for s in sentences(step)),
+                f"{ESCALATIONS}: step 2 gives {label} as a line every escalation has")
 
 
 def case_requeue_keeps_budget():
@@ -170,6 +173,11 @@ def case_requeue_keeps_budget():
         if "clears the repo's halt" in plain(sentence):
             require(re.search(r"\bwithout --keep-budget\b|\bplain form\b", plain(sentence)),
                     f"{REQUEUE}: says every requeue clears the halt: {sentence}")
+    lines = [line.strip() for _, block in blocks for line in block.splitlines() if "requeue-stage.sh" in line]
+    for line in lines:
+        require(re.fullmatch(r"\S*requeue-stage\.sh(?: --[a-z-]+)* <repo-root> <stage-id>", line),
+                f"{REQUEUE}: a flag does not precede both positional arguments: {line}")
+    require("autometta/scripts/requeue-stage.sh <repo-root> <stage-id>" in lines, f"{REQUEUE}: the plain requeue command is gone")
     require("re-run the plain command" not in plain(body), f"{REQUEUE}: 'the plain command' now reads as the form that clears the halt")
 
 
@@ -181,10 +189,28 @@ def case_effective_period():
     words = period()
     for wrong in ("max(plist_interval, fire_duration)", "longer of the two", "once the interval is shorter than the fire duration"):
         require(wrong not in words, f"{LOOP}: still says '{wrong}'")
-    require(re.search(r"\bfire_duration \+ plist_interval\b|\bplist_interval \+ fire_duration\b", words),
-            f"{LOOP}: does not give the period as the sum of the fire and the interval")
-    require(re.search(r"interval\b[^.]*\bfrom the end of\b", words), f"{LOOP}: does not say where launchd counts the interval from")
+    require(not re.search(r"\blaunchd\b[^.]*\bcounts\b", words), f"{LOOP}: states a scheduling rule that the logs do not prove")
+
+    def one(pattern, *others):
+        return any(re.search(pattern, s) and all(re.search(o, s) for o in others) for s in sentences(words))
+
+    require(one(r"\bone interval after\b", r"\babout\b", r"\bend"),
+            f"{LOOP}: does not say that the next fire starts about one interval after the last one ends")
+    require(re.search(r"\blogs\b", words) and re.search(r"\bcard 391\b|\bp-20261224-0b70\b", words),
+            f"{LOOP}: does not give the timing as a measurement and name where it was made")
+    require(one(r"\bshorter gaps\b", r"\bslow\b", r"\bunexplained\b|\bnot explained\b|\bnot established\b"),
+            f"{LOOP}: does not say that the shorter gaps after slow fires are unexplained")
+    require(one(r"\bfire_duration \+ plist_interval\b|\bplist_interval \+ fire_duration\b", r"\babout\b", r"\bshort fire"),
+            f"{LOOP}: does not limit the sum, as an approximation, to a short fire")
     require(re.search(r"\bsooner\b", words), f"{LOOP}: does not say that a queued scan can start a fire sooner")
+
+
+def case_snapshot_window():
+    text = paragraph(LOOP, "## (j) The state snapshot, and keeping out of the shared tree", "**The snapshot never checks anything out.**")
+    words = plain(text)
+    require("288" not in words and "opens it" not in words, f"{LOOP}: still counts visits to a window that the code no longer opens, at the old period")
+    for kept in ("window", "opened", "2d4dc08", "1efd82a"):
+        require(kept in words, f"{LOOP}: the snapshot history lost '{kept}'")
 
 
 def case_period_keeps_measurements():
