@@ -73,58 +73,74 @@ YOLO = "skills/yolo/SKILL.md"
 QUESTION = """\
    - **Routine landing conflicts:** default yes: you may resolve one alone
      within the limits under Landing conflicts, behind a fresh independent
-     PASS. A no parks every conflict.
+     PASS. A no parks every conflict, and so does leaving without an answer.
 """
 LANDING = """\
-With a yes to routine landing conflicts in force, you may resolve one alone
-when all of these hold. Otherwise park it.
+If the operator accepted routine landing conflicts at the start prompt, you
+may resolve one alone when all of these hold. Otherwise park it.
 
 - Every conflicting line is one the harness writes for its own record: a
   `## Recovery log` entry or the `Recovery attempt` line in the stage's own
   card, or a line added to `memory/facts.jsonl`.
 - The rest of that card is the same on both sides, its criteria and
   `Assertions digest` included.
-- No other file changed on both sides. A conflict or overlap in source, a
-  test, a frozen block or any other file always parks.
+- No other path overlaps, as the Awaiting integration row defines it. A
+  conflict or overlap in source, a test, a frozen block or any other file
+  always parks.
 
 Then, logging each step:
 
-1. In a detached throwaway worktree on the base branch's tip, merge the
-   verified run tip with `git merge --no-ff --no-commit`. Keep every recovery
-   entry and fact from both sides once, and the higher attempt number. Change
-   nothing else, and commit the result there.
-2. Show that every other file the run changed is byte for byte the verified
-   one, and that every file the run did not change is the base branch's.
-3. Start one fresh verifier on that commit, with the card's verifier identity
-   and effort, by the manual dispatch pattern in Autometta's `CLAUDE.md`. Do
-   not use `scripts/spawn-verifier.sh`, which would overwrite the recorded
-   PASS. The verifier runs the card's Checks and judges every criterion. Keep
-   its verdict under `state/uat/<stage>/`. Start it only with no halt, pause
-   or hold in force and the session below its ceiling. The repo's token cap
-   does not count it, so log its tokens and check them against the headroom
-   yourself.
-4. On a PASS, move the base branch to that commit with
-   `git merge --ff-only`, then run `merge-awaiting` to record the landing. If
-   the base branch has moved, start again from step 1, once.
+1. Record the base branch's tip as `$base` and the verified run tip as
+   `$run`. In a detached throwaway worktree on `$base`, run
+   `git merge --no-ff --no-commit "$run"`. Keep every recovery entry and fact
+   from both sides once, and the higher attempt number. Change nothing else.
+   Commit the result there and record it as `$candidate`.
+2. Show that you changed nothing else. Take Git's own merge with
+   `tree=$(git merge-tree --write-tree "$base" "$run" | head -n 1)`, which
+   reports the conflict and still prints a tree.
+   `git diff --name-only "$tree" "$candidate"` must name only the files that
+   conflicted.
+3. Bound the spend before you start a verifier. Run
+   `scripts/readiness-headroom.sh <repo> CARD BATCH 0`. CARD is the card's
+   `Spend basis` in tokens. BATCH adds the `Spend basis` of every stage in
+   flight and the tokens of every verifier you started this way today, which
+   the repo's token cap does not count. Log the output. A card with no
+   figure, a nonzero exit or any shortfall parks the landing. So does a halt,
+   pause or hold in force, or a session at its ceiling.
+4. Start one fresh verifier on `$candidate`, with the card's verifier
+   identity and effort, by the manual dispatch pattern in Autometta's
+   `CLAUDE.md`. Do not use `scripts/spawn-verifier.sh`, which would overwrite
+   the recorded PASS. Register it with the card's verifier wall-clock and
+   stop it by its process id when that runs out. Log its tokens and keep its
+   verdict under `state/uat/<stage>/`.
+5. Give it `$base`, `$run` and `$candidate`. It runs the card's Checks, judges
+   every criterion and repeats step 2. For a scope criterion it uses
+   `git diff --name-only "$base" "$candidate"` in place of the card's own
+   diff, since the card's dispatch base would also show what others landed.
+6. On a PASS, move the base branch to `$candidate` with
+   `git merge --ff-only`, then run `merge-awaiting` to record the landing.
 
-A FAIL, a missing verdict or a base branch that moves twice parks the
-landing. Name every conflict you resolved in the hand-back.
+If the base branch is no longer at `$base` when the PASS arrives, that PASS
+does not carry over. Test the conditions again and repeat the steps once,
+with a second and last verifier. Two verifiers are the limit for one landing.
+A FAIL, a missing verdict or a base branch that moves again parks it. Name
+every conflict you resolved in the hand-back.
 """
 STOP = """\
 - queue a card the operator did not queue, or dispatch outside the tick,
-  except the one verifier that Landing conflicts allows;
+  except a verifier that Landing conflicts allows, at most two per landing;
 """
 OLD_STOP = """\
 - queue a card the operator did not queue, or dispatch outside the tick;
 """
 STEP = 1
-BEFORE = "sha256:1611d406efc1ebbc8c4f5d275397cb77c7c1a549dbb97c0049ba924dc90e9c94"
-AFTER = "sha256:e226e3e9dfd0106b89ada7ee10b8e0396d165f2bc66f6c1fecca26e8c604c497"
+BEFORE = "sha256:d16b594583e8fabae4c8cc4a8b7a93f21f2f612b8e229de34bd5045cbad2ef31"
+AFTER = "sha256:402b581ec1eef2f7a98a9af2208d1d7e0e36439c0d0a1f1e21bfb6cb76e55723"
 REST = "6785c09b29b15a32c9ee4edfddcb3c3190b4efea22b5d7fbd971d4056890df21"
 NOTE = """\
-Card 457 (P-20261224-1ac0) changes one bullet of the Never list in Hard stops of `skills/yolo/SKILL.md`, which this card's `scope_unchanged` case pins by hash: the one verifier that Landing conflicts allows is now an exception to dispatching outside the tick. `NEVER_SHA` takes the hash of the new text. The case still proves that the list does not change unnoticed. Nothing else in the block changes.
+Card 457 (P-20261224-1ac0) changes one bullet of the Never list in Hard stops of `skills/yolo/SKILL.md`, which this card's `scope_unchanged` case pins by hash: a verifier that Landing conflicts allows, at most two per landing, is now an exception to dispatching outside the tick. `NEVER_SHA` takes the hash of the new text. The case still proves that the list does not change unnoticed. Nothing else in the block changes.
 
-Digest before: `sha256:1611d406efc1ebbc8c4f5d275397cb77c7c1a549dbb97c0049ba924dc90e9c94`. Digest after: `sha256:e226e3e9dfd0106b89ada7ee10b8e0396d165f2bc66f6c1fecca26e8c604c497`.
+Digest before: `sha256:d16b594583e8fabae4c8cc4a8b7a93f21f2f612b8e229de34bd5045cbad2ef31`. Digest after: `sha256:402b581ec1eef2f7a98a9af2208d1d7e0e36439c0d0a1f1e21bfb6cb76e55723`.
 """
 
 
@@ -136,7 +152,7 @@ def case_question():  # P-20261224-1ac0
 
 def case_operator_gone():  # P-20261224-1ac0
     text = " ".join(section(YOLO, "Run yolo, I'm off").split())
-    require(text.count("Routine landing conflicts keep their default of yes.") == 1, "Run yolo, I'm off: the default is not stated once")
+    require(text.count("Park every landing conflict, because no start prompt allowed resolving one.") == 1, "Run yolo, I'm off: it does not say once that conflicts park")
 
 
 def case_landing():  # P-20261224-1ac0
