@@ -36,7 +36,7 @@ Card 167's smoke passes again with every assertion it had, its healthy repos adm
 
 - `scripts/budget-smoke-names-its-seats-contract-smoke.sh` (frozen). Read it first.
 - `scripts/budget-fail-closed-smoke.sh`, `new_repo` and the lines before the frozen block.
-- `scripts/tick.sh`, `worker_admission_routes_ok`, read only.
+- `scripts/tick.sh`, `worker_admission_routes_ok`, and `scripts/auth-route.sh`, its resolution order, both read only.
 - `stage-cards/167-budget-reads-fail-closed.md`
 
 ## Deliverables
@@ -54,7 +54,12 @@ This card authorises one amendment to card 167's frozen block, one line of a fix
    ```
 
    Old expectation: a healthy repo is dispatched from a card that names nobody. New expectation: it is dispatched from a card that names a Codex worker and a Claude verifier. Every case still proves what it did. `h2`: an unreadable budget refuses dispatch on both fires, is left as found and is named, each budget function refuses, and a healthy repo after them is dispatched. `l2`: a failing subscriber does not stop the next. `errexit`: a failing step stops that repo's fire. `l3`: a failed or empty render never replaces `state.yaml`. No assertion, condition or message changes.
-2. The same smoke, outside the block: after `export AUTOMETTA_NOTIFY=0` add the line `export AUTOMETTA_CODEX_MODE=subscription AUTOMETTA_CLAUDE_MODE=subscription`, so the preflight judges the routes the smoke declares and not the caller's.
+2. The same smoke, outside the block: after `export AUTOMETTA_NOTIFY=0` add these two lines, so the preflight judges the routes the smoke declares and not the caller's. They cover every variable `scripts/auth-route.sh` takes a route from; a role-specific one wins over the family-wide one.
+
+   ```sh
+   export AUTOMETTA_CODEX_MODE=subscription AUTOMETTA_CLAUDE_MODE=subscription
+   unset AUTOMETTA_CODEX_MODE_WORKER AUTOMETTA_CODEX_MODE_VERIFIER AUTOMETTA_CLAUDE_MODE_WORKER AUTOMETTA_CLAUDE_MODE_VERIFIER
+   ```
 3. `stage-cards/167-budget-reads-fail-closed.md`: the `Assertions digest` line takes the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line and a note. The note names card 465, the words on this card's Approval line in full, the smoke, card 236 as the change that turned it red, why the line moved, what the cases still prove, and both digests. It ends the card.
 
 ## Constraints
@@ -76,17 +81,17 @@ This card authorises one amendment to card 167's frozen block, one line of a fix
 The worker and the verifier run all five Checks from the checkout root, one at a time. Each exits 0 after the change.
 
 1. **The smoke passes.** Checks 1 and 5.
-2. **The preflight is exercised, on declared routes.** Check 2, `declared`: a recorder in place of `auth.sh` is asked about the Codex worker and the Claude verifier, each under `subscription`, whatever the caller holds.
-3. **The gate still holds.** Check 3, `gate`: with a preflight that refuses the verifier, the smoke fails because the healthy repo is not dispatched. The verifier reads that `git diff <dispatch-base-sha> -- scripts/tick.sh` is empty.
+2. **The preflight is exercised, on declared routes.** Check 2, `declared`: the real `auth.sh` and resolver admit the Codex worker and the Claude verifier under `subscription` while the caller holds an invalid mode in all six route variables, and none of those values reaches the preflight.
+3. **The gate still holds.** Check 3, `gate`: on a copy whose fixture card declares both seats, a preflight that refuses only the verifier is asked about it, and the smoke fails because the healthy repo is not dispatched. The verifier reads that `git diff <dispatch-base-sha> -- scripts/tick.sh` is empty.
 4. **Only the line moved, and it is recorded.** Check 4, `owners`: putting the old line back gives the old digest, card 167 declares the new one, ends with a dated note that quotes the approval, and is otherwise unchanged. The verifier compares the whole diff of the smoke with Deliverables 1 and 2, reads the note against Deliverable 3, and runs `bash scripts/check-contract-test-gate.sh --verify-card stage-cards/167-budget-reads-fail-closed.md --base <dispatch-base-sha>`, which exits 0.
-5. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, together with `git status --short`, new files included. Only the smoke and card 167 changed, apart from the harness's own records. Put anything further in `additional_findings`.
+5. **Scope.** The verifier reads the working tree against the recorded dispatch base: `git diff <dispatch-base-sha>` for the content of every change, and `git status --short` for new files, which it opens and reads. Only the smoke and card 167 changed, apart from the harness's own records. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/budget-smoke-names-its-seats-contract-smoke.sh`
-- **Assertions digest:** `sha256:3fb2fc76f9a60e94e1e95414f97296ab5b4d3dbc75cb13976c647546ef11451d`
-- **Oracle proof:** At `f0ee1f6e` `passes`, `declared` and Check 5 exit 1 at card 167's `(h2) the healthy repo after the unreadable budgets was not dispatched`, and `owners` at `is not amended as card 465 lists`. `gate` is a control and passes there. All four cases pass on a scratch stand-in whose copy of this card had placeholder words on the Approval line, and the contract gate accepts that candidate under card 167 and under this card. With Deliverable 1 alone the smoke already passes in a clean environment with the real `auth.sh`, so no stub for it is asked. Twelve altered stand-ins each turned their named case red: no Worker line; no Verifier line; no declared routes; only Codex declared; `auth.sh` stubbed in the harness; the preflight ignored by the tick; another assertion weakened; no note; the old digest line; edited history; no quoted approval; and a note that omits card 236. The logs are author scratch, not committed.
-- **Residual risk:** `owners` pins the new digest, so a later authorised amendment of card 167's block turns it red. It fails while the Approval line quotes nothing. The preflight still sources the reference-name file of its home; in `subscription` mode it looks nothing up. Deliverable 2's effect under a caller holding `api` mode was read from `scripts/auth.sh`, not run.
+- **Assertions digest:** `sha256:3a910d385600628da448e952ddae2facc2dde6dbce97107c185454a9d339c618`
+- **Oracle proof:** At `f0ee1f6e` `passes`, `declared` and Check 5 exit 1 at card 167's `(h2) the healthy repo after the unreadable budgets was not dispatched`, and `owners` at `is not amended as card 465 lists`. `gate` is a control and passes there. All four cases pass on a scratch stand-in whose copy of this card had placeholder words on the Approval line, and the contract gate accepts that candidate under card 167 and under this card. With Deliverable 1 alone the smoke already passes in a clean environment with the real `auth.sh`, so no stub for it is asked. Eighteen altered stand-ins each turned their named case red: no Worker line; no Verifier line; no declared routes; only Codex declared; only the family-wide modes exported; each of the four role-specific variables left in place; `auth.sh` stubbed in the harness; the preflight ignored by the tick; the preflight skipping the verifier alone; another assertion weakened; no note; the old digest line; edited history; no quoted approval; and a note that omits card 236. The logs are author scratch, not committed.
+- **Residual risk:** `owners` pins the new digest, so a later authorised amendment of card 167's block turns it red. It fails while the Approval line quotes nothing. The preflight still sources the reference-name file of its home; in `subscription` mode it looks nothing up. `declared` proves the routes with an invalid mode and never selects `api`; a manifest cannot reach the fixture repo, which the smoke builds itself.
 - **Preparation receipt:** Harness card. The diagnosis was checked against the code, the fixture tried with its first edit alone, base red and stand-in green recorded, mutants run, and the old digest searched for in the whole tree. Usage recorded by the parent.
 
 ## Out of scope

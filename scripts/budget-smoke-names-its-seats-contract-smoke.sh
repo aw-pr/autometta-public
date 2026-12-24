@@ -37,16 +37,19 @@ def fail(case, evidence):
     sys.exit(f"FAIL: 465-budget-smoke-names-its-seats: {case}: {evidence}")
 
 
-def run_smoke(preflight=None, **env):
-    """Card 167's smoke in a copy of the tree, optionally with a stand-in for auth.sh."""
+# every variable scripts/auth-route.sh takes a route from
+ROUTES = tuple(f"AUTOMETTA_{family}_MODE{role}" for family in ("CODEX", "CLAUDE") for role in ("", "_WORKER", "_VERIFIER"))
+
+
+def run_smoke(prepare=lambda tree: None, **env):
+    """Card 167's smoke in a copy of the tree, which prepare may alter first."""
     tree = scratch / "tree"
     shutil.rmtree(tree, ignore_errors=True)
     tree.mkdir()
     for name in ("scripts", "schemas", "templates"):
         shutil.copytree(root / name, tree / name, symlinks=True)
     shutil.copy(root / "op-refs.sh", tree)
-    if preflight is not None:
-        (tree / "scripts/auth.sh").write_text("#!/usr/bin/env bash\n" + preflight)
+    prepare(tree)
     done = subprocess.run(["bash", str(tree / smoke)], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                           env={"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "TMPDIR": str(scratch), **env})
     said = [line for line in (done.stdout + done.stderr).splitlines() if "PASS" in line or "FAIL" in line]
@@ -61,20 +64,50 @@ def passes():
 
 
 def declared():
-    """Both seats reach the preflight, under routes the smoke declares and not the caller's."""
+    """The real preflight and resolver admit both seats on subscription, whatever route the caller holds."""
     log = scratch / "preflight.log"
     log.unlink(missing_ok=True)
-    recorder = f'echo "$* ${{AUTOMETTA_CODEX_MODE:-unset}} ${{AUTOMETTA_CLAUDE_MODE:-unset}}" >>"{log}"\n'
-    status, said = run_smoke(recorder, AUTOMETTA_CODEX_MODE="caller", AUTOMETTA_CLAUDE_MODE="caller")
-    seen = set(log.read_text().splitlines()) if log.exists() else set()
-    wanted = {f"check {seat} subscription subscription" for seat in ("codex --role worker", "claude --role verifier")}
-    if status or seen != wanted:
-        fail("declared", f"exit {status}: {said}; the preflight saw {sorted(seen) or 'nothing'}")
+    seen_routes = " ".join(f"${{{name}:-unset}}" for name in ROUTES)
+
+    def record(tree):
+        scripts = tree / "scripts"
+        (scripts / "auth.sh").rename(scripts / "auth-real.sh")
+        (scripts / "auth.sh").write_text(f"""#!/usr/bin/env bash
+rc=0
+out="$(bash "$(dirname "${{BASH_SOURCE[0]}}")/auth-real.sh" "$@" 2>&1)" || rc=$?
+echo "$*|$rc|${{out%% *}}|{seen_routes}" >>"{log}"
+printf '%s\\n' "$out"
+exit "$rc"
+""")
+        (scripts / "auth.sh").chmod(0o755)
+
+    # "caller" is no route at all: the resolver refuses it wherever it wins, so nothing is ever looked up.
+    status, said = run_smoke(record, **{name: "caller" for name in ROUTES})
+    calls = [line.split("|") for line in (log.read_text().splitlines() if log.exists() else [])]
+    seats = {(args, rc, route) for args, rc, route, _ in calls}
+    wanted = {(f"check {seat}", "0", "subscription") for seat in ("codex --role worker", "claude --role verifier")}
+    held = sorted({f"{name}={value}" for *_, values in calls for name, value in zip(ROUTES, values.split())
+                   if value not in ("unset", "subscription")})
+    if status or seats != wanted or held:
+        fail("declared", f"exit {status}: {said}; preflight {sorted(seats) or 'never ran'}; caller's {held or 'nothing'} reached it")
 
 
 def gate():
-    """Control: a preflight that refuses a seat still stops the dispatch, and the smoke says so."""
-    status, said = run_smoke('[[ "$*" != *"--role verifier"* ]]\n')
+    """Control: with both seats declared, a preflight that refuses only the verifier stops the dispatch."""
+    log = scratch / "refusals.log"
+    log.unlink(missing_ok=True)
+
+    def refuse_verifier(tree):
+        # Declare the seats where the smoke does not yet, so the refusal below is the only one.
+        path = tree / smoke
+        path.write_text(path.read_text().replace(OLD, NEW))
+        (tree / "scripts/auth.sh").write_text(
+            f'#!/usr/bin/env bash\necho "$*" >>"{log}"\n[[ "$*" != *"--role verifier"* ]]\n')
+
+    status, said = run_smoke(refuse_verifier)
+    asked = set(log.read_text().splitlines()) if log.exists() else set()
+    if "check claude --role verifier" not in asked:
+        fail("gate", f"the verifier was never put to the preflight: {sorted(asked) or 'nothing was'}; exit {status}: {said}")
     if status == 0 or "the healthy repo after the unreadable budgets was not dispatched" not in said:
         fail("gate", f"exit {status}: {said}")
 
