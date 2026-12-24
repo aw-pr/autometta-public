@@ -60,18 +60,18 @@ new_repo() {
   git -C "$repo" commit -qm seed
   ensure_run_worktree "$repo" "$stage" dev "$card" >/dev/null
 }
-# fire ROLE TEXT: the role started a minute ago, wrote TEXT a second later and
-# died. Leaves the tick's log in $tick_log.
+# fire ROLE TEXT [SECONDS]: the role started a minute ago, wrote TEXT that many
+# seconds later (one by default) and died. Leaves the tick's log in $tick_log.
 fire() {
-  local role="$1" text="$2" began log
+  local role="$1" text="$2" after="${3:-1}" began log
   log="$repo/state/logs/$stage-$role.log"
   tick_log="$repo.tick.log"
   rm -f "$repo/state/logs/"* "$repo/state/envelopes/"* "$repo/state/verifiers/"* "$tick_log"
   printf '%b\n' "$text" >"$log"
-  began="$(python3 - "$log" <<'PY'
+  began="$(python3 - "$log" "$after" <<'PY'
 import datetime, os, sys, time
 began = int(time.time()) - 60
-os.utime(sys.argv[1], (began + 1, began + 1))
+os.utime(sys.argv[1], (began + int(sys.argv[2]),) * 2)
 print(datetime.datetime.fromtimestamp(began, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
 PY
 )"
@@ -89,10 +89,10 @@ PY
 }
 b() { jq -r "$1 // empty" "$budget"; }
 s() { state_json "$state" | jq -r ".stages[0]$1 // empty"; }
-# labelled ROLE LABEL TEXT
+# labelled ROLE LABEL TEXT [SECONDS]
 labelled() {
   local role="$1" label="$2" text="$3"
-  fire "$role" "$text"
+  fire "$role" "$text" "${4:-1}"
   [[ "$(b .halt_reason)" == "dispatch-configuration-fault: $label" ]] ||
     die "$role: want the halt reason to end '$label', found '$(b .halt_reason)'"
   [[ "$(b '.halt_reasons | join(",")')" == dispatch-configuration-fault && "$(s .status)" == stalled &&
@@ -129,14 +129,32 @@ case_long_line() {
     labelled "$role" 'credential lookup failed for FIXTURE_NAME (op exit 7)' 'PLANTED \0377\0376 failed to resolve FIXTURE_NAME (op exit 7)'
   done
 }
+no_fault() {
+  [[ "$(b '.halt_reasons // [] | join(",")')" != *dispatch-configuration-fault* && "$(s .stall_marker)" != dispatch_configuration_fault:* ]] ||
+    die "$1 halted as a dispatch fault"
+}
 # Control: a log that matches no fault shape does not halt as a dispatch fault.
 case_ordinary() {
   local role
   new_repo ordinary
   for role in worker verifier; do
     fire "$role" 'error: three of the six frames did not render'
-    [[ "$(b '.halt_reasons // [] | join(",")')" != *dispatch-configuration-fault* && "$(s .stall_marker)" != dispatch_configuration_fault:* ]] ||
-      die "$role: an ordinary error halted as a dispatch fault"
+    no_fault "$role: an ordinary error"
+  done
+}
+# A fault is a log of at most 512 bytes, last written within two seconds.
+case_limits() {
+  local role fault='failed to resolve FIXTURE_NAME (op exit 7)' label='credential lookup failed for FIXTURE_NAME (op exit 7)' pad
+  # With the line end, this pad makes a log of exactly 512 bytes.
+  pad="$(printf 'x%.0s' $(seq 1 $(( 511 - ${#fault} ))))"
+  new_repo limits
+  for role in worker verifier; do
+    labelled "$role" "$label" "$pad$fault"
+    fire "$role" "x$pad$fault"
+    no_fault "$role: a log of 513 bytes"
+    labelled "$role" "$label" "$fault" 2
+    fire "$role" "$fault" 3
+    no_fault "$role: a log written three seconds after the start"
   done
 }
 case_docs() {
@@ -152,7 +170,7 @@ case_docs() {
 # carries the new digest and the note. The rest of that card stays as written.
 note108() {
   cat <<'NOTE'
-Card 440 (P-20261219-e5b0), which quotes the operator's approval of this amendment, makes the halt reason of a worker or verifier dispatch fault carry a fixed label in place of the matched log line, as card 328 did for the referee. The check `the halt reason carries the op-fetch line` wanted the raw op-fetch line inside `halt_reason`. It is now `the halt reason carries the op-fetch label` and wants the whole reason to be `dispatch-configuration-fault: credential lookup failed for CLAUDE_CODE_OAUTH_TOKEN (op exit 1)`. It still proves that the operator is told which lookup failed and with what exit. Nothing else in the block changes.
+Card 440 (P-20261219-e5b0), which quotes the operator's approval of this amendment, makes the halt reason of a worker or verifier dispatch fault carry a fixed label in place of the matched log line, as card 328 did for the referee. The check `the halt reason carries the op-fetch line` wanted the raw op-fetch line inside `halt_reason`. It is now `the halt reason carries the op-fetch label` and wants the whole reason to be `dispatch-configuration-fault: credential lookup failed for CLAUDE_CODE_OAUTH_TOKEN (op exit 1)`. It still proves that the operator is told which lookup failed and with what exit. Nothing else in the block changes. Criterion 2 describes the reason as it was.
 
 Digest before: `sha256:5f404402b1158533adc698c8538fe5c544a22ce42275e5afa56758945c9352fe`. Digest after: `sha256:60e35fc70e68a2846d41642aa06f97e2f9d80eef3fb195d86a4aa602e46cda5f`.
 NOTE
@@ -172,7 +190,7 @@ case_owners() {
   kept="$(printf '%s\n' "$kept" | shasum -a 256 | cut -d' ' -f1)"
   [[ "$kept" == a38b73f1d16ffb8ff5ad74c593b1c0b0349c3d256fa227290f5682bd0c7a1c84 ]] || die "the rest of card 108 changed: $kept"
 }
-all_cases=(worker verifier long_line ordinary docs owners)
+all_cases=(worker verifier long_line limits ordinary docs owners)
 selected=("$@")
 (( $# )) || selected=("${all_cases[@]}")
 reasons=()
