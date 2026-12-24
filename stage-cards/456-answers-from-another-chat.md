@@ -154,7 +154,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 - **Test file:** `scripts/answers-from-another-chat-contract-smoke.sh`
 - **Assertions digest:** `sha256:0e913f790042ffd2efbaff5480ba2fe1eb7bef4e182f2c9c2c2b3fa8342872bc`
-- **Oracle proof:** pending
+- **Oracle proof:** Red on `f0ee1f6e`, exit 1. First failing assertion: `awaiting_row: skills/yolo/SKILL.md, Deciding alone: want once, found 0: | Awaiting integration`. `answer`, `hard_stop`, `hand_back` and `owners` are red as well. Positive control: all five pass on a disposable stand-in. Eleven altered stand-ins, at least one for each case, turned only their named case red. Checks 2 to 17 exit 0 on the base and on the stand-in. So do 26 further smokes that read a skill, a card or every smoke, run on the base and on the stand-in for cards 456 to 458 together. The other smokes that strict lint names as neighbours are left out because a search found no read of a changed file in them. The union-driver claim above was reproduced in a throwaway repository: `git merge-tree` exits 0 and the replaced line returns. Logs are author scratch, not committed: `mut.py`, `run.log`.
 - **Residual risk:** The test compares the agreed text, so a later card that rewords these passages must amend it. `owners` follows card 271's chain of amendments, so card 457 can add the next link without turning this test red. The row relies on the chat reading the diff; `merge-awaiting` does not check the ledger rule itself.
 - **Preparation receipt:** Harness card. Seats checked, claims closed, base red and stand-in green recorded, mutants run, neighbouring smokes rehearsed on the stand-in. The cold read and usage are the parent's.
 
