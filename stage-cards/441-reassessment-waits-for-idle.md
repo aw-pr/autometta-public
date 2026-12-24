@@ -172,3 +172,7 @@ Record revision, command, exit and the printed result line for each Check. Run t
 ## Family-specific notes
 
 None. Repositories and agents are disposable stand-ins.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-24T12:35:15Z on base 0b858a6a8f241444f04e27bbb6c0274f4dcb4680. Fixed from d1434d65f3cd2e9764a88b1143853c9c3a2214ae (wip/441-reassessment-waits-for-idle-attempt-1) in ce152840956ebb402d3dc27f45efa7c0c21f32a6. Shared decision copy failure returned the --when-idle refusal status for plain reassess.. Evidence in state/uat/441-reassessment-waits-for-idle/fix/1/evidence.md.
