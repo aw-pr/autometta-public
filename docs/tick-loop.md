@@ -89,7 +89,8 @@ is `effective_period × (3..5)`.
 
 ### Profiling a fire (card 114)
 
-`AUTOMETTA_TICK_PROFILE=1 scripts/tick.sh` emits one log line per repo per
+`AUTOMETTA_TICK_PROFILE=1 scripts/tick.sh` runs subscribers one at a time and
+emits one log line per repo per
 phase (`profile repo=<r> phase=<p> ms=<n>`) plus a fire summary line
 (`profile fire total_ms=<n>`), all through the ordinary `log()` path so they
 land in the controller log alongside everything else. Unset, the flag costs
@@ -475,15 +476,32 @@ Per [`decision-single-tick-multi-repo-subscribe`](../memory/decision-single-tick
 
 Each subscriber file names one absolute repo path, a poll order weight (integer; lower fires first when multiple repos have pending work), and an enabled flag. Subscribing is `cp subscribers/template.yaml subscribers/<repo-slug>.yaml` then editing. Unsubscribing is `rm` of the file.
 
-**One tick per fire, round-robin within fire.** A single cron fire iterates subscribers in weight order. For each enabled subscriber, the tick:
+**One tick per subscriber per fire.** A single cron fire assigns enabled
+subscribers places in weight order and works on up to four at once.
+`AUTOMETTA_FIRE_PARALLEL` sets the number of places to a whole number from
+1 to 99. An unset, empty or invalid value uses four, and
+`AUTOMETTA_TICK_PROFILE=1` uses one so the profile phases measure elapsed
+time serially.
 
-1. cds to the repo path.
-2. Runs the one-transition logic from section (a) on that repo's `state/state.yaml`.
-3. Moves to the next subscriber.
+The tick takes each subscriber's repo lock and runs the one-transition
+logic from section (a) in a separate subshell. A free place is filled as
+soon as a subscriber finishes. Worktrees sharing a Git common directory
+take turns within the fire. A waiting worktree keeps its place while
+unrelated subscribers can use the other places. A repo held by another
+fire is skipped as before.
+
+The fire reads the fleet quota once before visiting any subscriber and
+shares one installed-build check when needed. Each subscriber's tick-log
+lines end with `(repo: NAME)`, using the last part of its path. The fire
+waits for every subscriber to finish before flushing wake-ups and checking
+the fleet picture.
 
 Total work per cron fire was designed to be bounded by `min(N_subscribers, max_per_fire)`, with `max_per_fire` a top-level limit in `~/.autometta/config.yaml`. That cap is not implemented: `init-host.sh` still writes the key, but no script reads it, and a fire visits every enabled subscriber.
 
-**Why filesystem, not a service.** One process per cron fire, no resident daemon, no IPC. Matches the philosophy.md belief "cron + tick > daemon". A repo "publishes" itself by writing a file; the tick reads the directory each fire.
+**Why filesystem, not a service.** One scheduled invocation per cron fire,
+with bounded subscriber subshells and no resident daemon. Matches the
+philosophy.md belief "cron + tick > daemon". A repo "publishes" itself by
+writing a file; the tick reads the directory each fire.
 
 ## (g) Failure modes and stall detection
 

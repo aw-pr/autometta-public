@@ -36,9 +36,14 @@ controller_log_dir="$controller_home/log"
 
 log() {
   [[ "${quiet_dispatch_scan:-false}" != true ]] || return 0
-  local msg="$1"
+  local msg="$1" timestamp suffix=""
+  timestamp="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  if [[ -n "${tick_log_repo:-}" ]]; then
+    suffix=" (repo: ${tick_log_repo})"
+    msg="${msg//$'\n'/${suffix}$'\n'${timestamp} }"
+  fi
   mkdir -p "$controller_log_dir"
-  printf '%s %s\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$msg" | tee -a "$controller_log_dir/tick-$(date +%F).log" >&2
+  printf '%s %s%s\n' "$timestamp" "$msg" "$suffix" | tee -a "$controller_log_dir/tick-$(date +%F).log" >&2
 }
 
 # Fire profiling (card 114). Off by default -- every call site pays only a
@@ -6971,18 +6976,12 @@ warn_if_vendor_stale() {
 # overruns into state/heartbeat.json. Never fatal; the heartbeat itself
 # is a watchdog, not a gate.
 #
-# The build check is controller-wide, so one fire computes it once. Each
-# subscriber runs in its own subshell (see main), where a variable set here
-# would not outlive the subscriber, so main names a file the first
-# subscriber's result is shared through.
+# The build check is controller-wide. Main fills this cache before starting
+# the first subscriber, so each subshell inherits the same result and no
+# repo lock is held while waiting for the controller-wide work.
 heartbeat_build_check_json=""
-heartbeat_build_check_share=""
 refresh_heartbeat_build_check() {
   [[ -n "$heartbeat_build_check_json" ]] && return 0
-  if [[ -n "$heartbeat_build_check_share" && -s "$heartbeat_build_check_share" ]]; then
-    heartbeat_build_check_json="$(cat "$heartbeat_build_check_share" 2>/dev/null || true)"
-    [[ -n "$heartbeat_build_check_json" ]] && return 0
-  fi
   heartbeat_build_check_json="$("$script_dir/heartbeat.sh" --build-check-json 2>/dev/null || true)"
   if ! printf '%s' "$heartbeat_build_check_json" | jq -e '
     (.status == "current" or .status == "stale" or .status == "unreadable") and
@@ -6992,9 +6991,6 @@ refresh_heartbeat_build_check() {
     (.checked_at | type == "string")' >/dev/null 2>&1; then
     heartbeat_build_check_json="$(jq -nc --arg checked_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       '{status:"unreadable",stale:false,installed_sha:null,checkout_sha:null,checked_at:$checked_at}')"
-  fi
-  if [[ -n "$heartbeat_build_check_share" ]]; then
-    printf '%s\n' "$heartbeat_build_check_json" > "$heartbeat_build_check_share" 2>/dev/null || true
   fi
 }
 
@@ -8159,6 +8155,58 @@ check_unwatched_fleet() {
   return 0
 }
 
+fire_parallel_width() {
+  local setting="${AUTOMETTA_FIRE_PARALLEL:-}"
+  if tick_profile_enabled; then
+    printf '1\n'
+  elif [[ "$setting" =~ ^0*([1-9][0-9]?)$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  else
+    printf '4\n'
+  fi
+}
+
+# The pool arrays belong to main. Empty pid entries have a place but are
+# waiting for an earlier worktree of the same repository; done entries no
+# longer occupy a place. Only the parent starts and waits for jobs.
+advance_subscriber_jobs() {
+  local i earlier pid rc tick_log_repo=""
+  for ((i=0; i<fire_assigned; i++)); do
+    pid="${fire_pids[i]}"
+    if [[ "$pid" == done ]]; then
+      continue
+    elif [[ -z "$pid" ]]; then
+      for ((earlier=0; earlier<i; earlier++)); do
+        if [[ "${fire_pids[earlier]}" != done &&
+              "${fire_git_dirs[i]}" -ef "${fire_git_dirs[earlier]}" ]]; then
+          break
+        fi
+      done
+      (( earlier == i )) || continue
+      # Do not put process_repo in a condition: it needs live errexit.
+      (
+        set -e
+        tick_log_repo="$(basename "${fire_repo_paths[i]}")"
+        process_repo "${fire_repo_paths[i]}" "${fire_manifest_paths[i]}"
+      ) &
+      fire_pids[i]=$!
+    elif (( fire_width == 1 )) || ! kill -0 "$pid" 2>/dev/null; then
+      # bash 3.2 has no wait -n. Reap whichever job has finished; at width
+      # one we can wait directly and preserve the serial profiling marks.
+      rc=0
+      wait "$pid" || rc=$?
+      fire_pids[i]=done
+      fire_outstanding=$((fire_outstanding - 1))
+      profile_reset
+      if (( rc != 0 )); then
+        tick_log_repo="$(basename "${fire_repo_paths[i]}")"
+        log "subscriber ${fire_repo_paths[i]} fire ended with rc=${rc}; continuing with the next subscriber"
+        tick_log_repo=""
+      fi
+    fi
+  done
+}
+
 main() {
   # Flags are collected before any of them acts, so --reset-halt can be
   # qualified by --reset-tokens whatever order they arrive in.
@@ -8278,39 +8326,54 @@ main() {
   subscriber_list="$(sort_subscribers)"
   profile_lap "global" "subscriber-sort"
 
-  heartbeat_build_check_share="$(mktemp "${TMPDIR:-/tmp}/autometta-build-check.XXXXXX" 2>/dev/null || true)"
-
-  local subscriber_file
+  local fire_width fire_assigned=0 fire_outstanding=0
+  fire_width="$(fire_parallel_width)"
+  local -a fire_repo_paths=() fire_manifest_paths=() fire_git_dirs=() fire_pids=()
+  local subscriber_file tick_log_repo=""
   while IFS= read -r subscriber_file; do
     [[ -n "$subscriber_file" ]] || continue
     local enabled repo_path manifest_path
     enabled="$(read_subscriber_field "$subscriber_file" "enabled")"
     repo_path="$(read_subscriber_field "$subscriber_file" "repo_path")"
     manifest_path="$(read_subscriber_field "$subscriber_file" "manifest_path")"
-    profile_lap "$(basename "${repo_path:-$subscriber_file}")" "subscriber-read"
+    tick_log_repo="$(basename "${repo_path:-$subscriber_file}")"
+    profile_lap "$tick_log_repo" "subscriber-read"
     if [[ "$enabled" != "true" ]]; then
+      tick_log_repo=""
       continue
     fi
     if [[ -z "$repo_path" || ! -d "$repo_path" ]]; then
       log "invalid repo_path in ${subscriber_file}"
+      tick_log_repo=""
       continue
     fi
-    # One subscriber's failure must not end the fleet fire, and process_repo
-    # must not run in a condition (see process_repo), so it runs in a
-    # subshell with errexit live. The subshell's profile laps do not reach
-    # this shell, so the clock is re-marked after it.
-    local repo_rc
-    set +e
-    ( set -e; process_repo "$repo_path" "$manifest_path" )
-    repo_rc=$?
-    set -e
-    profile_reset
-    if (( repo_rc != 0 )); then
-      log "subscriber ${repo_path} fire ended with rc=${repo_rc}; continuing with the next subscriber"
+    tick_log_repo=""
+    while (( fire_outstanding >= fire_width )); do
+      advance_subscriber_jobs
+      if (( fire_outstanding >= fire_width )); then sleep 0.1; fi
+    done
+    local common_dir=""
+    if (( fire_width > 1 )); then
+      common_dir="$(git -C "$repo_path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     fi
+    if [[ -z "$heartbeat_build_check_json" && -x "$script_dir/heartbeat.sh" ]]; then
+      refresh_heartbeat_build_check
+      profile_lap "global" "build-check"
+    fi
+    fire_repo_paths[fire_assigned]="$repo_path"
+    fire_manifest_paths[fire_assigned]="$manifest_path"
+    fire_git_dirs[fire_assigned]="$common_dir"
+    fire_pids[fire_assigned]=""
+    fire_assigned=$((fire_assigned + 1))
+    fire_outstanding=$((fire_outstanding + 1))
+    advance_subscriber_jobs
+    if (( fire_width == 1 )); then advance_subscriber_jobs; fi
   done <<< "$subscriber_list"
-  [[ -z "$heartbeat_build_check_share" ]] || rm -f "$heartbeat_build_check_share"
-  heartbeat_build_check_share=""
+  while (( fire_outstanding > 0 )); do
+    advance_subscriber_jobs
+    if (( fire_outstanding > 0 )); then sleep 0.1; fi
+  done
+  heartbeat_build_check_json=""
 
   if [[ -f "$controller_home/wakeups/state.json" ]]; then
     python3 "$script_dir/lib/wakeups.py" flush </dev/null 2>/dev/null || true
