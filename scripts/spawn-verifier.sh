@@ -863,9 +863,10 @@ classify_verifier_failure() {
 
   local -a command=(op-fetch) model_args
   if [[ "$family" == claude ]]; then
+    claude_role_settings
     # shellcheck disable=SC2207
     command+=($(claude_dispatch_auth_pairs "$auth_pairs"))
-    command+=(-- claude --model "$(claude_model_for_identity "$verifier_identity")"
+    command+=("${AUTOMETTA_CLAUDE_SETTINGS_ARGV[@]}" -- claude --model "$(claude_model_for_identity "$verifier_identity")"
       ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"}
       --dangerously-skip-permissions --no-session-persistence --output-format stream-json --verbose -p "$prompt")
   else
@@ -1277,10 +1278,11 @@ main() {
               ${notes_arg[@]+"${notes_arg[@]}"} ) </dev/null >"$log_path" 2>&1 &
       else
         claude_mcp_config_argv_for_repo "$repo_root" "$requires_gui"
+        claude_role_settings
         # Stream JSON + claude-token-log.sh forward progress and restore the
         # "Total tokens:" line; see spawn-worker.sh claude branch.
         # shellcheck disable=SC2086
-        ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" claude --model "$(claude_model_for_identity "$verifier_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" | "$script_dir/claude-token-log.sh" ) </dev/null >"$log_path" 2>&1 &
+        ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") "${AUTOMETTA_CLAUDE_SETTINGS_ARGV[@]}" --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" claude --model "$(claude_model_for_identity "$verifier_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" | "$script_dir/claude-token-log.sh" ) </dev/null >"$log_path" 2>&1 &
       fi
       ;;
     *)

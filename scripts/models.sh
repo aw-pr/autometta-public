@@ -329,6 +329,16 @@ claude_mcp_config_argv_for_repo() {
   return 0
 }
 
+claude_role_settings() {
+  export CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
+  export CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=1
+  AUTOMETTA_CLAUDE_SETTINGS_ARGV=(
+    --pass CLAUDE_CODE_DISABLE_ADVISOR_TOOL
+    --pass CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY
+  )
+  printf '%s\n' 'claude-role settings: advisor=off tool-calls=one-at-a-time' >&2
+}
+
 # Claude in Chrome needs the claude.ai login, and a setup-token session
 # silently has none: with CLAUDE_CODE_OAUTH_TOKEN set, `claude -p --chrome`
 # exposes zero browser tools (probed 2026-09-27; 22 on the keychain login,
