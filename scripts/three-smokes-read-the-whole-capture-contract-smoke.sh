@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Frozen contract test for stage card 452: the effort-flag, state-writable and
-# local-route smokes judge the whole of what a dispatch passed, however large the
-# prompt and however slow the stub. Offline. Run one case with: $0 <case>.
+# local-route smokes judge the whole of what a dispatch passed, whatever its size,
+# from a stub that finishes within their ten-second wait, and pass nothing on a
+# capture that never arrives. Offline. Run one case with: $0 <case>.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/452-three-smokes-read-the-whole-capture.md
@@ -56,8 +57,8 @@ class Tree:
             'mv "$stub_dir/op-fetch" "$stub_dir/op-fetch.real"\n'
             f'cp "{wrapper}" "$stub_dir/op-fetch"\n' + CHMOD))
 
-    def run(self, smoke):
-        done = subprocess.run(["bash", str(self.path / "scripts" / smoke)], cwd=self.path, env=self.env,
+    def run(self, smoke, **env):
+        done = subprocess.run(["bash", str(self.path / "scripts" / smoke)], cwd=self.path, env={**self.env, **env},
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
         said = [line.strip() for line in (done.stdout + done.stderr).splitlines() if "FAIL: " in line]
         return done.returncode, said
@@ -100,8 +101,8 @@ FORBIDDEN = (
       "no route drops the sandbox to silence the prompt"]),
 )
 
-def refuses(tree, smoke, assertions, when):
-    code, said = tree.run(smoke)
+def refuses(tree, smoke, assertions, when, **env):
+    code, said = tree.run(smoke, **env)
     require(code != 0, f"{smoke} exits 0 {when}")
     for assertion in assertions:
         require(any(assertion in line for line in said), f"{smoke} {when}: no FAIL at: {assertion}")
@@ -142,11 +143,36 @@ def silent():
         nothing = ('export AUTOMETTA_SMOKE_CAPTURE="$TMPDIR/thrown-away"\n'
                    '[[ -z "${AUTOMETTA_SMOKE_CAPTURE_DIR:-}" ]] || export AUTOMETTA_SMOKE_CAPTURE_DIR="$TMPDIR"\n'
                    'exec "$0.real" "$@"\n')
+        # Nothing will arrive, so the smokes' own polls need not take their ten seconds.
+        hurry = tree.top / "hurry"
+        hurry.write_text('sleep() { case "${FUNCNAME[1]:-}" in capture_dispatch|dispatch_local|dispatch_route) ;; '
+                         '*) command sleep "$@" ;; esac; }\n')
         for smoke, assertions in ABSENT:
             tree.wrap(smoke, nothing)
-            refuses(tree, smoke, assertions, "when nothing is captured")
+            refuses(tree, smoke, assertions, "when nothing is captured", BASH_ENV=str(hurry))
 
-cases = [pipe, half, late, hidden, bites, silent]
+# the flags whose values the smokes look up by the line that follows
+PAIRED = ("-c", "-m", "--add-dir", "--effort")
+
+def flood():
+    """Thousands of later matching lines do not turn an adjacent pair into a miss."""
+    with Tree() as tree:
+        for flag in PAIRED:
+            (tree.top / f"flood{flag}").write_text(f"{flag}\n{'x' * 60}\n" * 4000)
+        # Only a flag the dispatch already carries is repeated, after everything it passed.
+        more = ('[[ -z "${AUTOMETTA_SMOKE_CAPTURE_DIR:-}" ]] || exec "$0.real" "$@"\n'
+                'whole="$AUTOMETTA_SMOKE_CAPTURE"\n'
+                'AUTOMETTA_SMOKE_CAPTURE="$whole.real" "$0.real" "$@"\n'
+                '{ cat "$whole.real"\n'
+                f'  for flag in {" ".join(PAIRED)}; do\n'
+                f'    ! grep -qxF -e "$flag" "$whole.real" || cat "{tree.top}/flood$flag"\n'
+                '  done; } >"$whole.flood"\n'
+                'mv "$whole.flood" "$whole"\n')
+        for smoke in SMOKES:
+            tree.wrap(smoke, more)
+            tree.passes(smoke, "with thousands of matching lines after the pair it wants")
+
+cases = [pipe, flood, half, late, hidden, bites, silent]
 chosen = sys.argv[2:] or [entry.__name__ for entry in cases]
 for case in chosen:
     match = [entry for entry in cases if entry.__name__ == case]
