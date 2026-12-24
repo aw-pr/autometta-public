@@ -190,12 +190,24 @@ def case_real_comment():
         ("after a span", f"- `src/present.txt` <!-- a note\n{GONE}\n-->"),
         ("after an odd backtick", f"- it`s here <!-- a note\n{GONE}\n-->"),
         ("two on one line", f"<!-- one --> <!-- two\n{GONE}\n-->"),
+        ("a second opening marker, one line", f"<!-- one <!-- two {GONE} -->"),
+        ("a second opening marker, several lines", f"<!-- one\n<!-- two\n{GONE}\n-->"),
+        ("whole comment in a fence", f"```html\n<!-- {GONE} -->\n```"),
+        ("whole comment over lines in a fence", f"```html\n<!--\n{GONE}\n-->\n```"),
     ]:
         reports(label, [], inputs=f"{text}\n- src/present.txt")
         reports(f"{label}, then a path", [["inputs", "add the input 'src/late.tsx' under the repository root or correct its path"]],
                 inputs=f"{text}\n- src/late.tsx")
     reports("a criterion", [], criteria="1. Verifier: the count is right.\n<!-- `git diff --name-only $base HEAD` -->")
-    reports("a whole comment in a fence", [], deliverables="1. Write this:\n\n```html\n<!-- git mv a b -->\n```")
+    committed = "`git diff --name-only $base HEAD`"
+    for label, fenced in [("one line", "<!-- {} -->"), ("several lines", "<!--\n{}\n-->")]:
+        move, scoped = (f"```html\n{fenced.format(text)}\n```" for text in ("git mv a b", committed))
+        reports(f"Deliverables, whole comment in a fence, {label}", [], deliverables=f"1. Write this:\n\n{move}")
+        reports(f"Deliverables, after that fence, {label}", ["index-step"],
+                deliverables=f"1. Write this:\n\n{move}\n2. Run `git mv c d`.")
+        reports(f"criteria, whole comment in a fence, {label}", [], criteria=f"1. Verifier: this is right:\n\n{scoped}")
+        reports(f"criteria, after that fence, {label}", ["scope-base"],
+                criteria=f"1. Verifier: this is right:\n\n{scoped}\n2. Verifier: {committed} lists src.")
 
 
 def land(stage, *rows):
@@ -215,6 +227,7 @@ def note(**fields):
 
 
 SYNTAX = "bash -n scripts/tool.sh"
+ADVICE = " Name a plain command whole, in backticks."
 
 
 def case_named_command():
@@ -226,10 +239,13 @@ def case_named_command():
         ("spaces", "`bash  -n scripts/tool.sh` is left out: Check 1 runs the file."),
         ("wrapped", "- Left out, since Check 1 runs the file: `bash -n\n  scripts/tool.sh`."),
         ("after an odd backtick", f"- It`s short.\n- `{SYNTAX}` is left out: Check 1 runs the file."),
+        ("after an odd backtick, numbered", f"1. It`s short.\n2. `{SYNTAX}` is left out: Check 1 runs the file."),
+        ("after an odd backtick, starred", f"* It`s short.\n  * `{SYNTAX}` is left out: Check 1 runs the file."),
         ("odd backtick in another paragraph", f"It`s short.\n\n`{SYNTAX}` is left out: Check 1 runs the file."),
     ]:
         said = note(outside=text)
         expect(SYNTAX not in said and "make lint" in said, f"{label}: want only make lint in the note, got {said!r}")
+        expect(said.endswith(ADVICE), f"{label}: the note does not end '{ADVICE.strip()}': {said!r}")
     said = note(outside=f"`{SYNTAX}` and `make lint` are left out: Check 1 covers both.")
     expect(said == "", f"both named: want no note, got {said!r}")
 
@@ -241,10 +257,11 @@ def case_unnamed_command():
         ("a longer command", f"`{SYNTAX} scripts/more.sh` is left out."),
         ("a part of it", "`bash -n` is left out."),
         ("prose", f"{SYNTAX} is left out."),
+        ("backticks in two paragraphs", "See `bash -n\n\nscripts/tool.sh` for more."),
     ]:
         said = note(outside=text)
         expect(SYNTAX in said, f"{label}: the command left the note: {said!r}")
-        expect("backticks" in said, f"{label}: the note does not say to name it in backticks: {said!r}")
+        expect(said.endswith(ADVICE), f"{label}: the note does not end '{ADVICE.strip()}': {said!r}")
 
 
 def case_test_file_note():
