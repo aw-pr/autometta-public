@@ -21,7 +21,7 @@
 - **Path claims:** skills/autometta-oracle/SKILL.md, scripts/oracle-browser-evidence-and-refreeze-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 adds five short passages to one skill against a frozen test. Opus 5.6 reads them for meaning from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, read-only at `e02c09c3`, in `coldread/c459-460.md` of the batch 447 lanes directory. No blocker. Folded: the frozen case finds `--hide-scrollbars` without establishing that it is removed, so criterion 7 now names that probe. Not folded: the stand-ins and mutant outputs are author scratch, not committed, and the subscriber evidence behind the proposals lives outside this repo; neither changes what the card requires.
 
 ## Surfacing concern
 
@@ -89,7 +89,7 @@ Seat for every criterion: worker and verifier, from the checkout root, one comma
 4. **An export probe compiles both ways (P-20261224-b208).** `export_probe_compiles_both_ways`.
 5. **Moved cases are mapped first (P-20261208-b19d).** `moved_case_map`.
 6. **Nothing beside them is lost.** Every other Check exits 0. `neighbours_kept` passes before and after.
-7. **They say what the table says.** The verifier quotes each added passage beside its row. A passage that carries the words and says something else fails, as does one that contradicts "Keep proof proportional".
+7. **They say what the table says.** The verifier quotes each added passage beside its row. A passage that carries the words and says something else fails, as does one that contradicts "Keep proof proportional". Named probe: the row 1 passage must say that Chromium's `--hide-scrollbars` default is removed or ignored; one that says to pass or keep it fails.
 8. **Scope and prose.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, together with `git status --short`, new files included. Only files under Path claims changed. In the skill the diff adds lines and removes none, and the added text keeps the prose and naming constraints.
 
 Criteria 7 and 8 are the whole of the verifier's own judgement. Anything further goes in `additional_findings`.
