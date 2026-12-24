@@ -16,7 +16,7 @@
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
-- **Recovery attempt:** 1
+- **Recovery attempt:** 2
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium for a few fixture lines in four smokes. Opus 5.6 independently checks that no assertion was lost and no quota gate was switched off to get there.
 - **Open decisions:** none
@@ -111,3 +111,17 @@ Attempt 1 passed all nine Checks and the named oracle, and the required contract
 Proposed, outside this card: correct the Assertions digest line of card 99 on `dev` to read `None (the smoke was never frozen; it carries the opt-out marker)`, with its prose kept on a line of its own, as in `state/uat/415-host-coupled-smokes/referee/1/proof/card-99-correction.diff`. Cards 97 and 32 have the same standing contradiction (`proof/standing-contradictions.tsv`) and could take the same correction. Then requeue this stage with a re-brief that applies the pinned attempt, `wip/415-host-coupled-smokes-attempt-1` at `2845a4b9c74097a781f4e18b38fcab1c0e857061`, as a patch.
 
 Not proposed: dropping Deliverable 4, or changing the gate.
+
+## Recovery log
+
+- Attempt 1, dispatched 2026-12-23T17:02:39Z from `86623547cc3809f8d5c224c8041301530ddd5172`. The GPT-6.2 Sol worker returned `partial`: all nine Checks exited 0 and the named oracle passed at its recorded digest, and the required contract check refused the tree on one line, because `scripts/verifier-route-matrix-smoke.sh` carries `AUTOMETTA-CONTRACT-NONE` while `stage-cards/99-the-verifier-reaches-the-subscription.md` declared a prose Assertions digest for it. No verifier judged the candidate. The tick preserved the work on `wip/415-host-coupled-smokes-attempt-1` at `2845a4b9c74097a781f4e18b38fcab1c0e857061`. Its fix loop ran one fixer round, which disputed the failure, and the referee upheld the dispute and parked one question for the operator (`state/uat/415-host-coupled-smokes/referee/1/ruling.json`). The operator answered yes on 24 December, and commit `50a58a77` on `dev` corrects that line on cards 99, 97 and 32 to read `None`. The fault was the card set's, not the candidate's. Evidence of attempt 1 is under `state/uat/415-host-coupled-smokes/attempt-1/`. Next attempt is 2 of 10; one fixer round is already used.
+
+Re-brief for attempt 2.
+
+The PROPOSED-AMENDMENT section above is settled by commit `50a58a77` and asks nothing more of this attempt. Nothing else in this card has changed: the Objective, Deliverables, Constraints, Checks, Acceptance criteria and the frozen test are as attempt 1 had them.
+
+Start from the preserved work. It is four files of added lines, and it still applies to this dispatch base without a conflict: `git diff 86623547cc3809f8d5c224c8041301530ddd5172 2845a4b9c74097a781f4e18b38fcab1c0e857061 -- scripts/effort-flags-smoke.sh scripts/state-writable-smoke.sh scripts/local-route-smoke.sh scripts/verifier-route-matrix-smoke.sh | git apply`. Keep this card, cards 99, 97 and 32 and the frozen test as the dispatch base has them. The base has moved by more than twenty landed stages since attempt 1, several of which changed other smokes, so read each of the four files after applying and confirm that the added lines still sit before the first spawn or transport probe and inside the tree the existing EXIT trap removes. Change the preserved lines only where the moved base requires it, and say in the envelope what changed and why.
+
+Run all nine Checks again, one at a time, from the checkout root, and report each command, exit status and printed result line. Then run the required contract check and report its output. On a rehearsal of the unchanged preserved work on `50a58a77` it passed, and it still refused the same work on the uncorrected cards; both outputs are in `state/uat/415-host-coupled-smokes/attempt-1/` as `rehearsal-gate-corrected.log` and `rehearsal-gate-control.log`. A rehearsal is not a verdict.
+
+The independent verifier judges every criterion afresh. No earlier verdict on the criteria exists to stand on.
