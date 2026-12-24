@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/457-routine-landing-conflicts
-- **Source:** Backlog after the 24 December cutover. The operator chose "Owed work + 1ac0" on 24 December 2026, and had said that day: "it seems silly t break a run when i normally just go with the recomendation".
+- **Source:** Backlog after the 24 December cutover. The operator chose "Owed work + 1ac0" on 24 December 2026, and had said that day: "it seems silly t break a run when i normally just go with the recomendation". The operator approved every open decision on this card as recommended on 24 December 2026 at 22:27Z: "accept your recomedations". The record is under Operator decisions.
 - **Proposal:** P-20261224-1ac0
 - **Capabilities:** orchestration
 - **Dispatch:** serial
@@ -21,7 +21,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 places agreed wording against a frozen test. Opus 5.6 reads it from the other family for conflicts with the rest of the skill. No Check needs the process table, a socket or the network.
-- **Open decisions:** (1) Final yes to the default, word for word as in Deliverables 1 to 3? In short: the start prompt asks, with yes filled in. On a yes the chat may resolve a conflict alone when it lies only in the stage card's recovery record or `memory/facts.jsonl`, no other path overlaps, and a fresh independent verifier passes the result. Everything else parks. Recommended: yes. (2) May the chat start that verifier itself, outside the tick, at most twice for one landing, and only when `scripts/readiness-headroom.sh` shows room for the card's Spend basis? The tick has no route that verifies a completed stage again, so without this the permission cannot be used. The repo's token cap does not count these sessions, so the chat adds them to the estimate itself. Recommended: yes. (3) If the operator leaves without answering the start questions, conflicts park as they do today. Is that right? Recommended: yes. The hard stop and two docs say that the start prompt must allow it, and nobody has then seen the question. A yes here instead would mean amending that hard stop, its frozen hash, `docs/dispatch-contract.md` and `docs/tick-loop.md`. (4) May card 271's frozen test take the new `NEVER_SHA` under Amendment? Recommended: yes.
+- **Open decisions:** none
 - **Cold read:** GPT-6.1 Sol, 24 December 2026, read-only at `0fa43868`. Folded in by the commit titled `card(457): fold in the cold read`: leaving without an answer now parks conflicts, two verifiers are the limit for one landing, their spend is bounded before they start, and the scope comparison is given as commands.
 
 ## Surfacing concern
@@ -45,7 +45,7 @@ Do not read anything else unless you need to; keep your context lean.
 
 ## Deliverables
 
-The wording is what the operator is asked to agree, so place it word for word. Line wrapping is free.
+The operator agreed this wording, so place it word for word. Line wrapping is free.
 
 1. `skills/yolo/SKILL.md`, "Before the operator leaves", step 2: a new start question before "Stop time":
 
@@ -128,7 +128,7 @@ Digest before: `sha256:d16b594583e8fabae4c8cc4a8b7a93f21f2f612b8e229de34bd5045cb
 
 ### Amendment
 
-The worker may edit card 271's frozen block for this and nothing else.
+The worker may edit card 271's frozen block for this and nothing else. The operator approved it on 24 December 2026 at 22:27Z: "accept your recomedations".
 
 | Item | Value |
 | --- | --- |
@@ -216,3 +216,14 @@ Both seats run the Checks with `scripts/run-checks.sh --out FILE CARD`, FILE out
 ## Family-specific notes
 
 None.
+
+## Operator decisions
+
+The parent put each question to the operator with its recommendation. The operator answered all of them on 24 December 2026 at 22:27Z: "accept your recomedations".
+
+| Question | Answer |
+| --- | --- |
+| Is the default for routine landing conflicts agreed, word for word as in Deliverables 1 to 3? | Yes |
+| May the chat start the fresh verifier itself, outside the tick, at most twice for one landing, and only when `scripts/readiness-headroom.sh` shows room? | Yes |
+| What happens when the operator leaves without answering the start questions? | Conflicts park, as they do today |
+| May card 271's frozen test take the new `NEVER_SHA` under Amendment? | Yes |
