@@ -21,7 +21,7 @@
 - **Scope:** scripts/retry-after-reap-smoke.sh, stage-cards/163-a-retry-survives-the-reaper.md, scripts/superseded-retry-smoke-is-retired-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 at medium effort for one deletion and one note. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at `bf6311c1`. Finding folded in at the commit titled `card(435): fold in the cold read`: card 360 holds spend kills, not every killed dispatch, and the note must say so. The two gaps its twin, card 446, had in its own cold read were closed here before that.
 
 ## Surfacing concern
 
@@ -46,7 +46,7 @@ Do not read anything else unless you need to; keep your context lean.
 2. `stage-cards/163-a-retry-survives-the-reaper.md`: after the last line leave one blank line and add one last section, `## Retired contract test, 23 December 2026`. It says:
    - card 163 was never built, and the operator approved the retirement, in the words of the Source line above;
    - which test was deleted, `scripts/retry-after-reap-smoke.sh`, by card 435;
-   - what took over, with the full stage id and the test's path for each: card 408 for the retry of a reaped attempt, and card 360 for the kill record and for a killed dispatch not being retried;
+   - what took over, with the full stage id and the test's path for each: card 408 for the retry of a reaped attempt, and card 360 for the kill record and for a heartbeat spend kill (a token outlier, or a Codex run past its weekly run cap) not being retried. Say spend kill: a worker ended for another reason can still be retried;
    - what nothing took over: an escalation that names the kill reason, and a requeue that removes the kill record. Card 360 compares the record's PID, role and time with the dispatch instead, so an old record does no harm;
    - the Test file and digest above describe the test as it was written.
 
@@ -78,10 +78,10 @@ The worker and the verifier run all four Checks from the checkout root, one at a
 ## Contract test
 
 - **Test file:** `scripts/superseded-retry-smoke-is-retired-contract-smoke.sh`
-- **Assertions digest:** `sha256:9f54d269b1da7ec49ef04c8d1aa5bea51b7801f0ce5aaa57979b7f38144d23e8`
-- **Oracle proof:** Red was proved at `886715a9`, where cards 360 and 408 have landed. The test exits 1 there, first at `gone: scripts/retry-after-reap-smoke.sh is still there`. `gone` and `record` are red; the controls `history` and `replaced` pass. All four pass on a disposable stand-in, on the host and in the Codex workspace sandbox (`sb-standin435.log`). Twenty-one altered stand-ins each turned their named case red (`mut435.log`). On the stand-in, with the deletion committed, the gate passes with the dispatch base given, and it still passes for card 408. The logs are author scratch, not committed.
+- **Assertions digest:** `sha256:d39d33aa9b5fb08c7299ef3829d4c75f60b0ba026d26a1d3cb771983e8e8d0c7`
+- **Oracle proof:** Red was proved at `ea21a18e`, where cards 360 and 408 have landed. The test exits 1 there, first at `gone: scripts/retry-after-reap-smoke.sh is still there`. `gone` and `record` are red; the controls `history` and `replaced` pass. All four pass on a disposable stand-in, on the host and in the Codex workspace sandbox (`sb-standin435.log`). Twenty-two altered stand-ins each turned their named case red (`mut435.log`). On the stand-in, with the deletion committed, the gate passes with the dispatch base given, and it still passes for card 408. The logs are author scratch, not committed.
 - **Regression list:** No test names the retired smoke, apart from this card's own. This card gives no full-suite baseline.
-- **Residual risk:** The `record` case looks for names and phrases. Whether the note is true is the verifier's reading under criterion 2.
+- **Residual risk:** `replaced` checks that the tests exist and match their cards, not that they pass. Cards 360 and 408 were judged when they landed. The `record` case looks for names and phrases. Whether the note is true is the verifier's reading under criterion 2.
 - **Preparation receipt:** Harness card. The two earlier retirements, cards 162 and 255, were read for the form, and the gate was run on a committed deletion. Usage recorded by the parent.
 
 ## Out of scope

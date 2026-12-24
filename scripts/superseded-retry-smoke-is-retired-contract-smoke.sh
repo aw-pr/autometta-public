@@ -32,7 +32,7 @@ case_record() {
   [[ "$(grep '^## ' "$card" | tail -n 1)" == "$heading" ]] || die "the note is not the last section of card 163"
   for want in "scripts/$smoke" 'never built' 408-automatic-retry-after-reap scripts/automatic-retry-after-reap-contract-smoke.sh \
     360-killed-and-refused-roles-are-accounted scripts/killed-and-refused-roles-are-accounted-contract-smoke.sh \
-    'yes to 428 and take your reconmednations' escalation requeue; do
+    'yes to 428 and take your reconmednations' 'spend kill' escalation requeue; do
     [[ "$note" == *"$want"* ]] || die "the note does not say: $want"
   done
 }
