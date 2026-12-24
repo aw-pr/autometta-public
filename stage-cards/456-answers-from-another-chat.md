@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/456-answers-from-another-chat
-- **Source:** Backlog after the 24 December cutover. The operator said on 24 December 2026: "please look at the back log there was one about upwards delegation in yolo, orcestartors should be able to mediate and see if there is anything else in the back log while we have tokens."
+- **Source:** Backlog after the 24 December cutover. The operator said on 24 December 2026: "please look at the back log there was one about upwards delegation in yolo, orcestartors should be able to mediate and see if there is anything else in the back log while we have tokens." The operator approved every open decision on this card as recommended on 24 December 2026 at 22:27Z: "accept your recomedations". The record is under Operator decisions.
 - **Proposal:** P-20261224-29d2
 - **Capabilities:** orchestration
 - **Path claims:** skills/yolo/SKILL.md, scripts/answers-from-another-chat-contract-smoke.sh, scripts/yolo-start-checks-contract-smoke.sh, stage-cards/271-yolo-start-checks.md
@@ -19,7 +19,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 places agreed wording against a frozen test. Opus 5.6 reads it from the other family for conflicts with the rest of the skill. No Check needs the process table, a socket or the network.
-- **Open decisions:** (1) May card 271's frozen test take the two new hashes under Amendment? It pins the table, where two rows change, and the Never list, where one bullet changes. Recommended: yes. (2) May the operator's own words, read in another chat's transcript, authorise the one card or criterion edit they answer, on a parked stage with no open fix loop, as Deliverables 2 to 4 say? Recommended: yes. The chat still acts on nothing but the operator's typed words.
+- **Open decisions:** none
 - **Cold read:** GPT-6.1 Sol, 24 December 2026, read-only at `0fa43868`. Folded in by the commit titled `card(456): fold in the cold read`: the Card defect row now carries the exception, the route never applies inside an open fix loop, and the row defines an overlap as card 442's code does.
 
 ## Surfacing concern
@@ -42,7 +42,7 @@ Do not read anything else unless you need to; keep your context lean.
 
 ## Deliverables
 
-The wording is what the operator is asked to agree, so place it word for word. Line wrapping is free.
+The operator agreed this wording, so place it word for word. Line wrapping is free.
 
 1. `skills/yolo/SKILL.md`, table in "Deciding alone": the Awaiting integration row becomes
 
@@ -112,7 +112,7 @@ Digest before: `sha256:06f5f7cc5758264f23c978781e7c7c1bf4a731525488e4b09d98951ea
 
 ### Amendment
 
-The worker may edit card 271's frozen block for this and nothing else.
+The worker may edit card 271's frozen block for this and nothing else. The operator approved it on 24 December 2026 at 22:27Z: "accept your recomedations".
 
 | Item | Value |
 | --- | --- |
@@ -196,3 +196,12 @@ Both seats run the Checks with `scripts/run-checks.sh --out FILE CARD`, FILE out
 ## Family-specific notes
 
 None.
+
+## Operator decisions
+
+The parent put each question to the operator with its recommendation. The operator answered all of them on 24 December 2026 at 22:27Z: "accept your recomedations".
+
+| Question | Answer |
+| --- | --- |
+| May card 271's frozen test take the two new hashes under Amendment? | Yes |
+| May the operator's own words, read in another chat's transcript, authorise the one card or criterion edit they answer, on a parked stage with no open fix loop? | Yes, as Deliverables 2 to 4 say |
