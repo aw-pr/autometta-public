@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 for a small change at two named places in the tick. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 23 December 2026, read-only at the lane head of that evening. Findings folded in at the commit titled `card(439): fold in the cold read`: the count constraint says that a reserved verifier attempt is still returned, the test holds the counts, the stopped tail writes one log line, and the open-loop control covers both paths. The missing card 432 is the known hold under Constraints.
 
 ## Surfacing concern
 
@@ -84,7 +84,7 @@ The assertion on `held_lines 03-c 02-b` becomes these two lines:
 ## Constraints
 
 - The pair is resolved once per fault: one tick-log line says that it dropped to serial.
-- The repo still halts as `dispatch-configuration-fault`, and nothing moves until the operator resets it. The stopped stage is not started again, and no attempt or failure count changes.
+- The repo still halts as `dispatch-configuration-fault`, and nothing moves until the operator resets it. The stopped stage is not started again, and the fault handling keeps its counts: a reserved verifier attempt is returned as today, and no failure is counted.
 - Dispatch this card only from a base that carries card 432, which landed on the other build clone at `afbdb9c6`, so not before the clones merge. Until then the worker prompt forbids any edit to a frozen block.
 - Nothing else in card 340's frozen block changes, and nothing in card 340 but the digest line and the new note.
 - Card 407 changes how an open fix loop waits for its tail. It does not touch these two paths, because a stage in an open loop keeps its place. Leave its rules alone.
@@ -105,16 +105,21 @@ The assertion on `held_lines 03-c 02-b` becomes these two lines:
 - green: bash scripts/verifier-evidence-per-dispatch-contract-smoke.sh
 - green: bash scripts/landing-leaves-no-maintenance-lock-contract-smoke.sh
 - green: bash scripts/halt-guards-contract-smoke.sh
+- green: bash scripts/automatic-retry-after-reap-contract-smoke.sh
+- green: bash scripts/dead-verifier-exit-is-recorded-contract-smoke.sh
+- green: bash scripts/fix-loop-waits-for-pipeline-tail-contract-smoke.sh
+- green: bash scripts/unwatched-fleet-escalates-contract-smoke.sh
+- green: bash scripts/fleet-fire-parallel-contract-smoke.sh
 
 ## Acceptance criteria
 
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **A stopped head hands over (P-20261219-fd56).** `lost_verdict` and `refused_start`: the tail is current after the fault, no second worker starts beside it, and after the reset it is verified, lands, and the queue goes on.
+1. **A stopped head hands over (P-20261219-fd56).** `lost_verdict` and `refused_start`: the counts are as the Constraints say, the tail is current after the fault, no second worker starts beside it, and after the reset it is verified, lands, and the queue goes on.
 2. **A stopped tail leaves no pair.** `stopped_tail`: the record is gone and the next pair forms.
-3. **Nothing else changes.** Check 2: a stage in no pair, and a stage in an open fix loop.
+3. **Nothing else changes.** Check 2: a stage in no pair, and a stage in an open fix loop, on both paths.
 4. **The amendment is the one named.** `owners`: card 340's block has the digest after, its card declares it and carries the note word for word, and the rest of the card is as it was. Check 3 exits 0 with all fourteen cases.
-5. **Neighbours stay green.** Checks 4 to 14.
+5. **Neighbours stay green.** Checks 4 to 19.
 6. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed.
 
 This list is the whole of the criteria. Put anything further in `additional_findings`.
@@ -122,8 +127,8 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/stalled-head-hands-over-contract-smoke.sh`
-- **Assertions digest:** `sha256:5bab01be7010e9913ced32be716df1df9b396a3c82f6d582eeb66be69fd11c84`
-- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites 390, 407, 408, 409, 391, 435, 441 and 442. First failing assertion: `lost_verdict: a verifier that ended without a verdict: the stopped head did not hand over: current stage '', 02-b in_progress`. `refused_start`, `stopped_tail` and `owners` are red as well; the two controls pass. All six cases pass on a disposable stand-in that adds one call to each path and carries the amendment. Eleven altered stand-ins each turned their named case red. With the stand-in, card 340's `guard-after-fault` fails in its old form and passes as amended. Twenty neighbouring smokes, among them those of the last cards to change the tick, gave the same status on base and stand-in. On `e9cd1141` card-test matched every Check in the sandbox and all but Check 6 on the host, which ran out of its ten minutes on a loaded machine and exited 0 when run alone. The stand-in passes in the sandbox too. Logs are author scratch, not committed.
+- **Assertions digest:** `sha256:9c8ac3a0ca8b2f95c06142602a2e25c48a5ca43183fa0541ef5cbff8333352b9`
+- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, and again on `dev` at `5c2197ab`, which has every prerequisite but 442. First failing assertion: `lost_verdict: a verifier that ended without a verdict: the stopped head did not hand over: current stage '', 02-b in_progress`. `refused_start`, `stopped_tail` and `owners` are red as well; the two controls pass. All six cases pass on a disposable stand-in that adds one call to each path and carries the amendment. Sixteen altered stand-ins each turned their named case red. With the stand-in, card 340's `guard-after-fault` fails in its old form and passes as amended. Twenty-five neighbouring smokes, among them those of the last cards to change the tick, gave the same status on base and stand-in. The stand-in passes in the sandbox too. Card-test has not run on this text: on the draft at `e9cd1141` it matched every Check in the sandbox and all but Check 6 on the host, which ran out of ten minutes on a loaded machine and exited 0 when run alone. Logs are author scratch, not committed.
 - **Residual risk:** The agents are stand-ins, and `refused_start` clears the head's verifier PID by hand to reach the second path. A stacked dependant was already handed over on these paths and is covered by `scripts/stacked-start-contract-smoke.sh` only. The stopped head's work stays in its run worktree, unpinned, as today.
 - **Preparation receipt:** Harness card. Seats checked, the callers of the dispatch-fault halt closed over, collision with card 407 read, base red and stand-in green recorded. Usage recorded by the parent.
 

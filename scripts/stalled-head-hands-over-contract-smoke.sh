@@ -159,6 +159,12 @@ halted_on() {
   [[ "$(jq -r '.halt_reasons | join(",")' "$repo/state/budget.json")" == dispatch-configuration-fault && "$(st "$1" .status)" == stalled ]] \
     || die "setup: the fault did not stall $1 and halt the repo ($(st "$1" .status), tick log: $(tail -n 2 "$log_file" | tr '\n' ' '))"
 }
+# The fault is no failure of the card. ATTEMPTS is what the stage keeps.
+counts_kept() {
+  local id="$1" attempts="$2" what="$3"
+  [[ "$(st "$id" .verifier_attempts)" == "$attempts" ]] || die "$what: $id has $(st "$id" .verifier_attempts) verifier attempt(s), want $attempts"
+  [[ "$(jq -r .consecutive_failures "$repo/state/budget.json")" == 0 && "$(state_json "$state" | jq '[.stages[].pairing_failures // 0] | add')" == 0 ]] || die "$what: a failure was counted"
+}
 is_current() { [[ "$(top .current_stage)" == "$1" ]]; }
 
 # After the halt, the tail is the repo's one stage in hand and runs to landing.
@@ -187,17 +193,21 @@ case_lost_verdict() {
   break_link 01-a
   tick
   halted_on 01-a
+  counts_kept 01-a 0 "a verifier that ended without a verdict"
   tail_carries_on "a verifier that ended without a verdict"
 }
 # The same broken link, met before the head's next verifier starts.
 case_refused_start() {
+  local attempts
   paired refused
+  attempts="$(st 01-a .verifier_attempts)"
   end_role 01-a verifier
   state_apply_json "$state" '(.stages[] | select(.id == "01-a")).verifier_pid = null'
   break_link 01-a
   tick
   halted_on 01-a
   [[ "$(grep -cx 01-a "$marks/verifier-starts")" == 1 ]] || die "setup: a verifier started on a broken link"
+  counts_kept 01-a "$attempts" "a verifier that was not started"
   tail_carries_on "a verifier that was not started"
 }
 # The tail stops after its head has landed. Its pair must not outlive it, or
@@ -213,6 +223,7 @@ case_stopped_tail() {
   end_role 02-b worker
   tick
   halted_on 02-b
+  [[ "$(grep -c 'pipeline pair tail 02-b failed' "$log_file")" == 1 ]] || die "want one tick-log line for the stopped tail, found $(grep -c 'pipeline pair tail 02-b failed' "$log_file")"
   [[ "$(top .pipeline_pair)" == "" ]] || die "the stopped tail left its pair behind: $(top '.pipeline_pair | tojson')"
   [[ "$(top .current_stage)" == "" ]] || die "the stopped tail is still current"
   operator_reset
@@ -235,13 +246,20 @@ case_alone() {
 }
 # Control: a stage in an open fix loop keeps its place and its pair.
 case_open_loop() {
-  paired loop
-  end_role 01-a verifier
-  break_link 01-a
-  state_apply_json "$state" '(.stages[] | select(.id == "01-a")).fix_loop = {state:"open",opened_at:"2026-01-01T00:00:00Z",rounds_limit:3,allowance_tokens:9000000,spend_tokens:0,reason:null,cost_offset:0,failure_streaks:{}}'
-  handle_missing_completion_dispatch_fault "$repo" 01-a verifier "$repo/state/verifiers/01-a.json" >>"$log_file" 2>&1 || die "setup: no fault"
-  is_current 01-a && [[ "$(st 01-a .status)" == in_progress && "$(top .pipeline_pair.phase)" == workers-overlapped ]] \
-    || die "an open loop lost its place: current '$(top .current_stage)', $(st 01-a .status), pair '$(top .pipeline_pair.phase)'"
+  local fault
+  for fault in lost refused; do
+    paired "loop-$fault"
+    end_role 01-a verifier
+    break_link 01-a
+    state_apply_json "$state" '(.stages[] | select(.id == "01-a")).fix_loop = {state:"open",opened_at:"2026-01-01T00:00:00Z",rounds_limit:3,allowance_tokens:9000000,spend_tokens:0,reason:null,cost_offset:0,failure_streaks:{}}'
+    if [[ "$fault" == lost ]]; then
+      handle_missing_completion_dispatch_fault "$repo" 01-a verifier "$repo/state/verifiers/01-a.json" >>"$log_file" 2>&1 || die "setup: no fault"
+    else
+      ! guard_run_worktree_state_before_dispatch "$repo" 01-a verifier >>"$log_file" 2>&1 || die "setup: no fault"
+    fi
+    is_current 01-a && [[ "$(st 01-a .status)" == in_progress && "$(top .pipeline_pair.phase)" == workers-overlapped ]] \
+      || die "an open loop lost its place ($fault): current '$(top .current_stage)', $(st 01-a .status), pair '$(top .pipeline_pair.phase)'"
+  done
 }
 
 # Card 340's block changes in the one assertion card 439 names, and its card
