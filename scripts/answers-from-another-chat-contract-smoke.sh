@@ -71,10 +71,16 @@ def gone(rel, text):
 
 YOLO = "skills/yolo/SKILL.md"
 ROW = """\
-| Awaiting integration | `merge-awaiting` when clean. A file changed on both sides is an overlap: park. The one exception is `memory/facts.jsonl` alone, when both sides only added lines and kept its mode. The tick lands that case itself, so read the diff of both sides before you merge one it parked. A conflict: park, unless the start prompt allows resolving it. |
+| Awaiting integration | `merge-awaiting` when clean. A path changed on both sides is an overlap only if its final content, mode or presence differs. Any overlap: park, except `memory/facts.jsonl` alone when Git gives it the union driver, it is a plain file of mode 100644 at the dispatch base and both tips, and both sides only added lines. The tick lands that case itself, so read the diff of both sides before you merge one it parked. A conflict: park, unless the start prompt allows resolving it. |
 """
 OLD_ROW = """\
 | Awaiting integration | `merge-awaiting` when clean. Any overlap or conflict: park. |
+"""
+DEFECT = """\
+| Card defect, or a contract that contradicts a criterion | Park. Append `propose-amendment`; never apply it, unless the operator's own answer says so (see An answer given in another chat). |
+"""
+OLD_DEFECT = """\
+| Card defect, or a contract that contradicts a criterion | Park. Append `propose-amendment`; never apply it. |
 """
 ANSWER = """\
 The operator may answer a parked question in another chat while still away
@@ -89,7 +95,12 @@ you where to look.
 3. Act on that exact question and nothing beside it. The same defect on
    another card is another question. The answer lifts no cap, gate, attempt
    ceiling, lease or push verdict.
-4. Take the plain route: commit the card change, rehearse it, then requeue
+4. Act only on a parked stage with no open fix loop. While the loop is open,
+   leave the card alone, as Deciding alone says, and log the answer. Read the
+   stage again once the loop has closed: if it is still parked on the same
+   question, act then. If it landed, or your attendance ends first, change
+   nothing and give the answer in the hand-back.
+5. Take the plain route: commit the card change, rehearse it, then requeue
    with `--keep-budget`. Never use `approve-amendment` or `accept`, which
    record a decision the operator gave you directly.
 
@@ -111,18 +122,23 @@ words quoted, so the operator can overrule it.
 """
 STEP = 0
 BEFORE = "sha256:06f5f7cc5758264f23c978781e7c7c1bf4a731525488e4b09d98951ea18552fc"
-AFTER = "sha256:1611d406efc1ebbc8c4f5d275397cb77c7c1a549dbb97c0049ba924dc90e9c94"
+AFTER = "sha256:d16b594583e8fabae4c8cc4a8b7a93f21f2f612b8e229de34bd5045cbad2ef31"
 REST = "6785c09b29b15a32c9ee4edfddcb3c3190b4efea22b5d7fbd971d4056890df21"
 NOTE = """\
-Card 456 (P-20261224-29d2) changes two passages of `skills/yolo/SKILL.md` that this card's `scope_unchanged` case pins by hash: the Awaiting integration row of the table in Deciding alone, and the first bullet of the Never list in Hard stops. `DECIDING_ROWS_SHA` and `NEVER_SHA` take the hashes of the new text. The case still proves that neither the table nor the list changes unnoticed. Nothing else in the block changes.
+Card 456 (P-20261224-29d2) changes three passages of `skills/yolo/SKILL.md` that this card's `scope_unchanged` case pins by hash: the Awaiting integration and Card defect rows of the table in Deciding alone, and the first bullet of the Never list in Hard stops. `DECIDING_ROWS_SHA` and `NEVER_SHA` take the hashes of the new text. The case still proves that neither the table nor the list changes unnoticed. Nothing else in the block changes.
 
-Digest before: `sha256:06f5f7cc5758264f23c978781e7c7c1bf4a731525488e4b09d98951ea18552fc`. Digest after: `sha256:1611d406efc1ebbc8c4f5d275397cb77c7c1a549dbb97c0049ba924dc90e9c94`.
+Digest before: `sha256:06f5f7cc5758264f23c978781e7c7c1bf4a731525488e4b09d98951ea18552fc`. Digest after: `sha256:d16b594583e8fabae4c8cc4a8b7a93f21f2f612b8e229de34bd5045cbad2ef31`.
 """
 
 
 def case_awaiting_row():  # card 442's rule
     once(YOLO, "Deciding alone", ROW)
     gone(YOLO, OLD_ROW)
+
+
+def case_defect_row():  # P-20261224-29d2
+    once(YOLO, "Deciding alone", DEFECT)
+    gone(YOLO, OLD_DEFECT)
 
 
 def case_answer():  # P-20261224-29d2
