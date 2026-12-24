@@ -20,9 +20,9 @@
 - **Amendment authority:** park
 - **Scope:** docs/dispatch-contract.md, scripts/requeue-stage.sh, scripts/retirement-stops-the-right-agent-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 writes one short command and one message against a frozen test. Opus 5.6 verifies from the other family and, unsandboxed, can run the cases the worker cannot. Both use subscription routes.
-- **Seat gap:** check 1: the worker's `workspace-write` seat cannot read the process table, so six of its cases fail there.
+- **Seat gap:** check 1: the worker's `workspace-write` seat cannot read the process table, so the ten agent cases fail there.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** `gpt-6.1-sol` on 24 December 2026, at `0aef0e19`. Read only. Settled: success means the agent has ended, the printed suggestion is run as printed, the refusals and the window edges are frozen, and the regression receipt is named.
 
 ## Surfacing concern
 
@@ -53,14 +53,16 @@ Do not read anything else unless you need to; keep your context lean.
 
 ## Deliverables
 
-1. `docs/dispatch-contract.md`, step 2: replace the `pkill` line with one `sh` block, run from the repository root, that names `state/active-agents/<pid>.json` and `<stage-id>` and is self-contained.
-   - It reads the pid, card and start time from the record.
-   - It signals nothing, exits non-zero and prints `not stopped` with the reason when the record cannot be read, when its card is not this stage's, when the pid is not running or the process table cannot be read, or when the process did not start within the 300 seconds before `started_at`.
+1. `docs/dispatch-contract.md`, step 2: replace the `sh` block with one, run from the repository root, that names `state/active-agents/<pid>.json` and `<stage-id>` and is self-contained.
+   - It reads the pid, card and start time from the record, and the process table through the `ps` found on `PATH`.
+   - It signals nothing, exits non-zero and prints `not stopped` with the reason when the record is missing or cannot be read (`cannot read`), when its card is not this stage's, when the pid is not running (`not running`), when the process table cannot be read (`process table`), or when the process did not start from 0 to 300 seconds, both included, before `started_at`.
    - Otherwise it sends `SIGTERM` to the process group where the registered pid leads one, and to that pid alone where it does not.
-   - The `requeue-stage.sh --worktree-only` line moves to its own block, after a sentence that says not to go on if the command says `not stopped`.
-2. `scripts/requeue-stage.sh`, the exit 3 message.
-   - The reset it suggests is `autometta tick --reset-halt` followed by this repository's path, quoted for the shell.
-   - Only when a token cap is among the caps still exhausted, it also says that the scoped form keeps that halt, and gives `autometta tick --reset-halt --reset-tokens` on a line that says it covers every enabled subscriber.
+   - It then waits up to 30 seconds for that group, or that pid, to have no live process. A zombie does not count. If one is left it exits non-zero and prints `not stopped` and `still running`. It never sends `SIGKILL`.
+   - `scripts/requeue-stage.sh --worktree-only . <stage-id>` is in the same block and runs only when the stop exits 0.
+   - The prose after the block says what to do on `not stopped`: the worktree stays; find out why; end a surviving process yourself by its exact pid; confirm with `ps` that nothing of the agent is left; only then remove the worktree. It says that the same removal command is run on its own when no agent was live.
+2. `scripts/requeue-stage.sh`, the exit 3 message. Each suggested command is on its own `requeue:` line.
+   - The reset it suggests is `autometta tick --reset-halt` followed by this repository's path, quoted so that the line runs as printed, with nothing after it.
+   - Only when a token cap is among the caps still exhausted, it also says that the scoped form `keeps the halt`, in those words, and gives `autometta tick --reset-halt --reset-tokens` on a line that says it covers `every enabled subscriber`.
    - The other ways out, the exit status and everything the script changes stay as they are.
 
 ## Constraints
@@ -88,10 +90,21 @@ Do not read anything else unless you need to; keep your context lean.
 
 Criteria 1 and 2 need the process table, which the worker's seat cannot read: the verifier judges them. The worker runs the cases of criteria 3 and 4, and checks its command by reading it.
 
-1. **The registered agent is stopped.** Seat: verifier. Cases `stops_the_agent` (a wrapper leading its own group, with a child: both end) and `signals_only_that_process` (a registered pid that leads no group: it ends and its neighbours live). Baseline: red.
-2. **Anything else is refused, loudly.** Seat: verifier. Cases `refuses_a_reused_pid`, `refuses_an_older_process`, `refuses_another_stage` and `refuses_an_unreadable_record`: nothing is signalled, the exit is non-zero, the output says `not stopped`, and the same block does not remove the worktree. Baseline: red.
+1. **The registered agent is gone when the command returns, and only then is the worktree removed.** Seat: verifier. Baseline: red.
+   - `stops_the_agent`: a wrapper leading its own group, taking two seconds to end, with a child. Both are gone on return, exit 0, worktree step reached.
+   - `signals_only_that_process`: a registered pid that leads no group, taking two seconds to end. It is gone on return and its neighbours live.
+   - `outlives_the_signal`: a tree that ignores `SIGTERM`, and a leader that ends over a child that ignores it. Non-zero, `still running`, the survivor alive, worktree step not reached.
+2. **Anything else is refused, loudly.** Seat: verifier. Each refusal exits non-zero, says `not stopped`, ends nothing and does not reach the worktree step. Baseline: red.
+   - `window_edges`: `started_at` 0 and 300 seconds after the start are stopped; 1 second before it and 301 after are refused.
+   - `refuses_a_reused_pid` and `refuses_an_older_process`: `started_at` an hour before and an hour after.
+   - `refuses_another_stage`: a record whose card is another stage's.
+   - `refuses_a_dead_pid`: a record for a process that has ended. Says `not running`.
+   - `refuses_an_unreadable_record`: truncated JSON, a record with no pid, and no record file (says `cannot read`).
+   - `refuses_without_a_process_table`: a `ps` on `PATH` that exits 1 with `Operation not permitted`. Says `process table`.
 3. **No document hands a JSON record to `pkill` or `pgrep` as a pid file.** Seat: worker and verifier. Case `no_pidfile_on_json`. Baseline: red.
-4. **The refused requeue names this repository.** Seat: worker and verifier. Cases `refusal_ticks` (the suggested command, run, clears this repo's halt and leaves another subscriber alone) and `refusal_tokens` (the fleet form is said to cover every enabled subscriber). Baseline: red. `latched` passes before and after.
+4. **The refused requeue names this repository.** Seat: worker and verifier. The fixture's path holds a space, and each scoped suggestion is run in a shell as printed. Baseline: red. `latched` passes before and after.
+   - `refusal_ticks`: the command names this repo, clears its halt, leaves another subscriber alone, and no token reset is mentioned.
+   - `refusal_tokens`: the scoped command is suggested and leaves the token halt, the message says it `keeps the halt`, and the other form says it covers every enabled subscriber.
 5. **Nothing beside them is lost.** Seat: verifier. Check 1 and every green Check exit 0, and the last Check exits 0 on a base that holds card 447.
 6. **The words are true.** Seat: verifier. The verifier quotes the new document text and message lines beside the lines of `scripts/register-agent.sh`, `scripts/spawn-worker.sh`, `scripts/budget.sh` and `scripts/tick.sh` they rest on, and confirms every item under Deliverables is present.
 7. **Scope.** Seat: verifier. The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, together with `git status --short`, new files included. Only `docs/dispatch-contract.md` and `scripts/requeue-stage.sh` appear; the frozen smoke is committed with the card and unchanged. It reads `git diff <dispatch-base-sha> -- docs scripts` and confirms that only the passages under Deliverables differ.
@@ -99,11 +112,11 @@ Criteria 1 and 2 need the process table, which the worker's seat cannot read: th
 ## Contract test
 
 - **Test file:** `scripts/retirement-stops-the-right-agent-contract-smoke.sh`
-- **Assertions digest:** `sha256:6be04823b211769813b96ff472559522265bc91808cdb9a67da4ec3556dcf80a`
-- **Oracle proof:** Red was proved on the base without prerequisite 447, at `f0ee1f6e`; the parent proves it again at admission. Check 1 exits 1. First failure: `stops_the_agent: the registered agent is still running (exit 0)`. Eight more cases are red; `latched` is a control and passes. All ten pass on a disposable stand-in on the host. In the Codex `workspace-write` sandbox on the same stand-in, the six process cases fail with `this seat cannot read the process table` and the other four pass. Sixteen altered stand-ins were each caught: fifteen turned the case they were aimed at red, and one aimed at `stops_the_agent` turned `signals_only_that_process` red, which is where its removed branch is read. Author scratch, not committed: `standin464.py`, `mut464.py`, `mut464.log`, `base464.log`.
-- **Regression list:** REGRESSION
-- **Residual risk:** The test runs the command on macOS process listings only. The 300-second window is a judgement: registration follows the spawn directly, and an agent registered later than that would be refused, not stopped. `requeue-stage.sh`'s own kill of a live agent signals the registered pid alone and is unchanged here.
-- **Preparation receipt:** Harness card. Seat check, claims closure, base red, mutants, regression rehearsal, strict lint and card-test ran. This card amends no frozen test. The parent records the cold read and usage.
+- **Assertions digest:** `sha256:de9a57e667b159c3d2ceb13900b83ab713d6e5fbab5670c2cc32aaa4fe227f3d`
+- **Oracle proof:** Red was proved on the base without prerequisite 447, at `f0ee1f6e`; the proof on a base holding 447 is owed at admission. Check 1 exits 1. First failure: `stops_the_agent: still running when the command returned (exit 0)`. Twelve more cases are red; `latched` is a control and passes. All fourteen pass on a disposable stand-in on the host. Twenty-five altered stand-ins each turned the case they were aimed at red. Author scratch, not committed: `standin464.py`, `mut464.py`, `mut464.log`, `base464.log`.
+- **Regression list:** On the first stand-in, 44 existing smokes that name `requeue-stage` or `docs/dispatch-contract.md`, with `idle-tick-smoke.sh`, were run one at a time (`reg464.tsv`, `reg464b.tsv`, author scratch, not committed); 42 exit 0. `superseded-status-smoke.sh` and `budget-fail-closed-smoke.sh` exit 1, the second also on the lane without this change; neither is a Check. Not run: `phat-controller-smoke.sh`, `pipeline-pair-smoke.sh`, `tick-profile-smoke.sh`.
+- **Residual risk:** The test was run against macOS process listings only. The 300-second window and the 30-second wait are judgements: a later registration is refused, and a slower exit is reported for the operator to finish. A child that leaves the agent's process group is not waited for. `requeue-stage.sh`'s own kill of a live agent signals the registered pid alone and is unchanged here.
+- **Preparation receipt:** Harness card. Seat check, claims closure, base red, mutants, regression rehearsal, strict lint, card-test and one cold read ran. This card amends no frozen test. The parent records usage.
 
 ## Out of scope
 
@@ -119,8 +132,8 @@ Criteria 1 and 2 need the process table, which the worker's seat cannot read: th
 
 ## Dispatch envelope
 
-Both seats run the Checks with `scripts/run-checks.sh --out FILE stage-cards/464-retirement-stops-the-right-agent.md`, FILE outside the deliverables, and repeat the same call while it exits 3. Colours describe the base. Require exit 0 on the candidate, except that the worker reports Check 1's six process cases as its seat gap. The verifier checks the frozen digest and reviews the full diff against the recorded dispatch base. Missing evidence, a changed frozen block or a change outside Scope fails acceptance.
+Both seats run the Checks with `scripts/run-checks.sh --out FILE stage-cards/464-retirement-stops-the-right-agent.md`, FILE outside the deliverables, and repeat the same call while it exits 3. Colours describe the base. Require exit 0 on the candidate, except that the worker reports Check 1's ten agent cases as its seat gap. The verifier checks the frozen digest and reviews the full diff against the recorded dispatch base. Missing evidence, a changed frozen block or a change outside Scope fails acceptance.
 
 ## Family-specific notes
 
-Everything runs offline. Check 1 starts scratch `sleep` processes, reads them with `ps` and signals them. A Codex `workspace-write` seat cannot run `ps`. A Claude verifier can. A Codex verifier would need `Requires host access: verifier` with a reason.
+Everything runs offline. Check 1 starts scratch processes, reads them with `ps` and signals them, and takes about two minutes because two cases wait out the 30-second bound. A Codex `workspace-write` seat cannot run `ps`. A Claude verifier can. A Codex verifier would need `Requires host access: verifier` with a reason.

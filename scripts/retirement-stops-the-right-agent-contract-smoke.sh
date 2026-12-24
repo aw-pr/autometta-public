@@ -20,6 +20,7 @@ mkdir -p "$HOME" "$AUTOMETTA_HOME/subscribers" "$AUTOMETTA_HOME/log"
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/464-retirement-stops-the-right-agent.md
 python3 -I - "$root" "$scratch" "${1:-}" <<'PY'
+import calendar
 import json
 import os
 import re
@@ -67,14 +68,6 @@ def alive(pid):
     return bool(state) and not state.startswith("Z")
 
 
-def gone(pid):
-    for _ in range(50):
-        if not alive(pid):
-            return True
-        time.sleep(0.1)
-    return False
-
-
 def spawn(name, script):
     """A scratch process tree in its own session; `script` prints the pids it wants watched."""
     work = scratch / name
@@ -86,82 +79,156 @@ def spawn(name, script):
     return work, proc, pids
 
 
-def stamp(offset=0):
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + offset))
+def stamp(offset=0, at=None):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((time.time() if at is None else at) + offset))
 
 
-def register(work, pid, stage=STAGE, offset=0, text=None):
+def began(pid):
+    listed = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=True,
+                            env=dict(os.environ, LC_ALL="C", TZ="UTC0"))
+    return calendar.timegm(time.strptime(listed.stdout.strip(), "%a %b %d %H:%M:%S %Y"))
+
+
+def register(work, pid, stage=STAGE, offset=0, at=None, text=None):
     folder = work / "state" / "active-agents"
     folder.mkdir(parents=True, exist_ok=True)
     row = {"agent_id": f"{pid}-1", "pid": pid, "role": "worker", "family": "codex", "identity": "Worker <worker@local>",
            "card_path": f"/elsewhere/stage-cards/{stage}.md", "log_path": "/elsewhere/worker.log", "budget_seconds": 1800,
-           "started_at": stamp(offset), "working_dir": "/elsewhere"}
+           "started_at": stamp(offset, at), "working_dir": "/elsewhere"}
     (folder / f"{pid}.json").write_text(text if text is not None else json.dumps(row, indent=2, sort_keys=True) + "\n")
 
 
-def stop(work, pid):
+def stop(work, pid, path=None):
+    """Run the documented block with a stand-in for the worktree removal."""
     command = stop_block().replace("<pid>", str(pid)).replace("<stage-id>", STAGE)
     stubs = work / "scripts"
     stubs.mkdir(exist_ok=True)
     (stubs / "requeue-stage.sh").write_text("#!/bin/sh\ntouch torn-down\n")
     (stubs / "requeue-stage.sh").chmod(0o755)
-    return subprocess.run(["bash", "-c", command], cwd=work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    env = dict(os.environ, PATH=path + os.pathsep + os.environ["PATH"]) if path else None
+    return subprocess.run(["bash", "-c", command], cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          timeout=90)
+
+
+def told(done):
+    return f"(exit {done.returncode}): {(done.stdout + done.stderr).strip()[-300:]}"
 
 
 # An agent as the spawn scripts leave one: a wrapper that leads its own process
-# group, with the model process under it.
-AGENT = 'sleep 300 & child=$!; echo "$$ $child"; exec >/dev/null; wait'
+# group, with the model process under it. This one takes two seconds to end.
+AGENT = 'trap "sleep 2; exit 0" TERM; sleep 300 & child=$!; sleep 0.3; echo "$$ $child"; exec >/dev/null; wait'
+
+
+def stopped(name, script, **record):
+    """The command must end the agent before it returns, then remove the worktree."""
+    can_read_processes()
+    work, proc, pids = spawn(name, script)
+    register(work, pids[0], **{key: value(pids[0]) if callable(value) else value for key, value in record.items()})
+    done = stop(work, pids[0])
+    left = [pid for pid in pids if alive(pid)]
+    require(not left, f"still running when the command returned {told(done)}")
+    require(done.returncode == 0, f"stopped the agent and did not exit 0 {told(done)}")
+    require((work / "torn-down").exists(), "stopped the agent and did not go on to remove the worktree")
 
 
 def case_stops_the_agent():
-    can_read_processes()
-    work, proc, (leader, child) = spawn("agent", AGENT)
-    register(work, leader)
-    done = stop(work, leader)
-    require(gone(leader) and gone(child), f"the registered agent is still running (exit {done.returncode}): {done.stderr.strip()[-300:]}")
-    require(done.returncode == 0, f"stopped the agent and exited {done.returncode}: {done.stderr.strip()[-300:]}")
+    stopped("agent", AGENT)
 
 
 def case_signals_only_that_process():
     """A registered pid that leads no group is signalled alone."""
     can_read_processes()
-    work, proc, (leader, target, other) = spawn("alone", 'sleep 300 & a=$!; sleep 300 & b=$!; echo "$$ $a $b"; exec >/dev/null; wait')
+    work, proc, (leader, target, other) = spawn(
+        "alone", 'sleep 300 & a=$!; bash -c \'trap "sleep 2; exit 0" TERM; sleep 300 & wait\' >/dev/null & b=$!; '
+        'sleep 0.3; echo "$$ $b $a"; exec >/dev/null; wait')
     register(work, target)
     done = stop(work, target)
-    require(gone(target) and done.returncode == 0, f"the registered process is still running (exit {done.returncode}): {done.stderr.strip()[-300:]}")
+    require(not alive(target) and done.returncode == 0, f"still running when the command returned {told(done)}")
+    require((work / "torn-down").exists(), "did not go on to remove the worktree")
     time.sleep(0.5)
     require(alive(other) and alive(leader), "it signalled processes beside the registered one")
 
 
-def refused(name, why, **record):
-    can_read_processes()
-    work, proc, (leader, child) = spawn(name, AGENT)
-    register(work, leader, **record)
-    done = stop(work, leader)
-    time.sleep(0.5)
+def refused(work, pid, why, watched=(), says="", path=None):
+    done = stop(work, pid, path)
+    time.sleep(0.3)
     said = (done.stdout + done.stderr).lower()
-    require(alive(leader) and alive(child), f"{why}: a process was signalled")
-    require(done.returncode != 0 and "not stopped" in said, f"{why}: not reported (exit {done.returncode}): {said.strip()[-300:]}")
-    require(not (work / "torn-down").exists(), f"{why}: the same block went on to remove the worktree")
+    require(all(alive(one) for one in watched), f"{why}: a process was ended {told(done)}")
+    require(done.returncode != 0 and "not stopped" in said and says in said, f"{why}: not reported {told(done)}")
+    require(not (work / "torn-down").exists(), f"{why}: went on to remove the worktree")
+
+
+def refused_record(name, why, says="", **record):
+    can_read_processes()
+    work, proc, pids = spawn(name, AGENT)
+    register(work, pids[0], **record)
+    refused(work, pids[0], why, pids, says)
+
+
+def case_outlives_the_signal():
+    """An agent, or the process under it, that ignores SIGTERM is reported, not killed."""
+    can_read_processes()
+    for name, script in (
+        ("deaf", 'trap "" TERM; sleep 300 & child=$!; echo "$$ $child"; exec >/dev/null; wait'),
+        ("deaf-child", '(trap "" TERM; exec sleep 300) & child=$!; sleep 0.3; echo "$$ $child"; exec >/dev/null; wait'),
+    ):
+        work, proc, pids = spawn(name, script)
+        register(work, pids[0])
+        refused(work, pids[0], name, pids[-1:], "still running")
+
+
+def case_window_edges():
+    """Registration may follow the start by 0 to 300 seconds."""
+    stopped("edge-0", AGENT, at=began)
+    stopped("edge-300", AGENT, at=lambda pid: began(pid) + 300)
+    for name, offset in (("edge-before", -1), ("edge-301", 301)):
+        work, proc, pids = spawn(name, AGENT)
+        register(work, pids[0], at=began(pids[0]) + offset)
+        refused(work, pids[0], f"registered {offset} seconds after the start", pids)
 
 
 def case_refuses_a_reused_pid():
     """The process began after the record was written, so it is not the agent."""
-    refused("reused", "a pid that is not the registered agent", offset=-3600)
+    refused_record("reused", "a pid that is not the registered agent", offset=-3600)
 
 
 def case_refuses_an_older_process():
     """The process began long before the record was written."""
-    refused("older", "a process older than the registration", offset=3600)
+    refused_record("older", "a process older than the registration", offset=3600)
 
 
 def case_refuses_another_stage():
-    refused("stage", "a record for another stage", stage="08-some-other-stage")
+    refused_record("stage", "a record for another stage", stage="08-some-other-stage")
+
+
+def case_refuses_a_dead_pid():
+    can_read_processes()
+    work = scratch / "dead"
+    work.mkdir()
+    ended = subprocess.Popen(["true"])
+    ended.wait()
+    register(work, ended.pid)
+    refused(work, ended.pid, "a pid that is not running", says="not running")
 
 
 def case_refuses_an_unreadable_record():
-    refused("broken", "a truncated record", text='{"pid": ')
-    refused("nopid", "a record with no pid", text='{"card_path": "stage-cards/07-retired-stage.md", "started_at": "2026-01-01T00:00:00Z"}')
+    refused_record("broken", "a truncated record", text='{"pid": ')
+    refused_record("nopid", "a record with no pid", text='{"card_path": "stage-cards/07-retired-stage.md", "started_at": "2026-01-01T00:00:00Z"}')
+    work = scratch / "missing"
+    work.mkdir()
+    refused(work, 999999, "a missing record", says="cannot read")
+
+
+def case_refuses_without_a_process_table():
+    """The command itself refuses when ps is denied."""
+    can_read_processes()
+    work, proc, pids = spawn("blind", AGENT)
+    register(work, pids[0])
+    blind = work / "blind-bin"
+    blind.mkdir()
+    (blind / "ps").write_text("#!/bin/sh\necho 'ps: Operation not permitted' >&2\nexit 1\n")
+    (blind / "ps").chmod(0o755)
+    refused(work, pids[0], "no process table", pids, "process table", str(blind))
 
 
 def case_no_pidfile_on_json():
@@ -175,9 +242,9 @@ def case_no_pidfile_on_json():
 
 
 def refusal(name, **budget):
-    """A repo halted over a cap, requeued into the refusal."""
-    repo = scratch / name
-    other = scratch / (name + "-other")
+    """A repo, with a space in its path, halted over a cap and requeued into the refusal."""
+    repo = scratch / f"{name} repo"
+    other = scratch / f"{name} other"
     for tree in (repo, other):
         (tree / "state").mkdir(parents=True)
         row = dict(version=1, halted=True, halted_at="2026-12-11T01:00:00Z", halt_reason="tick-cap", token_cap_total=100,
@@ -185,52 +252,65 @@ def refusal(name, **budget):
                    consecutive_failures=1, consecutive_failure_cap=3, breaches=[])
         row.update(budget)
         (tree / "state/budget.json").write_text(json.dumps(row))
-        (scratch / "controller/subscribers" / (tree.name + ".yaml")).write_text(f'repo_path: "{tree}"\nenabled: true\n')
+        (scratch / "controller/subscribers" / (tree.name.replace(" ", "-") + ".yaml")).write_text(
+            f'repo_path: "{tree}"\nenabled: true\n')
     (repo / "state/state.yaml").write_text(f"version: 1\ncurrent_stage: null\nstages:\n  - id: {STAGE}\n    status: failed\n")
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     done = subprocess.run(["bash", str(root / "scripts/requeue-stage.sh"), str(repo), STAGE], stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=120)
     halted = json.loads((repo / "state/budget.json").read_text())["halted"]
-    require(done.returncode == 3 and halted, f"requeue no longer refuses to clear the halt: exit {done.returncode}: {done.stderr.strip()[-300:]}")
-    lines = [line for line in done.stderr.splitlines() if "autometta tick" in line]
-    require(lines, f"the refusal names no reset command: {done.stderr.strip()[-300:]}")
+    require(done.returncode == 3 and halted, f"requeue no longer refuses to clear the halt {told(done)}")
+    lines = [re.sub(r"^requeue:\s*", "", line) for line in done.stderr.splitlines()]
+    lines = [line for line in lines if line.startswith("autometta tick")]
+    require(lines, f"the refusal gives no reset command on its own line {told(done)}")
+    for line in lines:
+        if not scoped(line):
+            require("every enabled subscriber" in line, f"suggests the reset of every subscriber without saying so: {line}")
     return repo, other, done.stderr, lines
 
 
-def commands(lines):
-    return [match for line in lines for match in re.findall(r"autometta tick (--[^;(]*?)(?=\s*(?:$|[;(]|, ))", line)]
+def scoped(line):
+    return bool(re.match(r"autometta tick --reset-halt\s+[^-\s]", line))
 
 
-def every(stderr, lines):
-    """A form with no repo path says on its own line that it covers every subscriber."""
-    for line in lines:
-        for command in commands([line]):
-            if not re.search(r"--reset-halt\s+\S*/", command):
-                require("every enabled subscriber" in line, f"suggests the reset of every subscriber without saying so: {line.strip()}")
+def as_printed(name, line):
+    """Run a suggested line in a shell exactly as printed; return the arguments it passed."""
+    bin_dir = scratch / f"{name}-bin"
+    bin_dir.mkdir()
+    (bin_dir / "autometta").write_text('#!/bin/sh\nprintf \'%s\\0\' "$@" >"$0.args"\nshift\nexec bash "$AUTOMETTA_ROOT/scripts/tick.sh" "$@"\n')
+    (bin_dir / "autometta").chmod(0o755)
+    done = subprocess.run(["bash", "-c", line], cwd=scratch, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+                          env=dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"]))
+    require(done.returncode == 0, f"the suggested command fails: {line} {told(done)}")
+    return (bin_dir / "autometta.args").read_text().split("\0")[:-1]
+
+
+def only_scoped(repo, lines, name):
+    found = [line for line in lines if scoped(line)]
+    require(len(found) == 1, f"does not suggest the reset for this repo: {lines}")
+    args = as_printed(name, found[0])
+    require(args == ["tick", "--reset-halt", str(repo)], f"the printed command does not name this repo: {args}")
 
 
 def case_refusal_ticks():
     repo, other, stderr, lines = refusal("ticks")
-    scoped = f"--reset-halt {repo}"
-    require(scoped in commands(lines), f"does not suggest the reset for this repo: {lines}")
-    every(stderr, lines)
-    require("--reset-tokens" not in stderr, "a tick breach is told to clear token spend")
     before = (other / "state/budget.json").read_text()
-    done = subprocess.run(["bash", str(root / "scripts/tick.sh"), *scoped.split(" ", 1)], stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, timeout=120)
-    after = json.loads((repo / "state/budget.json").read_text())
-    require(done.returncode == 0 and after["halted"] is False, f"the suggested command does not clear this halt: {done.stderr.strip()[-200:]}")
+    only_scoped(repo, lines, "ticks")
+    require(json.loads((repo / "state/budget.json").read_text())["halted"] is False, "the suggested command does not clear this halt")
     require((other / "state/budget.json").read_text() == before, "the suggested command changed another subscriber")
+    require("--reset-tokens" not in stderr, "a tick breach is told to clear token spend")
 
 
 def case_refusal_tokens():
     repo, other, stderr, lines = refusal("tokens", halt_reason="token-cap", tokens_spent=110, clock_ticks_used=1)
-    every(stderr, lines)
-    tokens = [line for line in lines if "--reset-tokens" in line]
-    require(tokens and all("every enabled subscriber" in line for line in tokens),
-            f"does not say that clearing token spend covers every enabled subscriber: {lines}")
-    require(not any(re.search(r"--reset-halt\s+\S*/\S*\s+--reset-tokens", line) for line in lines),
-            "suggests a scoped token reset, which the tick refuses")
+    before = (other / "state/budget.json").read_text()
+    only_scoped(repo, lines, "tokens")
+    after = json.loads((repo / "state/budget.json").read_text())
+    require(after["halted"] is True and after["tokens_spent"] == 110, "the scoped command cleared a token halt")
+    require((other / "state/budget.json").read_text() == before, "the suggested command changed another subscriber")
+    require("keeps the halt" in stderr, "does not say that the scoped form keeps the halt")
+    require([line for line in lines if "--reset-tokens" in line and not scoped(line)],
+            f"does not give the form that clears token spend: {lines}")
     require("cap" in stderr and "budget.json" in stderr and "Do not clear .halted by hand" in stderr,
             "the refusal lost the other ways out")
 
