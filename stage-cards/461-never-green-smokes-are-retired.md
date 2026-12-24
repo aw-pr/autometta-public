@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/461-never-green-smokes-are-retired
-- **Source:** Backlog after the 24 December cutover. The operator's words that approve the retirement go here when they are given.
+- **Source:** Backlog after the 24 December cutover. The operator approved retiring both smokes on 24 December 2026 at 22:28 UTC, in the carding chat (Claude session 3aab9da0), verbatim: "accept your recomedations". The orchestrator had recommended retiring both, on this evidence: (1) Neither was green on any landed revision sampled, ten in all: `dca709dd`, `995d5a98`, `6d9fa90d` and its parent, `1a5c8194` and its parent, `c30ae0c6`, `b14ff905`, `088b17f0` and `f0ee1f6e`. Each passed only on its own card's unlanded candidates, which failed verification. (2) Their cards, 185 and 191, were each parked after three failed attempts and never landed. (3) The operator rejected the proposals behind them, P-20261125-f01a and P-20261125-f756, on 3 December 2026.
 - **Capabilities:** testing
 - **Path claims:** scripts/shared-preflight-contract-smoke.sh, scripts/card-check-contract-smoke.sh, stage-cards/185-shared-card-preflight.md, stage-cards/191-one-card-check-at-lint-and-queue.md, stage-cards/225-card-lint-gaps.md, scripts/never-green-smokes-are-retired-contract-smoke.sh
 - **Worker effort:** medium
@@ -18,8 +18,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for two deletions and three notes. Opus 5.6 judges it from the other family.
-- **Open decisions:** needs operator: retire two never-green frozen smokes. (1) Neither was green on any landed revision sampled, ten in all: `dca709dd`, `995d5a98`, `6d9fa90d` and its parent, `1a5c8194` and its parent, `c30ae0c6`, `b14ff905`, `088b17f0` and `f0ee1f6e`. Each passed only on its own card's unlanded candidates, which failed verification. (2) Their cards, 185 and 191, were each parked after three failed attempts and never landed. (3) The operator rejected the proposals behind them, P-20261125-f01a and P-20261125-f756, on 3 December 2026. Recommendation: retire both.
-- **Cold read:** GPT-6.1 Sol, 24 December 2026, read-only at `85c5a66c`. It found that "never passed" overstated the record, that `record` refused the wording the card prescribes, that `history` did not compare bytes, and that the preserved commits are not in this clone. All are folded in by the commit that adds this line. The operator's approval is still open.
+- **Open decisions:** none
+- **Cold read:** GPT-6.1 Sol, 24 December 2026, read-only at `85c5a66c`. It found that "never passed" overstated the record, that `record` refused the wording the card prescribes, that `history` did not compare bytes, and that the preserved commits are not in this clone. All are folded in by the commit that adds this line. The operator approved the retirement after the review.
 
 ## Surfacing concern
 
