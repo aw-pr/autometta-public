@@ -181,7 +181,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 - **Test file:** `scripts/questions-go-up-to-the-fleet-chat-contract-smoke.sh`
 - **Assertions digest:** `sha256:7b33dcbd7741d29b138b292db73092a00fb600be48d3db7b8103b0e9cd719417`
-- **Oracle proof:** pending
+- **Oracle proof:** Red was proved on the base `f0ee1f6e` without cards 456 and 457, exit 1. First failing assertion: `ask: skills/yolo/SKILL.md: expected one section 'Asking the fleet chat', found 0`. `mediate`, `check_ins` and `fleet_stop` are red as well. The same four are red on stand-ins for cards 456 and 457 alone. Positive control: all four pass with this card's stand-in on top. Nine altered stand-ins, at least one for each case, turned only their named case red. Checks 4 to 22 exit 0 on the base and on the stand-in. So do 26 further smokes that read a skill, a card or every smoke, run on the base and on the stand-in for cards 456 to 458 together. The other smokes that strict lint names as neighbours are left out because a search found no read of a changed file in them. Logs are author scratch, not committed: `mut.py`, `run.log`.
 - **Residual risk:** The test compares the agreed text, so a later card that rewords it must amend it. Any session on the host can write to the questions directory, so the checks on an answer are the repo chat's to make. `scripts/fleet-watch.sh` does not show open questions; the fleet chat lists the directory.
 - **Preparation receipt:** Harness card. Seats checked, claims closed, base red and stand-in green recorded, mutants run, neighbouring smokes rehearsed on the stand-in. The cold read and usage are the parent's.
 
