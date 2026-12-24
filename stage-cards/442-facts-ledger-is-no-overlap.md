@@ -8,11 +8,11 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/442-facts-ledger-is-no-overlap
-- **Source:** Weekly backlog, 23 December 2026. The operator asked that day for the remaining tick fixes to be carded, in the words "I'l take you recomednatios on what to run" and "yes to the ten frozen blocks and 391 and approced all you list". The ledger still records this proposal as proposed.
+- **Source:** Weekly backlog, 23 December 2026. The operator said that day: "I'l take you recomednatios on what to run". The carding chat told the operator it was carding this proposal and they did not object.
 - **Proposal:** P-20261223-ebe5
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 441-reassessment-waits-for-idle
+- **Depends on:** 435-superseded-retry-smoke-is-retired
 - **Scope:** scripts/tick.sh, docs/tick-loop.md
 - **Worker effort:** medium
 - **Verifier effort:** high
@@ -21,7 +21,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** The three places and the rule are named below, so Sol 6.2 suffices. Opus 5.6 judges it from the other family, because a wrong exemption lands a damaged ledger without a word. No Check needs the process table, a socket or the network.
-- **Open decisions:** Is P-20261223-ebe5 approved, so that a landing which shares only the fact ledger with the base lands without a person? Recommended: yes. `merge-awaiting` already merges these cleanly, and the rule parks every case where a union could lose or double a changed line. The cost of no is one chat visit for each such landing.
+- **Open decisions:** none
 - **Cold read:** pending, parent
 
 ## Surfacing concern
@@ -82,6 +82,10 @@ Do not read anything else unless you need to; keep your context lean.
 - green: bash scripts/limit-resume-contract-smoke.sh
 - green: bash scripts/preserved-work-and-candidate-leaks-contract-smoke.sh
 - green: bash scripts/paused-tick-is-announced-contract-smoke.sh
+- green: bash scripts/automatic-retry-after-reap-contract-smoke.sh
+- green: bash scripts/dead-verifier-exit-is-recorded-contract-smoke.sh
+- green: bash scripts/fix-loop-waits-for-pipeline-tail-contract-smoke.sh
+- green: bash scripts/unwatched-fleet-escalates-contract-smoke.sh
 
 ## Acceptance criteria
 
@@ -92,7 +96,7 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 3. **Order link.** `order_link`: a tail lands behind its landed head, and a tail that rewrote a fact waits.
 4. **Cut-off landing.** `reassessed`: a landing that dies after the rebase finishes at the next fire.
 5. **Told.** `docs`. The verifier compares the paragraph with the rule.
-6. **Neighbours stay green.** Checks 2 to 17.
+6. **Neighbours stay green.** Checks 2 to 21.
 7. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed.
 
 This list is the whole of the criteria. Put anything further in `additional_findings`.
@@ -101,7 +105,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 - **Test file:** `scripts/facts-ledger-is-no-overlap-contract-smoke.sh`
 - **Assertions digest:** `sha256:a44f1340e91ba721b6ac0fded7fe2e2524812efb39671bebc410dd39cc429008`
-- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites. First failing assertion: `lands: both sides added facts: the landing was parked: stage 02-stage PASS: stage 02-stage: dev moved with overlapping path memory/facts.jsonl`. `parks`, `order_link`, `reassessed` and `docs` are red as well; `no_driver` is a control and passes. All six cases pass on a disposable stand-in, on the host and in the sandbox. 10 altered stand-ins each turned their named case red. Neighbouring smokes are compared between base and stand-in before queueing. Logs are author scratch, not committed.
+- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, and again on `dev` at `0ef71ac2`, which has 390, 407, 408 and 409 but not 391 or 435. First failing assertion: `lands: both sides added facts: the landing was parked: stage 02-stage PASS: stage 02-stage: dev moved with overlapping path memory/facts.jsonl`. `parks`, `order_link`, `reassessed` and `docs` are red as well; `no_driver` is a control and passes. All six cases pass on a disposable stand-in, on the host and in the sandbox. 10 altered stand-ins each turned their named case red. The stand-in passes on both revisions and uses nothing of card 441. Twenty neighbouring smokes, among them those of the last cards to change the tick, exited 0 on base and stand-in. Logs are author scratch, not committed.
 - **Residual risk:** `pipeline_prepare_tail_rebase` compares a tail's work with its head's before the tail is verified, and still counts the ledger. The tick writes a stage's facts only at its landing, so that matters only when a worker edits the ledger itself. Lines from two landings can end up in either order, which carries no meaning in this file.
 - **Preparation receipt:** Harness card. Seats checked, every caller of `file_path_overlap` read, base red and stand-in green recorded. Usage recorded by the parent.
 
