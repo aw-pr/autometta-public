@@ -21,7 +21,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at high effort, because cards 375 and 427 each needed a repair for a form these readers had not considered. Opus 5.6 checks from the other family.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 24 December 2026, read-only at `85c5a66c`. It found that a shell name used as a plain argument was read as a shell, that the new traversal had to be kept out of the shared `shell_commands`, and that only one of the three other readers had a control. All are folded in by the commit that adds this line. The proof against the landed card 453 is still owed at admission.
 
 ## Surfacing concern
 
@@ -53,7 +53,12 @@ The `scope-base` and `index-step` readers see each command the shell would run, 
 | Place | Read | Not read |
 | --- | --- | --- |
 | Command substitution, `$(...)` or a pair of backticks | Bare or in double quotes | In single quotes, or after a backslash |
-| The script given to `sh`, `bash`, `zsh`, `dash` or `ksh`, by name or by path, anywhere in a command | The word after an option cluster that ends in `c`, such as `-c`, `-lc` or `-euc`. An `-o` or `-O` option before it takes a value | A `-c` that follows a script file, which belongs to that script. Any other quoted argument |
+| The script given to `sh`, `bash`, `zsh`, `dash` or `ksh`, by name or by path, where that shell is the command being run | The word after an option cluster that ends in `c`, such as `-c`, `-lc` or `-euc`. An `-o` or `-O` option before it takes a value | A `-c` that follows a script file, which belongs to that script. A shell name that is only an argument, as in `echo sh -c 'git mv a b'`. Any other quoted argument |
+
+A shell is the command being run when it is the first word after any assignments, or when it follows one or more of these wrappers there:
+
+- `xargs`, `env`, `nice`, `nohup`, `time`, `timeout`, `command`, `exec` or `sudo`. Between the wrapper and the shell, options, assignments, words without a letter such as `10`, `{}` or `%`, and durations such as `10s` are skipped. Any other word is the command being run, so `nice echo sh -c '...'` runs `echo`.
+- `find`, where the command follows `-exec` or `-execdir`.
 
 A finding still quotes the whole command from the card.
 
@@ -61,7 +66,7 @@ A finding still quotes the whole command from the card.
 
 Also:
 
-- The `local-copy`, `digest-pins` and `neighbour-checks` readers, and the plan that card-test reads, stay as they are.
+- Only `criterion_scope_findings` and `index_step` use the new traversal. `shell_commands` also serves the `local-copy`, `digest-pins` and `neighbour-checks` readers, so what it yields does not change. Those three readers, and the plan that card-test reads, stay as they are.
 - The finding types and their message templates stay as they are.
 - `inline_code_spans` and `path_token` are not changed.
 - The frozen test is under Scope because the card brings it. Nobody edits it.
@@ -69,7 +74,7 @@ Also:
 ## Checks
 
 - red: bash scripts/lint-nested-commands-contract-smoke.sh
-- green: bash scripts/lint-nested-commands-contract-smoke.sh not_run wrap_ends other_readers
+- green: bash scripts/lint-nested-commands-contract-smoke.sh not_run wrap_ends local_copy_kept digest_pins_kept neighbour_checks_kept
 - red/green after 453-lint-reader-follow-ups: bash scripts/lint-reader-follow-ups-contract-smoke.sh
 - green: bash scripts/card-lint-checks-contract-smoke.sh
 - green: bash scripts/neighbour-checks-contract-smoke.sh
@@ -94,16 +99,16 @@ Each Check exits 0 after the change. Named cases belong to Check 1.
 3. **An index step is refused there too.** `index_step_inside`.
 4. **Text the shell would not run is not read.** `not_run`.
 5. **A bare list is read to its end and no further.** `wrapped_inputs` and `wrap_ends`.
-6. **Nothing else about lint changes.** `other_readers`, and every Check after the second exits 0. The verifier reads `git diff <dispatch-base-sha> -- scripts/card-lint.sh`, which covers committed and uncommitted work, and confirms that `inline_code_spans` and `path_token` are untouched, that `digest_pin_findings` and `check_test_files` still read commands as they did, and that no finding type or message template is added, removed or reworded.
+6. **Nothing else about lint changes.** `local_copy_kept`, `digest_pins_kept` and `neighbour_checks_kept`, and every Check after the second exits 0. The verifier reads `git diff <dispatch-base-sha> -- scripts/card-lint.sh`, which covers committed and uncommitted work, and confirms that `inline_code_spans` and `path_token` are untouched, that nothing but `criterion_scope_findings` and `index_step` uses the new traversal, and that no finding type or message template is added, removed or reworded.
 7. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded base, together with `git status --short --untracked-files=all`, new files included. Only the files under Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/lint-nested-commands-contract-smoke.sh`
-- **Assertions digest:** `sha256:bc48773a4a6f9b8dad6575aef0a7b6f54074bde3921544c34d258c6eed876256`
-- **Oracle proof:** Red was proved at `f0ee1f6e`, without the prerequisite card 453: Check 1 exits 1. First failure, `tree_reading_inside: reported form: expected 0 scope-base, got [['scope-base', ...`. `commits_only_inside`, `index_step_inside` and `wrapped_inputs` are red too, each at its reported form. `not_run`, `wrap_ends` and `other_readers` are controls and pass (Check 2). The same four are red on a stand-in of card 453. All seven pass on a disposable stand-in built on that one, on the host and in the Codex sandbox. Twenty-nine altered stand-ins, each breaking one rule, turned the case that covers it red (`mut462-final.log`, with the nested-number row redone). Over 1,305 real cards in 18 repositories no finding or plan field moves against the base (`corpus-462.jsonl`), so no existing card is refused for something new. The logs and the stand-ins are author scratch, not committed.
-- **Regression list:** Forty-one existing smokes that call card-lint or card-test, or that the last five cards on `scripts/card-lint.sh` carry, card 453's among them, all exit 0 on the stand-in (`reg462.tsv`, author scratch). Of the neighbours' Checks, these are left out because they test the template, the skills, the gate or the halt guards: `card-baseline-guidance-contract-smoke.sh`, `card-template-fields-smoke.sh`, `card-template-smoke.sh`, `contract-gate-end-marker-contract-smoke.sh`, `halt-guards-contract-smoke.sh`, `preparation-tiers-contract-smoke.sh`, `preparation-trial-contract-smoke.sh` and `run-design-batch-preparation-contract-smoke.sh`.
-- **Residual risk:** Lint reads words and expands nothing. A script in a variable, a here-document or `eval` stays unread, and so does a list whose next line is not indented. Only an `-o` or `-O` option is known to take a value before `-c`.
+- **Assertions digest:** `sha256:bc1ba841a9bf964248537a6962c6cfa3bd211aabd3d408101725db40dbd6dc33`
+- **Oracle proof:** Red was proved at `f0ee1f6e`, without the prerequisite card 453: Check 1 exits 1. First failure, `tree_reading_inside: reported form: expected 0 scope-base, got [['scope-base', ...`. `commits_only_inside`, `index_step_inside` and `wrapped_inputs` are red too, each at its reported form. `not_run`, `wrap_ends`, `local_copy_kept`, `digest_pins_kept` and `neighbour_checks_kept` are controls and pass (Check 2). The same four are red on a stand-in of card 453. All nine pass on a disposable stand-in built on that one, on the host and in the Codex sandbox. Forty-eight altered stand-ins, each breaking one rule, turned the case that covers it red (`mut462-cr.log`). Over 1,305 real cards in 18 repositories no finding or plan field moves against the base (`corpus-462.jsonl`), so no existing card is refused for something new. The logs and the stand-ins are author scratch, not committed.
+- **Regression list:** Forty-one existing smokes that call card-lint or card-test, or that the last five cards on `scripts/card-lint.sh` carry, card 453's among them, were rerun on the revised stand-in (`reg462c.tsv`, author scratch). Forty exit 0. `card-lint-smoke.sh` failed once in that run, on a loaded machine, and its output was not kept. It then passed 18 times out of 18 on the stand-in and 15 out of 15 on the base, so the cause is not known. Of the neighbours' Checks, these are left out because they test the template, the skills, the gate or the halt guards: `card-baseline-guidance-contract-smoke.sh`, `card-template-fields-smoke.sh`, `card-template-smoke.sh`, `contract-gate-end-marker-contract-smoke.sh`, `halt-guards-contract-smoke.sh`, `preparation-tiers-contract-smoke.sh`, `preparation-trial-contract-smoke.sh` and `run-design-batch-preparation-contract-smoke.sh`.
+- **Residual risk:** Lint reads words and expands nothing. A script in a variable, a here-document or `eval` stays unread. So does one behind a wrapper that is not listed, a wrapper option whose separate value holds letters, such as `env -u HOME`, or a shell keyword such as `if`. A bare list whose next line is not indented is read to the end of its first line. Only an `-o` or `-O` option is known to take a value before `-c`.
 - **Preparation receipt:** Harness card. No Check needs the process table, the network or a browser. This card amends no frozen test. The parent records the cold read and usage, and re-proves on the base that holds card 453.
 
 ## Out of scope

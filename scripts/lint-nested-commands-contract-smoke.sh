@@ -30,6 +30,7 @@ CARD = """# Stage card 90: fixture
 - **Pairing rationale:** the other family
 - **Open decisions:** none
 - **Dispatch:** serial
+{meta}
 
 ## Objective
 
@@ -71,15 +72,20 @@ def expect(ok, reason):
         raise Failed(reason)
 
 
-def findings(label, inputs="- `src/present.txt`", deliverables="1. `src/present.txt`: count.", checks="- green: true",
-             criteria="1. Verifier: the count is right."):
-    Path(ME).write_text(CARD.format(inputs=inputs, deliverables=deliverables, checks=checks, criteria=criteria))
+def lint(label, inputs="- `src/present.txt`", deliverables="1. Count.", checks="- green: true",
+         criteria="1. Verifier: the count is right.", meta=""):
+    Path(ME).write_text(CARD.format(inputs=inputs, deliverables=deliverables, checks=checks, criteria=criteria, meta=meta))
     proc = subprocess.run([root / "scripts/card-lint.sh", "--strict", "--json", ME], text=True, capture_output=True)
     expect(proc.stdout.strip(), f"{label}: card-lint printed no plan: {proc.stderr.strip()[-300:]}")
     plan = json.loads(proc.stdout)
     expect(proc.returncode == (1 if plan["findings"] else 0), f"{label}: exit {proc.returncode} with {plan['findings']}")
-    expect(plan["notes"] == [], f"{label}: unexpected notes {plan['notes']}")
-    return plan["findings"]
+    return plan["findings"], plan["notes"]
+
+
+def findings(label, **fields):
+    found, notes = lint(label, **fields)
+    expect(notes == [], f"{label}: unexpected notes {notes}")
+    return found
 
 
 def scope(label, want, *commands):
@@ -148,6 +154,18 @@ def case_index_step_inside():
         ("ksh", "ksh -c 'git mv src/a.txt src/b.txt'"),
         ("by path", "/bin/sh -c 'git mv src/a.txt src/b.txt'"),
         ("behind another command", "find src -name '*.txt' | xargs -n1 zsh -c 'git rm --cached \"$1\"' _"),
+        ("xargs with a value", "git ls-files | xargs -n 1 -I % sh -c 'git rm --cached %'"),
+        ("env", "env -i LANG=C sh -c 'git mv src/a.txt src/b.txt'"),
+        ("nice", "nice -n 10 sh -c 'git mv src/a.txt src/b.txt'"),
+        ("nohup", "nohup sh -c 'git mv src/a.txt src/b.txt'"),
+        ("time", "time -p sh -c 'git mv src/a.txt src/b.txt'"),
+        ("timeout", "timeout 10s sh -c 'git mv src/a.txt src/b.txt'"),
+        ("command", "command sh -c 'git mv src/a.txt src/b.txt'"),
+        ("exec", "exec sh -c 'git mv src/a.txt src/b.txt'"),
+        ("sudo", "sudo -n sh -c 'git mv src/a.txt src/b.txt'"),
+        ("find -exec", "find src -name '*.txt' -exec sh -c 'git rm --cached \"$1\"' _ {} +"),
+        ("find -execdir", "find src -execdir sh -c 'git rm --cached \"$1\"' _ {} +"),
+        ("two wrappers", "LANG=C nice -n 10 timeout 5 sh -c 'git mv src/a.txt src/b.txt'"),
         ("second command", "sh -c 'cd src && git mv a.txt b.txt'"),
         ("a script in a script", """sh -c 'bash -c "git mv a.txt b.txt"'"""),
         ("substitution", 'moved="$(git mv -v src/a.txt src/b.txt)"'),
@@ -164,6 +182,10 @@ def case_not_run():
         ("single quotes, backticks", "grep '`git mv a.txt b.txt`' notes.txt"),
         ("escaped", r'echo "\$(git mv a.txt b.txt)"'),
         ("a quoted argument", "echo 'git mv a.txt b.txt'"),
+        ("a shell name as an argument", "echo sh -c 'git mv a.txt b.txt'"),
+        ("the same behind a wrapper", "nice -n 10 echo sh -c 'git mv a.txt b.txt'"),
+        ("a wrapper name as an argument", "echo xargs sh -c 'git mv a.txt b.txt'"),
+        ("find without -exec", "find sh -c 'git mv a.txt b.txt'"),
         ("a script file", "sh tool.sh 'git mv a.txt b.txt'"),
         ("the script file's own option", "bash tool.sh -c 'git mv a.txt b.txt'"),
         ("another tool's option", "grep -c 'git mv a.txt b.txt' notes.txt"),
@@ -207,10 +229,45 @@ def case_wrap_ends():
         missing(label, [], inputs)
 
 
-def case_other_readers():
+def case_local_copy_kept():
     """The local-copy note reads commands as it did."""
     found = findings("local copy", checks="- green: sh -c 'npx vitest run'\n- green: test -n \"$(npx vitest run)\"")
     expect(found == [], f"local copy: got {found}")
+    found, notes = lint("local copy, direct", checks="- green: npx vitest run")
+    expect(found == [] and [key for key, _ in notes] == ["local-copy"], f"local copy, direct: got {found + notes}")
+
+
+def case_digest_pins_kept():
+    """A pin that only a nested command names is still not named in Checks."""
+    mark, owner = "# AUTOMETTA-CONTRACT-", "stage-cards/11-owner.md"
+    Path("scripts/a-smoke.sh").write_text(f"{mark}BEGIN card={owner}\ntrue\n{mark}END\n")
+    digest = subprocess.check_output(["bash", root / "scripts/check-contract-test-gate.sh", "print", "scripts/a-smoke.sh"],
+                                     text=True).strip()
+    Path(owner).write_text(f"## Contract test\n\n- **Test file:** `scripts/a-smoke.sh`\n- **Assertions digest:** `{digest}`\n")
+    Path("scripts/b-smoke.sh").write_text(f"echo {digest}\n")
+    meta = f"- **Path claims:** scripts/a-smoke.sh, scripts/b-smoke.sh, {owner}"
+    for row in ("sh -c 'bash scripts/b-smoke.sh'", 'test -z "$(bash scripts/b-smoke.sh)"'):
+        found = findings(f"digest pins, {row}", meta=meta, checks=f"- green: {row}")
+        expect(found == [["digest-pins", "'scripts/b-smoke.sh' pins scripts/a-smoke.sh: name the pin in Checks"]],
+               f"digest pins, {row}: got {found}")
+    found = findings("digest pins, direct", meta=meta, checks="- green: bash scripts/b-smoke.sh")
+    expect(found == [], f"digest pins, direct: got {found}")
+
+
+def case_neighbour_checks_kept():
+    """A neighbour's nested command is listed whole or left out, as it was."""
+    Path("scripts/near-smoke.sh").write_text("true\n")
+    Path("scripts/tool.sh").write_text("true\n")
+    Path("stage-cards/12-near.md").write_text("# Stage card\n\n## Checks\n\n- green: sh -c 'bash scripts/near-smoke.sh'\n"
+                                              '- green: test -z "$(bash scripts/near-smoke.sh)"\n')
+    git = ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@local", "-c", "core.hooksPath=/dev/null",
+           "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "add", "scripts/tool.sh"], check=True)
+    subprocess.run([*git, "commit", "-qm", "12-near: a change"], check=True)
+    found, notes = lint("neighbour checks", meta="- **Path claims:** scripts/tool.sh")
+    expect(found == [] and len(notes) == 1 and notes[0][0] == "neighbour-checks", f"neighbour checks: got {found + notes}")
+    listed = 'scripts/tool.sh: test -z "$(bash scripts/near-smoke.sh)" (12). '
+    expect(notes[0][1].startswith(listed), f"neighbour checks: the note does not start {listed!r}: {notes[0][1]!r}")
 
 
 cases = {name[5:]: run for name, run in list(globals().items()) if name.startswith("case_")}
@@ -222,7 +279,7 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ.update(HOME=tmp, AUTOMETTA_HOME=tmp + "/controller", PHAT_CONTROLLER_HOME=tmp + "/controller",
                       GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
     os.chdir(tmp)
-    for folder in ("stage-cards", "src"):
+    for folder in ("stage-cards", "src", "scripts"):
         Path(folder).mkdir()
     Path("src/present.txt").write_text("one\n")
     subprocess.run(["git", "init", "-q", "-b", "dev"], check=True)
