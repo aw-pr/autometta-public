@@ -8,11 +8,11 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/441-reassessment-waits-for-idle
-- **Source:** Weekly backlog, 23 December 2026. Approved on 22 December 2026 under the operator's words "Approve non-policy, report after (Recommended)".
+- **Source:** Weekly backlog, 23 December 2026. Approved on 22 December 2026 under the operator's words "Approve non-policy, report after (Recommended)". The three limits under Operator decision were asked separately. On 24 December 2026 the operator was asked "may one waiting repair hold back side-by-side running for up to 24 hours, with its repair claim extended to that deadline? I recommend yes", as the second of four decisions, and answered "yea to all of the m". After the three choices were explained in plain terms, the operator said the same day: "yes keep 441 at 24 hours".
 - **Proposal:** P-20261217-aa23
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 442-facts-ledger-is-no-overlap
+- **Depends on:** 440-dispatch-fault-halts-are-labelled
 - **Scope:** scripts/phat-controller.sh, scripts/lib/reassessment.py, scripts/lib/repair_activity.py, scripts/tick.sh, docs/tick-loop.md
 - **Worker effort:** high
 - **Verifier effort:** high
@@ -21,8 +21,8 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Astra 6.3 because the change joins the controller, the claim record and the tick's idle path, and its failure modes are races between them; a cheaper tier has the test to follow but not the judgement on what else may start. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
-- **Open decisions:** While one repair waits, may it hold back pipeline tails and stacked starts, for up to 24 hours, with its repair claim extended to its deadline? Recommended: yes to all three. The choices and their costs are under Operator decision.
-- **Cold read:** pending, parent
+- **Open decisions:** none
+- **Cold read:** GPT-6.1 Sol, 24 December 2026, read-only at `1188683c`. Findings folded in at the commit titled `card(441): the operator answers; fold in the cold read`: an expired request holds nothing back, the owner's updates and a replacement never shorten the claim, a paused repo's two cases are told apart, the same-stage replacement, the removed file and the tick-log reason are tested, and the other stage now really lands in one case. Checks 20 to 24 were called missing because the lane predates them; they are on `dev`.
 
 ## Surfacing concern
 
@@ -44,8 +44,8 @@ Do not read anything else unless you need to; keep your context lean.
 
 ## Deliverables
 
-1. `reassess <repo> <stage-id> <json> --when-idle`, in the usage text. In an idle repo it arms at once, as `reassess` does. In a busy one it runs every check that does not depend on the repo being idle, writes `state/pending-reassessment.json` and exits 0. A refusal exits 3 and writes nothing.
-2. The request holds its own copy of the decision, the session that holds the repair claim, the deadline, and digests of the card, the worker envelope and the evidence file. The claim is extended to the deadline.
+1. `reassess <repo> <stage-id> <json> --when-idle`, in the usage text. In an idle repo it arms at once, as `reassess` does. In a busy one it runs every check that does not depend on the repo being idle, writes `state/pending-reassessment.json` and exits 0, paused or not. An idle repo that is paused or at a cap refuses, as `reassess` does. A refusal exits 3 and writes no request.
+2. The request holds its own copy of the decision, the session that holds the repair claim, the deadline, and digests of the card, the worker envelope and the evidence file. The claim is extended to the deadline. While the request waits, neither a `claim`, `investigating` or `fixing` by its owner nor a replacement request makes the claim end before the deadline it already had.
 3. The tick handles the request under its lock, wherever it would start a pending card, and before that card.
 4. Releasing the repair claim removes the request.
 5. `docs/tick-loop.md`, Fix loop section: what the option needs, what keeps, arms and drops a request, and the 24 hours.
@@ -63,14 +63,14 @@ Do not read anything else unless you need to; keep your context lean.
 
 | At the fire | Result |
 | --- | --- |
-| Other work in progress, or a fix loop open | Kept. No pending card, pipeline tail or stacked start begins |
-| Repo paused, or held by a budget gate | Kept |
+| Other work in progress, or a fix loop open | Kept. No pending card, pipeline tail or stacked start begins until the deadline. A request past it holds nothing back |
+| Repo paused, or held by a budget gate | Kept until the deadline. A paused fire may leave an expired request in place, and the next fire that looks for a card drops it |
 | Idle, and every check passes | Armed. A later fire starts the verifier through its usual gates |
-| Deadline passed, claim lost or held by another session, a digest differs, or any check of `reassess` fails | Dropped: the request is removed, the stage is untouched, and an escalation and a tick-log line give the reason. The queue goes on |
+| No other work, and the deadline passed, the claim was lost or is held by another session, a digest differs, or any check of `reassess` fails | Dropped: the request is removed, the stage is untouched, and an escalation and a tick-log line give the reason. The queue goes on |
 
 ## Operator decision
 
-The proposal asks for a handoff at the next idle slot. These three limits are the author's. The frozen test follows the recommended column.
+The proposal asks for a handoff at the next idle slot. These three limits are the author's, and the operator approved the recommended column on 24 December 2026. The alternatives are the ones that were not chosen.
 
 | Limit | Recommended, and its cost | Alternative, and its cost |
 | --- | --- | --- |
@@ -112,19 +112,29 @@ The proposal asks for a handoff at the next idle slot. These three limits are th
 - green: bash scripts/fix-loop-waits-for-pipeline-tail-contract-smoke.sh
 - green: bash scripts/unwatched-fleet-escalates-contract-smoke.sh
 - green: bash scripts/fleet-fire-parallel-contract-smoke.sh
+- green: bash scripts/facts-ledger-is-no-overlap-contract-smoke.sh
+- green: bash scripts/corrected-contract-base-contract-smoke.sh
+- green: bash scripts/referee-contract-smoke.sh
+- green: bash scripts/fix-collect-contract-smoke.sh
+- green: bash scripts/fixer-role-contract-smoke.sh
+- green: bash scripts/reap-fix-loop-contract-smoke.sh
+- green: bash scripts/pipeline-pair-smoke.sh
+- green: bash scripts/phat-controller-smoke.sh
+- green: bash scripts/escalations-smoke.sh
+- green: bash scripts/requeue-reset-smoke.sh
 
 ## Acceptance criteria
 
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
 1. **A ready repair waits and is armed (P-20261217-aa23).** `waits`: a plain `reassess` is still refused, the request changes nothing, and after the other stage ends one fresh verifier starts on the preserved commit, before the queued card and with the decision as it was left. `idle_now`: an idle repo arms at once.
-2. **An idle fire comes.** `no_new_tail`: no pipeline tail starts while a repair waits. The verifier cites the line that holds a stacked start.
+2. **An idle fire comes.** `no_new_tail`: no pipeline tail starts while a repair waits, the repair is armed once the other stage has landed, and a request past its deadline no longer holds a tail back. The verifier cites the line that holds a stacked start.
 3. **A request is bound.** `refuses` and `one_at_a_time` cover the first table and a decision about another failure, except a member of the running pair, for which the verifier cites the line.
-4. **Every check is repeated.** `drops` has a case for the deadline, the claim, each digest, the verdict and the run worktree. Each leaves the stage alone, writes an escalation with the reason and lets the queue go on.
-5. **The claim.** `claim_kept`: it lasts until the deadline. `release`: letting it go withdraws the request without an escalation.
-6. **A pause keeps the request.** `paused`. The verifier cites the line for a budget gate.
+4. **Every check is repeated.** `drops` has a case for the deadline, the claim, each digest, the verdict and the run worktree. Each leaves the stage alone, writes the reason in an escalation and the tick log, and lets the queue go on.
+5. **The claim.** `claim_kept`: it lasts until the deadline, also after its owner's updates. `release`: letting it go withdraws the request without an escalation. The verifier cites the lock under which the verb writes the request and the tick reads it.
+6. **A pause keeps the request.** `paused`: a busy, paused repo takes the request and arms it after the pause, and an idle, paused one refuses. The verifier cites the line for a budget gate.
 7. **Told.** `docs`: the usage text and `docs/tick-loop.md`. The verifier compares that text with the two tables.
-8. **Neighbours stay green.** Checks 2 to 24.
+8. **Neighbours stay green.** Checks 2 to 34.
 9. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed.
 
 This list is the whole of the criteria. Put anything further in `additional_findings`.
@@ -132,14 +142,21 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/reassessment-waits-for-idle-contract-smoke.sh`
-- **Assertions digest:** `sha256:03c037260060856b071d05133fcacb8f7cd2bcad8d55c4e1c7738d04c466a59e`
-- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, and again on `dev` at `5c2197ab`, which has every prerequisite but 442. First failing assertion: `waits: a ready repair could not be left waiting`. All ten cases are red there. They pass on a disposable stand-in. 23 altered stand-ins each turned their named case red. Thirty-four neighbouring smokes, among them those of the last cards to change each file, exited 0 on base and stand-in: the five newest, with `reassessment-smoke.sh` and `reassess-same-visit-contract-smoke.sh` again, on that later revision, and the rest on the older one. The stand-in passes in the sandbox too. Card-test has not run. Logs are author scratch, not committed.
-- **Residual risk:** The agents are stand-ins, and the other stage is ended by retiring it in the state file, not by landing it. While a repair waits, no pipeline tail or stacked card overlaps the running stage, for at most the request's own deadline. A chat that ends without releasing its claim leaves the request to be armed or to expire.
+- **Assertions digest:** `sha256:1b58f6ac13d31e05fae2f482785acbc68cdd44caa2f2bf076b99744c9cb64c7f`
+- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, and on `dev` at `f1d69763`, which has 442 but not 439 or 440. First failing assertion: `waits: a ready repair could not be left waiting`. All ten cases are red there. They pass on a disposable stand-in. 29 altered stand-ins each turned their named case red. The stand-in passes in the sandbox too, and with the stand-ins of 439 and 440 beside it. Neighbouring smokes are compared between base and stand-in before queueing. Logs are author scratch, not committed.
+- **Residual risk:** The agents are stand-ins, and except in `no_new_tail` the other stage is ended by retiring it in the state file, not by landing it. While a repair waits, no pipeline tail or stacked card overlaps the running stage, for at most the request's own deadline. A chat that ends without releasing its claim leaves the request to be armed or to expire.
 - **Preparation receipt:** Harness card. Seats checked, the readers of the repair claim and both callers that start a tail closed over, base red and stand-in green recorded. Usage recorded by the parent.
 
 ## Out of scope
 
 More than one waiting request, waiting `fix` or `requeue` requests, the escalations skill, and the claim's usual half hour.
+
+Neighbouring tests left out of Checks, because they never leave a request waiting and the paths they cover do not change:
+
+- quota readings: `claude-usage-read-contract-smoke.sh`, `quota-follow-ups-contract-smoke.sh`, `quota-pace-smoke.sh`, `quota-unknown-hold-smoke.sh`, `quota-window-smoke.sh`, `vendor-staleness-smoke.sh`
+- fleet fires, wake-ups and views: `enqueue-tick-smoke.sh`, `launchagent-fleet-smoke.sh`, `tick-profile-smoke.sh`, `schedule-a-start-contract-smoke.sh`, `fleet-escalation-wake-contract-smoke.sh`, `fleet-watch-sees-parked-and-waiting-contract-smoke.sh`, `fleet-watch-smoke.sh`, `wake-run-owner-contract-smoke.sh`, `verifier-tick-wake-smoke.sh`, `pause-lifecycle-contract-smoke.sh`, `status-loop-label-contract-smoke.sh`, `state-branch-smoke.sh`, `card-digest-at-queue-contract-smoke.sh`, `loop-policy-docs-contract-smoke.sh`
+- landing and pairing: `landing-correctness-contract-smoke.sh`, `landing-hygiene-contract-smoke.sh`, `landing-rebase-smoke.sh`, `verifier-facts-contract-smoke.sh`, `ready-siblings-landing-contract-smoke.sh`, `ready-siblings-ordering-smoke.sh`, `failed-add-does-not-complete-a-stage-contract-smoke.sh`, `pipeline-eligibility-is-explained-contract-smoke.sh`. Checks 3, 12, 19 and 25 cover the landing path here.
+- retries, preservation and fixer refusals: `attempt-ledger-contract-smoke.sh`, `auto-retry-smoke.sh`, `killed-and-refused-roles-are-accounted-contract-smoke.sh`, `preserve-failed-work-smoke.sh`, `verifier-attempt-cap-smoke.sh`, `repeated-fixer-refusals-contract-smoke.sh`, `fixer-dispute-evidence-contract-smoke.sh`, `failed-stage-not-awaiting-contract-smoke.sh`. Checks 26 to 30 cover the claim and the reassessment helper.
 
 ## Budget
 

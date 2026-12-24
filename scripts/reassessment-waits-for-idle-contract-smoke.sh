@@ -201,8 +201,12 @@ case_idle_now() {
 # A running pair or a stacked start would leave no idle fire to wait for.
 case_no_new_tail() {
   local with
-  for with in control waiting; do
-    if [[ "$with" == waiting ]]; then waiting_repo tail-waiting; else new_repo tail-control; fi
+  for with in control waiting expired; do
+    case "$with" in
+      control) new_repo tail-control ;;
+      waiting) waiting_repo tail-waiting ;;
+      expired) waiting_repo tail-expired 4; sleep 5 ;;
+    esac
     jq -n --arg id "$other" '{stage_id:$id,status:"pass",deliverables:["busy.txt"],notes:"fixture"}' >"$repo/state/envelopes/$other.json"
     printf 'busy\n' >"$(worktree_path_for_stage "$repo" "$other")/busy.txt"
     kill "$(s "$other" .worker_pid)" 2>/dev/null || true
@@ -212,6 +216,8 @@ case_no_new_tail() {
     started "$other" verifier || die "setup: $other was not sent to its verifier: $(tail -n 1 "$tick_log")"
     if [[ "$with" == control ]]; then
       started "$next" worker || die "setup: no tail started beside the head: $(tail -n 1 "$tick_log")"
+    elif [[ "$with" == expired ]]; then
+      started "$next" worker || die "a request past its deadline still holds the tail back"
     else
       ! started "$next" worker || die "a tail started while a repair was waiting"
       # Its verdict is written, but its verifier has not exited yet.
@@ -219,6 +225,11 @@ case_no_new_tail() {
       tick
       kill -0 "$(s "$other" .verifier_pid)" 2>/dev/null || die "setup: the verifier of $other ended early"
       ! started "$next" worker || die "a tail started beside a verifier that had not exited"
+      kill "$(s "$other" .verifier_pid)" 2>/dev/null || true
+      wait "$(s "$other" .verifier_pid)" 2>/dev/null || true
+      tick
+      [[ "$(s "$other" .status)/$(s "$other" .integration.state)" == completed/merged ]] || die "setup: $other did not land: $(tail -n 1 "$tick_log")"
+      runs_to_verifier "after the other stage landed"
     fi
   done
 }
@@ -292,6 +303,15 @@ case_one_at_a_time() {
   stage="$first"
   other_ends
   runs_to_verifier "after a second request was refused"
+  # The same stage replaces its own. The claim is not shortened with it.
+  waiting_repo replaced
+  first="$(claim_end)"
+  jq --arg before "$(later 3600)" '.diagnosis = "the second diagnosis" | .dispatch_before = $before' "$form" >"$form.next" && mv "$form.next" "$form"
+  ask || die "the same stage could not replace its request: $(tail -n 1 "$out")"
+  (( $(claim_end) >= first )) || die "replacing a request shortened the repair claim"
+  other_ends
+  runs_to_verifier "after the request was replaced"
+  [[ "$(jq -r .diagnosis "$repo/$(s "$stage" .reassessment.archive)/decision.json")" == 'the second diagnosis' ]] || die "the replaced decision was armed"
 }
 # Every binding is checked again when the repo is idle.
 dropped() {
@@ -303,6 +323,7 @@ dropped() {
   [[ -n "$note" ]] || die "$what: no escalation says that the request was dropped"
   grep -Fq "$want" "$note" || die "$what: the escalation does not say '$want': $(tail -n 3 "$note" | tr '\n' ' ')"
   [[ ! -e "$repo/state/pending-reassessment.json" ]] || die "$what: the dropped request was kept"
+  grep -F -- "$stage" "$tick_log" | grep -F dropped | grep -Fq "$want" || die "$what: the tick log does not say that it was dropped and why"
   tick
   started "$next" worker || die "$what: the queue did not go on"
   untouched && ! started "$stage" verifier || die "$what: the dropped request came back"
@@ -334,6 +355,7 @@ case_drops() {
 case_release() {
   waiting_repo release
   controller repair-activity "$repo" "$stage" release "$form" || die "setup: the claim was not released: $(tail -n 1 "$out")"
+  [[ ! -e "$repo/state/pending-reassessment.json" ]] || die "a withdrawn request was kept"
   other_ends
   tick
   tick
@@ -341,24 +363,44 @@ case_release() {
   [[ -z "$(find "$AUTOMETTA_ESCALATIONS" -type f -name '*.md' 2>/dev/null)" ]] || die "a withdrawn request raised an escalation"
 }
 # The claim outlasts its usual half hour while the request waits.
+claim_end() { jq -r .expires_at "$repo/state/repair-claims/$stage.json"; }
 case_claim_kept() {
-  local before
+  local before phase want
   before="$(later 7200)"
   new_repo kept
   plan "$before"
   claim
   ask || die "a ready repair could not be left waiting: $(tail -n 1 "$out")"
-  python3 - "$repo/state/repair-claims/$stage.json" "$before" <<'PY' || die "the repair claim ends before the request does"
-import datetime, json, sys
-end = datetime.datetime.fromisoformat(sys.argv[2].replace("Z", "+00:00")).timestamp()
-sys.exit(json.load(open(sys.argv[1]))["expires_at"] < int(end))
-PY
+  want="$(python3 -c 'import datetime,sys; print(int(datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00")).timestamp()))' "$before")"
+  (( $(claim_end) >= want )) || die "the repair claim ends before the request does"
+  # The owner's own updates renew the claim. They do not cut it short.
+  for phase in investigating fixing; do
+    controller repair-activity "$repo" "$stage" "$phase" "$form" || die "setup: the claim was not updated: $(tail -n 1 "$out")"
+    (( $(claim_end) >= want )) || die "marking the repair as $phase cut the claim short"
+  done
+  claim
+  (( $(claim_end) >= want )) || die "claiming the repair again cut the claim short"
 }
 # A budget pause keeps the request. It is not a reason to drop it.
-case_paused() {
-  waiting_repo paused
-  other_ends
+pause() {
   jq --argjson until "$(( $(date +%s) + 600 ))" '.paused_until = $until | .paused_reason = "fixture"' "$repo/state/budget.json" >"$scratch/budget.next" && mv "$scratch/budget.next" "$repo/state/budget.json"
+}
+case_paused() {
+  # An idle repo that is paused refuses, as a plain reassess does.
+  new_repo paused-idle
+  other_ends
+  plan "$(later 7200)"
+  claim
+  pause
+  ! ask || die "an idle, paused repo accepted the repair"
+  untouched && [[ ! -e "$repo/state/pending-reassessment.json" ]] || die "an idle, paused repo kept or armed the repair"
+  # A busy one takes the request, paused or not.
+  new_repo paused
+  plan "$(later 7200)"
+  claim
+  pause
+  ask || die "a busy, paused repo refused the request: $(tail -n 1 "$out")"
+  other_ends
   tick
   untouched || die "a paused repo armed the repair"
   jq 'del(.paused_until, .paused_reason)' "$repo/state/budget.json" >"$scratch/budget.next" && mv "$scratch/budget.next" "$repo/state/budget.json"
