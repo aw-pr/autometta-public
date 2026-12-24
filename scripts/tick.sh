@@ -830,8 +830,7 @@ print(int(dt.timestamp()))
 PY
 }
 
-# The log line that classified the most recent dispatch as a configuration
-# fault, so the halt can name the real cause instead of only its category.
+# The label for the most recent instant dispatch configuration fault.
 INSTANT_DISPATCH_FAULT_REASON=""
 
 # log_written_seconds_after_start <log_path> <started_at>
@@ -853,7 +852,7 @@ log_written_seconds_after_start() {
 }
 
 dispatch_configuration_fault_line() {
-  local log_path="$1" limit="${2:-200}"
+  local log_path="$1" limit="${2:-200}" binary_mode="${3:-binary}"
   # `failed to resolve` and `op exit N` are op-fetch's two shapes for a
   # credential lookup that never reached 1Password. On 2026-09-03 a dead
   # resolver produced `op-fetch: error: failed to resolve
@@ -861,11 +860,46 @@ dispatch_configuration_fault_line() {
   # listed here each launch was charged to the failure cap as a worker stall
   # rather than halting once with the real reason.
   local matched
-  matched="$(grep -Eim1 \
+  # Preserve NULs as non-ASCII boundaries when reading a log as text.
+  matched="$(grep --binary-files="$binary_mode" -Eim1 \
     "unknown (option|argument)|unrecognized (option|argument)|unexpected argument|invalid (option|argument)|^usage:|command not found|no such file or directory|not logged in|auth-route resolver failed|op-fetch not on path|requires .*auth_mode|failed to resolve|op exit [0-9]+" \
-    "$log_path")" || return 1
+    "$log_path" | LC_ALL=C tr '\000' '\377')" || return 1
   printf '%s' "$matched" | tr -d '\r' | cut -c1-"$limit"
   return 0
+}
+
+dispatch_configuration_fault_label() {
+  python3 -c '
+import re
+import sys
+
+line = sys.stdin.buffer.read().decode("ascii", errors="replace")
+resolved = re.search(
+    r"(?i:failed to resolve) ([A-Z][A-Z0-9_]{0,63}) \((?i:op exit) ([0-9]{1,3})\)",
+    line, re.ASCII,
+)
+exit_code = re.search(r"op exit ([0-9]{1,3})(?![0-9])", line, re.IGNORECASE | re.ASCII)
+if resolved:
+    print(f"credential lookup failed for {resolved[1]} (op exit {resolved[2]})")
+elif exit_code:
+    print(f"credential lookup failed (op exit {exit_code[1]})")
+else:
+    labels = (
+        (r"failed to resolve|op exit", "credential lookup failed"),
+        (r"not logged in", "CLI not logged in"),
+        (r"auth-route resolver failed", "auth route resolver failed"),
+        (r"op-fetch not on path", "op-fetch not on PATH"),
+        (r"requires.*auth_mode", "auth mode mismatch"),
+        (r"command not found", "command not found"),
+        (r"no such file or directory", "file not found"),
+    )
+    for pattern, label in labels:
+        if re.search(pattern, line, re.IGNORECASE | re.ASCII):
+            print(label)
+            break
+    else:
+        print("CLI usage error")
+'
 }
 
 # A dead dispatch with no completion artefact is a configuration fault only
@@ -890,7 +924,9 @@ is_instant_dispatch_configuration_fault() {
   elapsed="$(log_written_seconds_after_start "$log_path" "$started_at")" || return 1
   (( elapsed >= 0 && elapsed <= 2 )) || return 1
 
-  INSTANT_DISPATCH_FAULT_REASON="$(dispatch_configuration_fault_line "$log_path")" || return 1
+  local matched
+  matched="$(LC_ALL=C dispatch_configuration_fault_line "$log_path" 512 text)" || return 1
+  INSTANT_DISPATCH_FAULT_REASON="$(printf '%s' "$matched" | dispatch_configuration_fault_label)" || return 1
   return 0
 }
 
@@ -989,9 +1025,7 @@ halt_dispatch_configuration_fault() {
        | .current_stage = null' \
       --arg id "$stage_id" --arg role "$role"
   fi
-  # halt_reason carries the offending log line when one is known, so the
-  # operator reads the cause rather than the category; halt_reasons keeps the
-  # bare category so the space-split ledger stays a list of one token.
+  # halt_reasons keeps the bare category so the space-split ledger stays a list of one token.
   if [[ "$loop_verifier" != true ]]; then
     pipeline_release_tails "$state_yaml" "$stage_id"
     stacked_after_head_resolution "$state_yaml" "$stage_id"

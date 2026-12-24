@@ -125,7 +125,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** scripts/network-fault-smoke.sh
-- **Assertions digest:** `sha256:5f404402b1158533adc698c8538fe5c544a22ce42275e5afa56758945c9352fe`
+- **Assertions digest:** `sha256:60e35fc70e68a2846d41642aa06f97e2f9d80eef3fb195d86a4aa602e46cda5f`
 
 ## Out of scope
 
@@ -200,3 +200,9 @@ One thing the next worker should know: the preflight runs from the tick,
 which is a LaunchAgent and unsandboxed, so it resolves normally in
 production. It must never be run from inside a sandboxed agent, where it
 will always defer.
+
+## Amendment, 24 December 2026
+
+Card 440 (P-20261219-e5b0), which quotes the operator's approval of this amendment, makes the halt reason of a worker or verifier dispatch fault carry a fixed label in place of the matched log line, as card 328 did for the referee. The check `the halt reason carries the op-fetch line` wanted the raw op-fetch line inside `halt_reason`. It is now `the halt reason carries the op-fetch label` and wants the whole reason to be `dispatch-configuration-fault: credential lookup failed for CLAUDE_CODE_OAUTH_TOKEN (op exit 1)`. It still proves that the operator is told which lookup failed and with what exit. Nothing else in the block changes. Criterion 2 describes the reason as it was.
+
+Digest before: `sha256:5f404402b1158533adc698c8538fe5c544a22ce42275e5afa56758945c9352fe`. Digest after: `sha256:60e35fc70e68a2846d41642aa06f97e2f9d80eef3fb195d86a4aa602e46cda5f`.

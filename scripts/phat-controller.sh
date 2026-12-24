@@ -946,40 +946,6 @@ pc_referee_dispatch() (
     '{status:"dispatched",stage_id:$id,round:$round,pid:$pid,log:("state/logs/" + $id + "-referee.log"),ruling:$ruling}'
 )
 
-pc_referee_fault_label() {
-  python3 -c '
-import re
-import sys
-
-line = sys.stdin.buffer.read().decode("ascii", errors="replace")
-resolved = re.search(
-    r"(?i:failed to resolve) ([A-Z][A-Z0-9_]{0,63}) \((?i:op exit) ([0-9]{1,3})\)",
-    line, re.ASCII,
-)
-exit_code = re.search(r"op exit ([0-9]{1,3})(?![0-9])", line, re.IGNORECASE | re.ASCII)
-if resolved:
-    print(f"credential lookup failed for {resolved[1]} (op exit {resolved[2]})")
-elif exit_code:
-    print(f"credential lookup failed (op exit {exit_code[1]})")
-else:
-    labels = (
-        (r"failed to resolve|op exit", "credential lookup failed"),
-        (r"not logged in", "CLI not logged in"),
-        (r"auth-route resolver failed", "auth route resolver failed"),
-        (r"op-fetch not on path", "op-fetch not on PATH"),
-        (r"requires.*auth_mode", "auth mode mismatch"),
-        (r"command not found", "command not found"),
-        (r"no such file or directory", "file not found"),
-    )
-    for pattern, label in labels:
-        if re.search(pattern, line, re.IGNORECASE | re.ASCII):
-            print(label)
-            break
-    else:
-        print("CLI usage error")
-'
-}
-
 # Call inside the controller action's subshell so the override ends with it.
 pc_use_operator_hooks() {
   local hooks config_index="${GIT_CONFIG_COUNT:-0}"
@@ -1017,7 +983,7 @@ pc_referee_collect() (
        log_size="$(wc -c < "$log_path" 2>/dev/null | tr -d '[:space:]')" &&
        [[ "$log_size" =~ ^[0-9]+$ ]] && (( log_size > 0 && log_size <= 512 )) &&
        matched="$(LC_ALL=C dispatch_configuration_fault_line "$log_path" 512)" &&
-       label="$(printf '%s' "$matched" | pc_referee_fault_label)"; then
+       label="$(printf '%s' "$matched" | dispatch_configuration_fault_label)"; then
       reason="$reason: $label"
     fi
     referee_exit="$(jq -nc --argjson round "$round" --arg reason "$reason" '{round:$round,reason:$reason}')" || return 1

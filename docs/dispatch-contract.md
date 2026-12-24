@@ -703,8 +703,8 @@ and nothing else overwrites a pre-existing reason on subsequent ticks:
 - `dispatch-configuration-fault`: a spawn failed before the agent ran for a
   reason no retry can fix (a missing credential, an unknown flag); the stage
   is marked `stalled` with `stall_marker: dispatch_configuration_fault:<role>`,
-  and `halt_reason` carries the offending log line after the category when one
-  is known.
+  and `halt_reason` carries a fixed label after the category when the instant
+  fault check matches the worker or verifier log.
 
 `dirty-working-tree` is retired as of the worktree-per-run backport (see
 below): dispatch happens in an ephemeral sibling worktree, never
@@ -718,8 +718,8 @@ clears it at the start of the next run window regardless of reason (see
 `halt_reasons` (`schemas/budget.json`) is the array beside it that lists
 every cap that was over at the same check, so a tick breach is not hidden
 behind a token breach. For a halt that is not a cap, it holds the bare
-category alone, for example `dispatch-configuration-fault` without the log
-line `halt_reason` carries. Both fields are cleared together.
+category alone, for example `dispatch-configuration-fault` when `halt_reason`
+also carries a fault label. Both fields are cleared together.
 
 `budget_check_caps` distinguishes "real cap hit this tick" (return code
 1; one of the first four strings is selected via the
