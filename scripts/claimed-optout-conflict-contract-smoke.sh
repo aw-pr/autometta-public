@@ -14,6 +14,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 mkdir -p "$HOME" "$AUTOMETTA_HOME" "$XDG_CONFIG_HOME"
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/455-claimed-optout-conflict.md
 python3 -I - "$root" "$scratch" "${@:-all}" <<'PY'
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -159,6 +160,16 @@ def scope():
             [(smoke, owner, "agent-sdk permitted")])
 
 
+def union():
+    """One card may carry both lines. A conflict on either is found, and a claim on either lifts one."""
+    both = lambda paths, scope: card(f"README.md, {paths}\n- **Scope:** {scope}")
+    refused("union: a conflict on each line",
+            {smoke: NONE, other: NONE, owner: names(smoke, PROSE), second: names(other, "to follow"), ours: both(smoke, other)},
+            [(smoke, owner, "agent-sdk permitted"), (other, second, "to follow")])
+    accepted("union: the card on the Scope line", {smoke: NONE, owner: names(smoke, PROSE), ours: both(smoke, owner)})
+    accepted("union: the smoke on the Scope line", {smoke: NONE, owner: names(smoke, PROSE), ours: both(owner, smoke)})
+
+
 def every():
     """Every conflict is named at once: two smokes, one of them with two cards, one card in another directory."""
     far = "docs/stages/07-far.md"
@@ -193,17 +204,26 @@ def quiet():
 
 
 def in_flight():
-    """The check a worker and a verifier run does not judge claims."""
-    fresh({smoke: NONE, owner: names(smoke, PROSE), ours: card(f"README.md, {smoke}")})
+    """The verbs a seat and a commit use do not judge claims, though this card's claims conflict."""
+    oracle, block = "scripts/oracle-smoke.sh", "echo frozen"
+    digest = "sha256:" + hashlib.sha256(block.encode()).hexdigest()
+    fresh({smoke: NONE, owner: names(smoke, PROSE), ours: card(f"README.md, {smoke}, {other}"), other: NONE,
+           "stage-cards/42-oracle.md": names(oracle, f"`{digest}`"),
+           oracle: f"#!/usr/bin/env bash\n# {tag}-BEGIN card=stage-cards/42-oracle.md\n{block}\n# {tag}-END\n"})
     base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    with open("README.md", "a") as handle:
-        handle.write("changed\n")
-    done = subprocess.run(["bash", str(gate), "--verify-card", ours, "--base", base], capture_output=True, text=True)
-    if done.returncode or "contradicts" in done.stdout + done.stderr:
-        fail("in_flight", f"exit {done.returncode}: {(done.stdout + done.stderr).strip()!r}")
+    # Two candidates the change gate accepts: the claimed smoke without a conflict, and the claiming card itself.
+    for path in (other, ours):
+        with open(path, "a") as handle:
+            handle.write("# touched\n")
+    git("add", "-A")
+    for args, want in ((["--verify-card", ours, "--base", base], None), (["--worktree"], ""), ([], ""),
+                       (["print", oracle], digest + "\n")):
+        done = subprocess.run(["bash", str(gate), *args], capture_output=True, text=True)
+        if done.returncode or "contradicts" in done.stdout + done.stderr or want is not None and (done.stdout, done.stderr) != (want, ""):
+            fail(f"in_flight: {args[0] if args else 'staged'}", f"exit {done.returncode}: {(done.stdout + done.stderr).strip()!r}")
 
 
-cases = {entry.__name__: entry for entry in (conflict, scope, every, amended, quiet, in_flight)}
+cases = {entry.__name__: entry for entry in (conflict, scope, union, every, amended, quiet, in_flight)}
 chosen = list(cases) if sys.argv[3:] == ["all"] else sys.argv[3:]
 for name in chosen:
     if name not in cases:
