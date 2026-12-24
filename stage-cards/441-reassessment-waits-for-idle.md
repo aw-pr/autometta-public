@@ -143,7 +143,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 - **Test file:** `scripts/reassessment-waits-for-idle-contract-smoke.sh`
 - **Assertions digest:** `sha256:1b58f6ac13d31e05fae2f482785acbc68cdd44caa2f2bf076b99744c9cb64c7f`
-- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, and on `dev` at `f1d69763`, which has 442 but not 439 or 440. First failing assertion: `waits: a ready repair could not be left waiting`. All ten cases are red there. They pass on a disposable stand-in. 29 altered stand-ins each turned their named case red. The stand-in passes in the sandbox too, and with the stand-ins of 439 and 440 beside it. Neighbouring smokes are compared between base and stand-in before queueing. Logs are author scratch, not committed.
+- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, and on `dev` at `f1d69763`, which has 442 but not 439 or 440. First failing assertion: `waits: a ready repair could not be left waiting`. All ten cases are red there. They pass on a disposable stand-in. 29 altered stand-ins each turned their named case red. The stand-in passes in the sandbox too, and with the stand-ins of 439 and 440 beside it. Twenty of the neighbours exited 0 on base and stand-in at `f1d69763`. The other Checks were compared with an earlier form of the stand-in, on `3230d68d` or `5c2197ab`, and exited 0 there. Logs are author scratch, not committed.
 - **Residual risk:** The agents are stand-ins, and except in `no_new_tail` the other stage is ended by retiring it in the state file, not by landing it. While a repair waits, no pipeline tail or stacked card overlaps the running stage, for at most the request's own deadline. A chat that ends without releasing its claim leaves the request to be armed or to expire.
 - **Preparation receipt:** Harness card. Seats checked, the readers of the repair claim and both callers that start a tail closed over, base red and stand-in green recorded. Usage recorded by the parent.
 
@@ -161,8 +161,8 @@ Neighbouring tests left out of Checks, because they never leave a request waitin
 ## Budget
 
 - **Preparation allowance:** Measured separately by the parent.
-- **Worker wall-clock:** 120 minutes
-- **Verifier wall-clock:** 90 minutes
+- **Worker wall-clock:** 180 minutes
+- **Verifier wall-clock:** 120 minutes
 - **Spend basis:** 8M cache-inclusive tokens per worker/verifier pair, for one verb option, one record and one step of the tick, with slow whole-fire Checks. Initial attempt plus at most nine diagnosed repairs within existing caps.
 
 ## Dispatch envelope
