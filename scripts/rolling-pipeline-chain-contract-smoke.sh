@@ -499,8 +499,8 @@ case_guard_after_fault() {
   tick
   no_start 03-c "criterion 5 (after a fault)"
   [[ "$(top .current_stage)" != 03-c ]] || die "criterion 5 (after a fault): current_stage moved to 03-c"
-  [[ "$(held_lines 03-c 02-b)" == 2 ]] \
-    || die "criterion 5 (after a fault): want one line per held fire naming 03-c behind pipeline tail 02-b (2 fires), found $(held_lines 03-c 02-b)"
+  [[ "$(top .current_stage)" == 02-b ]] \
+    || die "criterion 5 (after a fault): the stopped head did not hand over to 02-b (current stage '$(top .current_stage)')"
   assert_peak
 }
 

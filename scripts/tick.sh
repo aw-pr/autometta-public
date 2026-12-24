@@ -1036,6 +1036,7 @@ handle_missing_completion_dispatch_fault() {
   fi
 
   halt_dispatch_configuration_fault "$repo_root" "$stage_id" "$role"
+  pipeline_after_member_failure "$repo_root/state/state.yaml" "$stage_id"
   if [[ "$role" == "verifier" ]]; then
     log "stage ${stage_id} dispatch fault: verifier artefact is missing while the run worktree state symlink is invalid; reserved attempt returned (dispatch-configuration-fault)"
   else
@@ -1055,6 +1056,7 @@ guard_run_worktree_state_before_dispatch() {
     return 0
   fi
   halt_dispatch_configuration_fault "$repo_root" "$stage_id" "$role" false
+  pipeline_after_member_failure "$repo_root/state/state.yaml" "$stage_id"
   log "stage ${stage_id} dispatch fault: ${role} not started because the run worktree state symlink is invalid; no attempt reserved (dispatch-configuration-fault)"
   return 1
 }
