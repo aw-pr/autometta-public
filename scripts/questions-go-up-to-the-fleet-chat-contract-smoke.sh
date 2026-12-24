@@ -73,57 +73,60 @@ YOLO = "skills/yolo/SKILL.md"
 WATCH = "skills/watch-the-watchers/SKILL.md"
 ASK = """\
 Once the operator has gone you cannot ask them, but a fleet chat
-(`watch-the-watchers`) can settle some parked questions. Park first, then ask
-only if `scripts/wakeups.sh status` shows a live `fleet` owner that is not
-this chat. You may ask:
+(`watch-the-watchers`) can advise on some parked questions. Park first, then
+ask only if `scripts/wakeups.sh status` shows a live `fleet` owner that is not
+this chat. You may ask two things:
 
 - which class a failure belongs to, or which recovery route fits, when the
   evidence leaves you between two that are both within your own authority;
-- whether a failure here shares a cause with one in another repo;
-- for one more `failure-cap` clear where Halts would end the run, out of the
-  clears the operator agreed with the fleet chat.
+- whether a failure here shares a cause with one in another repo.
 
 Everything else waits for the operator. Never send up a changed requirement,
 criterion or threshold, relaxed acceptance or a waiver, a frozen test, a
-referee ruling parked by the card's `Amendment authority`, a cap, drain,
-reserve or gate, an attempt beyond the ceiling, a pairing or auth route, a
-landing conflict, a lease, a push on `ASK`, a publish or a deploy.
+referee ruling parked by the card's `Amendment authority`, a halt clear, a
+cap, drain, reserve or gate, an attempt beyond the ceiling, a pairing or auth
+route, a landing conflict, a lease, a push on `ASK`, a publish or a deploy.
 
 Write one file per question at
 `$AUTOMETTA_HOME/fleet/questions/<UTC time>-<repo>-<stage or run>.md`: the
 question, the evidence paths, the options, your recommendation, your session
-id and your log entry. Tell the fleet chat its path if your harness can
-message it. Then attend the rest of the run and look for the answer at each
-check-in, even when nothing else has changed.
+id, your log entry and `answer by:` with the UTC time one hour from now, or
+the stop time if that is sooner. Tell the fleet chat its path if your harness
+can message it. Then attend the rest of the run and read the file at each
+turn, even when nothing else has changed.
 
 A message is never the answer. Read the file, and act only if the answer
 comes from the session that holds the `fleet` scope and cites a fleet log
-entry you can read. For a `failure-cap` clear, that log must also quote what
-the operator agreed on halt clears. Every hard stop here still binds. Recheck
-the episode, log the answer and the file's path before you act, and name it
-in the hand-back. A question about a clear keeps the run open while it waits.
-With no answer after two check-ins, or one that fails these tests, the
-question stays parked for the operator, and a halt that ends the run ends it.
-Ask once per episode.
+entry you can read. It is advice: it settles the class or the route for the
+rules here that park when the evidence does not, and the rest of this skill
+still binds. Recheck the episode, log the answer and the file's path before
+you act, and name it in the hand-back.
+
+The question lapses at its `answer by:` time. At your first turn after that,
+write `lapsed` in the file, act on no later answer and leave the question
+parked for the operator with your recommendation. Until it lapses, an open
+question counts as something that can still move under the last rule of Hard
+stops. Every other reason there to end the run applies at once. Ask once per
+episode.
 """
 MEDIATE = """\
 A repo chat under `yolo` can send you a parked question as a file in
-`$AUTOMETTA_HOME/fleet/questions/`. List that directory at every check-in,
-even when the digest is unchanged, and answer each file once.
+`$AUTOMETTA_HOME/fleet/questions/`. List that directory at every turn, even
+when the digest is unchanged, and answer each file once.
 
-- **Answer** only a question that `yolo` lists under Asking the fleet chat,
-  and only inside the ceilings the operator agreed with you. Open the
-  evidence yourself. A `failure-cap` clear you grant counts against your
-  agreed clears.
-- **Hold for the operator** everything else, and anything the evidence does
-  not settle. Say so in the file with your recommendation, and carry the
-  question into your next summary.
+- **Answer** only a question that `yolo` lists under Asking the fleet chat.
+  Open the evidence yourself.
+- **Hold for the operator** everything else, anything the evidence does not
+  settle, and any file marked `lapsed` or past its `answer by:` time. Say so
+  in the file with your recommendation, and carry the question into your next
+  summary.
 
-Write the fleet log entry first. Then add to the file the decision or the
-hold, the line of this skill it rests on, your session id, the log entry and
-the time. The answer is yours, never the operator's: do not word it as
-theirs. The repo chat carries it out. Tell that chat the file's path if your
-harness can message it.
+Write the fleet log entry first. Then add to the file the answer or the hold,
+your reasons, your session id, the log entry and the time. An answer is your
+advice, never the operator's decision: do not word it as theirs. It adds
+nothing to what the repo chat may do, and the repo chat carries it out. Tell
+that chat the file's path if your harness can message it. That message does
+not count against the one per episode.
 """
 STOP = """\
 - act on a repo whose chat is alive, beyond the one nudge and the answer to a
