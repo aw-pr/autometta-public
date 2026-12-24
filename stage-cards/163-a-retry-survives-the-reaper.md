@@ -89,3 +89,13 @@ Write `state/envelopes/163-a-retry-survives-the-reaper.json` using `schemas/enve
 ## Family-specific notes
 
 None
+
+## Retired contract test, 23 December 2026
+
+Card 163 was never built. The operator approved retirement on 23 December 2026: "yes to 428 and take your reconmednations". Card 435 deleted its frozen test, `scripts/retry-after-reap-smoke.sh`.
+
+Card `408-automatic-retry-after-reap` and its test, `scripts/automatic-retry-after-reap-contract-smoke.sh`, took over the retry of a reaped attempt. Card `360-killed-and-refused-roles-are-accounted` and its test, `scripts/killed-and-refused-roles-are-accounted-contract-smoke.sh`, took over the kill record and the hold without automatic retry after a heartbeat spend kill (a token outlier or a Codex run past its weekly run cap). A worker ended for another reason can still be retried.
+
+The escalation naming the kill reason and the requeue removing the kill record have no replacement. Card 360 matches the record's PID, role and time against the dispatch, so an old record does no harm.
+
+The Test file and digest above describe the test as it was written.
