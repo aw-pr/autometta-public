@@ -97,7 +97,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/fix-round-ceiling-contract-smoke.sh`
-- **Assertions digest:** `sha256:54a824c02e74acab1918a99305dd6328bf79eb6e69e2c0fc068ebd19ba3f503e`
+- **Assertions digest:** `sha256:5fa1de6c6ba5879f9b6feff227b4cc5fc59b78c0b636715487d253047c3d4985`
 - **Oracle proof:** Base `584e397` returned exit 1. The default settings returned 10 rounds on attempt 1 of 10, where the effective ceiling is 9.
 
 **Supplement to the baseline.** The later authorised card 200 and 200a amendments are also red on the old implementation. a-own-limit admits a fixer at 10 of 10, k-readers loses the cumulative round, and c-cap accepts the exhausted round. All three pass against the isolated effective-ceiling and cumulative-requeue reference.
@@ -154,3 +154,16 @@ The fixture now starts from the attempt two commit and requires fixed collection
 Card 364 (P-20261222-b0ee, approved by the operator on 22 December 2026, "Approve non-policy, report after") refuses a requeue that would delete unpinned work. The `requeue_and_rounds` case now passes `--discard` alongside `--keep-budget` to requeue over unpinned work. It still proves that a requeue keeps `fixer_round` and clears the live fixer fields.
 
 Digest before `sha256:d3d4be60a1c6bcaf8bd6ca89e0d03c15bd4a35c07afc793c89a1b7c22e6687c5`. Digest after `sha256:54a824c02e74acab1918a99305dd6328bf79eb6e69e2c0fc068ebd19ba3f503e`.
+
+### Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). In `scripts/fix-round-ceiling-contract-smoke.sh`, the following assertions now print a distinct FAIL line and exit 1 when false. Bash 3.2 ignores the failure of bare tests under `set -e` in these positions.
+
+- `[[ "$(field '.referee_pid // "none"')" == none && "$(count_event referee_started)" == 0 ]]`
+- `[[ "$(field .fixer_round)" == 3 && "$(yq -o=json ' .stages[0]' "$yaml" | jq '[.fixer_pid,.fix_loop,.reassessment] | all(. == null)')" == true ]]`
+- `[[ "$(yq -r '.stages[0].status' "$yaml")" == in_progress ]]`
+- `[[ "$ran" == true ]]`
+
+The conditions and expected values are unchanged.
+
+Digest before `sha256:54a824c02e74acab1918a99305dd6328bf79eb6e69e2c0fc068ebd19ba3f503e`. Digest after `sha256:5fa1de6c6ba5879f9b6feff227b4cc5fc59b78c0b636715487d253047c3d4985`.

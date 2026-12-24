@@ -163,6 +163,7 @@ PY
 }
 # Cards 161, 194 and 228 froze the old behaviour in one call each. Each digest pinned
 # here is the owner's block with `--discard` added there and nothing else changed.
+# Card 436 later let four of card 228's assertions fail, which moved its second digest.
 owner() {
   local smoke="$root/scripts/$1" card="$root/stage-cards/$2" where="$3" before="$4" after="$5" printed declared note want
   local gate="$root/scripts/check-contract-test-gate.sh"
@@ -185,7 +186,7 @@ case_owners() {
     sha256:946d0e9c50e79e63a4cb9ed84136f17dc566738b58ef45b47ce1d7f23b8c8a8e
   owner fix-round-ceiling-contract-smoke.sh 228-fix-round-ceiling.md requeue_and_rounds \
     sha256:d3d4be60a1c6bcaf8bd6ca89e0d03c15bd4a35c07afc793c89a1b7c22e6687c5 \
-    sha256:54a824c02e74acab1918a99305dd6328bf79eb6e69e2c0fc068ebd19ba3f503e
+    sha256:5fa1de6c6ba5879f9b6feff227b4cc5fc59b78c0b636715487d253047c3d4985
 }
 
 # Controls: a requeue with nothing to lose still goes through.

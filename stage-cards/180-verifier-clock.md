@@ -54,7 +54,7 @@ Preserve existing frozen tests, accepted digests, unrelated work and existing su
 ## Contract test
 
 - **Test file:** `scripts/verifier-clock-contract-smoke.sh`
-- **Assertions digest:** `sha256:eb95160b1fdcd2ae6e561bfaf42bc6a52a758faee0b63d0568df9979964285b8`
+- **Assertions digest:** `sha256:4e22de885cbd48567ff235456b8154c4ae7a862b3bab961f1227fe2e8e75331e`
 - **Oracle proof:** On base e4227b2, no harness clock in stage state at the real intake boundary. A disposable reference passed the full frozen fixture. The first attempt owes a full positive run through the production entry point as well as the separate regression and independent evidence specified above.
 
 ## Budget
@@ -89,3 +89,13 @@ In stamp_verifier_completion use the current dispatch identity to decide whether
 Extend the non-frozen clock smoke to consume an observed and cited report, replace its bytes at identical path and ran_at, and consume the replacement again in the same dispatch. Assert exact equality of the entire first receipt and timestamp across both subsequent consumes. Confirm the replacement finding stays listed before and after reconsumption until handled under the matching/fallback rules. Assert the digest still belongs to the original bytes. Then start a new dispatch and confirm the new receipt legitimately names its own report. Use recorded values and explicit citation times so a fast or slow machine cannot mask the failure.
 
 Both seats reproduce the failing case on the restored files and run the original acceptance and nearby regressions after repair. Use independent observations through the production entry points for replay, replacement, mismatch, missing digest, fresh attempt and orphan PASS/FAIL. The verifier may embed the reproducible commands and observed outputs directly in its verdict. The orchestration chat archives that original artefact and its evidence in the attempt UAT directory. This assigns the file copy to the permitted seat and preserves independent evidence.
+
+## Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). In `scripts/verifier-clock-contract-smoke.sh`, the following assertions now print a distinct FAIL line and exit 1 when false. Bash 3.2 ignores the failure of bare tests under `set -e` in these positions.
+
+- `[[ "$(stamp)" == "$first" ]]`
+
+The conditions and expected values are unchanged.
+
+Digest before `sha256:eb95160b1fdcd2ae6e561bfaf42bc6a52a758faee0b63d0568df9979964285b8`. Digest after `sha256:4e22de885cbd48567ff235456b8154c4ae7a862b3bab961f1227fe2e8e75331e`.

@@ -17,8 +17,8 @@ for path in "$tmp/repo" ./repo other/../repo ./alias; do
   report "$path" | jq -e '. == {cap:1000,spent:120,headroom:880,card_shortfall:0,batch_shortfall:0,with_retry_shortfall:70}' >/dev/null || { echo "FAIL: cap or shortfall for $path" >&2; exit 1; }
 done
 report ./other | jq -e '.cap == 300 and .spent == 120 and .headroom == 180 and .with_retry_shortfall == 770' >/dev/null
-[[ "$(cksum "$drain" */state/budget.json)" == "$before" ]]
+[[ "$(cksum "$drain" */state/budget.json)" == "$before" ]] || { echo "FAIL: 181: reading the headroom changed the drain or a budget file" >&2; exit 1; }
 if report ./absent >/dev/null 2>&1; then echo 'FAIL: missing repo reported ready' >&2; exit 1; fi
-[[ ! -e ./absent ]]
+[[ ! -e ./absent ]] || { echo "FAIL: 181: asking about a missing repo created it" >&2; exit 1; }
 # AUTOMETTA-CONTRACT-END
 echo 'PASS: scoped headroom by repo path'

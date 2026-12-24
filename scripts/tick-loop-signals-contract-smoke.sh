@@ -30,9 +30,9 @@ admission_case() (
   esac
   fire
   if [[ "$kind" == opens ]]; then
-    [[ "$(loop_phase)" == open && "$(field .fix_loop_admission)" == null ]]
+    [[ "$(loop_phase)" == open && "$(field .fix_loop_admission)" == null ]] || { echo "FAIL: 229: opens: no open loop, or a refusal was recorded" >&2; exit 1; }
     drive 20
-    [[ "$(field .status)" == completed && "$(field .fix_loop_admission)" == null ]]
+    [[ "$(field .status)" == completed && "$(field .fix_loop_admission)" == null ]] || { echo "FAIL: 229: opens: the stage did not complete, or a refusal was recorded" >&2; exit 1; }
     exit
   fi
   local record id detail
@@ -41,7 +41,7 @@ admission_case() (
     .rule==$rule and .unclassified==$ids and (.detail|type=="string" and length<=240 and (contains("\n")|not))
     and (.decided_at|test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' <<<"$record" >/dev/null ||
     die "FAIL: 229: $kind: expected $expected and $ids, observed $record"
-  [[ "$(failures)" == 1 && "$(escalations)" == 1 && "$(count_event fix_loop_opened)" == 0 ]]
+  [[ "$(failures)" == 1 && "$(escalations)" == 1 && "$(count_event fix_loop_opened)" == 0 ]] || { echo "FAIL: 229: $kind: want one failure, one escalation and no opened loop" >&2; exit 1; }
   detail="$(jq -r .detail <<<"$record")"
   id="$("$root/scripts/escalations.sh" list)"
   "$root/scripts/escalations.sh" show "$id" >"$case_dir/episode.before"
@@ -49,10 +49,10 @@ admission_case() (
   case "$kind" in
     unclassified) grep -Fq 'Unclassified criteria: 7, 9.' "$case_dir/episode.before" ;;
     mixed) grep -Fq 'Unclassified criteria: 5.' "$case_dir/episode.before" ;;
-    settings) [[ "$detail" == *'invalid Loop allowance'* ]] ;;
+    settings) [[ "$detail" == *'invalid Loop allowance'* ]] || { echo "FAIL: 229: settings: the recorded detail does not name the invalid Loop allowance" >&2; exit 1; } ;;
   esac
   fire
-  [[ "$(escalations)" == 1 && "$(failures)" == 1 && "$(yq -o=json '.stages[0].fix_loop_admission' "$yaml")" == "$record" ]]
+  [[ "$(escalations)" == 1 && "$(failures)" == 1 && "$(yq -o=json '.stages[0].fix_loop_admission' "$yaml")" == "$record" ]] || { echo "FAIL: 229: $kind: a second fire changed the counts or the record" >&2; exit 1; }
   "$root/scripts/escalations.sh" show "$id" >"$case_dir/episode.after"
   cmp "$case_dir/episode.before" "$case_dir/episode.after"
 )
@@ -78,12 +78,12 @@ stack_case() (
     [[ "$(verifier_starts 03-tail)" == 0 ]]; exit
   fi
   if [[ "$kind" == budget || "$kind" == hold ]]; then
-    [[ "$(verifier_starts 03-tail)" == 0 && "$(st 03-tail .status)" == in_progress ]]
+    [[ "$(verifier_starts 03-tail)" == 0 && "$(st 03-tail .status)" == in_progress ]] || { echo "FAIL: 229: $kind: the tail's verifier started, or the tail left in_progress" >&2; exit 1; }
     if [[ "$kind" == hold ]]; then "$root/bin/autometta" release "$repo"; else budget_gate_dispatch() { return 0; }; fi
     fire
   fi
   [[ "$(verifier_starts 03-tail)" == 1 ]] || fail "FAIL: 229: $kind: no same-visit verifier"
-  [[ "$(st 03-tail .dispatch_base_tip)" == "$(dev_tip)" ]]
+  [[ "$(st 03-tail .dispatch_base_tip)" == "$(dev_tip)" ]] || { echo "FAIL: 229: $kind: the tail does not record dev's tip as its dispatch base" >&2; exit 1; }
   fire
   [[ "$(verifier_starts 03-tail)" == 1 ]]
 )

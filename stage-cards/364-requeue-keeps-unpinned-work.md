@@ -106,7 +106,7 @@ The worker and the verifier run all eight Checks from the checkout root. Named c
 ## Contract test
 
 - **Test file:** `scripts/requeue-keeps-unpinned-work-contract-smoke.sh`
-- **Assertions digest:** `sha256:a965abab4b8d64dc0534e24915839228cc2e4910c5f8d5c386f0c116fffd84e6`
+- **Assertions digest:** `sha256:9d3c050185a243cbd50a35acb0e2a6e7d4eda5d7f69d4f0b63a7ecd1de320e45`
 - **Oracle proof:** At `6d9fa90d`, Check 1 exits 1. First failure, `tracked: requeue exited 0, not 5, over unpinned work`. `staged`, `untracked`, `after_pin`, `commits`, `stacked_ref`, `other_head` and `unwalkable` fail the same way, `unreadable` exits 128 with no message, `discard` lists nothing, `guidance` finds no such passage and `owners` finds case (m) not amended. The other seven cases are controls and pass on the base. All 19 pass on a disposable stand-in. Thirty altered stand-ins each turned their named case red, covering every row of the table, both flags, each ref the requeue deletes, each control and each amendment.
 - **Residual risk:** `retry-after-reap-smoke.sh` and `budget-fail-closed-smoke.sh` stop early on the base, so their later requeue calls were read, not run. A file git cannot stage stays in the worktree after `preserve`, so the tick's one automatic retry of that stage is refused, and logged, on each fire until somebody acts. Before, the file was deleted. A run worktree whose `state` is a real directory is not detected.
 - **Preparation receipt:** Harness card. Seats checked, claims closed over every caller of the script, base red and stand-in green recorded, existing smokes compared between base and stand-in. Usage recorded by the parent.
@@ -129,3 +129,9 @@ Record revision, command, exit and the printed result line for each Check. The v
 ## Family-specific notes
 
 Use Bash, Git, jq, yq and Python 3. Subscribers and homes are disposable. No network or live credentials.
+
+### Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). The operator also approved this follow-up on 23 December 2026 with "Take your recondations on those two approved." In `scripts/requeue-keeps-unpinned-work-contract-smoke.sh`, the second digest pinned by `owners` for card 228 moves from `sha256:54a824c02e74acab1918a99305dd6328bf79eb6e69e2c0fc068ebd19ba3f503e` to `sha256:5fa1de6c6ba5879f9b6feff227b4cc5fc59b78c0b636715487d253047c3d4985`, following card 436's four assertion repairs. The comment records that amendment. The `owners` case still proves that card 228's requeue test has the recorded amendments and digest, along with the recorded amendments and digests of cards 161 and 194.
+
+Digest before `sha256:a965abab4b8d64dc0534e24915839228cc2e4910c5f8d5c386f0c116fffd84e6`. Digest after `sha256:9d3c050185a243cbd50a35acb0e2a6e7d4eda5d7f69d4f0b63a7ecd1de320e45`.

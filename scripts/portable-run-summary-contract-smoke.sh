@@ -53,12 +53,12 @@ jq -e --arg sha "$sha" --arg run "$run" '
 printf '{"ts":"2026-11-22T08:19:30Z","stage_id":"01-good","role":"verifier","result":"fail","usage_status":"unknown","total_tokens":0}\n' >>"$repo/state/cost-log.jsonl"
 "$tool" "$repo" "$run" halted | jq -e '.outcome=="halted" and .stages[0].total_tokens==null and .stages[0].worker_attempts==2' >/dev/null
 if "$tool" "$repo" run-20261120-000000 finished >"$tmp/missing" 2>/dev/null; then exit 1; fi
-[[ ! -s "$tmp/missing" && ! -e "$repo/runs" ]]
+[[ ! -s "$tmp/missing" && ! -e "$repo/runs" ]] || { echo "FAIL: 182: an unknown run printed a summary or created runs/" >&2; exit 1; }
 if "$tool" "$repo" "$run" running >"$tmp/invalid" 2>/dev/null; then exit 1; fi
-[[ ! -s "$tmp/invalid" ]]
+[[ ! -s "$tmp/invalid" ]] || { echo "FAIL: 182: an invalid outcome printed a summary" >&2; exit 1; }
 # Compare the original inputs after reversing only the fixture's own append.
 sed '$d' "$repo/state/cost-log.jsonl" >"$tmp/original-ledger"
 cat "$tmp/original-ledger" >"$repo/state/cost-log.jsonl"
-[[ "$(cksum "$repo"/state/{state.yaml,budget.json,cost-log.jsonl} "$repo"/state/verifiers/01-good.json)" == "$before" ]]
+[[ "$(cksum "$repo"/state/{state.yaml,budget.json,cost-log.jsonl} "$repo"/state/verifiers/01-good.json)" == "$before" ]] || { echo "FAIL: 182: writing a summary changed one of its inputs" >&2; exit 1; }
 # AUTOMETTA-CONTRACT-END
 echo 'PASS: portable run summary'

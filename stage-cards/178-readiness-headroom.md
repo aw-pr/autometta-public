@@ -65,7 +65,7 @@ The cap regression passed with its own disposable legacy controller home. Run it
 ## Contract test
 
 - **Test file:** `scripts/readiness-headroom-contract-smoke.sh`
-- **Assertions digest:** `sha256:cd5c2ecf8d5b5d197d21d98f357e478413a1568bd43ab95f03ce77c8458b9519`
+- **Assertions digest:** `sha256:be2d6c9afe7ba26fe2365a92035db18393d81e20c0e95a34e48ce2893bd3a0c6`
 - **Oracle proof:** Base `d93e651` is red. There is no readiness report entry point on the base. The fixture directs a future implementation through a shortfall, an active scoped drain, an expired drain and missing spend. Base cannot provide the readiness report. A temporary arithmetic reference and two fixture skill references passed the complete frozen fixture with the hand-computed expected amounts. The acceptance check must still pass through the shipped entry point and actual guides.
 
 ## Out of scope
@@ -85,3 +85,13 @@ Write the worker evidence to `state/envelopes/178-readiness-headroom.json`. The 
 ## Family-specific notes
 
 Run offline fixtures locally. A missing or skipped required result prevents acceptance.
+
+## Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). In `scripts/readiness-headroom-contract-smoke.sh`, the following assertions now print a distinct FAIL line and exit 1 when false. Bash 3.2 ignores the failure of bare tests under `set -e` in these positions.
+
+- `[[ "$(cksum < "$budget")" == "$unchanged" ]]`
+
+The conditions and expected values are unchanged.
+
+Digest before `sha256:cd5c2ecf8d5b5d197d21d98f357e478413a1568bd43ab95f03ce77c8458b9519`. Digest after `sha256:be2d6c9afe7ba26fe2365a92035db18393d81e20c0e95a34e48ce2893bd3a0c6`.

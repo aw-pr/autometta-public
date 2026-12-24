@@ -44,9 +44,9 @@ write_transcript "$errors_only" errors-only
 write_transcript "$errors_and_tool" with-tool
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/109-a-worker-retrying-a-dead-api-is-not-working.md
-[[ "$(claude_api_error_stall_count "$errors_only" 10 "$now_epoch")" == "6" ]]
-[[ "$(claude_api_error_stall_count "$errors_and_tool" 10 "$now_epoch")" == "0" ]]
-[[ "$(claude_api_error_stall_count "$missing" 10 "$now_epoch")" == "0" ]]
+[[ "$(claude_api_error_stall_count "$errors_only" 10 "$now_epoch")" == "6" ]] || { echo "FAIL: 109: a run of six trailing API errors is not counted as six" >&2; exit 1; }
+[[ "$(claude_api_error_stall_count "$errors_and_tool" 10 "$now_epoch")" == "0" ]] || { echo "FAIL: 109: a tool result after the errors does not reset the count to 0" >&2; exit 1; }
+[[ "$(claude_api_error_stall_count "$missing" 10 "$now_epoch")" == "0" ]] || { echo "FAIL: 109: a missing transcript is not counted as 0" >&2; exit 1; }
 
 marker="autometta-stall-kill-smoke-$$"
 bash -c 'marker="$1"; sleep 60 & child=$!; printf "%s\n" "$child" > "$2"; wait "$child"' \

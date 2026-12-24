@@ -53,7 +53,7 @@ Preserve existing frozen tests, accepted digests, unrelated work and existing su
 ## Contract test
 
 - **Test file:** `scripts/scoped-headroom-contract-smoke.sh`
-- **Assertions digest:** `sha256:0fde50ba7b6dedca16de13f23b389a2dd9d50dd909367b8339943c235a89ef9e`
+- **Assertions digest:** `sha256:caad2c18b0b310e4d85a122d522477bb3abfcce765f78ceba03cde3463667724`
 - **Oracle proof:** On base e4227b2, the absolute case passes and ./repo gets the wrong cap. A disposable reference passed the full frozen fixture. The first attempt owes a full positive run through the production entry point as well as the separate regression and independent evidence specified above.
 
 ## Budget
@@ -65,3 +65,14 @@ Preserve existing frozen tests, accepted digests, unrelated work and existing su
 ## Dispatch envelope
 
 Write the worker envelope under `state/envelopes/181-scoped-headroom.json`. Record the independent verdict under `state/verifiers/181-scoped-headroom.json`.
+
+## Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). In `scripts/scoped-headroom-contract-smoke.sh`, the following assertions now print a distinct FAIL line and exit 1 when false. Bash 3.2 ignores the failure of bare tests under `set -e` in these positions.
+
+- `[[ "$(cksum "$drain" */state/budget.json)" == "$before" ]]`
+- `[[ ! -e ./absent ]]`
+
+The conditions and expected values are unchanged.
+
+Digest before `sha256:0fde50ba7b6dedca16de13f23b389a2dd9d50dd909367b8339943c235a89ef9e`. Digest after `sha256:caad2c18b0b310e4d85a122d522477bb3abfcce765f78ceba03cde3463667724`.
