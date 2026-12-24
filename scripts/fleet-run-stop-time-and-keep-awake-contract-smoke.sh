@@ -47,19 +47,32 @@ def rule(heading, *patterns):
 
 
 def case_child_sets_the_stop_time():  # P-20261223-61c6
-    rule("Start the chats", r"carr(?:y|ied)[- ]forward|notes", r"stop time", r"already names", r"lease_until",
-         r"\b(?:not|differs?|missing|lacks?|other than)\b", r"--lease-until", r"own session", r"step 3")
+    rule("Start the chats", r"carr(?:y|ied)[- ]forward|notes", r"stop time", r"\bnames? (?:you|it|your session|its session)\b", r"lease_until",
+         r"\b(?:not|differs?|missing|lacks?|other than)\b", r"--lease-until", r"own session", r"step 3", r"repo slot", r"run slot", r"--run(?![-\w])")
 
 
 def case_left_alone_is_qualified():  # P-20261223-61c6
-    found = [unit for unit in rules(text()) if re.search(r"left alone|leaves? (?:it|that|the) (?:registration )?alone", unit)]
-    bare = [unit for unit in found if not ("lease_until" in unit and "stop time" in unit)]
+    bare = []
+    for unit in rules(text()):
+        hits = [part for part in re.split(r"(?<=[.!?:]) ", unit)
+                if re.search(r"left alone|leaves? (?:it|that|the) (?:registration )?alone", part)
+                and not re.search(r"another (?:live )?(?:chat|owner)", part)]
+        if hits and not ("lease_until" in unit and "stop time" in unit):
+            bare.append(unit)
     require(not bare, f"a registration is still left alone whatever its lease_until: {bare[:1]}")
 
 
 def case_watcher_reads_lease_back():  # P-20261223-61c6
     rule("Take the watch", r"stop time", r"\b(?:each|every)\b[^.]*\blease_until\b|\blease_until\b[^.]*\b(?:each|every)\b",
-         r"\blease_until\b[^.]*\b(?:equals?|matches|is)\b", r"\b(?:slot|owner|repo)\b")
+         r"\blease_until\b[^.]*\b(?:equals?|matches|is)\b", r"\battending\b[^.]*\bslots?\b|\bslots?\b[^.]*\battending\b",
+         r"\brepo slot\b[^.]*\brun slot\b|\brun slot\b[^.]*\brepo slot\b",
+         r"another (?:live )?(?:chat|owner)", r"left alone|leaves? (?:it|that|the)[^.]*alone|as it is|unchanged|need not match|not required to match")
+
+
+def case_mismatch_is_recovered():  # P-20261223-61c6
+    rule("Take the watch", r"\bkeep\b", r"\bexists\b", r"lease_until", r"\bsend\b|\bmessage\b", r"--lease-until", r"own session",
+         r"\boperator\b", r"attach|reconnect", r"read(?:s|ing)? (?:it |the slot |them )?back|read back",
+         r"before (?:they|the operator) leaves?")
 
 
 def case_keep_awake_end_is_read():  # P-20261223-4fed
