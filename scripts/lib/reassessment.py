@@ -305,11 +305,17 @@ def frozen_blocks(repo, revision, path):
     return blocks
 
 
-def check_deadline(decision):
+def check_deadline(decision, *, waiting=False):
     value = decision.get("dispatch_before")
+    if waiting:
+        require(isinstance(value, str) and value, "waiting requires dispatch_before")
     if value is not None:
         deadline = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-        require(deadline.tzinfo and dt.datetime.now(dt.timezone.utc) < deadline, "verifier dispatch deadline passed or lacks timezone")
+        now = dt.datetime.now(dt.timezone.utc)
+        require(deadline.tzinfo and now < deadline, "verifier dispatch deadline passed or lacks timezone")
+        if waiting:
+            require(deadline <= now + dt.timedelta(hours=24), "dispatch_before must be within 24 hours")
+        return deadline
 
 
 def check_referee_decision(repo, stage, card, state, row, decision, previous_card, current):
@@ -917,7 +923,13 @@ def main():
     loop_open = (row.get("fix_loop") or {}).get("state") == "open"
     active = [r for r in state["stages"] if r["status"] == "in_progress"]
     pair = state.get("pipeline_pair") or {}
-    if loop_open:
+    waiting = False
+    if mode == "when-idle":
+        require(not loop_open, "stage belongs to an open fix loop")
+        require(stage not in (pair.get("head"), pair.get("tail")), "stage belongs to the running pair")
+        waiting = bool(active or state.get("current_stage") or pair or
+                       any((r.get("fix_loop") or {}).get("state") == "open" for r in state["stages"]))
+    elif loop_open:
         from repair_activity import live_pid
 
         def on_head_snapshot(other):
@@ -937,9 +949,10 @@ def main():
             if (head.get("status") == "completed" and (head.get("integration") or {}).get("state") == "merged"
                     and head.get("commit")):
                 pair = {}
-    require(not active and not state.get("current_stage"), "repo already has active work")
-    require(not pair and
-            (row.get("integration") or {}).get("state") != "merged", "resolve the prior integration first")
+    if not waiting:
+        require(not active and not state.get("current_stage"), "repo already has active work")
+        require(not pair, "resolve the prior integration first")
+    require((row.get("integration") or {}).get("state") != "merged", "resolve the prior integration first")
     if row.get("lands_after"):
         head = next((s for s in state["stages"] if s["id"] == row["lands_after"]), {})
         require(head.get("status") == "completed" and (head.get("integration") or {}).get("state") == "merged"
@@ -997,6 +1010,8 @@ def main():
         return
     decision = contents(Path(args[0]))
     record = validate_decision(repo, stage, card, state, row, decision, binding, archive)
+    if waiting:
+        record["waiting"] = True
     if mode == "archive":
         archive_episode(repo, stage, card, envelope, archive, decision, binding, row, report)
         record["handoff_sha256"] = handoff_digest(archive)

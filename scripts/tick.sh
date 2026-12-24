@@ -6755,6 +6755,54 @@ refused_worker_resume() {
     grep -Fxq -- "No conversation found with session ID: $session" "$log_path"
 }
 
+reassessment_waiting() {
+  local request="$1/state/pending-reassessment.json"
+  [[ -f "$request" ]] && jq -e '(.deadline | type) == "number" and .deadline > now' "$request" >/dev/null
+}
+
+try_dispatch_tail() {
+  reassessment_waiting "$1" && return 0
+  stacked_try_dispatch_tail "$@" || pipeline_try_dispatch_tail "$@" || true
+}
+
+# The caller holds the repo lock. Return 0 to reserve this fire, 1 to
+# continue selection after a drop or when an expired request can wait.
+try_pending_reassessment() {
+  local repo="$1" yaml="$2" request="$1/state/pending-reassessment.json"
+  local stage diagnostic reason rc=0 busy
+  local pc_tick_repair=true
+  local -x AUTOMETTA_ACTOR=autometta-tick
+  busy="$(state_json "$yaml" | jq -r '(.current_stage // "") != "" or any(.stages[]; .status == "in_progress")')" || return 0
+  if [[ "$busy" == true ]]; then
+    reassessment_waiting "$repo"
+    return
+  fi
+  if budget_pause_active "$repo" || ! budget_check_caps "$repo"; then
+    return 0
+  fi
+  if ! declare -F pc_reassessment_locked >/dev/null; then
+    source "$script_dir/phat-controller.sh" --tick-repair-library
+  fi
+  stage="$(jq -er '.stage | strings' "$request")" || stage=""
+  if ! validate_stage_id "$stage"; then
+    stage=""
+    reason="invalid request stage"
+  else
+    diagnostic="$(pc_reassessment_locked reassess "$repo" "$stage" "$request" pending 2>&1)" || rc=$?
+    if (( rc == 0 || rc == 75 )); then
+      [[ -z "$diagnostic" ]] || printf '%s\n' "$diagnostic" >&2
+      return 0
+    fi
+    reason="$(printf '%s' "$diagnostic" | redact_stage_paths "$repo" "$stage" refusal)" || reason=""
+  fi
+  reason="stage ${stage:-unknown} pending reassessment dropped: ${reason:-reassessment exited $rc}"
+  log "$reason"
+  escalation_write "$repo" "$stage" controller-nonblocking "$reason" >/dev/null ||
+    log "could not escalate dropped reassessment for $stage"
+  rm -f "$request" || log "could not remove dropped reassessment for $stage"
+  return 1
+}
+
 # Dispatch at most one eligible pending stage. This is shared by the ordinary
 # empty-queue path and the terminal landing path: one fire may advance two
 # different stages, but never makes two transitions on the same stage.
@@ -6765,6 +6813,10 @@ dispatch_pending_stage_if_available() {
   PENDING_STAGE_FOUND=false
   [[ -z "$(fix_loop_stage "$state_yaml")" ]] || return 0
   [[ -z "$(stacked_active_dependant "$state_yaml")" ]] || return 0
+  if [[ -f "$repo_root/state/pending-reassessment.json" ]] &&
+     try_pending_reassessment "$repo_root" "$state_yaml"; then
+    return 0
+  fi
   # Selection steps over terminal stages and pending stages whose declared
   # gate is not met. Neither case is a state transition or a failure.
   base_branch="$(resolve_base_branch "$repo_root" "$manifest_path")"
@@ -7589,8 +7641,7 @@ _process_repo_locked() {
       # it before finishing further checks, so never account, land or reap
       # until the recorded writer pid is gone (run-lessons entry 17).
       if ! verifier_completion_ready "$repo_root/$artefact" "$verifier_pid"; then
-        stacked_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" ||
-          pipeline_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
+        try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path"
         log "verifier ${verifier_pid} for ${current_stage} wrote its artefact but is still running; deferring consumption"
         budget_increment_tick "$repo_root" "$start_tick_kind"
         commit_state_branch "$repo_root"
@@ -7877,8 +7928,7 @@ _process_repo_locked() {
             return 0
           fi
         fi
-        stacked_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" ||
-          pipeline_try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" || true
+        try_dispatch_tail "$repo_root" "$state_yaml" "$current_stage" "$manifest_path"
         log "verifier ${verifier_pid} for ${current_stage} still running, skipping verifier dispatch"
         budget_increment_tick "$repo_root" "$start_tick_kind"
         commit_state_branch "$repo_root"

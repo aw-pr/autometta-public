@@ -1435,8 +1435,38 @@ pc_reassessment() (
   return "$rc"
 )
 
+pc_reassessment_gate() (
+  local work="$1" card="$2" decision="$3" base
+  base="$(jq -er '.episode.dispatch_base' "$decision")" || return 3
+  cd "$work" || return 3
+  "$script_dir/check-contract-test-gate.sh" --verify-card "$card" --base "$base" >&2
+)
+
+pc_waiting_tree_check() (
+  local repo="$1" stage="$2" card="$3" decision="$4" original="$5" candidate="$6"
+  local work branch tip scratch
+  work="$(worktree_path_for_stage "$repo" "$stage")"
+  branch="$(run_branch_for_stage "$stage")"
+  if [[ -e "$work" || -L "$work" ]]; then
+    if reassessment_tree_matches "$repo" "$stage" "$candidate"; then
+      pc_reassessment_gate "$work" "$card" "$decision"
+      return
+    fi
+    reassessment_tree_matches "$repo" "$stage" "$original" || { log "run worktree has diverged"; return 3; }
+  elif git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+    tip="$(git -C "$repo" rev-parse "refs/heads/$branch")" || return 3
+    [[ "$tip" == "$candidate" || "$tip" == "$original" ]] || { log "run branch has diverged"; return 3; }
+  fi
+  # Check the candidate without restoring or advancing a waiting stage's checkout.
+  scratch="$(mktemp -d)" || return 3
+  trap 'rm -rf "$scratch"' EXIT
+  git clone --quiet --shared --no-checkout "$repo" "$scratch" &&
+    git -C "$scratch" checkout --quiet --detach "$candidate" &&
+    pc_reassessment_gate "$scratch" "$card" "$decision"
+)
+
 pc_reassessment_locked() (
-  local mode="$1" repo="$2" stage="$3" decision="${4:-}"
+  local mode="$1" repo="$2" stage="$3" decision="${4:-}" option="${5:-}"
   local yaml="$repo/state/state.yaml" work card envelope cap record candidate original head branch report journal
   validate_stage_id "$stage" || { log "invalid stage id"; return 2; }
   if [[ "$mode" == reassess ]]; then
@@ -1452,20 +1482,40 @@ pc_reassessment_locked() (
     python3 "$helper" plan "${inputs[@]}"
     return
   fi
-  python3 "$script_dir/lib/repair_activity.py" check-owner "$repo" "$stage" || return 3
-  local snapshot
+  local activity="$script_dir/lib/repair_activity.py" check=check snapshot
+  local pending="$repo/state/pending-reassessment.json"
   snapshot="$(mktemp)" || return 1
   trap 'rm -f "$snapshot"' EXIT
-  cp "$decision" "$snapshot" || return 1
+  if [[ "$option" == pending ]]; then
+    python3 "$activity" read-pending "$repo" "$stage" "$card" "$envelope" "$pending" >"$snapshot" || return 3
+  else
+    if [[ "$option" != --when-idle ]]; then
+      python3 "$activity" check-owner "$repo" "$stage" || return 3
+    fi
+    if ! cp "$decision" "$snapshot"; then
+      [[ "$option" == --when-idle ]] && return 3
+      return 1
+    fi
+    if [[ "$option" == --when-idle ]]; then
+      check=when-idle
+      python3 "$activity" check-wait "$repo" "$stage" "$card" "$envelope" "$snapshot" || return 3
+    fi
+  fi
   decision="$snapshot"
-  record="$(python3 "$helper" check "${inputs[@]}" "$decision")" || return 3
+  record="$(python3 "$helper" "$check" "${inputs[@]}" "$decision")" || return 3
+  candidate="$(jq -er '.candidate' <<<"$record")"
+  original="$(jq -er '.episode.preserved' "$decision")"
+  if [[ "$check" == when-idle ]] && jq -e '.waiting' <<<"$record" >/dev/null; then
+    pc_waiting_tree_check "$repo" "$stage" "$card" "$decision" "$original" "$candidate" || return 3
+    python3 "$activity" wait "$repo" "$stage" "$card" "$envelope" "$decision" || return 3
+    log "reassessment for $stage waiting until the repo is idle"
+    return 0
+  fi
   if budget_pause_active "$repo" || ! budget_check_caps "$repo"; then
     log "reassessment held by repo budget or pause"
     [[ "${pc_tick_repair:-false}" != true ]] || return 75
     return 3
   fi
-  candidate="$(jq -er '.candidate' <<<"$record")"
-  original="$(jq -er '.episode.preserved' "$decision")"
   work="$(worktree_path_for_stage "$repo" "$stage")"
   branch="$(run_branch_for_stage "$stage")"
   journal="$(pc_journal_decision "$repo" reassess "$stage" "$(jq -r '.diagnosis' "$decision")" \
@@ -1486,7 +1536,10 @@ pc_reassessment_locked() (
     git -C "$work" merge --ff-only "$candidate" >/dev/null || return 3
   fi
   reassessment_tree_matches "$repo" "$stage" "$candidate" || return 3
-  (cd "$work" && "$script_dir/check-contract-test-gate.sh" --verify-card "$card" --base "$(jq -er '.episode.dispatch_base' "$decision")") >&2 || return 3
+  pc_reassessment_gate "$work" "$card" "$decision" || return 3
+  if [[ "$option" == pending ]]; then
+    python3 "$activity" read-pending "$repo" "$stage" "$card" "$envelope" "$pending" >/dev/null || return 3
+  fi
   record="$(python3 "$helper" archive "${inputs[@]}" "$decision")" || return 3
   local archive pin
   archive="$(jq -r '.archive' <<<"$record")"
@@ -1513,6 +1566,9 @@ pc_reassessment_locked() (
   python3 -B "$script_dir/lib/attempt_ledger.py" reassessed "$repo" "$stage" "$decision" "${AUTOMETTA_ACTOR:-unknown}" ||
     log "attempt ledger: could not record reassessment for $stage" || true
   rm -f "$repo/state/repair-claims/$stage.json" || log "reassessment armed; obsolete claim file could not be removed"
+  if [[ -f "$pending" ]] && jq -e --arg id "$stage" '.stage == $id' "$pending" >/dev/null; then
+    rm -f "$pending" || log "reassessment armed; obsolete request could not be removed"
+  fi
   pc_journal_outcome "$repo" "$journal" acted "queued verifier reassessment at $candidate; $archive"
   log "reassessment armed at $candidate; the next eligible tick dispatches the verifier"
   return 0
@@ -2660,6 +2716,8 @@ exactly what it is asked for.
   referee-flags <repo> [--since TIME]   list flagged rulings as JSON lines
   fix-collect <repo> <stage-id>         collect the finished fixer round
   reassess <repo> <stage-id> <json>     verify a preserved or repaired candidate
+  reassess <repo> <stage-id> <json> --when-idle
+                                        wait if busy (claim and dispatch_before within 24 hours required)
   resume-to-verifier <repo> <stage-id> [--accept-partial | --dispatch-fault HALTED_AT]
                                         resume a passing (or, with the flag,
                                         partial) envelope to its verifier
@@ -2740,7 +2798,10 @@ pc_main() {
     fix-collect) [[ $# -eq 2 ]] || return 2; pc_fix_collect "$(cd "$1" && pwd -P)" "$2" ;;
     attempts) "$script_dir/attempts.sh" "$@" ;;
     recovery-plan) [[ $# -eq 2 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" ;;
-    reassess) [[ $# -eq 3 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" "$3" ;;
+    reassess)
+      [[ $# -eq 3 || ( $# -eq 4 && "$4" == --when-idle ) ]] || return 2
+      pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" "$3" "${4:-}"
+      ;;
     resume-to-verifier)
       [[ $# -ge 2 ]] || { usage >&2; exit 2; }
       local rtv_repo="$1" rtv_stage="$2" rtv_accept_partial=false

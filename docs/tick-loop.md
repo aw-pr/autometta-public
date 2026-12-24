@@ -1147,6 +1147,34 @@ under `state/uat/<stage>/reassessments/` whose decision matches the dispatch
 base and preserved commit. The newest matching `decision.json` by modification
 time supplies the archived report and its digest.
 
+Use `autometta phat-controller reassess REPO STAGE DECISION --when-idle`
+when another stage may still be running. Hold the current repair claim and
+set `dispatch_before` in the decision to a future time with a time zone,
+at most 24 hours ahead. The stage must be outside the running pair and
+have no open fix loop. An idle repo arms the repair immediately unless
+paused or at a budget cap. A refusal exits 3 and leaves no new request.
+
+A busy repo, even when paused, checks the repair and saves a copy of the
+decision in `state/pending-reassessment.json` without changing the stage,
+spending an attempt or starting an agent. One repair can wait per repo.
+The same stage can replace its request. A different stage is refused with
+the waiting stage's name. The claim lasts at least until the deadline.
+Renewing it, updating repair activity or replacing the request cannot
+shorten it. Releasing the claim withdraws the request without escalation.
+
+Running work and open fix loops continue. Until the deadline the tick
+starts no pending card, pipeline tail or stacked stage. A pause or budget
+gate keeps the request. An expired request blocks nothing and may remain
+on disk until the next idle fire that looks for a card.
+
+Before choosing a card, the idle tick checks the deadline, matches the
+saved session to the live claim, compares the digests of the card, worker
+envelope and evidence file, and repeats the usual reassessment checks.
+If they pass, it arms the repair. A later fire starts the verifier through
+its usual gates. On expiry, loss or change of owner, changed inputs or
+any failed check, the tick removes the request, leaves the stage alone,
+records the reason in an escalation and the tick log, and continues the queue.
+
 The stage's attempt ledger records `fix_loop_opened`, `fix_collected` and
 `fix_loop_closed` alongside the existing `fixer_round` and `verdict`
 events. When the collector refuses an envelope, it copies a regular,
