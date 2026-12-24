@@ -68,6 +68,20 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export AUTOMETTA_HOME="$tmp/controller-home" PHAT_CONTROLLER_HOME="$tmp/controller-home"
 
+export AI_QUOTA_DIR="$tmp/quota"
+export AUTOMETTA_CODEX_LIVE_READ=0 AUTOMETTA_CLAUDE_LIVE_READ=0
+mkdir -p "$AI_QUOTA_DIR"
+for quota_family in claude codex; do
+  jq -nc 'now as $fetched_at | {
+    source: "fixture",
+    fetched_at: ($fetched_at | todate),
+    windows: [
+      {key: "five_hour", label: "5-hour", utilization: 1, resets_at: (($fetched_at + 18000) | todate)},
+      {key: "seven_day", label: "Weekly", utilization: 1, resets_at: (($fetched_at + 604800) | todate)}
+    ]
+  }' >"$AI_QUOTA_DIR/$quota_family.json"
+done
+
 # Directories that hold the tools every scenario needs (yq, jq, python3, git,
 # core utils), deliberately excluding /usr/local/bin so the real ollama
 # install can never leak into a "not installed" assertion.
