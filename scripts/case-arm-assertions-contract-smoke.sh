@@ -102,6 +102,8 @@ def refused():
             ("under-a-disable-on-the-case", f"# shellcheck disable=SC2251\ncase a in\n  a) {dead} ;;\nesac\necho done\n", 6),
             ("in-a-function-that-goes-on", f"f() {{\n  case a in\n    a) {dead} ;;\n  esac\n  echo b\n}}\nf\n", 6),
             ("inside-the-arm-of-a-last-case", f"f() {{\n  case a in\n    a) {dead}\n      echo b ;;\n  esac\n}}\nf\n", 6),
+            ("inside-its-arm-with-a-handler-after-esac", f"case a in\n  a) {dead}\n    echo b ;;\nesac || exit 1\necho done\n", 5),
+            ("inside-the-arm-of-a-case-as-a-condition", f"if case a in\n  a) {dead}\n    echo b ;;\nesac; then echo c; fi\necho done\n", 5),
             ("in-a-loop", f"for i in 1 2; do\n  case $i in\n    1) {dead} ;;\n  esac\n  echo b\ndone\n", 6),
             ("nested", f"case a in\n  a)\n    case b in\n      b) {dead} ;;\n    esac ;;\nesac\necho done\n", 7),
             ("after-a-nested-case", f"case a in\n  a)\n    case b in\n      b) echo b ;;\n    esac\n    {dead} ;;\nesac\necho done\n", 9),
@@ -130,6 +132,20 @@ def accepted():
         ]:
             offer(f"accepted: {kind}: {case}", body, [])
     offer("accepted: guard", "case a in\n  a) [[ -e /nowhere ]] && echo found ;;\nesac\necho done\n", [])
+
+
+def not_judged():
+    """The four forms the card leaves alone, though errexit ignores the test in each."""
+    for kind, dead in KINDS:
+        for case, body in [
+            ("a command over two lines", f"case a in\n  a) {'! echo a |' if kind == NEGATED else '[[ -e /nowhere &&'}\n    {'grep -q a' if kind == NEGATED else '-e / ]]'} ;;\nesac\necho done\n"),
+            ("a case on one line", f"case a in a) {dead} ;; esac\necho done\n"),
+            ("a command before it on the line", f"case a in\n  a) echo b; {dead} ;;\nesac\necho done\n"),
+            ("a command after it on the line", f"case a in\n  a) {dead}; echo b ;;\nesac\necho done\n"),
+            ("the end of an arm in a command substitution", f"x=$(case a in\n  (a) {dead} ;;\nesac)\necho done\n"),
+            ("inside an arm in a command substitution", f"x=$(case a in\n  (a) {dead}\n    echo b ;;\nesac)\necho done\n"),
+        ]:
+            offer(f"not_judged: {kind}: {case}", body, [])
 
 
 def seven():
@@ -225,7 +241,44 @@ def modes():
         fail("modes: no ShellCheck", f"wanted one note, got {result.stderr!r}")
 
 
-cases = {entry.__name__: entry for entry in (refused, accepted, seven, legacy, modes)}
+def on_an_arm(text, number):
+    """Whether the test on this line stands directly in a case arm: only there may `;; x) :` take its place."""
+    lines = text.split("\n")
+    line = lines[number - 1]
+    for start in [i for i in range(len(line)) if line.startswith(("[[ ", "! "), i)]:
+        def parses(instead):
+            changed = "\n".join(lines[:number - 1] + [line[:start] + instead] + lines[number:])
+            return subprocess.run(["bash", "-n"], input=changed, capture_output=True, text=True).returncode == 0
+        end = " ;;" if ";;" in line[start:] else ""
+        if parses(";; (x) :" + end) and not parses(";; ;;" + end):
+            return True
+    return False
+
+
+def tree():
+    """Every smoke in this repository, offered as new, has no refused assertion in an arm. Two planted ones are named."""
+    fresh({})
+    smokes = sorted((root / "scripts").glob("*-smoke.sh"))
+    if len(smokes) < 100:
+        fail("setup", f"only {len(smokes)} smokes found")
+    write({f"scripts/{path.name}": path.read_text().replace(tag, "FIXTURE") + f"# {tag}-NONE reason=fixture\n" for path in smokes})
+    planted = "scripts/zz-planted-smoke.sh"
+    write({planted: head + "[[ -e /nowhere ]]\ncase a in\n  a) [[ -e /nowhere ]] ;;\n  b)\n    ! test -e /\n    ;;\nesac\necho done\n"})
+    git("add", "-A")
+    result = run()
+    arms, places = [], []
+    for line in (s for s in result.stderr.splitlines() if NEGATED in s or BARE in s):
+        path, number = line.removeprefix("contract-gate: ").split(":")[:2]
+        places.append(f"{path}:{number}")
+        if on_an_arm(Path(path).read_text(), int(number)):
+            arms.append(f"{path}:{number}")
+    if f"{planted}:4" not in places:
+        fail("tree", f"the planted plain test was not named: {places}")
+    if arms != [f"{planted}:6", f"{planted}:8"]:
+        fail("tree", f"wanted the two planted arms alone, got {arms}")
+
+
+cases = {entry.__name__: entry for entry in (refused, accepted, not_judged, seven, legacy, modes, tree)}
 chosen = list(cases) if sys.argv[3:] == ["all"] else sys.argv[3:]
 if not shutil.which("shellcheck"):
     fail("setup", "this seat has no ShellCheck")
