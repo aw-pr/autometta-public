@@ -12,7 +12,7 @@
 - **Proposal:** P-20261217-aa23
 - **Capabilities:** orchestration
 - **Dispatch:** serial
-- **Depends on:** 435-superseded-retry-smoke-is-retired
+- **Depends on:** 442-facts-ledger-is-no-overlap
 - **Scope:** scripts/phat-controller.sh, scripts/lib/reassessment.py, scripts/lib/repair_activity.py, scripts/tick.sh, docs/tick-loop.md
 - **Worker effort:** high
 - **Verifier effort:** high
