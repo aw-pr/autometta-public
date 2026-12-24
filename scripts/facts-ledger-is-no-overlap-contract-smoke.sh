@@ -48,8 +48,10 @@ new_repo() {
   g config user.email fixture@local
   g config commit.gpgsign false
   printf '/state\n' >"$repo/.gitignore"
-  [[ "${2:-union}" == none ]] || printf '%s merge=union\n' "$ledger" >"$repo/.gitattributes"
-  printf '%s\n' "$one" "$two" >"$repo/$ledger"
+  printf '*.jsonl merge=union\n' >"$repo/.gitattributes"
+  [[ "${2:-}" != no-driver ]] || rm "$repo/.gitattributes"
+  printf '%s\n' "$one" "$two" | tee "$repo/notes.jsonl" >"$repo/$ledger"
+  [[ "${2:-}" != executable ]] || chmod +x "$repo/$ledger"
   seq 1 20 >"$repo/shared.txt"
   printf -- '- **Orchestrator:** Fixture <fixture@local>\n' >"$repo/stage-cards/$stage.md"
   save seed
@@ -95,35 +97,49 @@ case_lands() {
 }
 # The file is set aside only while a union keeps every line of both sides.
 case_parks() {
-  local how tip
-  for how in shared base-edits base-removes base-chmod base-links run-edits; do
-    new_repo "$how"
-    if [[ "$how" == run-edits ]]; then
-      sed 's/"two"/"rewritten"/' "$repo/$ledger" >"$work/$ledger"
-    fi
+  local how tip file side line='"one"'
+  for how in shared notes dispatch-executable {base,run}-{edits,removes,chmod,links}; do
+    if [[ "$how" == dispatch-executable ]]; then new_repo "$how" executable; else new_repo "$how"; fi
     base_moves
+    side="$repo"
+    [[ "$how" != run-* ]] || side="$work"
+    file="$side/$ledger"
     case "$how" in
       shared)
         sed 's/^2$/theirs/' "$repo/shared.txt" >"$scratch/next" && cp "$scratch/next" "$repo/shared.txt"
         sed 's/^19$/ours/' "$work/shared.txt" >"$scratch/next" && cp "$scratch/next" "$work/shared.txt" ;;
-      base-edits) sed 's/"one"/"rewritten"/' "$repo/$ledger" >"$scratch/next" && cp "$scratch/next" "$repo/$ledger" ;;
-      base-removes) grep -Fvx -- "$one" "$repo/$ledger" >"$scratch/next" && cp "$scratch/next" "$repo/$ledger" ;;
-      base-chmod) chmod +x "$repo/$ledger" ;;
-      base-links) mv "$repo/$ledger" "$repo/memory/moved.jsonl" && ln -s moved.jsonl "$repo/$ledger" ;;
+      # Another file with the same driver is an overlap like any other.
+      notes) printf '{"base":1}\n' >>"$repo/notes.jsonl"; printf '{"run":1}\n' >>"$work/notes.jsonl" ;;
+      *-edits) sed "s/$line/\"rewritten\"/" "$file" >"$scratch/next" && cp "$scratch/next" "$file" ;;
+      *-removes) grep -Fv -- "$line" "$file" >"$scratch/next" && cp "$scratch/next" "$file" ;;
+      *-chmod) chmod +x "$file" ;;
+      *-links) mv "$file" "$side/memory/moved.jsonl" && ln -s moved.jsonl "$file" ;;
     esac
-    [[ "$how" == run-edits ]] || save "the base side of $how"
+    [[ -z "$(g status --porcelain)" ]] || save "the base side of $how"
     tip="$(g rev-parse dev)"
     land
-    if [[ "$how" == shared ]]; then parked "$how" "$tip" shared.txt; else parked "$how" "$tip" "$ledger"; fi
+    case "$how" in
+      shared) parked "$how" "$tip" shared.txt ;;
+      notes) parked "$how" "$tip" notes.jsonl ;;
+      *) parked "$how" "$tip" "$ledger" ;;
+    esac
   done
 }
 case_no_driver() {
   local tip
-  new_repo no-driver none
+  new_repo no-driver no-driver
   base_moves
   tip="$(g rev-parse dev)"
   land
   parked "a ledger with no union driver" "$tip" "$ledger"
+  # The base drops the driver after the dispatch: no union is possible.
+  new_repo driver-dropped
+  rm "$repo/.gitattributes"
+  base_moves
+  tip="$(g rev-parse dev)"
+  land
+  [[ "$(s "$stage" .integration.state)" == awaiting && "$(g rev-parse dev)" == "$tip" ]] || die "a ledger whose driver the base dropped was landed"
+  [[ -z "$(git -C "$work" status --porcelain -- . ':(exclude)state')" ]] || die "a parked landing left its run worktree dirty"
 }
 # A tail that lands behind its head meets the head's fact in the same file.
 behind_head() {
@@ -147,9 +163,9 @@ case_order_link() {
 }
 # A reassessed stage whose landing dies just after the rebase finishes at the
 # next fire. The ledger it finds is the union, not the one it prepared.
-case_reassessed() {
+cut_off() {
   local candidate archive card_sha handoff pid
-  new_repo reassessed
+  new_repo "$1"
   git -C "$work" add work.txt
   git -C "$work" commit -qm candidate
   candidate="$(git -C "$work" rev-parse HEAD)"
@@ -179,8 +195,30 @@ case_reassessed() {
   [[ "$(s "$stage" .integration.state)" != awaiting ]] || die "the reassessed landing was parked: $(grep 'left standing' "$out" | tail -n 1 | cut -d' ' -f2-)"
   [[ -d "$work" && "$(s "$stage" .integration.state)" == "" ]] || die "setup: the landing was not cut off after its rebase"
   g merge-base --is-ancestor dev "autometta/$stage" || die "setup: the landing died before its rebase"
+}
+case_reassessed() {
+  local how tip
+  cut_off reassessed
   consume_verifier_artefact "$repo" "$state" "$stage" "state/verifiers/$stage.json" "" >>"$out" 2>&1 || true
   landed "a reassessed landing cut off after its rebase"
+  # An edit made in between is not ours to discard or to land.
+  for how in edited staged hidden chmod; do
+    cut_off "$how"
+    tip="$(g rev-parse dev)"
+    case "$how" in
+      # Git reports neither a hidden edit nor a mode of 600.
+      hidden) git -C "$work" update-index --assume-unchanged "$ledger" ;;
+      chmod) chmod 600 "$work/$ledger" ;;
+    esac
+    [[ "$how" == chmod ]] || printf '{"operator":1}\n' >>"$work/$ledger"
+    [[ "$how" != staged ]] || git -C "$work" add "$ledger"
+    consume_verifier_artefact "$repo" "$state" "$stage" "state/verifiers/$stage.json" "" >>"$out" 2>&1 || true
+    [[ "$(g rev-parse dev)" == "$tip" && "$(s "$stage" .integration.state)" != merged ]] || die "$how: a ledger changed after the rebase was landed"
+    case "$how" in
+      chmod) [[ "$(reassessment_file_mode "$work/$ledger")" == 600 ]] ;;
+      *) grep -Fq operator "$work/$ledger" ;;
+    esac || die "$how: the change made after the rebase was discarded"
+  done
 }
 case_docs() {
   local text
