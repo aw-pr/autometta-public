@@ -128,7 +128,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 - **Test file:** `scripts/reassessment-waits-for-idle-contract-smoke.sh`
 - **Assertions digest:** `sha256:81ae45b512ad1a1964d7927f68fc16c43977a081043caa22280a5c89a3760d8a`
-- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites. First failing assertion: `waits: a ready repair could not be left waiting`. All ten cases are red there. They pass on a disposable stand-in. 22 altered stand-ins each turned their named case red. Neighbouring smokes are compared between base and stand-in before queueing. Logs are author scratch, not committed.
+- **Oracle proof:** Red on `3230d68d`, the merge of `dev` at `e2eaacf0`, without the prerequisites. First failing assertion: `waits: a ready repair could not be left waiting`. All ten cases are red there. They pass on a disposable stand-in. 22 altered stand-ins each turned their named case red. Twenty-nine neighbouring smokes, among them those of the last cards to change each file, exited 0 on base and stand-in. The stand-in passes in the sandbox too. Logs are author scratch, not committed.
 - **Residual risk:** The agents are stand-ins, and the other stage is ended by retiring it in the state file, not by landing it. While a repair waits, no pipeline tail or stacked card overlaps the running stage, for at most the request's own deadline. A chat that ends without releasing its claim leaves the request to be armed or to expire.
 - **Preparation receipt:** Harness card. Seats checked, the readers of the repair claim and both callers that start a tail closed over, base red and stand-in green recorded. Usage recorded by the parent.
 
