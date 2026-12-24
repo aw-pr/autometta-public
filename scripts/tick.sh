@@ -2064,7 +2064,7 @@ recover_reassessment_checkout() {
   work="$(worktree_path_for_stage "$repo" "$stage")"
   [[ -f "$receipt" ]] && read -r prepared < "$receipt" && read -r mode < "$receipt.mode" || return 1
   [[ ! -L "$work/memory" ]] || return 1
-  local tip onto expected_tree
+  local tip onto expected_tree ledger_tip="$prepared"
   tip="$(git -C "$work" rev-parse HEAD)" || return 1
   reassessment_checkout_matches "$repo" "$stage" "$tip" || return 1
   if [[ "$tip" != "$candidate" && "$tip" != "$prepared" ]]; then
@@ -2073,14 +2073,15 @@ recover_reassessment_checkout() {
     expected_tree="$(git -C "$work" merge-tree --write-tree "$onto" "$prepared")" || return 1
     [[ "$(git -C "$work" rev-parse "$tip^{tree}")" == "$expected_tree" &&
        "$(git -C "$work" show -s --format='%an %ae %aI %B' "$prepared")" == "$(git -C "$work" show -s --format='%an %ae %aI %B' "$tip")" ]] || return 1
+    ledger_tip="$tip"
   fi
   dirty="$(git -C "$work" status --porcelain --untracked-files=all -- . ':(exclude)state' ":(exclude)$path")" || return 1
   [[ -z "$dirty" ]] || return 1
-  expected_index="$(reassessment_index_entry "$work" "$prepared")" || return 1
+  expected_index="$(reassessment_index_entry "$work" "$ledger_tip")" || return 1
   indexed="$(git -C "$work" ls-files -v --stage -- "$path")" || return 1
   [[ "$indexed" == "$expected_index" && "$(reassessment_file_mode "$work/$path")" == "$mode" ]] || return 1
   if [[ -n "$expected_index" ]]; then
-    disk="$(git -C "$work" hash-object "$path")" && expected_disk="$(git -C "$work" rev-parse "$prepared:$path")" &&
+    disk="$(git -C "$work" hash-object "$path")" && expected_disk="$(git -C "$work" rev-parse "$ledger_tip:$path")" &&
       [[ "$disk" == "$expected_disk" ]] || return 1
   fi
   # Both checkout and index are already the committed tree. Finishing its
@@ -2615,12 +2616,12 @@ pipeline_run_branch_paths() {
 # not land now; returns 1 when it may. The tail is held while its head is
 # pending, in progress, or completed without a merged integration; any other
 # head status releases it. Once the head has landed, the tail is held if its
-# run branch changes a file the head's landed diff changed, at any hunk, or if
-# that comparison cannot be computed. Callers hold the repo lock, so the run
-# branch compared is the one about to land.
+# run branch changes a file the head's landed diff changed, or if that
+# comparison cannot be computed. The landing rebase checks the union ledger.
+# Callers hold the repo lock, so the run branch compared is the one about to land.
 pipeline_tail_landing_hold_reason() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" base_branch="$4" run_branch="$5"
-  local link head_stage head_status head_integration head_paths tail_paths overlap
+  local link head_stage head_status head_integration head_paths tail_paths overlap ignore_path=""
   if ! link="$(pipeline_order_link "$state_yaml" "$stage_id")" || [[ -z "$link" ]]; then
     printf 'its order link cannot be read from the state\n'
     return 0
@@ -2652,7 +2653,10 @@ pipeline_tail_landing_hold_reason() {
     printf 'its own diff cannot be compared with landed head %s (%s)\n' "$head_stage" "$tail_paths"
     return 0
   fi
-  overlap="$(file_path_overlap "$head_paths" "$tail_paths")"
+  if [[ $'\n'"$head_paths"$'\n' == *$'\nmemory/facts.jsonl\n'* ]] && fact_ledger_uses_union "$repo_root"; then
+    ignore_path=memory/facts.jsonl
+  fi
+  overlap="$(file_path_overlap "$head_paths" "$tail_paths" "$ignore_path")"
   [[ -n "$overlap" ]] || return 1
   printf 'it changes %s, which its landed head %s also changed\n' "$overlap" "$head_stage"
 }
@@ -2760,17 +2764,36 @@ pipeline_escalate_tail() {
 }
 
 # file_path_overlap: print the first path shared by two newline-delimited path
-# lists. Both pipeline preparation and post-verdict landing use the same
-# file-level rule; a later Git conflict is still an unconditional park.
+# lists, with an optional exact path to ignore.
 file_path_overlap() {
-  local left_paths="$1" right_paths="$2"
-  comm -12 <(printf '%s\n' "$left_paths" | sed '/^$/d' | sort -u) \
+  local left_paths="$1" right_paths="$2" ignore_path="${3:-}"
+  comm -12 <(printf '%s\n' "$left_paths" | awk -v ignore="$ignore_path" 'length && $0 != ignore' | sort -u) \
            <(printf '%s\n' "$right_paths" | sed '/^$/d' | sort -u) | head -n1
+}
+
+fact_ledger_uses_union() {
+  local attribute
+  attribute="$(git -C "$1" check-attr merge -- memory/facts.jsonl)" || return 1
+  [[ "$attribute" == 'memory/facts.jsonl: merge: union' ]]
+}
+
+fact_ledger_only_adds_lines() {
+  local work="$1" dispatch_tip="$2" base_tip="$3" run_tip="$4"
+  local path=memory/facts.jsonl tip entry changes
+  for tip in "$dispatch_tip" "$base_tip" "$run_tip"; do
+    entry="$(git -C "$work" ls-tree "$tip" -- "$path")" || return 1
+    [[ "$entry" == '100644 blob '* ]] || return 1
+  done
+  for tip in "$base_tip" "$run_tip"; do
+    changes="$(git -C "$work" diff --no-ext-diff --no-textconv --text --numstat "$dispatch_tip" "$tip" -- "$path")" || return 1
+    [[ -z "$changes" || "$changes" == *$'\t0\t'"$path" ]] || return 1
+  done
 }
 
 # rebase_disjoint_run_branch: mechanically rebase a committed, verified run
 # branch only when the base movement and the run's verified diff are
-# file-disjoint. Its stdout is one of rebased:<new-tip>, overlap:<path>, or
+# disjoint apart from an append-only union ledger. Its stdout reports
+# rebased:<new-tip>, overlap:<path>, unavailable, or
 # conflict. A conflict is always aborted in the run worktree; callers park it.
 rebase_disjoint_run_branch() {
   local repo_root="$1" work_dir="$2" dispatch_base_tip="$3" base_branch="$4" run_branch="$5"
@@ -2784,7 +2807,7 @@ rebase_disjoint_run_branch() {
     return 0
   fi
 
-  local differing_paths shared_paths
+  local differing_paths shared_paths ignore_path=""
   base_paths="$(git -C "$repo_root" diff --ignore-submodules=none --no-renames --name-only "$dispatch_base_tip" "$base_tip" -- . ':(exclude)state' | sort -u)" &&
   run_paths="$(git -C "$repo_root" diff --ignore-submodules=none --no-renames --name-only "$dispatch_base_tip" "$run_tip" -- . ':(exclude)state' | sort -u)" &&
   differing_paths="$(git -C "$repo_root" diff --ignore-submodules=none --no-renames --name-only "$base_tip" "$run_tip" -- . ':(exclude)state' | sort -u)" || {
@@ -2792,7 +2815,11 @@ rebase_disjoint_run_branch() {
     return 0
   }
   shared_paths="$(comm -12 <(printf '%s\n' "$base_paths") <(printf '%s\n' "$run_paths"))"
-  overlap="$(file_path_overlap "$shared_paths" "$differing_paths")"
+  if [[ $'\n'"$shared_paths"$'\n' == *$'\nmemory/facts.jsonl\n'* ]] &&
+     fact_ledger_uses_union "$work_dir" && fact_ledger_only_adds_lines "$work_dir" "$dispatch_base_tip" "$base_tip" "$run_tip"; then
+    ignore_path=memory/facts.jsonl
+  fi
+  overlap="$(file_path_overlap "$shared_paths" "$differing_paths" "$ignore_path")"
   if [[ -n "$overlap" ]]; then
     printf 'overlap:%s\n' "$overlap"
     return 0
