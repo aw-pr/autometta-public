@@ -36,7 +36,7 @@ says() { # card phrase...
   [[ "$(grep -cFx "$heading" "$card")" == 1 ]] || die "${card##*/} has no single heading \"$heading\""
   [[ "$(grep '^## ' "$card" | tail -n 1)" == "$heading" ]] || die "the note is not the last section of ${card##*/}"
   note="$(awk -v h="$heading" 'on; $0 == h {on=1}' "$card")"
-  for want in 'card 461' 'never landed' "$@"; do
+  for want in 'Card 461 deleted' 'never landed' "$@"; do
     [[ "$note" == *"$want"* ]] || die "the note on ${card##*/} does not say: $want"
   done
 }
@@ -45,19 +45,20 @@ case_record() {
     191-one-card-check-at-lint-and-queue 222-card-test 225-card-lint-gaps
   says "$c191" "scripts/$check" 303c030071ca71553f986b448b452f5cfc911bbf P-20261125-f756 '3 December' \
     222-card-test 225-card-lint-gaps 'Evidence capture' scripts/add-stage.sh
-  says "$c225" "scripts/$check" "scripts/$shared" 'Check 3' 'criterion 2'
+  says "$c225" "scripts/$check" "scripts/$shared" 'Check 3' 'Criterion 2'
 }
 case_history() {
-  # Byte for byte: each card as it was, then one blank line where the note begins.
-  local row card before after want above
-  for row in "$c185 d5ae4733fdb264728c0e2064c6876414c0cef0b85a987da20f95b71309a82c5b 7d96c5bc82b902562ec1a43e6a557221ce5430b1f464ade936225bb208a1b2d8" \
-             "$c191 ef72f159f0ef3ea3966a86898808696c71bfcf42f6187f3822ad25e281c6fd26 449df8563946b1225158c0d416b6399e0b44ab91acc160d2a39c4c7747447c46" \
-             "$c225 641fdf8977f4a978d1cc78da9ff00d45b2e4286acaa4f7e2b054875e865e5c12 02648cfaf6ba747a07b6b737d65a53401283d40c0361cec8563ec2ab6ed2477e"; do
-    IFS=' ' read -r card before after <<<"$row"
-    want="$before"
-    if grep -qFx "$heading" "$card"; then want="$after"; fi
-    above="$(awk -v h="$heading" '$0 == h {exit} {print}' "$card" | shasum -a 256)"
-    [[ "${above%% *}" == "$want" ]] || die "${card##*/} changed above the note"
+  # The card's first bytes are the whole card as it was. Then nothing, or one
+  # blank line and the note.
+  local row card size want had rest
+  for row in "$c185 12491 d5ae4733fdb264728c0e2064c6876414c0cef0b85a987da20f95b71309a82c5b" \
+             "$c191 15248 ef72f159f0ef3ea3966a86898808696c71bfcf42f6187f3822ad25e281c6fd26" \
+             "$c225 25110 641fdf8977f4a978d1cc78da9ff00d45b2e4286acaa4f7e2b054875e865e5c12"; do
+    IFS=' ' read -r card size want <<<"$row"
+    had="$(head -c "$size" "$card" | shasum -a 256)"
+    [[ "${had%% *}" == "$want" ]] || die "${card##*/} changed above the note"
+    rest="$(tail -c "+$((size + 1))" "$card" | head -n 2; printf x)"
+    [[ "$rest" == x || "$rest" == $'\n'"$heading"$'\nx' ]] || die "${card##*/} has more than one blank line and the note after its last line"
   done
 }
 case_replaced() {
