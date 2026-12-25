@@ -78,12 +78,12 @@ def sections_from(lines):
             if current == "Metadata" and not fence and not comment:
                 metadata_rows.append(line)
         if fence:
-            if re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line):
+            if closing_fence(line, fence):
                 fence = ""
-        elif not comment and (marker := re.match(r" {0,3}(`{3,}|~{3,})", line)):
+        elif not comment and (marker := opening_fence(line)):
             fence = marker[1]
-        elif "<!--" in line or "-->" in line:
-            comment = line.rfind("<!--") > line.rfind("-->")
+        else:
+            _, comment = strip_line_comments(line, comment)
     return sections, metadata_rows
 
 
@@ -166,22 +166,6 @@ def outside_fences(lines):
     return result
 
 
-def section_content(lines):
-    text = re.sub(r"<!--.*?(?:-->|\Z)", lambda match: "\n" * match[0].count("\n"),
-                  "\n".join(lines), flags=re.DOTALL)
-    fence = ""
-    for line in text.splitlines():
-        if fence:
-            if re.fullmatch(rf"{fence[0]}{{{len(fence)},}}", line.strip()):
-                fence = ""
-            else:
-                yield True, line
-        elif marker := re.match(r"[ \t]*(`{3,}|~{3,})", line):
-            fence = marker[1]
-        else:
-            yield False, line
-
-
 def inline_code_spans(text, *, skip_unmatched=False):
     spans = []
     position = 0
@@ -211,6 +195,79 @@ def inline_code_spans(text, *, skip_unmatched=False):
     return spans
 
 
+def opening_fence(line):
+    marker = re.match(r"[ \t]*(`{3,}|~{3,})", line)
+    if marker and marker[1].startswith("`"):
+        spans = inline_code_spans(line)
+        if spans and spans[0][0] == marker.start(1):
+            return None
+    return marker
+
+
+def closing_fence(line, fence):
+    return re.fullmatch(rf"{fence[0]}{{{len(fence)},}}", line.strip()) is not None
+
+
+def comment_opener(line):
+    opening = line.find("<!--")
+    if opening < 0:
+        return opening
+    for start, end, _, _ in inline_code_spans(line, skip_unmatched=True):
+        if opening < start:
+            break
+        if opening < end:
+            opening = line.find("<!--", end)
+            if opening < 0:
+                break
+    return opening
+
+
+def strip_line_comments(line, comment):
+    visible = []
+    while line:
+        if comment:
+            _, closing, line = line.partition("-->")
+            comment = not closing
+        else:
+            opening = comment_opener(line)
+            if opening < 0:
+                visible.append(line)
+                break
+            visible.append(line[:opening])
+            line = line[opening + len("<!--"):]
+            comment = True
+    return "".join(visible), comment
+
+
+def fenced_content(lines):
+    # A comment can hide content inside the fence only if it closes there.
+    text = re.sub(r"<!--.*?-->", lambda match: "\n" * match[0].count("\n"),
+                  "\n".join(lines), flags=re.DOTALL)
+    for line in text.splitlines():
+        yield True, line
+
+
+def section_content(lines):
+    fence = ""
+    fenced = []
+    comment = False
+    for line in lines:
+        if fence:
+            if closing_fence(line, fence):
+                yield from fenced_content(fenced)
+                fence = ""
+                fenced = []
+            else:
+                fenced.append(line)
+        elif not comment and (marker := opening_fence(line)):
+            fence = marker[1]
+            yield True, ""
+        else:
+            visible, comment = strip_line_comments(line, comment)
+            yield False, visible
+    yield from fenced_content(fenced)
+
+
 def criterion_items(lines):
     in_criteria = False
     fence = ""
@@ -219,21 +276,13 @@ def criterion_items(lines):
     body = []
     for line in lines:
         if fence:
-            if re.fullmatch(rf"{fence[0]}{{{len(fence)},}}", line.strip()):
+            if closing_fence(line, fence):
                 fence = ""
             continue
-        if not comment and (marker := re.match(r"[ \t]*(`{3,}|~{3,})", line)):
+        if not comment and (marker := opening_fence(line)):
             fence = marker[1]
             continue
-        visible = []
-        while line:
-            marker = "-->" if comment else "<!--"
-            before, found, line = line.partition(marker)
-            if not comment:
-                visible.append(before)
-            if found:
-                comment = not comment
-        line = "".join(visible)
+        line, comment = strip_line_comments(line, comment)
         if line.startswith(("# ", "## ")):
             if number is not None:
                 yield number, "\n".join(body)
@@ -310,9 +359,26 @@ def shell_tokens(command):
         yield command[start:position], variables
 
 
+def replace_placeholder(match):
+    words = match[1].split()
+    space_before_close = bool(match[2])
+    if len(words) == 1 and not space_before_close:
+        return "PLACEHOLDER"
+
+    first = words[0]
+    after = match.string[match.end():]
+    if (re.search(r"[;|&()]", match[1]) or any(word.startswith("-") for word in words)
+            or first.startswith(("$", "'", '"')) or "/" in first
+            or re.search(r"\.[A-Za-z0-9][A-Za-z0-9._-]*$", first)
+            or (not space_before_close and re.fullmatch(r"[0-9]+", words[-1]))
+            or (space_before_close and after and not after[0].isspace()
+                and not re.match(r"\.\.(?!/)", after))):
+        return match[0]
+    return "PLACEHOLDER"
+
+
 def shell_commands(command):
-    # Placeholders in card commands are words, not shell redirections.
-    command = re.sub(r"<[^<>\s]+(?:[ \t]+[^<>\s]+)*>", "PLACEHOLDER", command)
+    command = re.sub(r"<([^<>\s]+(?:[ \t]+[^<>\s]+)*)([ \t]*)>", replace_placeholder, command)
     words = []
     for word, _ in shell_tokens(command):
         if word in shell_operators:
@@ -902,6 +968,9 @@ def neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sec
     own_test = os.path.normpath(test_file) if test_file is not None else None
     commands = list(check_row_commands(sections))
     named_commands = {" ".join(command.split()) for command in commands}
+    prose = "\n".join("" if fenced else line for fenced, line in section_content(card.splitlines()))
+    blocks = re.split(r"\n(?:[ \t]*\n|(?=[ \t]*(?:[-+*]|\d+[.)]|#{1,6})(?:[ \t]+|$)))", prose)
+    named_commands.update(" ".join(command.split()) for block in blocks for command in code_commands(block))
     named_tests = {test for command in commands for test in check_test_files(command)}
 
     def test_named(test):
@@ -919,6 +988,7 @@ def neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sec
         if claim == own_test or not tree_file(claim):
             continue
         carried = {}
+        carries_plain_command = False
         for number, text in neighbour_cards(root, card_path, claim):
             neighbour_sections, _ = sections_from(text.splitlines())
             missing = set()
@@ -930,13 +1000,15 @@ def neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sec
                     whole = " ".join(command.split())
                     if whole not in named_commands:
                         missing.add(whole)
+                        carries_plain_command = True
             for test in missing:
                 carried.setdefault(test, []).append(number)
 
         if carried:
             ordered = sorted(carried, key=lambda test: (-len(carried[test]), test))
             listed = ", ".join(f"{test} ({', '.join(carried[test])})" for test in ordered)
-            yield ("neighbour-checks", f"{claim}: {listed}. Add to Checks, or name on the card with the reason for leaving out.")
+            advice = " Name a plain command whole, in backticks." if carries_plain_command else ""
+            yield ("neighbour-checks", f"{claim}: {listed}. Add to Checks, or name on the card with the reason for leaving out.{advice}")
 
 
 notes = {}
