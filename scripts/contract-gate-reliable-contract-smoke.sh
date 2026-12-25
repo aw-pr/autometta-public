@@ -213,7 +213,7 @@ if run_case base-tip-in-command; then
     } > "$repo/state/state.yaml"
     prompt="$( cd "$repo" && AUTOMETTA_DRY_RUN=1 AUTOMETTA_VERIFIER_PANEL=0 bash "$root/scripts/spawn-verifier.sh" "$repo/$card" "$repo" 2>&1 )" \
       || fail "base-tip-in-command: $shape stage: the dry-run render failed: $(printf '%s' "$prompt" | tail -n 5)"
-    command_line="$(printf '%s\n' "$prompt" | grep -m1 '^- Command: ')" || fail "base-tip-in-command: $shape stage: the prompt carries no required-check command"
+    command_line="$(grep -m1 '^- Command: ' <<<"$prompt")" || fail "base-tip-in-command: $shape stage: the prompt carries no required-check command"
     [[ "$command_line" == *" --base $tip"* ]] || fail "base-tip-in-command: $shape stage: the command carries no --base $tip: $command_line"
   done
   classify_fixture refusing-reassessment
