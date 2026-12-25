@@ -75,16 +75,18 @@ categories without changing wall time.
 
 ### The effective period, and why the plist interval is not the whole story
 
-launchd does not overlap fires of the same LaunchAgent job: if a fire is still
-running when the next one is scheduled, launchd waits for the first to exit.
-The loop's effective period is therefore `max(plist_interval, fire_duration)`,
-not the plist interval alone. Card 100 cut an idle six-repo bench fire from
-90s to 18s. The installer defaults to an interval of 300 seconds. A live
+launchd does not overlap fires of the same LaunchAgent job.
+Card 100 cut an idle six-repo bench fire from 90s to 18s. The installer
+defaults to an interval of 300 seconds. A live
 four-subscriber fire with one stage in flight measured a median of 46 seconds on
-2026-09-02 and 2026-09-06. The longer of the two terms sets the period, so at
-the default interval the latency can be reduced by shortening the interval.
-Once the interval is shorter than the fire duration, only a faster fire
-helps. A stage needs three to five fires to land, so the loop's own latency
+2026-09-02 and 2026-09-06.
+
+In the tick logs the next fire started about one interval after the last one
+ended. The median gap was 302 seconds across about 3,000 fires shorter than
+150 seconds (card 391, P-20261224-0b70). After a short fire the period has
+therefore been about `fire_duration + plist_interval`. Shorter gaps followed
+some slow fires and remain unexplained. A queued scan can start a fire sooner.
+A stage needs three to five fires to land, so the loop's own latency
 is `effective_period × (3..5)`.
 
 ### Profiling a fire (card 114)
@@ -1237,7 +1239,7 @@ This gives the operator an attachable cockpit without creating a resident contro
 
 `repo_root` is the operator's checkout. The loop dispatches into an ephemeral sibling worktree precisely so no worker or verifier touches it, and two paths in the tick have to hold the same line: the state snapshot, and the fast-forward of the base branch on PASS.
 
-**The snapshot never checks anything out.** `commit_state_branch` used to run `git checkout -B phat-controller/state` in `repo_root`, commit, and restore the operator's branch from an `EXIT` trap. The window is a fraction of a second, and the fleet job opens it roughly 288 times a day per subscriber in a tree a person is expected to be working in. On 2026-08-23 an orchestrator commit authored against `dev` landed on `phat-controller/state` inside that window (`2d4dc08`). `git push origin dev` answered "Everything up-to-date", which is how it was noticed; the next tick's `checkout -B` would have reset the ref past it and made it unreachable. It was recovered as a cherry-pick, `1efd82a`, within minutes.
+**The snapshot never checks anything out.** `commit_state_branch` used to run `git checkout -B phat-controller/state` in `repo_root`, commit, and restore the operator's branch from an `EXIT` trap. Each snapshot opened a window of a fraction of a second in the operator's checkout. On 2026-08-23 an orchestrator commit authored against `dev` landed on `phat-controller/state` inside that window (`2d4dc08`). `git push origin dev` answered "Everything up-to-date", which is how it was noticed; the next tick's `checkout -B` would have reset the ref past it and made it unreachable. It was recovered as a cherry-pick, `1efd82a`, within minutes.
 
 The replacement builds the commit with plumbing: `git add` into a throwaway `GIT_INDEX_FILE`, `git write-tree`, `git commit-tree`, one `git update-ref` with the previous tip as its compare-and-swap guard. No checkout, no HEAD move, no write to `repo_root`'s index or working tree, and nothing for a concurrent operator commit to race with. A dedicated worktree for the ref would also have kept HEAD still, but it is a fixture to create, maintain and reap, and the state files live in `repo_root/state`, so it would have to copy them across on every tick.
 

@@ -169,6 +169,12 @@ ownership procedure above and run
 round's unchanged `decision.json` to request independent verification of
 the same candidate. Keep the original ruling and evidence intact.
 
+When another stage may still be running, use
+`autometta phat-controller reassess REPO STAGE DECISION --when-idle`. Hold the
+current repair claim and set `dispatch_before` in the decision to a future
+time with a time zone, at most 24 hours ahead. A busy repo saves the request
+and starts no pending card while it waits, up to that deadline.
+
 | Diagnosis | Action within authority |
 | --- | --- |
 | Evidence handoff, verifier environment or verifier exit without a report | Fix the handoff or reproduce the environment fault. Choose `evidence` with the identical preserved commit. A timeout alone does not establish a transient fault. Keep both observations. |
@@ -241,10 +247,12 @@ closing the episode. A refusal is a reason to inspect the reported condition.
    chat may already have acted, so re-check current state before a mutation.
 2. **Read each one, with its evidence.** `scripts/escalations.sh show <id>`
    names the worker envelope, the verifier artefact, the UAT folder and the
-   logs. Open them; the summary line is only the headline. Read `Attempt:`,
+   logs. Open them alongside the summary. Read `Attempt:`,
    `Pinned:`, `Spent:` and `Failed criteria:` under the stage escalation's
-   summary and check current state before acting. Work one escalation at a
-   time, oldest first.
+   summary. `Worker starts:` appears when there are recorded starts and their
+   count differs from the attempt number on the card. `Fixer rounds used:`
+   appears when at least one fixer round has been used. Check current state
+   before acting. Work one escalation at a time, oldest first.
 3. **Classify.** Exactly one of:
    - **Frozen-contract conflict:** the contract test's assertions contradict
      a criterion, or cannot be met as written.

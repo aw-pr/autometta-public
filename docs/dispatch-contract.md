@@ -283,7 +283,7 @@ This concentrates the commit decision at the one point where the verifier verdic
 
 ### Fixer after a verifier FAIL
 
-The chat or tick holding the current repair claim in phase `fixing` can dispatch a fixer on the preserved commit. The fixer uses the worker's family, sandbox and auth route. It may edit the implementation within the card's deliverables. Git metadata, the card and frozen assertion blocks are outside its write authority.
+The chat or tick holding the current repair claim in phase `fixing` can dispatch a fixer on the preserved commit. The fixer uses the worker's family, sandbox and auth route. It may edit the implementation within the card's deliverables. Git metadata, the card and its own frozen assertion block are outside its write authority. The fixer may edit an earlier card's frozen block that this card amends by name, and only the assertions the amendment lists.
 
 Each dispatch increments the stage's cumulative `fixer_round`, which survives a requeue. The ceiling defaults to `Recovery attempts` (default 10) minus `Recovery attempt` (default 1), with a minimum of 0. An explicit `Fix rounds` from 0 to 100 can lower that ceiling. At 0 the FAIL goes straight to escalation. The card's implementation attempt stays at its previous value. The fixer records a reproduction, defect class, sweep and passing result for each repaired criterion. A `dispute` requires at least one disputed criterion with its claim and evidence. It may also carry a non-empty `criteria` list for successful repairs, with the same entry schema and limits as `fixed`. A `blocked` result carries the reason the fixer could not proceed.
 
@@ -310,7 +310,7 @@ This closes the gap a requirements document leaves open. A prose doc and the cod
 Three roles touch the contract test, and no role both writes the assertions and satisfies them:
 
 - **Orchestrator authors and records the assertions (step 1).** Freeze one case per criterion and testable constraint. Record the first failing assertion on the base and its cause under `Oracle proof`, and record the digest. `scripts/add-stage.sh` refuses a card that names a test file without a `sha256:` assertions digest. A larger test, reference implementation, code map or conventions survey needs a named risk on the card first.
-- **Worker satisfies the assertions (step 3), without editing them.** The worker may add fixtures, imports, and scaffolding around the frozen block, but the assertion lines between the markers are read-only to it. A worker that believes an assertion is wrong surfaces a blocker (worker prompt step 6) rather than editing the assertion to suit its implementation.
+- **Worker satisfies the assertions (step 3), without editing them.** The worker may add fixtures, imports and scaffolding around its own card's frozen block. The assertion lines between those markers are read-only. The only frozen block the worker may edit is an earlier card's block that this card amends by name. A worker that believes an assertion on the current card is wrong surfaces a blocker (worker prompt step 6).
 - **Verifier runs the assertions and guards the freeze (steps 4-5).** The acceptance command is the contract test. The verifier also checks that the frozen block was not weakened: it recomputes the block digest and compares it to the digest the card declares. A changed assertion whose new digest is not recorded in the card is an automatic FAIL, independent of whether the other criteria pass. Under the tick the verifier never sees that case: the required contract check refuses the candidate before the verifier starts, and the tick records the FAIL verdict with the checker's output (see The gate).
 
 This three-way split is stronger than worker-writes-and-verifier-checks, because the party that authors the spec (orchestrator), the party that satisfies it (worker), and the party that polices it (verifier) are three different sessions, in at least two different model families.
@@ -521,6 +521,7 @@ criterion rows.
 
 Read the results in order. A FAIL gives exit 1. The receipt at
 `state/card-tests/<stage-id>.json` records the card hash and base commit.
+Under `outputs` it keeps the end of what each command printed, when captured.
 Queue insertion warns when the receipt is missing, unreadable, stale or
 contains a FAIL. A fresh receipt containing only PASS and WARN is quiet.
 
@@ -658,7 +659,7 @@ yq -o=json '.' state/state.yaml | jq --arg id "<stage-id>" '
 mv "$tmp" state/state.yaml
 ```
 
-**4. Clear the failure it recorded, if it recorded one.** Retiring a stage that had been counted as a failure is the operator saying that failure is dealt with, exactly as a re-queue is. It does not clear a halt whose spend caps are still blown; that is `autometta tick --reset-halt`'s job and a separate decision:
+**4. Clear the failure it recorded, if it recorded one.** The commands below reset the consecutive failure count and leave any halt in place. Clearing a halt is a separate decision. Use `autometta tick --reset-halt <repo-path>` for one subscriber. An exhausted token cap keeps the halt latched.
 
 ```sh
 jq '.consecutive_failures = 0' state/budget.json > state/budget.json.tmp
@@ -730,14 +731,15 @@ tick" (return code 2; caller must preserve the recorded reason rather
 than overwrite it).
 
 **`budget_ensure_window` is the only thing in the tick that clears a
-halt.** Nothing else in the loop unlatches one, by design: two clearing
-paths in one file is how a halt stops meaning anything, and the budget file
-is the only safety the design has. An operator clears a halt with
-`autometta tick --reset-halt` (add `--reset-tokens` for a token breach), and
-`scripts/requeue-stage.sh` clears one as part of re-queueing. It refuses
-with exit 3, leaving the halt latched, while a spend cap is still exhausted.
-Do not edit `state/budget.json` by hand. A halt whose cause is no longer
-true is not re-tested mid-window; it holds until the window rolls.
+halt during ordinary processing.** The automatic check leaves a halt whose
+cause has gone away latched until the window rolls. An operator can clear a
+halt for one subscriber with `autometta tick --reset-halt <repo-path>`. An
+exhausted token cap keeps the halt latched. With no path, `autometta tick --reset-halt`
+covers every enabled subscriber. Only the form with no path accepts `--reset-tokens`.
+A requeue with `scripts/requeue-stage.sh` clears the halt unless `--keep-budget`
+is passed. If asked to clear the halt while a spend cap is exhausted, the script
+resets the stage to pending and exits 3 with the halt still latched.
+Do not edit `state/budget.json` by hand.
 
 The rc-2 log line is rate-limited rather than emitted every tick.
 `budget_should_log_halt` (`scripts/budget.sh`) allows one line per
@@ -933,8 +935,8 @@ autometta drain end
 - **Non-destructive.** No repo's `budget.json` is edited, so there is nothing
   to remember to put back.
 - **Not a halt clearer.** A halt already latched survives the drain with its
-  original `halt_reason`. Raising a cap is not a licence to unlatch a halt that
-  was correctly taken; that stays `tick.sh --reset-halt`.
+  original `halt_reason`. Use `autometta tick --reset-halt <repo-path>` for a
+  separate operator decision to clear it.
 - **One drain at a time.** A second `start` while a drain is in force joins
   it when the cap and `--ignore-reserve` setting match and the new expiry is
   no earlier: the repo scopes are merged, and the original cap and expiry are
