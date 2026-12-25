@@ -137,3 +137,7 @@ Both seats run the Checks with `scripts/run-checks.sh --out FILE stage-cards/464
 ## Family-specific notes
 
 Everything runs offline. Check 1 starts scratch processes, reads them with `ps` and signals them, and takes about two minutes because two cases wait out the 30-second bound. A Codex `workspace-write` seat cannot run `ps`. A Claude verifier can. A Codex verifier would need `Requires host access: verifier` with a reason.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-25T13:47:59Z on base fcdbf86d498836e40dbeccdcd873ddef47395b21. Fixed from 4ea3404fe77c8de97c008babdf6d3dd9e65217c0 (wip/464-retirement-stops-the-right-agent-attempt-1) in 43c1eea0802fab067ddf0c97b9bb4dd6f1108b8f. The documented stop and survivor outcome did not match the executed block because of the lstart parse error and deadline-limited ps timeout., The padded process start time failed before the inclusive registration-window comparison., Trailing whitespace in ps lstart broke registration validation. A deadline-limited ps timeout masked the still-running refusal.. Evidence in state/uat/464-retirement-stops-the-right-agent/fix/1/evidence.md.
