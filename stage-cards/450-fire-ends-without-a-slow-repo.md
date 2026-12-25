@@ -202,3 +202,7 @@ Run the Checks with `scripts/run-checks.sh --out FILE CARD` from the checkout ro
 ## Family-specific notes
 
 None. Both seats work on throwaway fleets in temporary homes. Stubs stand in for the provider CLIs, `tmux`, `launchctl` and `op-fetch`.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-25T18:15:07Z on base 93d0ad0dd46353f63ab358998d77d75d1f5a6ae0. Fixed from e96f87725308c57c43072f94fc2a9a92d4356946 (wip/450-fire-ends-without-a-slow-repo-attempt-1) in 6e4cdd8fc36a8c5a9f10218a5979128b0e9f3feb. The subscriber leader's EXIT trap removed the record holding its place and Git common directory while other members of the process group were still working. Only the reaping fire or a subsequent fire now removes it after checking the group.. Evidence in state/uat/450-fire-ends-without-a-slow-repo/fix/1/evidence.md.
