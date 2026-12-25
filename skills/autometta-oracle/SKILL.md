@@ -130,6 +130,10 @@ exemption for a card with executable acceptance.
    - Validate representative fixture records against the production schema
      or with the existing writer before freezing. An early base red can
      conceal a fixture that no implementation could accept.
+   - If a frozen TypeScript test probes a future export, type-check it before
+     freezing with the export absent and again with a small, directly callable
+     stand-in. Keep the uncertainty in the test's lookup so production code
+     needs no workaround.
    - Calibrate a numeric band on the reference at the precision, seeds and
      units received by the tested interface before freezing it.
    - For a retention window or age limit, date the fixture relative to the
@@ -257,8 +261,22 @@ the production range, and retain the behavioural assertions across later tuning.
   visibility from screenshot pixels in WebKit as well as Chromium, counting
   only lit, coloured pixels. To isolate an element, hide its siblings one
   by one and keep its ancestors.
+- For clipped or cropped imagery, including fallback images, automate a
+  screenshot probe of edge pixels at several angles in both engines. Compare
+  the pixels with a known-good renderer in each engine and include a control
+  whose unsupported crop fails the probe.
 - When the card requires steady layout, sample the main figure's document
   position across every changing state at each tested width.
+- For responsive hydration, compare horizontal position and width before and
+  after hydration at each breakpoint and its neighbouring widths, with and
+  without a space-taking scrollbar. Remove Chromium's default
+  `--hide-scrollbars` argument and record `innerWidth` and `clientWidth` in
+  each engine for both conditions.
+- Before requiring trace capture from specs with custom browser contexts or
+  fixtures, rehearse them in trace mode on the runtime the seat uses. Open the
+  trace artefact and record the working runtime version on the card. If
+  command-line tracing fails while assertions pass, check that a library
+  context trace captures the same actions.
 - Round the value passed to `fill()` on a range input to the input's step.
   Playwright refuses a value the browser would change.
 - Start the keyboard case from its own fresh starting point before any
@@ -343,6 +361,10 @@ also has implementation defects, account for each before independent acceptance.
 
 ## Superseding frozen assertions
 
+- For a batch that re-freezes earlier contracts, write a moved-case map
+  before dispatching the oracle authors. For each case, name the test it is
+  removed from and the test where it is re-frozen. Give the map to both the
+  amending and receiving authors.
 - The orchestrator decides which assertions are superseded before queueing
   the new card. A worker never edits its own card's frozen block. The worker
   may edit an earlier card's frozen block only under an amendment the new card
