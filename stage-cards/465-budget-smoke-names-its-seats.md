@@ -9,7 +9,7 @@
 - **Base branch:** dev
 - **Run branch:** autometta/465-budget-smoke-names-its-seats
 - **Source:** Backlog after the 24 December cutover. The operator chose this scope on 24 December 2026, "Owed work + 1ac0".
-- **Approval:** pending, the operator's written words go here in quotation marks
+- **Approval:** the operator, in the carding chat at 2026-12-25T01:34Z, "yep go with the recomendatons theh lets call it a day"
 - **Capabilities:** testing
 - **Path claims:** scripts/budget-fail-closed-smoke.sh, stage-cards/167-budget-reads-fail-closed.md, scripts/budget-smoke-names-its-seats-contract-smoke.sh
 - **Worker effort:** medium
@@ -19,7 +19,7 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for two given lines and one note. Opus 5.6 independently compares the diff with this card. Both use subscription routes.
-- **Open decisions:** needs operator: amend card 167's frozen block
+- **Open decisions:** none
 - **Cold read:** pending, parent
 
 ## Surfacing concern
