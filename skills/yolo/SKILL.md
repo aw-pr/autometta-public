@@ -77,6 +77,9 @@ This is the only time you may ask anything. Do all of it in one go.
    - **Attempts per stage:** default ten. In force: each card's `Recovery
      attempts`. A higher figure applies only to the cards that carry it, and
      only for this run.
+   - **Routine landing conflicts:** default yes: you may resolve one alone
+     within the limits under Landing conflicts, behind a fresh independent
+     PASS. A no parks every conflict, and so does leaving without an answer.
    - **Stop time:** default the end of the declared overnight window, else
      eight hours from now. Spending a window down, it is that window's
      reset. Choose a UTC stop time within the fleet maximum of seven days.
@@ -170,7 +173,8 @@ If the operator asks you to attend and leaves without answering the start
 questions, use every value already in force. State those values in the run
 log and the start report. Default carry-over to no and arm
 `autometta hold <repo> --on-next-pause`. Use the stop-time default from the
-start questions, capped at seven days from now. Record it in UTC.
+start questions, capped at seven days from now. Record it in UTC. Park every
+landing conflict, because no start prompt allowed resolving one.
 
 Check the repo owner in `scripts/wakeups.sh status`. If it is closed or
 lapsed, register this attending chat with the enable command in step 4,
@@ -327,6 +331,58 @@ you where to look.
 
 If you cannot find the words, or they do not settle the question, it stays
 parked.
+
+## Landing conflicts
+
+If the operator accepted routine landing conflicts at the start prompt, you
+may resolve one alone when all of these hold. Otherwise park it.
+
+- Every conflicting line is one the harness writes for its own record: a
+  `## Recovery log` entry or the `Recovery attempt` line in the stage's own
+  card, or a line added to `memory/facts.jsonl`.
+- The rest of that card is the same on both sides, its criteria and
+  `Assertions digest` included.
+- No other path overlaps, as the Awaiting integration row defines it. A
+  conflict or overlap in source, a test, a frozen block or any other file
+  always parks.
+
+Then, logging each step:
+
+1. Record the base branch's tip as `$base` and the verified run tip as
+   `$run`. In a detached throwaway worktree on `$base`, run
+   `git merge --no-ff --no-commit "$run"`. Keep every recovery entry and fact
+   from both sides once, and the higher attempt number. Change nothing else.
+   Commit the result there and record it as `$candidate`.
+2. Show that you changed nothing else. Take Git's own merge with
+   `tree=$(git merge-tree --write-tree "$base" "$run" | head -n 1)`, which
+   reports the conflict and still prints a tree.
+   `git diff --name-only "$tree" "$candidate"` must name only the files that
+   conflicted.
+3. Bound the spend before you start a verifier. Run
+   `scripts/readiness-headroom.sh <repo> CARD BATCH 0`. CARD is the card's
+   `Spend basis` in tokens. BATCH adds the `Spend basis` of every stage in
+   flight and the tokens of every verifier you started this way today, which
+   the repo's token cap does not count. Log the output. A card with no
+   figure, a nonzero exit or any shortfall parks the landing. So does a halt,
+   pause or hold in force, or a session at its ceiling.
+4. Start one fresh verifier on `$candidate`, with the card's verifier
+   identity and effort, by the manual dispatch pattern in Autometta's
+   `CLAUDE.md`. Do not use `scripts/spawn-verifier.sh`, which would overwrite
+   the recorded PASS. Register it with the card's verifier wall-clock and
+   stop it by its process id when that runs out. Log its tokens and keep its
+   verdict under `state/uat/<stage>/`.
+5. Give it `$base`, `$run` and `$candidate`. It runs the card's Checks, judges
+   every criterion and repeats step 2. For a scope criterion it uses
+   `git diff --name-only "$base" "$candidate"` in place of the card's own
+   diff, since the card's dispatch base would also show what others landed.
+6. On a PASS, move the base branch to `$candidate` with
+   `git merge --ff-only`, then run `merge-awaiting` to record the landing.
+
+If the base branch is no longer at `$base` when the PASS arrives, that PASS
+does not carry over. Test the conditions again and repeat the steps once,
+with a second and last verifier. Two verifiers are the limit for one landing.
+A FAIL, a missing verdict or a base branch that moves again parks it. Name
+every conflict you resolved in the hand-back.
 
 ## Parking an open fix loop
 
@@ -486,7 +542,8 @@ Never, whatever the evidence says:
 - resolve a landing conflict, unless the start prompt allows it. Where it
   does, the resolved tree is a new candidate that needs a fresh verifier PASS
   before it lands, and the tick never resolves one;
-- queue a card the operator did not queue, or dispatch outside the tick;
+- queue a card the operator did not queue, or dispatch outside the tick,
+  except a verifier that Landing conflicts allows, at most two per landing;
 - renew a live owner's lease or replace its registration after the operator
   leaves. `scripts/wakeups.sh renew` is the operator's terminal command;
 - clear a delivery error;
