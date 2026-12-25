@@ -81,19 +81,18 @@ raise SystemExit(not (off >= 30 and 25 <= on <= limit and abs(limit - 0.80 * off
 PY
 fi
 
-# The tick cannot make its share file, so it asks for the build check again in
-# every subscriber.
+# The tick gets no build check to share, so every subscriber computes its own.
+# The reference already does that, so only the tick that shares is planted on.
 if want sharing-lost; then
-  anchor tick.sh 'autometta-build-check.'
-  plant <<<'#!/usr/bin/env bash'
-  mkdir "$scratch/no-share"
-  cat >"$scratch/no-share/mktemp" <<'SH'
-#!/bin/sh
-case "$*" in *autometta-build-check.*) exit 1 ;; esac
-exec /usr/bin/mktemp "$@"
+  anchor tick-cost-smoke.sh '"$candidate_controller" candidate'
+  plant <<'SH'
+#!/usr/bin/env bash
+if [[ "$AUTOMETTA_TICK_COST_BUILD_CHECK_COUNT" == */candidate.count ]]; then
+  [[ "${1:-}" != --build-check-json ]] || exit 1
+  unset AUTOMETTA_BUILD_CHECK_JSON
+fi
 SH
-  chmod +x "$scratch/no-share/mktemp"
-  time_it PATH="$scratch/no-share:$PATH"
+  time_it
   [[ "$rc" != 0 ]] || fail "sharing-lost: passes with sharing removed: $last"
   [[ "$last" == 'FAIL: candidate tick did not share the build check across the fleet (got 6, expected 1)' ]] \
     || fail "sharing-lost: failed for another reason: $last"

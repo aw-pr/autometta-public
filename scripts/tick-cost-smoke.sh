@@ -71,11 +71,8 @@ JSON
 timed_tick() {
   local harness="$1" controller="$2" label="$3"
   local timing="$fixture_root/$label.time"
-  local tick_path="$PATH"
-  if [[ "$label" == legacy ]]; then
-    tick_path="$fixture_root/no-share:$tick_path"
-  fi
-  PATH="$tick_path" AUTOMETTA_ROOT="$harness" AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" \
+  # Visit one subscriber at a time so parallel checks do not hide the time saved by sharing.
+  AUTOMETTA_FIRE_PARALLEL=1 AUTOMETTA_ROOT="$harness" AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" \
     AUTOMETTA_TICK_COST_BUILD_CHECK_COUNT="$fixture_root/$label.count" \
     AUTOMETTA_TICK_COST_BUILD_CHECK_SLEEP=5 \
     /usr/bin/time -lp "$harness/scripts/tick.sh" \
@@ -92,13 +89,16 @@ candidate_root="$fixture_root/candidate-autometta"
 copy_harness "$legacy_root"
 copy_harness "$candidate_root"
 
-mkdir "$fixture_root/no-share"
-cat > "$fixture_root/no-share/mktemp" <<'SH'
-#!/bin/sh
-case "$*" in *autometta-build-check.*) exit 1 ;; esac
-exec /usr/bin/mktemp "$@"
+# Sharing off: the tick gets no build check to share, and every visit computes its own.
+mv "$legacy_root/scripts/heartbeat.sh" "$legacy_root/scripts/heartbeat-shared.sh"
+cat > "$legacy_root/scripts/heartbeat.sh" <<'SH'
+#!/usr/bin/env bash
+real="$(dirname "$0")/heartbeat-shared.sh"
+[[ "${1:-}" != --build-check-json ]] || exit 1
+check="$(env -u AUTOMETTA_BUILD_CHECK_JSON "$real" --build-check-json)"
+AUTOMETTA_BUILD_CHECK_JSON="$check" exec "$real" "$@"
 SH
-chmod +x "$fixture_root/no-share/mktemp"
+chmod +x "$legacy_root/scripts/heartbeat.sh"
 
 legacy_controller="$(make_fleet legacy)"
 candidate_controller="$(make_fleet candidate)"
