@@ -19,10 +19,10 @@
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
 - **Amendment authority:** park
-- **Pairing rationale:** Astra 6.3 because the change is to locking and process lifetime in the tick, where the failure modes are races; a cheaper tier has the test to follow but not the judgement on what else trusts the old process id. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
-- **Open decisions:** 1. May a fire end while a subscriber is still working, so that a later fire works on other repos beside it, on the terms in "What a fire does"? Recommended: yes, after a wait of 60 seconds.
-- **Cold read:** pending, parent
-- **Scope:** scripts/tick.sh, scripts/subscribers.sh, scripts/budget.sh, docs/tick-loop.md, scripts/fire-ends-without-a-slow-repo-contract-smoke.sh
+- **Pairing rationale:** Astra 6.3 because the change is to locking and process lifetime in the tick, where the failure modes are races; a cheaper tier has the test to follow but not the judgement on what else trusts the old process id. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network. The contract test signals processes and process groups it started, which the Codex workspace sandbox allows.
+- **Open decisions:** 1. May a fire end while a subscriber is still working, so that a later fire works on other repos beside it, on the terms in "What a fire does" and "When a lock may be taken over"? Recommended: yes, after a wait of 60 seconds. Two consequences to accept with it. After a tick is killed, its repo stays locked until everything that tick had started has ended, where today the next fire takes the repo at once; agents do not count. And after the width is lowered, a fire starts nobody until enough earlier subscribers have finished, so one place means waiting for all of them.
+- **Cold read:** 25 December 2026, GPT-6.1 Sol, at `a488b988`; folded in, so the parent decides whether the changed text needs another
+- **Scope:** scripts/tick.sh, scripts/subscribers.sh, scripts/budget.sh, scripts/spawn-verifier.sh, scripts/refresh-repo.sh, docs/tick-loop.md, scripts/fire-ends-without-a-slow-repo-contract-smoke.sh
 
 ## Surfacing concern
 
@@ -39,7 +39,7 @@ About one fire in seven ends sooner, by a median of 110 seconds. On an idle flee
 
 ## Objective
 
-A fire ends about a minute after its last subscriber has begun. A subscriber still at work finishes on its own, and no other tick can join it.
+A fire ends about a minute after its last subscriber has begun. A subscriber still at work finishes on its own, and no other tick can join it, even if the process its lock names is killed.
 
 ## Inputs (read these in your own context)
 
@@ -47,6 +47,8 @@ A fire ends about a minute after its last subscriber has begun. A subscriber sti
 - `scripts/tick.sh`: `advance_subscriber_jobs`, `fire_parallel_width`, `process_repo`, and `main` from the subscriber loop to its end.
 - `scripts/subscribers.sh`: `acquire_repo_lock`, `release_repo_lock`.
 - `scripts/budget.sh`: `budget_drain_lock_acquire`, `budget_drain_lock_release`.
+- `scripts/spawn-worker.sh`, the `set -m` before a worker is started and the comment above it; `scripts/spawn-verifier.sh`, where it starts one verifier.
+- `scripts/refresh-repo.sh`: `autometta_repo_stage_in_flight`.
 - `docs/tick-loop.md`, section (f).
 - `stage-cards/391-fleet-fire-parallel.md`, both tables under Constraints. They still hold, except where this card says otherwise.
 
@@ -57,10 +59,10 @@ Cards 448 and 449 change `scripts/tick.sh` before this one. Find these by name, 
 | Subject | Rule |
 |---|---|
 | When it ends | When every subscriber has finished, or once `AUTOMETTA_FIRE_LINGER_SECONDS` have passed since the last one began, whichever is first |
-| Who must have begun | Every enabled subscriber. One waiting for a place, or for a worktree of the same Git repository, keeps the fire going until it has begun |
-| One place (`AUTOMETTA_FIRE_PARALLEL=1` or `AUTOMETTA_TICK_PROFILE=1`) | The fire waits for everyone, as today |
+| Who must have begun | Every enabled subscriber that this fire does not skip. One waiting for a place, or for a worktree of the same Git repository, keeps the fire going until it has begun |
+| One place (`AUTOMETTA_FIRE_PARALLEL=1` or `AUTOMETTA_TICK_PROFILE=1`) | The fire waits for everyone it began, as today |
 | Wake-ups and card 390's fleet check | Once as the fire ends, as today. A subscriber left working flushes wake-ups once more when it finishes |
-| Log | `subscriber PATH is still working; the fire ends without it`, once for each |
+| Log | When the last subscriber has begun and one is still at work: `every subscriber has begun; the fire ends within N seconds`, once, with N from the table below. Not with one place. For each one left: `subscriber PATH is still working; the fire ends without it`, once |
 | A failure after the fire has ended | Logged with the path and `rc=`, like any other |
 
 | `AUTOMETTA_FIRE_LINGER_SECONDS` | Seconds |
@@ -69,24 +71,40 @@ Cards 448 and 449 change `scripts/tick.sh` before this one. Find these by name, 
 | a whole number from 1 to 86400, leading zeros allowed | that number |
 | anything else | 60 |
 
-What a later fire does about a subscriber left working:
+What a later fire does about a subscriber left working. It is left working while its work lasts, as defined in the next section, also when the fire that began it was killed. Only a fire that has ended or died leaves anybody: two fires running at once, one of them started by hand, behave as today, each with its own places.
 
 | Subject | Rule |
 |---|---|
-| That subscriber | Skipped, with today's line `tick already in progress for PATH, skipping` |
-| Its place | Still taken. The number at once holds across fires, and frees when it finishes |
+| That subscriber | Skipped when its turn comes, before the fire waits for a place, with today's line `tick already in progress for PATH, skipping` |
+| Its place | Still taken, until it finishes |
+| The limit | A fire begins a subscriber only while those at work, its own and those left by earlier fires, are fewer than its own number of places |
+| A fire with fewer places than are taken | It waits. With three left by a fire of four places, a fire of two begins nobody until two have finished |
+| A fire with one place | The same rule: it begins nobody until every subscriber left by an earlier fire has finished |
 | Another worktree of its Git repository | Skipped this time: `an earlier fire is still working in the Git repository of PATH, skipping` |
+
+## When a lock may be taken over
+
+A tick does most of its work in shells and commands that the process named in its lock has started. If that process alone is killed, they carry on. So its death does not free the lock.
+
+| Subject | Rule |
+|---|---|
+| A subscriber's process | Leads a process group of its own. Its id is in the repo lock, and in the drain lock while its tick holds that |
+| Its work | Every process in that group |
+| Taking over either lock | Only when the process it names is dead and no process is left in the group of that number. `kill -0 -- -PID` answers without the process table |
+| Agents | Not part of the work. A worker and a verifier panel already lead their own group; a single verifier must too, or a killed tick would keep its repo locked, and the watchdog out, until the verifier ended |
+| Until then | The repo is skipped, keeps its place, and counts as in flight for `scripts/refresh-repo.sh`. Killing the whole group frees it for the next fire |
 
 ## Deliverables
 
 1. `scripts/tick.sh`: the rules above.
-2. `scripts/subscribers.sh` and `scripts/budget.sh`: while a fire works on a subscriber, the repo lock and the drain lock name the process doing that work, not the fire. Every other caller still records its own script's `$$`, including one that takes the lock inside a subshell.
-3. `docs/tick-loop.md`, section (f): the setting, what is left working and what a later fire does about it, and that stopping the fleet tick does not stop such a subscriber: its repo lock shows it. Replace the sentence that says a fire waits for every subscriber.
+2. `scripts/subscribers.sh` and `scripts/budget.sh`: while a fire works on a subscriber, the repo lock and the drain lock name that subscriber's process, not the fire. Every other caller still records its own script's `$$`, including one that takes the lock inside a subshell. Both locks are taken over by the rule above, whoever asks.
+3. `scripts/spawn-verifier.sh`: a verifier leads its own process group, by every route. `scripts/refresh-repo.sh`: a repo whose killed tick still has work running is in flight.
+4. `docs/tick-loop.md`, section (f): the setting, what is left working and what a later fire does about it, that stopping the fleet tick does not stop such a subscriber, and that its repo lock names the process group to stop. Replace the sentence that says a fire waits for every subscriber.
 
 ## Constraints
 
-- The process named in the repo lock is the one that runs `process_repo`. Killing it must stop the work, so a wrapper's id is not enough.
-- A lock whose process is dead is reclaimed by the next fire, as today.
+- A lock whose process and group are both gone is taken over by the next fire, as today.
+- `scripts/spawn-verifier.sh --classify` waits for its agent, so it stays in the tick's group and is part of the work.
 - `/bin/bash` 3.2: no `wait -n` and no `BASHPID`.
 - Call `process_repo` as a function with `errexit` live, never in a condition.
 - No resident process, no new launchd job, and no change to `templates/launchagent.plist.tpl`, whose `AbandonProcessGroup` already lets a child outlive the fire.
@@ -127,29 +145,40 @@ What a later fire does about a subscriber left working:
 - green: bash scripts/reserve-schedule-smoke.sh
 - green: bash scripts/budget-cap-smoke.sh
 - green: bash scripts/vendor-staleness-smoke.sh
+- green: bash scripts/verifier-launch-hygiene-contract-smoke.sh
+- green: bash scripts/verifier-evidence-per-dispatch-contract-smoke.sh
+- green: bash scripts/verifier-host-access-contract-smoke.sh
+- green: bash scripts/dispatched-claude-roles-pin-settings-contract-smoke.sh
+- green: bash scripts/verifier-not-judged-contract-smoke.sh
+- green: bash scripts/verifier-tick-wake-smoke.sh
+- green: bash scripts/effort-flags-smoke.sh
+- green: bash scripts/refresh-smoke.sh
 
 ## Acceptance criteria
 
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **The fire ends (P-20261224-4025).** `the-fire-ends-without-it`: the fire ends with a subscriber still at work, which then finishes its tick and flushes wake-ups. `the-wait-follows-the-setting`: every row of the setting's table. Base: red at the first.
-2. **No second tick joins it.** `no-second-tick-joins-it`: the lock names a live process, a second fire leaves the subscriber alone, killing the named process stops the work, and only then does a later fire take it. `the-drain-lock-names-a-live-process`: the same for the drain lock.
-3. **The limits hold across fires.** `places-hold-across-fires` and `one-git-repo-across-fires`.
-4. **A late failure is told.** `a-late-failure-is-logged`.
-5. **What stays.** `everyone-begins-first`, `one-place-leaves-nobody` and `a-verb-still-records-its-own-script`, which also pass on the base. The verifier cites, from the diff, the lines that keep `errexit` live inside `process_repo`, the single quota read, and one fleet check per fire.
-6. **Told.** `docs-describe-it`, and the verifier compares the new text in `docs/tick-loop.md` with the tables above.
-7. **Neighbours stay green.** Every Check after the second.
-8. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed, and `scripts/check-contract-test-gate.sh print` on the frozen test prints the digest below.
+1. **The fire ends (P-20261224-4025).** `the-fire-ends-without-it`: the fire ends with a subscriber still at work, which then finishes its tick and flushes wake-ups. Base: red.
+2. **The wait.** `the-wait-follows-the-setting`: unset, empty, `0`, `two`, `86401`, `08` and `86400`, by the limit the log gives for each, and by the clock for all but `86400`. `the-wait-counts-from-the-last-start`: it is counted from the last start, not from the fire's.
+3. **No second tick joins the work.** `no-second-tick-joins-it`: the lock names a live process and a second fire leaves the subscriber alone. `a-killed-tick-is-not-joined`: that process is killed while a shell it started is changing the repo; no fire begins the repo and no verb takes its lock until that work is gone, and then a fire does. A tick begins a repo before it dispatches, so no second worker can start either.
+4. **The drain lock.** `the-drain-lock-follows-the-work`: the same three things for the drain lock (it names a live process, nobody takes it while a killed tick's work runs, it is taken over once the whole group is dead).
+5. **Agents are not the work.** `a-verifier-is-not-the-ticks-work`: a Claude and a Codex verifier each lead their own group. The verifier cites the line for the SDK routes.
+6. **The limits hold across fires.** `places-hold-across-fires`, `a-narrower-fire-waits` (four places, then two, then one) and `one-git-repo-across-fires`. The verifier cites the line that counts a subscriber whose fire was killed.
+7. **A late failure is told.** `a-late-failure-is-logged`.
+8. **What stays.** `everyone-begins-first`, `one-place-leaves-nobody` and `a-verb-still-records-its-own-script`, which also pass on the base. The verifier cites, from the diff, the lines that keep `errexit` live inside `process_repo`, the single quota read, and one fleet check per fire.
+9. **Told.** `docs-describe-it`, and the verifier compares the new text in `docs/tick-loop.md` with the tables above.
+10. **Neighbours stay green.** Every Check after the second.
+11. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed, and `scripts/check-contract-test-gate.sh print` on the frozen test prints the digest below.
 
 This list is the whole of the criteria. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/fire-ends-without-a-slow-repo-contract-smoke.sh`
-- **Assertions digest:** `sha256:3e116af4826a7bd895f69c3968891113f754ce1b866f9e0ce716d333284f68e5`
-- **Oracle proof:** Red on `f0ee1f6e`, without this card's prerequisite 449: exit 1, first failing case `the-fire-ends-without-it: the fire waited for slow to finish`. The parent proves it red again at admission, on the base that holds 449. Author scratch, not committed: a stand-in passes all 11 cases on the host and in the Codex workspace sandbox (`chain2.log`, `chain4.log`); the seven timing cases passed ten times each on two different stand-ins, at load averages from 40 to 240 (`loop.log`); 15 mutants, each without one rule, all turn their case red (`mut450.log`, `chain2.log`). In the regression rehearsal (`regboth.log`) 105 of 107 existing smokes passed with the stand-ins of cards 450 and 451 together. The other two, `scripts/budget-fail-closed-smoke.sh` and `scripts/tick-cost-smoke.sh`, fail the same way on the base (`chain3.log`), so they are not Checks. Neighbours that strict lint names and Checks leaves out passed there; they were left out to keep a run of the Checks short.
-- **Residual risk:** No case runs under launchd, or runs a real dispatch or landing in a subscriber after its fire has ended. That launchd counts its interval from the end of the fire while a child lives on rests on `AbandonProcessGroup` and on `docs/lessons.md`, gotcha 9, where workers outlive the tick the same way. After the cutover, look for the "still working" line followed by another fire about five minutes later. A process killed outright inside `_process_repo_locked` can leave that inner shell running, as today.
-- **Preparation receipt:** Harness card. Seats checked, every caller of both locks read, base red, two stand-ins, mutants and regression rehearsal done. Usage recorded by the parent.
+- **Assertions digest:** `sha256:f62b7d223637249deedb901c6e1a928202b8a233a61f7f0ab82018f7ccb91b0f`
+- **Oracle proof:** Red on `f0ee1f6e`, without this card's prerequisites 448 and 449: exit 1, first failing case `the-fire-ends-without-it: the fire waited for slow to finish`. The parent proves it red again at admission, on the base that holds them. Author scratch, not committed: a stand-in passes all 15 cases on the host and in the Codex workspace sandbox, and a second one built differently passes them on the host (`r1.log`, `r3.log`); 27 mutants, each without one rule, all turn their case red (`m450.log`, `m450b.log`), among them a takeover on the named process's death alone, for each lock. In the regression rehearsal (`reg2.log`, `r391.log`, `reg3.log`) 134 of 135 existing smokes passed with the stand-ins of cards 450 and 451 together. The other, `scripts/panel-receipts-contract-smoke.sh`, fails the same way on the base (`base2.log`). So do `scripts/budget-fail-closed-smoke.sh` and `scripts/tick-cost-smoke.sh` (`chain3.log`). None of the three is a Check. Neighbours that strict lint names and Checks leaves out passed in the rehearsal; they were left out to keep a run of the Checks short.
+- **Residual risk:** No case runs under launchd, or runs a real dispatch or landing in a subscriber after its fire has ended. That launchd counts its interval from the end of the fire while a child lives on rests on `AbandonProcessGroup` and on `docs/lessons.md`, gotcha 9, where workers outlive the tick the same way. After the cutover, look for the "still working" line followed by another fire about five minutes later. A command that puts itself in another process group is outside the rule: in the tick's own scripts those are the agents, the tmux server, the verifier-exit wake-up and the short commands `scripts/spawn-worker.sh` runs under `set -m`, whose parent script stays in the group. Killing that script as well, by hand, could leave such a command running for a moment.
+- **Preparation receipt:** Harness card. Seats checked, every caller of both locks read, base red, two stand-ins, mutants and regression rehearsal done. One cold read folded in. Usage recorded by the parent.
 
 ## Out of scope
 
@@ -166,7 +195,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 ## Dispatch envelope
 
-Run the Checks with `scripts/run-checks.sh --out FILE CARD` from the checkout root and repeat the same call while it exits 3, with FILE outside the deliverables. The contract test takes two to four minutes, and up to eight on the base. Record each command, its exit status, the revision and the final line. Colours in Checks describe the base; the candidate must exit 0 on all of them. Do not edit the frozen block, commit, or land your own branch. Put unrelated findings in `additional_findings`.
+Run the Checks with `scripts/run-checks.sh --out FILE CARD` from the checkout root and repeat the same call while it exits 3, with FILE outside the deliverables. The contract test takes about four minutes on the candidate and seven on the base, longer on a busy host, so run `scripts/card-test.sh` on this card with `--timeout 1200`; the default of 600 seconds in `scripts/run-checks.sh` is enough for the candidate. Record each command, its exit status, the revision and the final line. Colours in Checks describe the base; the candidate must exit 0 on all of them. Do not edit the frozen block, commit, or land your own branch. Put unrelated findings in `additional_findings`.
 
 ## Family-specific notes
 
