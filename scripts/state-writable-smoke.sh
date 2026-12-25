@@ -124,9 +124,10 @@ stub_dir="$tmp/bin"
 mkdir -p "$stub_dir"
 cat >"$stub_dir/op-fetch" <<'STUB'
 #!/usr/bin/env bash
+set -e
 # Capture the argv of the dispatch instead of running it. One element per line.
-: >"$AUTOMETTA_SMOKE_CAPTURE"
-for a in "$@"; do printf '%s\n' "$a" >>"$AUTOMETTA_SMOKE_CAPTURE"; done
+for a in "$@"; do printf '%s\n' "$a"; done >"$AUTOMETTA_SMOKE_CAPTURE.part"
+mv "$AUTOMETTA_SMOKE_CAPTURE.part" "$AUTOMETTA_SMOKE_CAPTURE"
 STUB
 chmod +x "$stub_dir/op-fetch"
 
@@ -149,7 +150,7 @@ write_card() {
 capture_dispatch() {
   # capture_dispatch <spawn-script> <card> <stage-id> — prints captured argv.
   local spawn="$1" card="$2" stage_id="$3"
-  local capture="$tmp/capture.txt"
+  local capture="$tmp/$stage_id-$spawn.argv"
   rm -f "$capture"
   printf 'stages:\n  - id: %s\n    status: running\n' "$stage_id" >"$repo/state/state.yaml"
   (
@@ -169,17 +170,20 @@ capture_dispatch() {
   cat "$capture" 2>/dev/null || true
 }
 
+# A short-reading grep can kill a pipe writer with SIGPIPE under pipefail.
 argv_has_adjacent() {
   # argv_has_adjacent <first> <second> <argv-text> — true when the two appear
   # as consecutive lines, i.e. as two separate arguments.
-  local first="$1" second="$2" argv="$3"
-  printf '%s' "$argv" | grep -A1 -x -F -e "$first" | grep -q -x -F -e "$second" \
+  local first="$1" second="$2" argv="$3" matches
+  matches="$(grep -A1 -x -F -e "$first" <<<"$argv")" || matches=""
+  grep -q -x -F -e "$second" <<<"$matches" \
     && printf 'ok\n' || printf 'no\n'
 }
 
 argv_lacks() {
   local needle="$1" argv="$2"
-  printf '%s' "$argv" | grep -q -F -e "$needle" && printf 'no\n' || printf 'ok\n'
+  [[ -n "$argv" ]] && ! grep -q -F -e "$needle" <<<"$argv" \
+    && printf 'ok\n' || printf 'no\n'
 }
 
 printf '\n== dispatched argv (stub op-fetch) ==\n' >&2
