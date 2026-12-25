@@ -2088,17 +2088,57 @@ PYMODE
 # Match a complete stage-zero index entry (including its mode and flags).
 # Unmerged stages, assume-unchanged and skip-worktree entries are distinct.
 reassessment_index_entry() {
-  local work="$1" tip="$2" entry
-  entry="$(git -C "$work" ls-tree "$tip" -- memory/facts.jsonl)" || return 1
+  local work="$1" tip="$2" path="${3:-memory/facts.jsonl}" entry
+  entry="$(git -C "$work" --literal-pathspecs ls-tree "$tip" -- "$path")" || return 1
   [[ -n "$entry" ]] || return 0
-  printf '%s\n' "$entry" | awk '{print "H " $1 " " $3 " 0\t" $4}'
+  printf '%s\n' "$entry" | awk -F '\t' '{split($1, meta, " "); print "H " meta[1] " " meta[3] " 0\t" $2}'
+}
+
+reassessment_card_checkout_matches() {
+  local work="$1" tip="$2" card="$3" expected mode disk blob
+  expected="$(reassessment_index_entry "$work" "$tip" "$card")" &&
+    [[ "$expected" == 'H 100644 '* &&
+       "$(git -C "$work" --literal-pathspecs ls-files -v --stage -- "$card")" == "$expected" ]] &&
+    mode="$(reassessment_file_mode "$work/$card")" && [[ "$mode" != absent ]] && (( (8#$mode & 0111) == 0 )) &&
+    disk="$(git -C "$work" hash-object -- "$card")" && blob="$(git -C "$work" rev-parse "$tip:$card")" &&
+    [[ "$disk" == "$blob" ]]
+}
+
+publish_reassessment_checkout() {
+  local work="$1" candidate="$2" prepared="$3" mode="$4" carried_card="$5"
+  local path=memory/facts.jsonl mask
+  # read-tree creates replacement files under the process umask.
+  mask="$(umask)"
+  if [[ "$mode" != absent ]]; then
+    printf -v mask '%03o' "$((0777 & ~8#$mode))"
+  fi
+  ( umask "$mask"; git -C "$work" read-tree -m -u "$candidate" "$prepared" ) || return 1
+  [[ "$(reassessment_file_mode "$work/$path")" == "$mode" ]] || return 1
+  if [[ -n "$carried_card" ]]; then
+    reassessment_card_checkout_matches "$work" "$prepared" "$carried_card" || return 1
+  fi
+  if git -C "$work" update-ref HEAD "$prepared" "$candidate"; then
+    return 0
+  fi
+  # A reference-transaction hook can refuse the CAS. Reverse only this
+  # checkout transition while its exact index, mode and bytes survive.
+  if [[ "$(git -C "$work" rev-parse HEAD)" == "$candidate" &&
+        "$(git -C "$work" ls-files -v --stage -- "$path")" == "$(reassessment_index_entry "$work" "$prepared")" &&
+        "$(reassessment_file_mode "$work/$path")" == "$mode" ]] &&
+     { [[ -z "$carried_card" ]] || reassessment_card_checkout_matches "$work" "$prepared" "$carried_card"; } &&
+     git -C "$work" diff-files --quiet -- "$path"; then
+    ( umask "$mask"; git -C "$work" read-tree -m -u "$prepared" "$candidate" ) || return 1
+  fi
+  return 1
 }
 
 recover_reassessment_checkout() {
-  local repo="$1" stage="$2" candidate="$3" receipt="$4" work prepared mode
+  local repo="$1" stage="$2" candidate="$3" receipt="$4" work prepared mode carried_card
   local path=memory/facts.jsonl indexed expected_index disk expected_disk dirty
   work="$(worktree_path_for_stage "$repo" "$stage")"
-  [[ -f "$receipt" ]] && read -r prepared < "$receipt" && read -r mode < "$receipt.mode" || return 1
+  [[ -f "$receipt" ]] || return 1
+  { read -r prepared && { IFS= read -r carried_card || carried_card=""; }; } < "$receipt" || return 1
+  read -r mode < "$receipt.mode" || return 1
   [[ ! -L "$work/memory" ]] || return 1
   local tip onto expected_tree ledger_tip="$prepared"
   tip="$(git -C "$work" rev-parse HEAD)" || return 1
@@ -2111,7 +2151,11 @@ recover_reassessment_checkout() {
        "$(git -C "$work" show -s --format='%an %ae %aI %B' "$prepared")" == "$(git -C "$work" show -s --format='%an %ae %aI %B' "$tip")" ]] || return 1
     ledger_tip="$tip"
   fi
-  dirty="$(git -C "$work" status --porcelain --untracked-files=all -- . ':(exclude)state' ":(exclude)$path")" || return 1
+  local -a exclude=( ':(exclude)state' ":(exclude)$path" )
+  if [[ -n "$carried_card" ]]; then
+    exclude+=( ":(exclude,literal)$carried_card" )
+  fi
+  dirty="$(git -C "$work" status --porcelain --untracked-files=all -- . "${exclude[@]}")" || return 1
   [[ -z "$dirty" ]] || return 1
   expected_index="$(reassessment_index_entry "$work" "$ledger_tip")" || return 1
   indexed="$(git -C "$work" ls-files -v --stage -- "$path")" || return 1
@@ -2120,9 +2164,14 @@ recover_reassessment_checkout() {
     disk="$(git -C "$work" hash-object "$path")" && expected_disk="$(git -C "$work" rev-parse "$ledger_tip:$path")" &&
       [[ "$disk" == "$expected_disk" ]] || return 1
   fi
-  # Both checkout and index are already the committed tree. Finishing its
-  # conditional ref update cannot discard any intervening worktree edit.
-  if [[ "$(git -C "$work" rev-parse HEAD)" == "$candidate" ]]; then
+  if [[ -n "$carried_card" ]] && ! reassessment_card_checkout_matches "$work" "$ledger_tip" "$carried_card"; then
+    # The receipt can predate the checkout when the ledger did not change.
+    [[ "$tip" == "$candidate" ]] && reassessment_tree_matches "$repo" "$stage" "$candidate" &&
+      reassessment_card_checkout_matches "$work" "$candidate" "$carried_card" &&
+      publish_reassessment_checkout "$work" "$candidate" "$prepared" "$mode" "$carried_card" || return 1
+    tip="$prepared"
+  elif [[ "$(git -C "$work" rev-parse HEAD)" == "$candidate" ]]; then
+    # The checkout and index are already prepared, so only move the ref.
     git -C "$work" update-ref HEAD "$prepared" "$candidate" || return 1
     tip="$prepared"
   fi
@@ -5821,7 +5870,7 @@ _process_verifier_artefact() {
   local commit_rc=0 made_commit
   made_commit="$(
     cd "$commit_dir" || exit 2
-    local candidate dispatch_base non_state_changes scratch receipt prepared expected_tree
+    local candidate dispatch_base non_state_changes scratch receipt prepared expected_tree carried_card=""
     candidate="$(jq -r '.reassessment.candidate // empty' <<<"$loop_row")" || exit 2
     non_state_changes="$(git status --porcelain -- . ':(exclude)state' || true)"
     if [[ -z "$candidate" && -z "$non_state_changes" ]]; then
@@ -5855,6 +5904,17 @@ _process_verifier_artefact() {
       trap 'git -C "$work_dir" worktree remove --force "$scratch" >&2 || true' EXIT
       cd "$scratch" && git read-tree --reset -u "$candidate" || exit 2
       [[ ! -L memory && ! -L memory/facts.jsonl ]] || exit 2
+      local base_tip card_sha card_relative
+      if [[ "$card_path" == "$repo_root/"* ]] &&
+         base_tip="$(git rev-parse -q --verify "refs/heads/$base_branch")" &&
+         [[ "$base_tip" != "$dispatch_base" ]]; then
+        card_relative="${card_path#"$repo_root/"}"
+        card_sha="$(jq -er '.reassessment.card_sha256' <<<"$loop_row")" || exit 2
+        if python3 "$script_dir/lib/reassessment.py" carry-recovery-card . "$candidate" "$base_tip" "$card_relative" "$card_sha"; then
+          git --literal-pathspecs restore --source="$base_tip" --staged --worktree -- "$card_relative" || exit 2
+          carried_card="$card_relative"
+        fi
+      fi
       local pending
       pending="$(facts_pending_path "$repo_root")"
       if [[ -f "$pending" ]]; then
@@ -5929,6 +5989,9 @@ _process_verifier_artefact() {
       prepared="$(git rev-parse HEAD)" || exit 2
       [[ "$(git rev-parse HEAD^{tree})" == "$expected_tree" && "$(git show -s --format=%P HEAD)" == "$dispatch_base" ]] || exit 2
       cd "$work_dir" && reassessment_tree_matches "$repo_root" "$stage_id" "$candidate" || exit 2
+      if [[ -n "$carried_card" ]]; then
+        reassessment_card_checkout_matches "$work_dir" "$candidate" "$carried_card" || exit 2
+      fi
       local path=memory/facts.jsonl indexed old_entry mode original_mode
       old_entry="$(reassessment_index_entry "$work_dir" "$candidate")" &&
         indexed="$(git ls-files -v --stage -- "$path")" && [[ "$indexed" == "$old_entry" ]] || exit 2
@@ -5945,26 +6008,8 @@ _process_verifier_artefact() {
         [[ "$(git hash-object "$path")" == "$(git rev-parse "$candidate:$path")" ]] || exit 2
       fi
       printf '%s\n' "$mode" > "$receipt.mode" &&
-        printf '%s\n' "$prepared" > "$receipt.tmp" && mv "$receipt.tmp" "$receipt" || exit 2
-      # read-tree creates replacement files under the process umask.
-      local mask
-      mask="$(umask)"
-      if [[ "$mode" != absent ]]; then
-        printf -v mask '%03o' "$((0777 & ~8#$mode))"
-      fi
-      ( umask "$mask"; git read-tree -m -u "$candidate" "$prepared" ) || exit 2
-      [[ "$(reassessment_file_mode "$work_dir/$path")" == "$mode" ]] || exit 2
-      if ! git update-ref HEAD "$prepared" "$candidate"; then
-        # A reference-transaction hook can refuse the CAS. Reverse only this
-        # checkout transition while its exact index, mode and bytes survive.
-        if [[ "$(git rev-parse HEAD)" == "$candidate" &&
-              "$(git ls-files -v --stage -- "$path")" == "$(reassessment_index_entry "$work_dir" "$prepared")" &&
-              "$(reassessment_file_mode "$work_dir/$path")" == "$mode" ]] &&
-           git diff-files --quiet -- "$path"; then
-          ( umask "$mask"; git read-tree -m -u "$prepared" "$candidate" ) || exit 2
-        fi
-        exit 2
-      fi
+        printf '%s\n' "$prepared" "$carried_card" > "$receipt.tmp" && mv "$receipt.tmp" "$receipt" || exit 2
+      publish_reassessment_checkout "$work_dir" "$candidate" "$prepared" "$mode" "$carried_card" || exit 2
     fi
     facts_clear_pending "$repo_root" "${receipt:-}" || true
     printf '%s\n' committed

@@ -264,6 +264,44 @@ def card_comparison(card, route, fixer=False):
     return text.strip()
 
 
+def carries_recovery_card(repo, candidate, base, path, accepted_sha):
+    cards = []
+    for tip in (candidate, base):
+        entry = git(repo, "--literal-pathspecs", "ls-tree", tip, "--", path)
+        if not entry.startswith(b"100644 blob "):
+            return False
+        cards.append(git(repo, "cat-file", "blob", entry.split()[2]))
+    run_card, base_card = cards
+    if sha(base_card) != accepted_sha or run_card == base_card:
+        return False
+
+    # Keep all bytes other than the attempt number, including line endings.
+    attempt = re.compile(rb"^(- \*\*Recovery attempt:\*\* )[0-9]+(?=[ \t]*\r?$)", re.M)
+    before, run_attempts = attempt.subn(rb"\g<1>0", run_card)
+    after, base_attempts = attempt.subn(rb"\g<1>0", base_card)
+    if run_attempts != base_attempts or run_attempts > 1 or not after.startswith(before):
+        return False
+    if after == before:
+        return True
+
+    appendix = after[len(before):]
+    if not before.endswith(b"\n") and not appendix.startswith((b"\n", b"\r\n")):
+        return False
+    heading = re.compile(rb" {0,3}##[ \t]+Recovery log(?:[ \t]+#+)?[ \t]*")
+    lines = appendix.splitlines()
+    first = next((line for line in lines if line.strip()), b"")
+    if not heading.fullmatch(first):
+        return False
+    previous = b""
+    for line in lines:
+        if re.match(rb" {0,3}#{1,2}(?:[ \t]|$)", line) and not heading.fullmatch(line):
+            return False
+        if previous.strip() and re.fullmatch(rb" {0,3}(?:=+|-+)[ \t]*", line):
+            return False
+        previous = line
+    return True
+
+
 def declared_contract_tests(repo, revision):
     layouts = ("stage-cards", "docs/stages", "examples/self-host")
     result = subprocess.run(
@@ -865,6 +903,8 @@ def main():
         if phase == "dispatch":
             check_deadline(contents(archive / "decision.json"))
         return
+    if sys.argv[1] == "carry-recovery-card":
+        sys.exit(0 if carries_recovery_card(*sys.argv[2:]) else 1)
     mode, root, stage, card_arg, envelope_arg, cap, *args = sys.argv[1:]
     repo, card, envelope = Path(root).resolve(), Path(card_arg).resolve(), Path(envelope_arg)
     state, row = stage_state(repo, stage)
