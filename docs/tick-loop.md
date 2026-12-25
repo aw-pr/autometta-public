@@ -494,9 +494,36 @@ fire is skipped as before.
 
 The fire reads the fleet quota once before visiting any subscriber and
 shares one installed-build check when needed. Each subscriber's tick-log
-lines end with `(repo: NAME)`, using the last part of its path. The fire
-waits for every subscriber to finish before flushing wake-ups and checking
-the fleet picture.
+lines end with `(repo: NAME)`, using the last part of its path.
+
+**When a fire ends.** Every enabled subscriber that the fire does not skip
+gets to start, including worktrees waiting for their turn. The fire ends
+when its last tick finishes or 60 seconds after the last start, whichever
+comes first. `AUTOMETTA_FIRE_LINGER_SECONDS` sets that wait to a whole
+number of seconds from 1 to 86400. Leading zeros are fine. An unset, empty
+or invalid value uses 60. With one place, including when profiling, the
+fire waits until all the ticks it started have finished.
+
+The fire flushes wake-ups once and checks the fleet picture once as it
+ends. Each subscriber left working keeps the quota reading from its fire,
+logs any failure and flushes wake-ups again when it finishes.
+
+**Work left by an earlier fire.** When a fire ends or is killed, each
+subscriber still working occupies one place in the next fire. Before
+waiting for a place, the new fire skips that subscriber and any other
+worktree of the same Git repository for this visit. It starts another
+subscriber only when the total in use is below its own limit. With three
+still working and a new limit of two, it waits for two to finish. With
+one place it waits for all three. Two fires running at the same time
+have separate pools of places.
+
+Stopping the fleet tick does not stop a subscriber it has started. Each
+subscriber leads a process group. Its `state/.tick.lock/pid` names the
+group to stop, and the drain lock uses the same number while held by that
+tick. Killing the leader alone leaves the place and locks held while any
+command in the group is still running. A later tick can reclaim a stale
+lock once both the leader and the group have gone. Dispatched workers and
+verifiers run in separate groups.
 
 Total work per cron fire was designed to be bounded by `min(N_subscribers, max_per_fire)`, with `max_per_fire` a top-level limit in `~/.autometta/config.yaml`. That cap is not implemented: `init-host.sh` still writes the key, but no script reads it, and a fire visits every enabled subscriber.
 

@@ -120,13 +120,18 @@ consume_fleet_tick_request() (
   done
 )
 
+# A killed group leader can leave its commands working under the same lock.
+repo_lock_owner_alive() {
+  kill -0 "$1" 2>/dev/null || kill -0 -- "-$1" 2>/dev/null
+}
+
 # The tick, controller verbs and direct admission share the same state lock.
 acquire_repo_lock() {
   local repo_root="$1" lock_dir lock_pid stale
   lock_dir="$repo_root/state/.tick.lock"
   if ! mkdir "$lock_dir" 2>/dev/null; then
     lock_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
-    [[ "$lock_pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$lock_pid" 2>/dev/null || return 1
+    [[ "$lock_pid" =~ ^[1-9][0-9]*$ ]] && ! repo_lock_owner_alive "$lock_pid" || return 1
 
     # Elect one reclaimer and move the stale directory out of the way atomically.
     # Recheck the PID in case this is already a different holder's directory.
@@ -144,7 +149,7 @@ acquire_repo_lock() {
     printf 'stale tick lock for %s (pid %s not running), reclaimed\n' "$repo_root" "$lock_pid" >&2
     mkdir "$lock_dir" 2>/dev/null || return 1
   fi
-  if ! printf '%s\n' "$$" > "$lock_dir/pid"; then
+  if ! printf '%s\n' "${tick_subscriber_pid:-$$}" > "$lock_dir/pid"; then
     release_repo_lock "$repo_root"
     return 1
   fi

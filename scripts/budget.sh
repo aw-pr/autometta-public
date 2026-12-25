@@ -128,9 +128,15 @@ budget_drain_lock_acquire() {
   max_attempts="${AUTOMETTA_DRAIN_LOCK_ATTEMPTS:-200}"
   while ! mkdir "$lock_path" 2>/dev/null; do
     owner="$(sed -n '1p' "$lock_path/pid" 2>/dev/null || true)"
-    if [[ "$owner" =~ ^[0-9]+$ ]] && ! kill -0 "$owner" 2>/dev/null; then
-      rm -f "$lock_path/pid"
-      rmdir "$lock_path" 2>/dev/null || true
+    if [[ "$owner" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$owner" 2>/dev/null &&
+        ! kill -0 -- "-$owner" 2>/dev/null && mkdir "$lock_path/reclaim" 2>/dev/null; then
+      # Another subscriber may already have replaced the dead owner.
+      if [[ "$(sed -n '1p' "$lock_path/pid" 2>/dev/null || true)" == "$owner" ]]; then
+        rm -f "$lock_path/pid"
+        rmdir "$lock_path/reclaim" "$lock_path" 2>/dev/null || true
+      else
+        rmdir "$lock_path/reclaim" 2>/dev/null || true
+      fi
       continue
     fi
     attempts=$(( attempts + 1 ))
@@ -140,14 +146,14 @@ budget_drain_lock_acquire() {
     fi
     sleep 0.05
   done
-  printf '%s\n' "$$" > "$lock_path/pid"
+  printf '%s\n' "${tick_subscriber_pid:-$$}" > "$lock_path/pid"
 }
 
 budget_drain_lock_release() {
   local lock_path owner
   lock_path="$(budget_drain_file).lock"
   owner="$(sed -n '1p' "$lock_path/pid" 2>/dev/null || true)"
-  [[ "$owner" == "$$" ]] || return 0
+  [[ "$owner" == "${tick_subscriber_pid:-$$}" ]] || return 0
   rm -f "$lock_path/pid"
   rmdir "$lock_path" 2>/dev/null || true
 }

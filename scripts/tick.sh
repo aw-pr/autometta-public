@@ -8325,11 +8325,69 @@ fire_parallel_width() {
   fi
 }
 
+fire_linger_seconds() {
+  local setting="${AUTOMETTA_FIRE_LINGER_SECONDS:-}"
+  if [[ "$setting" =~ ^0*([1-9][0-9]{0,4})$ ]] && (( BASH_REMATCH[1] <= 86400 )); then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  else
+    printf '60\n'
+  fi
+}
+
+flush_tick_wakeups() {
+  if [[ -f "$controller_home/wakeups/state.json" ]]; then
+    python3 "$script_dir/lib/wakeups.py" flush </dev/null 2>/dev/null || true
+  fi
+}
+
+# Each record names FIRE.GROUP.NONCE and holds the repo and its Git common
+# directory. Publish before taking the lock, so even SIGKILL of the fire
+# leaves the next fire enough information to account for the work.
+earlier_subscriber_jobs() {
+  local record name fire group path common
+  earlier_count=0
+  earlier_skip=""
+  for record in "$fire_jobs_dir"/[0-9]*; do
+    [[ -f "$record" ]] || continue
+    name="${record##*/}"
+    fire="${name%%.*}"
+    group="${name#*.}"
+    group="${group%%.*}"
+    [[ "$fire" =~ ^[1-9][0-9]*$ && "$group" =~ ^[1-9][0-9]*$ ]] || continue
+    # Overlapping live fires have independent pools.
+    if [[ "$name" != *.left ]] && kill -0 "$fire" 2>/dev/null; then continue; fi
+    if ! repo_lock_owner_alive "$group"; then
+      rm -f "$record"
+      continue
+    fi
+    { IFS= read -r path && IFS= read -r common; } 2>/dev/null <"$record" || continue
+    earlier_count=$((earlier_count + 1))
+    if [[ "$path" -ef "$1" ]]; then
+      earlier_skip="tick already in progress for $1, skipping"
+    elif [[ -z "$earlier_skip" && "$common" -ef "$2" ]]; then
+      earlier_skip="an earlier fire is still working in the Git repository of $1, skipping"
+    fi
+  done
+}
+
+subscriber_finished() {
+  local rc="$1" path="$2" record="$3"
+  if (( rc != 0 )); then
+    log "subscriber $path fire ended with rc=${rc}; continuing with the next subscriber"
+  fi
+  # TERM and HUP can run this trap while the group still has work.
+  # Only the reaping fire or a later fire can see the whole group die.
+  # Before the rename the fire's own flush still covers this subscriber.
+  if [[ -f "$record.left" ]] || ! kill -0 "$$" 2>/dev/null; then
+    flush_tick_wakeups
+  fi
+}
+
 # The pool arrays belong to main. Empty pid entries have a place but are
 # waiting for an earlier worktree of the same repository; done entries no
 # longer occupy a place. Only the parent starts and waits for jobs.
 advance_subscriber_jobs() {
-  local i earlier pid rc tick_log_repo=""
+  local i earlier pid rc pending subscriber_record subscriber_path tick_log_repo=""
   for ((i=0; i<fire_assigned; i++)); do
     pid="${fire_pids[i]}"
     if [[ "$pid" == done ]]; then
@@ -8342,22 +8400,41 @@ advance_subscriber_jobs() {
         fi
       done
       (( earlier == i )) || continue
+      pending="$(mktemp "$fire_jobs_dir/pending.XXXXXX")"
+      printf '%s\n' "${fire_repo_paths[i]}" "${fire_git_dirs[i]}" >"$pending"
+      # Give just the subscriber a group. Its synchronous commands must
+      # stay in it. Bash 3.2 retains the fire's $$ in the subshell, so ask
+      # an exec'd child for its parent PID.
+      set -m
       # Do not put process_repo in a condition: it needs live errexit.
       (
+        set +m
         set -e
-        tick_log_repo="$(basename "${fire_repo_paths[i]}")"
-        process_repo "${fire_repo_paths[i]}" "${fire_manifest_paths[i]}"
-      ) &
+        tick_subscriber_pid="$(exec /bin/sh -c 'echo "$PPID"')"
+        subscriber_record="$fire_jobs_dir/$$.$tick_subscriber_pid.${pending##*.}"
+        subscriber_path="${fire_repo_paths[i]}"
+        mv "$pending" "$subscriber_record"
+        trap 'subscriber_finished "$?" "$subscriber_path" "$subscriber_record"' EXIT
+        tick_log_repo="$(basename "$subscriber_path")"
+        process_repo "$subscriber_path" "${fire_manifest_paths[i]}"
+      ) </dev/null &
       fire_pids[i]=$!
-    elif (( fire_width == 1 )) || ! kill -0 "$pid" 2>/dev/null; then
+      set +m
+      fire_records[i]="$fire_jobs_dir/$$.${fire_pids[i]}.${pending##*.}"
+      fire_last_start=$SECONDS
+      fire_waiting=$((fire_waiting - 1))
+    elif (( fire_width == 1 )) || ! repo_lock_owner_alive "$pid"; then
       # bash 3.2 has no wait -n. Reap whichever job has finished; at width
-      # one we can wait directly and preserve the serial profiling marks.
+      # one the next subscriber must also wait for any surviving commands.
       rc=0
       wait "$pid" || rc=$?
+      while repo_lock_owner_alive "$pid"; do sleep 0.1; done
       fire_pids[i]=done
       fire_outstanding=$((fire_outstanding - 1))
       profile_reset
-      if (( rc != 0 )); then
+      rm -f "${fire_records[i]}"
+      if (( rc > 128 )); then
+        # A signal may have prevented the subscriber's EXIT trap.
         tick_log_repo="$(basename "${fire_repo_paths[i]}")"
         log "subscriber ${fire_repo_paths[i]} fire ended with rc=${rc}; continuing with the next subscriber"
         tick_log_repo=""
@@ -8485,9 +8562,13 @@ main() {
   subscriber_list="$(sort_subscribers)"
   profile_lap "global" "subscriber-sort"
 
-  local fire_width fire_assigned=0 fire_outstanding=0
+  local fire_width fire_assigned=0 fire_outstanding=0 fire_waiting=0
+  local fire_jobs_dir="$controller_home/subscriber-jobs" earlier_count earlier_skip
+  local fire_last_start=0 linger announced=false i
+  mkdir -p "$fire_jobs_dir"
   fire_width="$(fire_parallel_width)"
-  local -a fire_repo_paths=() fire_manifest_paths=() fire_git_dirs=() fire_pids=()
+  linger="$(fire_linger_seconds)"
+  local -a fire_repo_paths=() fire_manifest_paths=() fire_git_dirs=() fire_pids=() fire_records=()
   local subscriber_file tick_log_repo=""
   while IFS= read -r subscriber_file; do
     [[ -n "$subscriber_file" ]] || continue
@@ -8506,15 +8587,20 @@ main() {
       tick_log_repo=""
       continue
     fi
-    tick_log_repo=""
-    while (( fire_outstanding >= fire_width )); do
+    local common_dir
+    common_dir="$(git -C "$repo_path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    while :; do
+      earlier_subscriber_jobs "$repo_path" "$common_dir"
+      if [[ -n "$earlier_skip" ]]; then
+        log "$earlier_skip"
+        tick_log_repo=""
+        continue 2
+      fi
+      (( fire_outstanding + earlier_count >= fire_width )) || break
       advance_subscriber_jobs
-      if (( fire_outstanding >= fire_width )); then sleep 0.1; fi
+      if (( fire_outstanding + earlier_count >= fire_width )); then sleep 0.1; fi
     done
-    local common_dir=""
-    if (( fire_width > 1 )); then
-      common_dir="$(git -C "$repo_path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
-    fi
+    tick_log_repo=""
     if [[ -z "$heartbeat_build_check_json" && -x "$script_dir/heartbeat.sh" ]]; then
       refresh_heartbeat_build_check
       profile_lap "global" "build-check"
@@ -8525,18 +8611,36 @@ main() {
     fire_pids[fire_assigned]=""
     fire_assigned=$((fire_assigned + 1))
     fire_outstanding=$((fire_outstanding + 1))
+    fire_waiting=$((fire_waiting + 1))
     advance_subscriber_jobs
     if (( fire_width == 1 )); then advance_subscriber_jobs; fi
   done <<< "$subscriber_list"
   while (( fire_outstanding > 0 )); do
     advance_subscriber_jobs
-    if (( fire_outstanding > 0 )); then sleep 0.1; fi
+    (( fire_outstanding > 0 )) || break
+    if (( fire_width > 1 && fire_waiting == 0 )); then
+      if [[ "$announced" == false ]]; then
+        log "every subscriber has begun; the fire ends within $linger seconds"
+        announced=true
+      fi
+      if (( SECONDS - fire_last_start >= linger )); then
+        for ((i=0; i<fire_assigned; i++)); do
+          [[ "${fire_pids[i]}" != done ]] || continue
+          if mv "${fire_records[i]}" "${fire_records[i]}.left" 2>/dev/null; then
+            tick_log_repo="$(basename "${fire_repo_paths[i]}")"
+            log "subscriber ${fire_repo_paths[i]} is still working; the fire ends without it"
+            tick_log_repo=""
+          fi
+          disown "${fire_pids[i]}" 2>/dev/null || true
+        done
+        break
+      fi
+    fi
+    sleep 0.1
   done
   heartbeat_build_check_json=""
 
-  if [[ -f "$controller_home/wakeups/state.json" ]]; then
-    python3 "$script_dir/lib/wakeups.py" flush </dev/null 2>/dev/null || true
-  fi
+  flush_tick_wakeups
 
   if tick_profile_enabled; then
     local fire_end_ns

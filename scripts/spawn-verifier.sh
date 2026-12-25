@@ -1160,6 +1160,8 @@ main() {
   receipt_launch_dir="$(mktemp -d 2>/dev/null || true)"
   receipt_handover=("$script_dir/lesson-receipts.sh" handover "$repo_root" "$stage_id" verifier --)
   export AUTOMETTA_DISPATCH_LESSONS="$lessons" AUTOMETTA_RECEIPT_LAUNCH_DIR="$receipt_launch_dir"
+  # A dispatched verifier outlives the tick and must leave its process group.
+  set -m
   # Redirect each background wrapper so it cannot hold open the caller's PID pipe.
   case "$family" in
     codex)
