@@ -134,3 +134,7 @@ The worker and the verifier each run the Checks with `scripts/run-checks.sh --ou
 ## Family-specific notes
 
 Use Bash, Git and Python 3. Everything runs offline in temporary repositories.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-25T12:21:57Z on base dcc5dae119d33e09ed4de7f6e30d4799d167263f. Fixed from 1c5c73ad432910eb5a1c0357428b6eb562886bae (wip/453-lint-reader-follow-ups-attempt-1) in 0ac98b56d4408f390fccf6242ff75c5fc626f53a. The section heading reader ignored fence delimiters indented four or more spaces or a tab, allowing an opening HTML comment marker inside the fence to hide later headings.. Evidence in state/uat/453-lint-reader-follow-ups/fix/1/evidence.md.
