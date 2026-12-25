@@ -181,13 +181,18 @@ case_controls() {
 # metadata, or a base card that is not the accepted one.
 case_parks() {
   local how tip path
-  for how in base-moved-on criterion digest ruling ceiling other-heading loose-text log-in-the-middle ruling-dropped executable run-executable second-file; do
+  for how in base-moved-on criterion digest ruling ceiling other-heading loose-text log-in-the-middle ruling-dropped link run-link executable run-executable second-file; do
     new_repo "parks-$how"
     [[ "$how" != second-file ]] || { sed 's/^19$/ours/' "$repo/shared.txt" >"$work/shared.txt"; }
     referee_and_repair
     if [[ "$how" == run-executable ]]; then
       chmod +x "$work/$card"
       git -C "$work" commit -qam 'make the card executable'
+    fi
+    if [[ "$how" == run-link ]]; then
+      mv "$work/$card" "$work/stage-cards/linked.md"
+      ln -s linked.md "$work/$card"
+      git -C "$work" add stage-cards && git -C "$work" commit -qm 'link the card'
     fi
     base_records_recovery
     path="$card"
@@ -203,9 +208,14 @@ case_parks() {
       second-file) sed 's/^2$/theirs/' "$repo/shared.txt" >"$scratch/next"; path=shared.txt ;;
       *) cp "$repo/$card" "$scratch/next" ;;
     esac
-    cmp -s "$scratch/next" "$repo/$path" && [[ "$how" != base-moved-on && "$how" != *executable ]] && die "setup: $how changed nothing"
+    cmp -s "$scratch/next" "$repo/$path" && [[ "$how" != base-moved-on && "$how" != *executable && "$how" != *link ]] && die "setup: $how changed nothing"
     cat "$scratch/next" >"$repo/$path"
     [[ "$how" != executable ]] || chmod +x "$repo/$card"
+    if [[ "$how" == link ]]; then
+      # The link leads to the very bytes the reassessment accepts.
+      mv "$repo/$card" "$repo/stage-cards/linked.md"
+      ln -s linked.md "$repo/$card"
+    fi
     [[ -z "$(g status --porcelain)" ]] || save "the base side of $how"
     accept
     if [[ "$how" == base-moved-on ]]; then
@@ -259,26 +269,39 @@ cut_off() {
   [[ -s "$cut_mark" && -d "$work" && "$(s .status)" == in_progress && "$(g rev-parse dev)" == "$tip" ]] ||
     die "setup: $1 was not cut off at $3"
 }
+# restore: the repository and its run worktree as they were when the tick died.
+restore() {
+  rm -rf "$repo" "$work"
+  cp -Rp "$scratch/saved/repo" "$repo"
+  cp -Rp "$scratch/saved/work" "$work"
+  # The copies have new inodes; a refresh keeps them from reading as edits.
+  g update-index -q --refresh || true
+  git -C "$work" update-index -q --refresh || true
+}
 case_cut_off() {
-  local kind point how tip path
+  local kind point how tip path label
   for kind in ledger no-ledger; do
     for point in checkout publish rebase; do
       cut_off "cut-$kind-$point" "$kind" "$point"
+      rm -rf "$scratch/saved"
+      mkdir "$scratch/saved"
+      cp -Rp "$repo" "$scratch/saved/repo"
+      cp -Rp "$work" "$scratch/saved/work"
       land
       landed "$kind: a landing cut off at $point" "$scratch/accepted"
-    done
-  done
-  # An edit made in between is neither landed nor discarded.
-  for point in publish rebase; do
-    for how in edited staged untracked; do
-      cut_off "cut-$point-$how" no-ledger "$point"
-      tip="$(g rev-parse dev)"
-      if [[ "$how" == untracked ]]; then printf 'operator\n' >"$work/note.txt"; else printf 'operator\n' >>"$work/$card"; fi
-      [[ "$how" != staged ]] || git -C "$work" add "$card"
-      land
-      [[ "$(g rev-parse dev)" == "$tip" && "$(s .integration.state)" != merged ]] || die "$point, $how: a run worktree someone changed was landed"
-      if [[ "$how" == untracked ]]; then path=note.txt; else path="$card"; fi
-      grep -Fqx operator "$work/$path" || die "$point, $how: the change was discarded"
+      # An edit made in between is neither landed nor discarded.
+      for how in card-edited card-staged file-edited file-staged untracked; do
+        restore
+        label="$kind, $point, $how"
+        tip="$(g rev-parse dev)"
+        case "$how" in card-*) path="$card" ;; file-*) path=shared.txt ;; *) path=note.txt ;; esac
+        printf 'operator\n' >>"$work/$path"
+        [[ "$how" != *-staged ]] || git -C "$work" add "$path"
+        land
+        [[ "$(g rev-parse dev)" == "$tip" && "$(s .integration.state)" != merged ]] || die "$label: a run worktree someone changed was landed"
+        grep -Fqx operator "$work/$path" || die "$label: the change was discarded"
+        [[ "$how" != *-staged ]] || git -C "$work" show ":$path" | grep -Fqx operator || die "$label: the staged change is no longer staged"
+      done
     done
   done
 }

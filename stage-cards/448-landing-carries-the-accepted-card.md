@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** The rule and the places are named below, so Sol 6.2 suffices. Opus 5.6 judges it from the other family, because a wrong exemption lands a changed criterion without a word. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 24 December 2026, read-only at `4399530b`. Findings folded in at the commit titled `card(448): fold in the cold read`: edits after a cut-off are tested at all three points, with and without a ledger, in the card and in another tracked file, and staged content stays staged; a link parks on either side; and Constraints says why this is no change of authority. Card 447 was called missing because it lives in another lane; the parent proves this card again at admission.
 
 ## Surfacing concern
 
@@ -60,6 +60,7 @@ Do not read anything else unless you need to; keep your context lean.
 
 ## Constraints
 
+- This is no change of authority: the base's card is byte for byte the one the reassessment accepted, and it adds recovery metadata only to the card that was verified. A referee amendment without a new test still parks.
 - Only the stage's own card. No other path is replaced or left out of the comparison.
 - When the rule does not hold, the landing goes on as today with the run's card, and the overlap is named.
 - An edit in the run worktree made after the tick died, staged or not, tracked or not, is neither landed nor discarded.
@@ -104,8 +105,8 @@ Do not read anything else unless you need to; keep your context lean.
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
 1. **Recovery metadata does not park (P-20261224-813c).** `lands`: the stage lands as one commit on the base's last record, with and without a fact ledger, and the base's card keeps its bytes. `controls`: a card that is the same on both sides, and a card only the base changed, land as today.
-2. **The rule is kept.** `parks` has a case for a base card committed after the acceptance, a changed criterion, digest, ruling or attempt ceiling, another heading, loose text, a log that is not at the end, a dropped ruling, a changed mode on either side, a second shared file and a landing with no reassessment. The verifier cites the line that refuses a link.
-3. **Cut-off landing.** `cut_off`: a landing that dies before the run worktree moves, before the run branch moves or after the rebase finishes at the next fire. A card edited or staged, or a file added, in between is neither landed nor discarded. `ref_refused`: a hook that refuses the branch's move leaves the verified candidate in place.
+2. **The rule is kept.** `parks` has a case for a base card committed after the acceptance, a changed criterion, digest, ruling or attempt ceiling, another heading, loose text, a log that is not at the end, a dropped ruling, a link or a changed mode on either side, a second shared file and a landing with no reassessment. The verifier cites the line that refuses a link: `parks` proves that one parks, but other comparisons would stop it as well.
+3. **Cut-off landing.** `cut_off`: a landing that dies before the run worktree moves, before the run branch moves or after the rebase finishes at the next fire. At each of the three points, with and without a fact ledger, an edit to the card or to another tracked file, staged or not, or an added file, is neither landed nor discarded, and what was staged stays staged. `ref_refused`: a hook that refuses the branch's move leaves the verified candidate in place.
 4. **Told.** `docs`. The verifier compares the paragraph with the rule.
 5. **Neighbours stay green.** Checks 2 to 30.
 6. **Scope.** The verifier runs `git diff --name-only <dispatch-base-sha> HEAD` with the recorded dispatch base, and `git status --short` for uncommitted work, new files included. Only the files in Scope changed.
@@ -115,8 +116,8 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/landing-carries-the-accepted-card-contract-smoke.sh`
-- **Assertions digest:** `sha256:b402aee8e310c1a81f73ff6304e80d63ddfd227f745ae35a08015a81f15a0df3`
-- **Oracle proof:** Red on `f0ee1f6e`, without card 447, which changes prose only. First failing assertion: `lands: ledger: the base added only recovery metadata: the landing did not happen: stage 02-stage PASS: stage 02-stage: dev moved with overlapping path stage-cards/02-stage.md`. `cut_off` and `docs` are red as well; `controls`, `parks` and `ref_refused` pass on the base and guard the rule. All six cases pass on a disposable stand-in, on the host and in the Codex sandbox. Thirteen altered stand-ins each turned their named case red. Two others stayed green because a later comparison in the same function refuses the same edit. Logs are author scratch, not committed: `base448.log`, `green448.log`, `mut448.log`, `sandbox-standin.log`, `regress.log`.
+- **Assertions digest:** `sha256:fd5b9c055b3822eac1f828575f276f7d48e1b91e37aae1af881325cc0de0131e`
+- **Oracle proof:** Red on `f0ee1f6e`, without card 447, which changes prose only. First failing assertion: `lands: ledger: the base added only recovery metadata: the landing did not happen: stage 02-stage PASS: stage 02-stage: dev moved with overlapping path stage-cards/02-stage.md`. `cut_off` and `docs` are red as well; `controls`, `parks` and `ref_refused` pass on the base and guard the rule. All six cases pass on a disposable stand-in, on the host and in the Codex sandbox. Sixteen altered stand-ins each turned their named case red. Two others stayed green because a later comparison in the same function refuses the same edit. Logs are author scratch, not committed: `base448.log`, `green448.log`, `mut448.log`, `sandbox-standin.log`, `regress.log`.
 - **Residual risk:** An amendment without a new test adds its `## Referee ruling` section to the base's card only. That landing still parks, because the ruling differs. A stage already parked by this fault is not picked up again: `merge-awaiting` or a person lands it.
 - **Preparation receipt:** Harness card. Seats checked, base red and stand-in green recorded. The two cards of promo-flow stage 126 were read from Git: the base's has the SHA-256 of the accepted card in the stage's last archive, and the stand-in's comparison admits the pair. The other neighbours `card-lint.sh` names share a file with this change and none of the lines. The nearest of them passed on the stand-in, and all run in the merged Checks before the cutover. Usage recorded by the parent.
 
