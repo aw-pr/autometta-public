@@ -6696,6 +6696,7 @@ charge_held_start() {
 operator_hold_dispatch_gate() {
   if budget_hold_in_force "$1"; then
     log "operator hold: refusing start for $2"
+    budget_publish_hold_refusal "$1" "$2" || true
     charge_held_start "$1"
     return 1
   fi

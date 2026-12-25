@@ -299,6 +299,37 @@ def halt_episode(budget):
     return [budget.get("halted_at"), budget.get("halt_reason")]
 
 
+def publish_operator_hold_change(repo, before, released_detail):
+    evidence = Path(repo).resolve() / "state/budget.json"
+    after = json.loads(evidence.read_text()).get("operator_hold") or {}
+    before = before or {}
+    state, at = after.get("state"), after.get("at")
+    if (state, at) == (before.get("state"), before.get("at")):
+        return
+    if state == "held":
+        summary = f'Operator hold: held since {after["held_at"]}'
+    elif state == "scheduled":
+        summary = f"Operator hold: cutoff at {at}"
+    elif state == "armed":
+        summary = "Operator hold: armed for the next pause"
+    else:
+        state, at = "released", before.get("at")
+        summary = f"Released operator hold: {released_detail}"
+    details = {"at": at} if at else {}
+    emit(repo, "operator_hold_changed", uuid.uuid4().hex, state=state, summary=summary,
+         evidence=str(evidence), wake_action=False, **details)
+
+
+def publish_operator_hold_refusal(repo, stage, held_at):
+    evidence = Path(repo).resolve() / "state/budget.json"
+    queue = read_queue_state(repo) or {}
+    run_id = next((row.get("run_id") for row in queue.get("stages", []) if row.get("id") == stage), None)
+    if emit(repo, "operator_hold_refused", uuid.uuid4().hex, stage, run_id=run_id,
+            held_at=held_at, summary=f"Operator hold since {held_at} refused a start for {stage}",
+            evidence=str(evidence), wake_action=False):
+        print("true")
+
+
 def publish_dispatch_pause(repo, pause):
     episode = pause["id"]
     until, window, reason = (pause[key] for key in ("until_epoch", "window", "reason"))
@@ -471,6 +502,10 @@ def main():
                  evidence=str(Path(repo) / "state/budget.json"))
         elif mode == "dispatch-pause":
             publish_dispatch_pause(repo, json.load(sys.stdin))
+        elif mode == "operator-hold-changed":
+            publish_operator_hold_change(repo, json.load(sys.stdin), args[0])
+        elif mode == "operator-hold-refused":
+            publish_operator_hold_refusal(repo, *args)
         elif mode == "fleet-tick-unloaded":
             stamp, = args
             waiting = json.load(sys.stdin)

@@ -47,7 +47,8 @@ MAX_ROWS = 8
 MAX_MESSAGE = 3500
 KINDS = {"referee_started", "referee_finished", "fixer_started", "fixer_finished", "worker_started", "worker_finished", "verifier_started", "verifier_finished",
          "fix_loop_opened", "fix_loop_closed", "stage_landed", "stage_awaiting_integration", "stage_finished",
-         "stage_blocked", "run_finished", "run_blocked", QUOTA_CLEARED}
+         "stage_blocked", "run_finished", "run_blocked", "operator_hold_changed", "operator_hold_refused",
+         QUOTA_CLEARED}
 ACTION_KINDS = {"stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_landed"}
 
 

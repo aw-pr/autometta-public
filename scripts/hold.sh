@@ -103,6 +103,15 @@ trap 'exit 1' HUP INT TERM
 budget_readable "$repo" || exit 1
 stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [[ "$state" != scheduled || "$at" > "$stamp" ]] || usage
+if [[ "$verb" == hold || "$verb" == release ]]; then
+  previous_hold="$(jq -c '.operator_hold' "$(budget_file "$repo")" 2>/dev/null)" || previous_hold=''
+fi
+
+publish_hold_change() {
+  python3 -B "$script_dir/lib/lifecycle_events.py" operator-hold-changed "$repo" "${1:-}" \
+    <<<"$previous_hold" >/dev/null 2>&1 || true
+}
+
 if [[ "$verb" == caps ]]; then
   budget_set_caps "$repo" "$ticks" "$failures"
 elif [[ "$verb" == schedule ]]; then
@@ -116,6 +125,7 @@ elif [[ "$verb" == release ]]; then
   detail="$(budget_hold_detail "$repo")"
   if jq -e 'has("operator_hold")' "$(budget_file "$repo")" >/dev/null; then
     budget_release_hold "$repo"
+    publish_hold_change "$detail"
   fi
   if [[ -n "$detail" ]]; then
     printf 'released operator hold: %s\n' "$detail"
@@ -126,5 +136,6 @@ elif budget_hold_in_force "$repo"; then
   printf 'operator hold already in force: %s\n' "$(budget_hold_detail "$repo")"
 else
   budget_set_hold "$repo" "$state" "$at" "$stamp"
+  publish_hold_change
   printf 'operator hold: %s\n' "$(budget_hold_detail "$repo")"
 fi

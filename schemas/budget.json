@@ -157,7 +157,8 @@
         "at": {"description": "Cutoff supplied with --at.", "anyOf": [{"$ref": "#/$defs/utcSecond"}, {"type": "null"}]},
         "held_at": {"description": "When the hold took effect.", "anyOf": [{"$ref": "#/$defs/utcSecond"}, {"type": "null"}]},
         "cause": {"enum": ["operator", "cutoff", "pause", null]},
-        "pause_reason": {"description": "Provider refusal or reserve reason for a hold applied at a pause.", "type": ["string", "null"]}
+        "pause_reason": {"description": "Provider refusal or reserve reason for a hold applied at a pause.", "type": ["string", "null"]},
+        "refusal_notified": {"description": "Whether the first refused start under this hold has been announced.", "type": "boolean"}
       }
     },
     "paused_until": {

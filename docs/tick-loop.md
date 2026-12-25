@@ -703,6 +703,15 @@ The same hooks deliver routine lifecycle notices after pending escalations:
   verifier, fixer or referee launch after the pause clears. It names the
   dispatched stage and role. Several pauses can clear before that first launch
   and share one resume notice. Both notices arrive through the lifecycle hooks.
+- A repo-scoped `operator_hold_changed` notice when `autometta hold` or
+  `autometta release` changes the hold's state or cutoff. It reports the
+  state and any cutoff, and describes the current hold or the one just
+  released. The tick applying a cutoff or an armed hold produces no change
+  notice. A change notice that cannot be written is dropped.
+- An `operator_hold_refused` notice the first time a hold refuses a start.
+  It names the stage, its run and when the hold took effect. The budget
+  records publication for the life of the hold. If publication fails, the
+  next refused start retries it. Both notices point to `state/budget.json`.
 - A repo-scoped `fleet_tick_unloaded` notice for each enabled repo with pending
   or in-progress stages after a successful `autometta uninstall-launchagent`
   (including `--keep-plist`). It records the UTC time and the waiting stages
@@ -787,7 +796,8 @@ An unmarked check-in counts as a human prompt.
 
 The broker runs once at the end of the existing fleet tick. Worker and verifier
 starts and finishes, fix loop openings and closes, stalled or failed stages,
-integration outcomes and run completion or halts qualify. The first event
+integration outcomes, run completion or halts, and `operator_hold_changed`
+and `operator_hold_refused` qualify. The first event
 waits ten seconds for batching.
 A wake contains either action or routine notices. Eligible actions take
 priority across the fleet. Within each class, chats take turns by their most
@@ -803,8 +813,9 @@ handoff. The marked landing qualifies while its merged commit matches, it is
 the repo's latest admitted card and there is no other pending or in-progress
 card in the same run. A subsequent admission resolves the handoff, including
 when that admission opens a new run. Ordinary starts, passes, run completions,
-unmarked landings, quota-clear broadcasts and both fix loop notices use routine
-capacity. A digest can combine several notices for a card and show only the
+unmarked landings, quota-clear broadcasts, both fix loop notices,
+`operator_hold_changed` and `operator_hold_refused` use routine capacity.
+A digest can combine several notices for a card and show only the
 latest summary. Read the durable `fix_loop_closed` record for the stop reason.
 While the loop is open the tick suppresses blocked alerts. If the loop parks
 the stage, a separate `stage_blocked` alert takes action priority.

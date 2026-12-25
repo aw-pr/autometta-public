@@ -667,6 +667,17 @@ budget_release_hold() {
   budget_write_atomic "$1" 'del(.operator_hold)'
 }
 
+budget_publish_hold_refusal() {
+  local repo="$1" stage="$2" held_at published
+  held_at="$(jq -er "$budget_hold_filters"' effective_hold
+    | select(.state == "held" and .refusal_notified != true)
+    | .held_at // empty' "$(budget_file "$repo")" 2>/dev/null)" || return 0
+  published="$(python3 -B "$budget_script_dir/lib/lifecycle_events.py" operator-hold-refused \
+    "$repo" "$stage" "$held_at" 2>/dev/null)" || return 0
+  [[ "$published" == true ]] || return 0
+  budget_write_atomic "$repo" '.operator_hold.refusal_notified = true' >/dev/null 2>&1 || true
+}
+
 _budget_report_cap_change() {
   local before="$1" after="$2" cap="$3" counter="$4" old new
   old="$(jq -r --arg cap "$cap" '.[$cap]' <<<"$before")" || return 1
