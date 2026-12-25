@@ -19,7 +19,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for one deletion and one note. Opus 5.6 judges it from the other family.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 25 December 2026, read-only at `079250ba`. No blocking finding. It noted that `record` checks selected phrases only, so the Dispatch envelope now tells the verifier to compare the whole note; folded in by the commit that adds this line. It ran no Checks, and could not verify the operator approval, the preserved attempts or the author's scratch logs from its checkout.
 
 ## Surfacing concern
 
@@ -103,7 +103,7 @@ Each Check exits 0 after the change. Named cases belong to Check 1.
 
 ## Dispatch envelope
 
-The worker and the verifier each run the Checks with `scripts/run-checks.sh --out FILE stage-cards/467-parked-panel-receipts-smoke-is-retired.md`, FILE outside the deliverables, and repeat the same call while it exits 3. Record the revision and, for each Check, the command, exit and result line. The verifier checks the frozen digest and the diff independently. Missing evidence, an edited frozen test or a change outside Path claims fails acceptance.
+The worker and the verifier each run the Checks with `scripts/run-checks.sh --out FILE stage-cards/467-parked-panel-receipts-smoke-is-retired.md`, FILE outside the deliverables, and repeat the same call while it exits 3. Record the revision and, for each Check, the command, exit and result line. The verifier checks the frozen digest and the diff independently, and compares the retirement note on card 193 with Deliverable 2 in full, statement by statement, because the `record` case checks selected phrases only. Missing evidence, an edited frozen test or a change outside Path claims fails acceptance.
 
 ## Family-specific notes
 
