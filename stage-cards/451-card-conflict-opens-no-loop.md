@@ -22,7 +22,7 @@
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 makes two small changes at named places in the tick. Opus 5.6 verifies them from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** 25 December 2026, GPT-6.1 Sol, at `a488b988`; folded in, so the parent decides whether the changed text needs another
 - **Scope:** scripts/tick.sh, schemas/state.yaml.json, docs/tick-loop.md, skills/autometta-escalations/SKILL.md, scripts/card-conflict-opens-no-loop-contract-smoke.sh
 
 ## Surfacing concern
@@ -114,7 +114,7 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 
 1. **A card conflict opens no loop (P-20261223-7479).** `card-conflict` and `two-card-conflicts`: class `card`, rule `card-conflict`, no fixer, referee or verifier started, one failure counted, the work preserved, the reason in the escalation, and the next stage dispatched. Base: red at `card-conflict`.
 2. **The worker's own defects still do.** `worker-opts-a-frozen-test-out`, `worker-edits-the-other-card` and `conflict-beside-a-defect` stay `implementation` with an open loop. They also pass on the base.
-3. **A declined hand-off is forgotten (P-20261220-7804).** `a-declined-hand-off-is-forgotten`: a later class failure of the stage starts its own referee, and the first ruling's decision is unchanged. Base: red.
+3. **A declined hand-off is forgotten (P-20261220-7804).** `a-declined-hand-off-is-forgotten`: from the state a dead tick would leave (simulated, see Residual risk), a later class failure of the stage starts its own referee, and the first ruling's decision is unchanged. Base: red.
 4. **Told.** `docs-list-the-rule`. The verifier reads the changed sentences in both documents against the table, and reads the verdict from `card-conflict` for Deliverable 1's last sentence.
 5. **Constraints.** The verifier cites from the diff the lines that keep the first two constraints.
 6. **Neighbours stay green.** Every Check after the first.
@@ -125,10 +125,10 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/card-conflict-opens-no-loop-contract-smoke.sh`
-- **Assertions digest:** `sha256:969bbaaff4394aac56e7787602ef8a05af9b90a85b530f433fcbeb6f02eca736`
-- **Oracle proof:** Red on `f0ee1f6e`, without this card's prerequisite 450: exit 1, first failing case `card-conflict: the refusal is classed 'implementation', not card`. The parent proves it red again at admission, on the base that holds 450. Author scratch, not committed: a stand-in passes all seven cases on the host and in the Codex workspace sandbox (`chain2.log`, `chain4.log`); nine mutants, each without one rule, all turn their case red (`mut451.log`). In the regression rehearsal (`regboth.log`) 105 of 107 existing smokes passed with the stand-ins of cards 450 and 451 together. The other two, `scripts/budget-fail-closed-smoke.sh` and `scripts/tick-cost-smoke.sh`, fail the same way on the base (`chain3.log`), so they are not Checks. Neighbours that strict lint names and Checks leaves out passed there; they were left out to keep a run of the Checks short.
-- **Residual risk:** The interrupted hand-off is made by removing the loop from the state after a real opening, not by killing a tick. The fixtures are read with `git show` from `f0ee1f6e` and `2d83f47e`, so the test needs those commits in the clone. The panel route is not run; it prints the same receipt.
-- **Preparation receipt:** Harness card. Seats checked, the readers of the class and of both markers closed over, base red, stand-in, mutants and regression rehearsal done. Usage recorded by the parent.
+- **Assertions digest:** `sha256:699a050022c04392762c3b7b9403c9303969d939aeaf8abb5ec8f5d582a67c3b`
+- **Oracle proof:** Red on `f0ee1f6e`, without this card's prerequisites 448 to 450: exit 1, first failing case `card-conflict: the refusal is classed 'implementation', not card`. The parent proves it red again at admission, on the base that holds them. Author scratch, not committed: a stand-in passes all seven cases on the host and in the Codex workspace sandbox (`r1.log`, `r3.log`); nine mutants, each without one rule, all turn their case red (`m451.log`). In the regression rehearsal (`reg2.log`, `r391.log`, `reg3.log`) 134 of 135 existing smokes passed with the stand-ins of cards 450 and 451 together. The other, `scripts/panel-receipts-contract-smoke.sh`, fails the same way on the base (`base2.log`). So do `scripts/budget-fail-closed-smoke.sh` and `scripts/tick-cost-smoke.sh` (`chain3.log`). None of the three is a Check. Neighbours that strict lint names and Checks leaves out passed in the rehearsal; they were left out to keep a run of the Checks short.
+- **Residual risk:** `a-declined-hand-off-is-forgotten` kills no tick. It simulates the state a tick's death would leave: it opens the hand-off, then puts back every field the opening wrote (`fix_loop`, `current_stage`, `verifier_attempt_cap` and its reason). It is not the death sequence itself, whose timing stays unproved: that the referee ends before the next fire looks is assumed. The one field that tells the two states apart is `current_stage`: an opening clears it, and a dead tick leaves it naming the stage, which is why the next fire reads the verdict again. The fixtures are read with `git show` from `f0ee1f6e` and `2d83f47e`, so the test needs those commits in the clone. The panel route is not run; it prints the same receipt.
+- **Preparation receipt:** Harness card. Seats checked, the readers of the class and of both markers closed over, base red, stand-in, mutants and regression rehearsal done. One cold read folded in. Usage recorded by the parent.
 
 ## Out of scope
 

@@ -155,9 +155,12 @@ case_conflict_beside_a_defect() {
 
 # The tick starts a referee and dies before it opens the loop. The next fire
 # collects the ruling with no loop open. Whatever that leaves must not stop
-# the referee a later failure of the same stage is due.
+# the referee a later failure of the same stage is due. No tick is killed here:
+# the loop is opened, and everything the opening wrote is then put back, which
+# is the state such a death leaves. current_stage tells the two apart: opening
+# clears it, and a dead tick leaves it naming the stage.
 case_a_declined_hand_off_is_forgotten() {
-  local case_name=declined rc=0 prior decision
+  local case_name=declined rc=0 prior decision before
   git -C "$root" show 2d83f47eb07ee5491d923c0cd7f9cd5f3c4237e9:scripts/referee-contract-smoke.sh |
     sed '/^root=/d; /^all_cases=/,$d' >"$outer/setup"
   # The fixture's own exit trap would replace this case's exit status.
@@ -178,9 +181,15 @@ case_a_declined_hand_off_is_forgotten() {
   cp "$src/report" "$verdict"
   verdict_sha="$(shasum -a 256 <"$verdict" | awk '{print $1}')"
   ruling amend "$(jq -c '. + {evidence:"Only the reading changes"}' <<<"$amend")"
+  state_apply_json "$yaml" '.current_stage = $id' --arg id "$stage"
+  before="$(state_json "$yaml")"
   fix_loop_on_fail "$repo" "$yaml" "$stage" "$verdict" "" >/dev/null 2>&1 || die "setup: the first hand-off did not open"
   wait_referee >/dev/null 2>&1
-  state_apply_json "$yaml" 'del(.stages[0].fix_loop)'
+  state_apply_json "$yaml" '.current_stage = $was.current_stage
+    | reduce ("fix_loop", "verifier_attempt_cap", "verifier_attempt_cap_reason") as $key (.;
+        if $was.stages[0] | has($key) then .stages[0][$key] = $was.stages[0][$key] else del(.stages[0][$key]) end)' --argjson was "$before"
+  state_json "$yaml" | jq -e --arg id "$stage" '.current_stage == $id and .stages[0].status == "verifier_failed"
+    and (.stages[0] | has("fix_loop") | not) and .stages[0].referee_round == 1' >/dev/null || die "setup: this is not the state a dead tick leaves"
   fix_loop_on_fail "$repo" "$yaml" "$stage" "$verdict" "" >/dev/null 2>&1 || rc=$?
   [[ "$rc" == 1 && -s "$decision" && "$(state_json "$yaml" | jq -r '.stages[0].fix_loop_admission.rule')" == referee-declined ]] \
     || die "setup: the interrupted hand-off was not declined with its ruling kept (rc $rc)"
