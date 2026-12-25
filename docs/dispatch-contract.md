@@ -642,12 +642,98 @@ The procedure below is what an operator runs in a subscriber repo whose loop is 
 
 If the ledger and the card disagree about why a stage is terminal, as emergence-lab 05 does, settle that here. A status change made before the reason is written loses the reason.
 
-**2. Stop anything still running for that stage.** If the stage is in flight, its agent and run worktree go first, otherwise the next tick supervises work nobody wants:
+**2. Stop anything still running for that stage.** If an agent is live, substitute its registered PID and the stage ID in this block. The last command removes the run worktree once the agent has stopped.
 
 ```sh
-pkill -F state/active-agents/<pid>.json 2>/dev/null || true   # only if one is live
-scripts/requeue-stage.sh --worktree-only . <stage-id>
+python3 - 'state/active-agents/<pid>.json' '<stage-id>' <<'PY' &&
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+
+def refuse(reason):
+    sys.exit(f"not stopped: {reason}")
+
+
+def live_processes(timeout, *, final_poll=False):
+    try:
+        table = subprocess.run(
+            ["ps", "-ax", "-o", "pid=", "-o", "pgid=", "-o", "stat=", "-o", "lstart="],
+            env=dict(os.environ, LC_ALL="C", TZ="UTC0"),
+            capture_output=True, text=True, check=True, timeout=timeout,
+        )
+        processes = {}
+        for row in table.stdout.splitlines():
+            pid, group, state, started = row.split(maxsplit=3)
+            if not state.startswith("Z"):
+                processes[int(pid)] = (int(group), started.strip())
+        return processes
+    except subprocess.TimeoutExpired as error:
+        if final_poll:
+            return None
+        refuse(f"cannot read the process table: {error}")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        refuse(f"cannot read the process table: {error}")
+
+
+record_path, stage = sys.argv[1:]
+try:
+    record = json.loads(Path(record_path).read_text(encoding="utf-8"))
+    pid = record["pid"]
+    if type(pid) is not int or pid <= 1 or Path(record_path).stem != str(pid):
+        raise ValueError("invalid pid for this record")
+    card = Path(record["card_path"]).name
+    registered = datetime.strptime(record["started_at"], "%Y-%m-%dT%H:%M:%SZ")
+except (OSError, KeyError, TypeError, ValueError) as error:
+    refuse(f"cannot read {record_path}: {error}")
+
+if card != f"{stage}.md":
+    refuse(f"record names {card}, expected {stage}.md")
+
+processes = live_processes(5)
+if pid not in processes:
+    refuse(f"pid {pid} is not running")
+group, started = processes[pid]
+try:
+    began = datetime.strptime(started, "%a %b %d %H:%M:%S %Y")
+except ValueError as error:
+    refuse(f"cannot read the start time from the process table: {error}")
+if not 0 <= (registered - began).total_seconds() <= 300:
+    refuse(f"pid {pid} did not start within 300 seconds before registration")
+
+stop_group = group == pid
+try:
+    os.kill(-pid if stop_group else pid, signal.SIGTERM)
+except ProcessLookupError:
+    # The leader may have exited on its own while its group is still live.
+    pass
+except OSError as error:
+    refuse(f"could not signal pid {pid}: {error}")
+
+deadline = time.monotonic() + 30
+while (remaining := deadline - time.monotonic()) > 0:
+    # A deadline-limited read may time out while the last snapshot still showed a survivor.
+    processes = live_processes(min(5, remaining), final_poll=remaining <= 5)
+    if processes is None:
+        break
+    still_running = (
+        any(group == pid for group, _ in processes.values())
+        if stop_group else pid in processes
+    )
+    if not still_running:
+        sys.exit(0)
+    time.sleep(max(0, min(0.2, deadline - time.monotonic())))
+refuse(f"{'process group' if stop_group else 'pid'} {pid} is still running")
+PY
+scripts/requeue-stage.sh --worktree-only . '<stage-id>'
 ```
+
+If the command reports `not stopped`, the worktree stays in place. Find out why, end any surviving agent process yourself by its exact PID, and use `ps` to confirm that no process of the agent remains. Only then run `scripts/requeue-stage.sh --worktree-only . '<stage-id>'` on its own. Run the same removal command on its own if no agent was live.
 
 **3. Set the status.** One field, via the same yq to jq round-trip the tick uses, so the rest of the file is untouched:
 

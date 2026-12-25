@@ -371,8 +371,11 @@ if [ "$keep_budget" = false ] && [ -f "$budget_json" ]; then
     echo "requeue: spend caps still exhausted: $blown" >&2
     jq -r --arg cap "$(budget_effective_token_cap "$repo_root")" '"requeue:   tokens \(.tokens_spent)/\($cap), ticks \(.clock_ticks_used)/\(.clock_tick_cap)"' "$budget_json" >&2
     echo "requeue: the next UTC window resets the counters; or clear them now with" >&2
-    echo "requeue:   autometta tick --reset-halt [--reset-tokens]" >&2
-    echo "requeue: (--reset-tokens is required for a token breach);" >&2
+    printf 'requeue: autometta tick --reset-halt %q\n' "$repo_root" >&2
+    if [[ " $blown " == *" token-cap "* ]]; then
+      echo "requeue: the scoped reset keeps the halt while the token cap is exhausted." >&2
+      echo "requeue: autometta tick --reset-halt --reset-tokens # covers every enabled subscriber" >&2
+    fi
     echo "requeue: or raise the cap" >&2
     echo "requeue: deliberately in $budget_json. Do not clear .halted by hand." >&2
     exit 3
