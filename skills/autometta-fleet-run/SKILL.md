@@ -63,13 +63,17 @@ scripts/fleet-spinup.sh --launch --watcher "<family> chat <this thread's id>" \
   --notes "<notes dir>" [--lease-until <UTC>] <the same flags and repos as the plan>
 ```
 
+When a stop time is agreed, pass it as `--lease-until` and tell each chat in its carried-forward note to check the repo slot or run slot that names its session. If `lease_until` is missing or differs from the agreed stop time, tell the chat to run `wakeups.sh enable` for its own session with `--lease-until <agreed stop time>`, adding `--run <run id>` for a run slot. The note must say that this instruction overrides step 3 of the brief for that slot.
+
+If the run relies on the host staying awake, read when keep-awake ends, since `SleepDisabled 1` gives no end time. Compare the end time with the run's scheduled start and agreed stop time, and tell the operator about any gap in coverage before they leave.
+
 For every `launch` row the script writes a brief to `$AUTOMETTA_HOME/fleet/briefs/<UTC stamp>-<name>.md` and runs, from the registered repo root:
 
 ```sh
 <launcher> <name>-orch --no-attach -e <effort> "Read <brief> and follow it. ..."
 ```
 
-The brief is the launch prompt, so nothing is typed into a pane. It tells the new chat to verify its cwd and own thread ID, read the queue, run, agents, recovery decisions and wake record, register for its repo if status does not already name it, and report back. The script names no session ID in that command: the registration is evaluated **inside the child**, with its own verified ID. A child that auto-registered on startup is left alone, because re-enabling can overwrite delivery diagnostics.
+The brief is the launch prompt, so nothing is typed into a pane. It tells the new chat to verify its cwd and own thread ID, read the queue, run, agents, recovery decisions and wake record, register for its repo if status does not already name it, and report back. The script names no session ID in that command: the registration is evaluated **inside the child**, with its own verified ID. A child that auto-registered on startup is left alone only if no stop time was agreed or its `lease_until` already matches the stop time, because re-enabling can overwrite delivery diagnostics.
 
 The sessions are detached. `started` lines give each session name. The operator attaches by hand, with `ta <session>`, `pa <session>` in a pane, or `ags attach` for all of them. `waiting for trust` means the first launch in a repo new to that agent needs the operator's keypress. Pass on the printed attach command to the operator and leave the prompt for them to answer. The new chat attends nothing until it registers. A `failed` or `died` line means that chat is not there: read the reason before any retry, and on an interrupted launch inspect the existing thread first.
 
@@ -80,5 +84,9 @@ Treat each child's reply as evidence to verify. On replacement, hold repo action
 ## Take the watch
 
 Run the plan again: every started repo should now read `exists`, with a live repo owner in the family asked for, once registered. A chat that reported `waiting for trust` also reads `exists` with no live repo owner until the operator answers. Give the operator the attach command again, cover the unattended work meanwhile and do not launch another chat. Read status and the subscriber files again. Verify the global switch, the calling thread under `fleet`, a responsive owner of each named repo's own slot or of every run with work, and a reachable registered transport for each owner (connect to the Codex Unix socket). Both repo and run owners may be live at once, as separate chats. Each chat serves only one repo. Compare owner IDs and repo settings to the starting state. Record any unrelated concurrent change for its owner. A setup reply proves chat reachability. A native receipt requires a new `last_received` on the intended session. Report pending or untested delivery explicitly and respect any fresh-receipt condition on unattended GO.
+
+When a stop time is agreed, read back each attending chat's slot and verify that its `lease_until` equals that stop time. Check the repo slot the chat owns, or its run slot if another chat owns the repo. Leave that other chat's repo slot unchanged unless it attends this run.
+
+Reused chats (`keep` or `exists`) receive no launch note. If a stop time was agreed and any attending chat's slot has a missing or mismatched `lease_until`, send that chat the instruction to run `wakeups.sh enable` for its own session with `--lease-until <agreed stop time>`, adding `--run <run id>` for a run slot, or give the operator the same instruction with the attach or reconnect command. Read the slot back and name any slot still unmatched to the operator before they leave.
 
 Continue **in this conversation** with `watch-the-watchers` for the named scope. Reuse its fleet log, registration and any existing backstop for this attendance. Verify that the backstop targets this thread and expires at the agreed stop. A superseded watcher must stand down. Report partial coverage when it cannot be confirmed. Keep one line per repo showing the tmux session to attach, the session to reconnect to, GO/hold, current stage, receipt and next action. After a quota reset, check for a real stage start. At handback distinguish completed stages, failed verification and a deliberately parked run.
