@@ -266,10 +266,12 @@ def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=No
             return rc, output.decode(errors="replace").strip(), witness, receipt_output
 
 
-def tool_result(check, argv, *, lint=False):
+def tool_result(check, argv, *, lint=False, quiet_success=False):
     try:
         with checkout() as (clone, local_env):
             rc, output, _, _ = run(argv, clone, local_env, capture=True)
+        if not rc and quiet_success:
+            return None
         if lint:
             plan = json.loads(output)
             reasons = [f"{key}: {message}" for key, message in plan["findings"]]
@@ -652,6 +654,8 @@ def check_card():
     record("PASS", "card", f"{relative} matches {base}")
     plan = tool_result("lint", [scripts / "card-lint.sh", "--strict", "--json", relative], lint=True)
     tool_result("contract-gate", [scripts / "check-contract-test-gate.sh", "--verify-card", relative, "--base", base])
+    tool_result("contract-claims", [scripts / "check-contract-test-gate.sh", "--check-claims", relative],
+                quiet_success=True)
     if plan is None:
         return
     checks = list(replay_checks(plan["checks"]))

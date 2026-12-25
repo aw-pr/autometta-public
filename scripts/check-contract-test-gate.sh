@@ -30,6 +30,8 @@ IFS=$'\n\t'
 #       Compare the working tree and index with HEAD, plus untracked candidates.
 #   check-contract-test-gate.sh --verify-card <card>
 #       Verify the named oracle even when unchanged, then gate worktree changes.
+#   check-contract-test-gate.sh --check-claims <card>
+#       Report opt-out contradictions on the card's claimed files at admission.
 #
 # The change gates also refuse new negated commands and bare [[ ]] tests
 # that bash errexit ignores, including tests directly in a case arm. A test
@@ -124,6 +126,50 @@ test_file_declarations() {
           printf '%s\t%s\n' "$path" "$card"
         done
   done
+}
+
+naming_cards_for_test() {
+  awk -F'\t' -v f="$1" '$1 == f && !seen[$2]++ { print $2 }'
+}
+
+opt_out_conflict() {
+  local reader="$1" test="$2" card="$3" declared
+  declared="$("$reader" "$card" | card_metadata opt-out)" || declared="${declared:-unreadable Assertions digest declaration}"
+  [ -n "$declared" ] || return 1
+  printf '%s: %s contradicts %s, which declares %s\n' "$test" "$MARKER_NONE" "$card" "$declared"
+}
+
+claims_card() {
+  local card="$1" claim
+  while IFS= read -r claim; do
+    [[ "$card" == "$claim" ]] && return 0
+    [ -d "$claim" ] || continue
+    [[ "$claim" == . || "$card" == "$claim/"* ]] && return 0
+  done
+  return 1
+}
+
+cmd_check_claims() {
+  [ "$#" -eq 1 ] || die "usage: check-contract-test-gate.sh --check-claims <card>"
+  local claims test card conflict declarations declarations_loaded=0 status=0
+  claims="$(card_metadata claims "$1")" || return $?
+  while IFS= read -r test; do
+    [ -f "$test" ] || continue
+    has_matching_line "$MARKER_NONE" < "$test" || continue
+    if [ "$declarations_loaded" -eq 0 ]; then
+      declarations="$(card_paths_on_disk | test_file_declarations working_content)" || return $?
+      declarations_loaded=1
+    fi
+    while IFS= read -r card; do
+      [ -n "$card" ] || continue
+      claims_card "$card" <<<"$claims" && continue
+      if conflict="$(opt_out_conflict working_content "$test" "$card")"; then
+        printf '%s. To amend, claim %s\n' "$conflict" "$card"
+        status=1
+      fi
+    done < <(naming_cards_for_test "$test" <<<"$declarations")
+  done <<<"$claims"
+  return "$status"
 }
 
 # Digest the frozen block arriving on stdin. Uniform across print and gate so
@@ -223,6 +269,17 @@ root = Path.cwd().resolve()
 if not card.is_file():
     fail(f"stage card does not exist: {card}")
 text = card.read_text(encoding="utf-8")
+
+if mode == "claims":
+    fields = re.findall(r"^[ \t]*(?:-[ \t]+)?(?:\*\*)?(?:Path claims|Scope):(?:\*\*)?[ \t]*(.*)$",
+                        text, re.MULTILINE)
+    entries = (entry.strip().strip("`") for field in fields for entry in field.split(","))
+    claims = dict.fromkeys(normpath(entry) for entry in entries if entry)
+    for claim in claims:
+        path = root / claim
+        if not Path(claim).is_absolute() and (path.is_file() or path.is_dir()) and path.resolve().is_relative_to(root):
+            print(claim)
+    raise SystemExit(0)
 
 try:
     section, test, declared = contract_declaration(text)
@@ -529,7 +586,7 @@ PYTHON
 cmd_gate() {
   local mode="$1" base="${2:-HEAD}" untracked f card recomputed declared violations=0
   local declarations naming_card naming_cards content reader source original_card original_digest owner_path
-  local selected_declarations index_declarations
+  local selected_declarations index_declarations conflict
   local raw status=1 i count=0
   local diff_args=() entry=() paths=() sources=() base_paths=()
   local named_test="${3:-}" violation_suffix=
@@ -624,7 +681,7 @@ EOF
       fi
     fi
 
-    naming_cards="$(printf '%s\n' "$selected_declarations" | awk -F'\t' -v f="$f" '$1 == f { print $2 }')"
+    naming_cards="$(naming_cards_for_test "$f" <<<"$selected_declarations")"
     naming_card="$(awk 'NF { print; exit }' <<<"$naming_cards")"
     case "$f" in
       scripts/*-smoke.sh) ;;
@@ -677,9 +734,8 @@ EOF
 
       while IFS= read -r card; do
         [ -n "$card" ] || continue
-        declared="$("$reader" "$card" | card_metadata opt-out)" || declared="${declared:-unreadable Assertions digest declaration}"
-        if [ -n "$declared" ]; then
-          warn "$f: $MARKER_NONE contradicts $card, which declares $declared"
+        if conflict="$(opt_out_conflict "$reader" "$f" "$card")"; then
+          warn "$conflict"
           violations=$((violations + 1)); break
         fi
       done <<EOF
@@ -767,7 +823,8 @@ main() {
     --worktree)    cmd_gate worktree ;;
     --read-declaration) card_metadata declaration "$2" ;;
     --verify-card) shift; cmd_verify_card "$@" ;;
-    *)             die "unknown argument: $1 (use 'print <file>', --staged, --worktree, or --verify-card <card>)" ;;
+    --check-claims) shift; cmd_check_claims "$@" ;;
+    *)             die "unknown argument: $1 (use 'print <file>', --staged, --worktree, --verify-card <card>, or --check-claims <card>)" ;;
   esac
 }
 
