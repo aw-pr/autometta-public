@@ -239,20 +239,26 @@ case_a_verifier_is_not_the_ticks_work() {
   done
 }
 
-# Two places. The one slow holds is not free for the next fire.
-case_places_hold_across_fires() {
-  local most
-  new_fleet places slow r1 r2 r3
+# count_active SECONDS: hold slow, and have every other subscriber record how many
+# are at work.
+count_active() {
   mkdir "$FLEET/active"
-  cat >"$FLEET/hook" <<'HOOK'
+  printf 'hold_for=%s\n' "$1" >"$FLEET/hook"
+  cat >>"$FLEET/hook" <<'HOOK'
 mkdir "$FLEET/active/$name"
-if [ "$name" = slow ]; then hold 30; else
+if [ "$name" = slow ]; then hold "$hold_for"; else
   sleep 1
   ls "$FLEET/active" | wc -l | tr -d ' ' >>"$FLEET/counts"
   sleep 0.5
 fi
 rmdir "$FLEET/active/$name"
 HOOK
+}
+# Two places. The one slow holds is not free for the next fire.
+case_places_hold_across_fires() {
+  local most
+  new_fleet places slow r1 r2 r3
+  count_active 30
   fire AUTOMETTA_FIRE_PARALLEL=2 || die "the fire exited $?"
   still_working slow
   : >"$FLEET/counts"
@@ -261,6 +267,30 @@ HOOK
   [[ "$(ticks r1)$(ticks r2)$(ticks r3)" == 222 ]] || die "the second fire did not tick every other subscriber"
   most="$(sort -n "$FLEET/counts" | tail -n 1)"
   [[ "$most" == 2 ]] || die "with two places, $most subscribers were worked on together across two fires"
+}
+
+# Kill the fire itself while slow is at work. It had no time to say whom it left,
+# but slow works on, keeps its place, and is not joined.
+case_a_killed_fire_leaves_its_subscriber() {
+  local job most
+  new_fleet orphan slow r1 r2 r3
+  count_active 120
+  fire AUTOMETTA_FIRE_PARALLEL=2 AUTOMETTA_FIRE_LINGER_SECONDS=300 bash -c 'echo "$$" >"$FLEET/fire-pid"; exec "$@"' _ &
+  job=$!
+  until_true 90 eval '[[ "$(ticks r1)$(ticks r2)$(ticks r3)" == 111 ]]' || die "setup: the first fire did not tick the others"
+  kill -KILL "$(cat "$FLEET/fire-pid")" || die "setup: the first fire was not there to kill"
+  wait "$job" && die "setup: the first fire was not killed"
+  still_working slow
+  : >"$FLEET/counts"
+  fire AUTOMETTA_FIRE_PARALLEL=2 || die "the second fire exited $?"
+  [[ "$(event_count 'start slow')" == 1 ]] || die "a second fire worked on slow beside the one a killed fire had left"
+  still_working slow
+  [[ "$(ticks r1)$(ticks r2)$(ticks r3)" == 222 ]] || die "the second fire did not tick every other subscriber"
+  most="$(sort -n "$FLEET/counts" | tail -n 1)"
+  [[ "$most" == 2 ]] || die "with two places, $most subscribers were worked on together after a fire was killed"
+  touch "$FLEET/release"
+  until_true 30 unlocked slow || die "slow never released its lock"
+  [[ "$(ticks slow)" == 1 ]] || die "slow did not finish its tick after its fire was killed"
 }
 
 # The number that counts is that of the fire about to begin somebody: three left
@@ -413,17 +443,19 @@ case_the_wait_follows_the_setting() {
   for i in "${pids[@]}"; do wait "$i"; done
 }
 
-# slow is there from the start and last gets its place 14 seconds later. A wait
-# counted from anything but the start of last would be over at once.
+# slow is there from the start, and last gets its place when r is done, 14
+# seconds later. The case measures from the end of r, which comes just before the
+# start of last, so a busy host can only make the time longer. Whole-second
+# clocks may lose one second of the ten; anything shorter is a short wait.
 case_the_wait_counts_from_the_last_start() {
-  local now
+  local took
   new_fleet countdown slow r last
-  printf '%s\n' 'case "$name" in r) sleep 14 ;; last) date +%s >"$FLEET/last-at" ;; esac' '[ "$name" = r ] || hold 45' >"$FLEET/hook"
+  printf '%s\n' 'if [ "$name" = r ]; then sleep 14; date +%s >"$FLEET/r-ended"; else hold 45; fi' >"$FLEET/hook"
   fire AUTOMETTA_FIRE_PARALLEL=2 AUTOMETTA_FIRE_LINGER_SECONDS=10 || die "the fire exited $?"
-  now="$(date +%s)"
+  took="$(($(date +%s) - $(cat "$FLEET/r-ended")))"
   still_working slow
   still_working last
-  (( now - $(cat "$FLEET/last-at") >= 3 )) || die "the fire ended $((now - $(cat "$FLEET/last-at"))) seconds after the last subscriber began, not 10"
+  (( took >= 9 )) || die "the fire ended $took seconds after the last subscriber got its place, not 10"
 }
 
 case_docs_describe_it() {
@@ -475,7 +507,7 @@ case_a_verb_still_records_its_own_script() {
   [[ "${got%% *}" == "${got##* }" ]] || die "a verb's lock names ${got##* }, not its script ${got%% *}"
 }
 
-risks=(the-fire-ends-without-it no-second-tick-joins-it a-killed-tick-is-not-joined a-verifier-is-not-the-ticks-work places-hold-across-fires a-narrower-fire-waits one-git-repo-across-fires a-late-failure-is-logged the-drain-lock-follows-the-work the-wait-follows-the-setting the-wait-counts-from-the-last-start docs-describe-it)
+risks=(the-fire-ends-without-it no-second-tick-joins-it a-killed-tick-is-not-joined a-verifier-is-not-the-ticks-work places-hold-across-fires a-killed-fire-leaves-its-subscriber a-narrower-fire-waits one-git-repo-across-fires a-late-failure-is-logged the-drain-lock-follows-the-work the-wait-follows-the-setting the-wait-counts-from-the-last-start docs-describe-it)
 controls=(everyone-begins-first one-place-leaves-nobody a-verb-still-records-its-own-script)
 selected=()
 for case_id in "${risks[@]}" "${controls[@]}"; do
