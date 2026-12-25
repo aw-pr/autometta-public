@@ -122,6 +122,11 @@ print(json.dumps([r for r in records([sys.argv[2]]) if r["kind"] == sys.argv[3]]
 changed() { notices operator_hold_changed "${1:-length}"; }
 refused() { notices operator_hold_refused "${1:-length}"; }
 
+# released_says <label> <text>: some release notice says what was released.
+released_says() {
+  changed 'map(select(.state == "released") | .summary)[]' | grep -Fq "$2" || die "$1: the notice does not say what was released"
+}
+
 # Each step below names the state it leaves and how many notices there are by then.
 case_by_hand() {
   local soon later held
@@ -133,9 +138,11 @@ case_by_hand() {
   want "where the notice points" "$(changed '.[-1] | [.repo, .evidence, .stage, (.wake_action | tostring)] | join(" ")')" "$repo $repo/state/budget.json  false"
   hold
   hold --at "$(iso_in 3600)"
+  hold --on-next-pause
   want "a hold on a held repo changes nothing" "$(changed)" 1
   release
   want "a release" "$(changed '[length, (map(.state) | sort | join(","))] | join(" ")')" "2 held,released"
+  released_says "a release of a hold in force" "$held"
   release
   want "a release with no hold" "$(changed)" 2
   soon="$(iso_in 3600)" later="$(iso_in 7200)"
@@ -150,15 +157,20 @@ case_by_hand() {
   want "an armed hold" "$(changed '[length, (map(select(.state == "armed")) | length)] | join(" ")')" "5 1"
   hold --on-next-pause
   want "an armed hold armed again" "$(changed)" 5
+  changed 'map(select(.state == "armed"))[0].summary' | grep -Fq 'next pause' || die "the notice does not say that an armed hold waits for the next pause"
   release
   want "a release of an armed hold" "$(changed 'map(select(.state == "released")) | length')" 2
+  released_says "a release of an armed hold" 'next pause'
+  hold --at "$soon"
+  release
+  released_says "a release of a cutoff" "$soon"
   # Changes within one second are separate changes.
   for _ in 1 2 3; do hold; release; done
-  want "holds and releases in quick succession" "$(changed)" 12
+  want "holds and releases in quick succession" "$(changed)" 14
   "$root/bin/autometta" caps "$repo" --ticks 900 >/dev/null
   "$root/bin/autometta" schedule "$repo" --at "$later" >/dev/null
   "$root/bin/autometta" hold "$repo" --at yesterday >/dev/null 2>&1 || true
-  want "verbs that leave the hold alone" "$(changed)" 12
+  want "verbs that leave the hold alone" "$(changed)" 14
   want "no start was refused" "$(refused)" 0
 }
 # The tick puts an armed hold or a cutoff into force. No person changed it then.
@@ -226,12 +238,21 @@ case_other_starts() {
   fire; fire
   want "a start refused after a cutoff" "$(refused 'map([.stage, .held_at] | join(" ")) | join("|")')" "01-first $cutoff"
 }
-# Notices are advisory: a store that cannot be written changes nothing else.
+# Notices are advisory: a store that cannot be written changes nothing else. A
+# change that could not be announced is lost; a refusal is announced later.
+break_store() { rm -rf "$AUTOMETTA_HOME/lifecycle-events"; : >"$AUTOMETTA_HOME/lifecycle-events"; }
+# silent <label> <printed> <state left> <verb arguments...>
+silent() {
+  local label="$1" expected="$2" left="$3" verb="$4" printed
+  shift 4
+  printed="$("$root/bin/autometta" "$verb" "$repo" "$@" 2>&1)" || die "$label failed because its notice could not be written"
+  want "what $label prints" "$printed" "$expected"
+  want "the state $label leaves" "$(b '.operator_hold.state // "released"')" "$left"
+}
 case_store_unavailable() {
-  local printed
+  local printed soon
   setup store
-  rm -rf "$AUTOMETTA_HOME/lifecycle-events"
-  : >"$AUTOMETTA_HOME/lifecycle-events"
+  break_store
   printed="$("$root/bin/autometta" hold "$repo" 2>&1)" || die "hold failed because its notice could not be written"
   want "what hold prints" "$printed" "operator hold: held since $(b .operator_hold.held_at)"
   fire
@@ -239,6 +260,24 @@ case_store_unavailable() {
   rm "$AUTOMETTA_HOME/lifecycle-events"
   fire; fire
   want "the refusal is announced once the store is back" "$(refused 'map(.stage) | join(" ")')" 01-first
+  want "a change that could not be announced" "$(changed)" 0
+  break_store
+  silent "a release" "released operator hold: held since $(b .operator_hold.held_at)" released release
+  soon="$(iso_in 3600)"
+  silent "a cutoff" "operator hold: cutoff at $soon" scheduled hold --at "$soon"
+  silent "a release of a cutoff" "released operator hold: cutoff at $soon" released release
+  silent "an armed hold" "operator hold: armed for the next pause" armed hold --on-next-pause
+  rm "$AUTOMETTA_HOME/lifecycle-events"
+  hold --on-next-pause
+  want "a command that changes nothing does not make up for a lost notice" "$(changed)" 0
+  break_store
+  silent "a release of an armed hold" "released operator hold: armed for the next pause" released release
+  rm "$AUTOMETTA_HOME/lifecycle-events"
+  release
+  fire
+  want "changes that could not be announced" "$(changed) $(workers)" "0 01-first"
+  hold
+  want "the next change once the store is back" "$(changed 'map(.state) | join(" ")')" held
 }
 case_wake() {
   setup wake
@@ -266,22 +305,83 @@ for kind in ("operator_hold_changed", "operator_hold_refused"):
         assert pending.get("class") == "routine" and kind in pending.get("message", ""), kind + " was not reserved"
 PY
 }
+# valid_hold <label>: the hold as recorded satisfies the schema's own rules for it.
+# Written out here because not every seat's python3 has the jsonschema module.
+valid_hold() {
+  python3 -IB - "$root/schemas/budget.json" "$repo/state/budget.json" >"$scratch/schema.out" 2>&1 <<'PY' || die "$1: $(tail -n 1 "$scratch/schema.out")"
+import json, re, sys
+schema, budget = (json.load(open(p)) for p in sys.argv[1:])
+types = dict(object=dict, array=list, string=str, boolean=bool, null=type(None))
+notes = {"description", "title", "$comment", "format", "default", "examples"}
+def is_type(value, name):
+    if name in ("integer", "number"):
+        return isinstance(value, (int, float) if name == "number" else int) and not isinstance(value, bool)
+    return isinstance(value, types[name])
+def problem(value, rule, at):
+    for key, want in rule.items():
+        bad = None
+        if key in notes: continue
+        if key == "$ref":
+            target = schema
+            for part in want.removeprefix("#/").split("/"): target = target[part]
+            bad = problem(value, target, at)
+        elif key == "type": bad = not any(is_type(value, n) for n in ([want] if isinstance(want, str) else want))
+        elif key == "enum": bad = value not in want
+        elif key == "const": bad = value != want
+        elif key == "pattern": bad = isinstance(value, str) and not re.search(want, value)
+        elif key == "minLength": bad = isinstance(value, str) and len(value) < want
+        elif key == "minimum": bad = is_type(value, "number") and value < want
+        elif key in ("anyOf", "oneOf"):
+            fits = sum(problem(value, r, at) is None for r in want)
+            bad = fits != 1 if key == "oneOf" else fits == 0
+        elif key == "allOf": bad = next((p for r in want if (p := problem(value, r, at))), None)
+        elif key == "required": bad = isinstance(value, dict) and [k for k in want if k not in value]
+        elif key == "properties":
+            bad = isinstance(value, dict) and next((p for k, r in want.items() if k in value and (p := problem(value[k], r, at + "." + k))), None)
+        elif key == "additionalProperties":
+            assert want is False, "additionalProperties"
+            bad = isinstance(value, dict) and [k for k in value if k not in rule.get("properties", {})]
+        else: sys.exit(f"{at}: this check does not know the schema keyword {key}")
+        if bad: return bad if isinstance(bad, str) else f"{at} breaks {key}: {value!r}"
+rule = schema["properties"]["operator_hold"]
+for name, field in rule["properties"].items():
+    if not set(field) & {"type", "enum", "const", "$ref", "anyOf", "oneOf", "allOf"}: sys.exit(f"operator_hold.{name} has no declared type")
+assert rule["additionalProperties"] is False, "operator_hold admits undeclared fields"
+unknown = [k for k in budget if k not in schema["properties"]]
+if unknown: sys.exit(f"the budget file has fields the schema does not know: {unknown}")
+found = problem(budget["operator_hold"], rule, "operator_hold")
+if found: sys.exit(found)
+PY
+}
 case_schema() {
-  local unknown
   setup schema
+  hold --at "$(iso_in 3600)"
+  valid_hold "a cutoff"
+  hold --on-next-pause
+  valid_hold "an armed hold"
+  release
   hold
+  valid_hold "a hold that has refused nothing"
   fire
-  unknown="$(jq -r --slurpfile schema "$root/schemas/budget.json" '
-    ($schema[0].properties.operator_hold.properties | keys) as $known | (.operator_hold | keys) - $known | join(" ")' "$repo/state/budget.json")"
-  want "fields of the hold the schema does not know" "$unknown" ""
-  jq -e --slurpfile schema "$root/schemas/budget.json" '(keys - ($schema[0].properties | keys)) == []' "$repo/state/budget.json" >/dev/null ||
-    die "the budget file has a field the schema does not know"
   want "setup: the start was refused and announced" "$(refused)" 1
+  valid_hold "a hold whose refusal was announced"
+}
+# told <label> <text> <word...>: one sentence has every word and names both notices.
+told() {
+  python3 -IB - "$@" <<'PY' || die "tick-loop.md does not name the two notices $1"
+import re, sys
+_, _, text, *words = sys.argv
+words += ["operator_hold_changed", "operator_hold_refused"]
+sys.exit(not any(all(w in s for w in words) for s in re.split(r"(?<=[.:])\s+", text)))
+PY
 }
 case_docs() {
-  local section
-  section="$(sed -n '/^### Lifecycle notices/,/^### Bounded native idle wake-ups/p' "$root/docs/tick-loop.md")"
-  [[ "$section" == *operator_hold_changed* && "$section" == *operator_hold_refused* ]] || die "tick-loop.md does not list the two notices under Lifecycle notices"
+  local notices wakeups
+  notices="$(sed -n '/^### Lifecycle notices/,/^### Bounded native idle wake-ups/p' "$root/docs/tick-loop.md")"
+  [[ "$notices" == *operator_hold_changed* && "$notices" == *operator_hold_refused* ]] || die "tick-loop.md does not list the two notices under Lifecycle notices"
+  wakeups="$(sed -n '/^### Bounded native idle wake-ups/,/^## /p' "$root/docs/tick-loop.md")"
+  told "among the events that qualify for a wake-up" "$wakeups" qualify
+  told "among those that use routine capacity" "$wakeups" routine capacity
 }
 all_cases=(by_hand by_tick refused other_starts store_unavailable wake schema docs)
 selected=("$@")
