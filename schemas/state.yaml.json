@@ -300,7 +300,7 @@
               "decided_at": {"type": "string"},
               "rule": {
                 "enum": ["unclassified", "malformed-verdict", "card-missing", "settings-invalid",
-                         "ceiling-zero", "referee-declined"]
+                         "ceiling-zero", "referee-declined", "card-conflict"]
               },
               "detail": {"type": "string", "maxLength": 240},
               "unclassified": {"type": "array", "items": {"type": "string"}}
@@ -446,7 +446,8 @@
               "dispatch": {"type": "string", "description": "verifier_attempts and verifier_started_at at observation, as attempts:started_at."},
               "artefact": {"type": "string", "description": "Repo-relative verifier artefact path that was observed."},
               "reported_at": {"type": ["string", "null"], "description": "The report's ran_at at observation, null when absent."},
-              "sha256": {"type": "string", "description": "SHA-256 of the report bytes observed. A report whose bytes differ is a different report and never inherits this stamp."}
+              "sha256": {"type": "string", "description": "SHA-256 of the report bytes observed. A report whose bytes differ is a different report and never inherits this stamp."},
+              "card_conflict": {"type": "string", "description": "Admission detail for a card conflict established by the tick's pre-dispatch contract check."}
             }
           },
           "notes": {

@@ -5447,22 +5447,39 @@ fix_loop_stop() {
 fix_loop_record_decline() {
   local repo="$1" yaml="$2" stage="$3" rule="$4" detail="$5" unclassified="${6:-[]}"
   detail="$(printf '%s' "$detail" | redact_stage_paths "$repo" "$stage")" || return 1
-  state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fix_loop_admission = {
-    decided_at:$now, rule:$rule, detail:($detail | gsub("\\s+"; " ") | gsub("^ | $"; "") | .[:240]),
-    unclassified:$ids}' --arg id "$stage" --arg rule "$rule" --arg detail "$detail" \
+  state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |= (
+      .fix_loop_admission = {decided_at:$now, rule:$rule,
+        detail:($detail | gsub("\\s+"; " ") | gsub("^ | $"; "") | .[:240]), unclassified:$ids}
+      | if $rule == "referee-declined" and .fix_loop.state == null then del(.fix_loop) else . end)' \
+    --arg id "$stage" --arg rule "$rule" --arg detail "$detail" \
     --argjson ids "$unclassified" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+
+tick_card_conflict_detail() {
+  local repo="$1" artefact="$2" row="$3" recorded digest
+  recorded="$(jq -cer --arg artefact "${artefact#"$repo"/}" '
+    ((.verifier_attempts // 0 | tostring) + ":" + (.verifier_started_at // "")) as $dispatch
+    | .verifier_completed_receipt
+    | select(.dispatch == $dispatch and .artefact == $artefact and (.card_conflict | strings | length > 0))
+    ' <<<"$row")" || return 1
+  digest="$(shasum -a 256 <"$artefact" | awk '{print $1}')" || return 1
+  jq -er --arg digest "$digest" 'select(.sha256 == $digest) | .card_conflict' <<<"$recorded"
 }
 
 # Returns 1 when the ordinary FAIL path should count the verdict, or 75
 # when recovery remains to be decided after a pause.
 fix_loop_on_fail() {
   local repo="$1" yaml="$2" stage="$3" artefact="$4" manifest="$5"
-  local paused="${6:-false}"
+  local paused="${6:-false}" card_conflict
   local row phase findings implementation failures card declared='[]' settings spent reason fallback=""
   row="$(fix_loop_row "$yaml" "$stage")" || return 2
   phase="$(jq -r '.fix_loop.state // ""' <<<"$row")" || return 2
   [[ "$phase" != closed ]] || return 1
   [[ "$phase" != open || "$paused" != true ]] || return 75
+  if [[ "$phase" != open ]] && card_conflict="$(tick_card_conflict_detail "$repo" "$artefact" "$row")"; then
+    fix_loop_record_decline "$repo" "$yaml" "$stage" card-conflict "$card_conflict" || return 2
+    return 1
+  fi
   card="$(stage_card_for_id "$repo" "$stage" "$manifest")"
   if jq -e 'any(.criteria[]?; .verdict == "OPERATOR")' "$artefact" >/dev/null 2>&1; then
     declared="$(python3 -B "$script_dir/lib/reassessment.py" operator-criteria "$card")" || return 2
@@ -6148,22 +6165,31 @@ _process_verifier_artefact() {
 # dispatch (attempt and start) and the report it was taken from; a replay of
 # the same dispatch keeps its first receipt untouched, even if the report bytes
 # are replaced afterwards (the reader then rejects the mismatched digest); only a
-# new dispatch records its own first receipt.
+# new dispatch records its own first receipt. For a pre-dispatch refusal,
+# publish the receipt with the artefact and attempt update so a later tick
+# can settle a card conflict without verifier accounting.
 stamp_verifier_completion() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" artefact="$4"
+  local before_dispatch="${5:-}" card_conflict="${6:-}"
   local reported_at digest
   reported_at="$(jq -r '.ran_at // empty' "$repo_root/$artefact" 2>/dev/null || true)"
   digest="$(shasum -a 256 < "$repo_root/$artefact" 2>/dev/null | awk '{print $1}')"
   state_apply_json "$state_yaml" \
     '(.stages[] | select(.id == $id)) |= (
-       ((.verifier_attempts // 0 | tostring) + ":" + (.verifier_started_at // "")) as $dispatch
+       if $before_dispatch != "" then
+         .verifier_attempts = ([((.verifier_attempts // 0) - (if $before_dispatch == "true" then 1 else 0 end)), 0] | max)
+         | .verifier_pid = null | .verifier_artefact = $artefact
+       else . end
+       | ((.verifier_attempts // 0 | tostring) + ":" + (.verifier_started_at // "")) as $dispatch
        | if (.verifier_completed_at // "") != "" and .verifier_completed_receipt.dispatch == $dispatch
          then .
          else .verifier_completed_at = $now
               | .verifier_completed_receipt = {dispatch: $dispatch, artefact: $artefact, reported_at: ($reported // null), sha256: $digest}
+              | if $card_conflict != "" then .verifier_completed_receipt.card_conflict = $card_conflict else . end
          end)' \
     --arg id "$stage_id" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --arg artefact "$artefact" --arg reported "$reported_at" --arg digest "$digest" || true
+    --arg artefact "$artefact" --arg reported "$reported_at" --arg digest "$digest" \
+    --arg before_dispatch "$before_dispatch" --arg card_conflict "$card_conflict"
 }
 
 merge_failure_classes() {
@@ -6359,11 +6385,15 @@ consume_verifier_artefact() {
   local verifier_log_path verifier_work_dir_acct verifier_start_epoch
   local verifier_identity_acct verifier_family_acct verifier_overall verifier_result
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier artefact" || return 1
-  keep_verifier_report "$repo_root" "$stage_id" "$artefact"
 
   local landing_receipt dispatch_charge card operator_criteria row defer_classification=false
   local verdict_written="" sleep_destination
   row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
+  if tick_card_conflict_detail "$repo_root" "$repo_root/$artefact" "$row" >/dev/null; then
+    settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" fail
+    return $?
+  fi
+  keep_verifier_report "$repo_root" "$stage_id" "$artefact"
   landing_receipt="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || return 1
   if [[ -n "$landing_receipt" ]]; then
     dispatch_charge="$stage_id:verifier:${landing_receipt##*/}"
@@ -6422,14 +6452,14 @@ consume_verifier_artefact() {
       return 0
     fi
     if [[ "$verifier_result" == pass ]] || jq -e '(.reassessment // {}) != {}' <<<"$row" >/dev/null; then
-      stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
+      stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact" || true
       return 0
     fi
   fi
 
   operator_criteria="$(python3 -B "$script_dir/lib/reassessment.py" verifier-intake "$repo_root/$artefact" \
     "$repo_root/state/verifiers/$stage_id.as-written.json" "$card")" || return 1
-  stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
+  stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact" || true
   if ! guard_reassessment "$repo_root" "$state_yaml" "$stage_id" "" consume; then
     costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" fail "$verifier_work_dir_acct" "$dispatch_charge" || return 1
     fix_loop_verifier_stopped "$repo_root" "$state_yaml" "$stage_id" fix-refused
@@ -6503,15 +6533,93 @@ last_acceptance_criterion() {
   printf '%s\n' "$last"
 }
 
-# write_contract_check_verdict <repo> <stage> <card> <preflight-output>
+contract_check_card_conflict() {
+  local worktree="$1" base="$2" checker_output="$3"
+  [[ "$base" =~ ^[a-f0-9]{40}$ ]] || return 1
+  python3 -I - "$worktree" "$base" "$checker_output" <<'PY'
+import re
+import subprocess
+import sys
+
+worktree, base, evidence = sys.argv[1:]
+lines = evidence.splitlines()
+if not lines:
+    sys.exit(1)
+
+summary = re.fullmatch(r"contract-gate: ([1-9][0-9]*) contract-test freeze violation\(s\); see messages above",
+                       lines.pop())
+if not summary:
+    sys.exit(1)
+
+pairs = []
+for line in lines:
+    if line.startswith("contract-gate: named oracle ") or line == (
+        "contract-gate: shellcheck unavailable or failed; skipped ignored-assertion checks"
+    ):
+        continue
+    finding = re.fullmatch(r"contract-gate: (.+?): AUTOMETTA-CONTRACT-NONE contradicts (.+?\.md), which declares .+",
+                           line)
+    if not finding:
+        sys.exit(1)
+    pairs.append(finding.groups())
+if len(pairs) != int(summary[1]):
+    sys.exit(1)
+
+
+def base_file(path):
+    return subprocess.check_output(["git", "-C", worktree, "show", f"{base}:{path}"],
+                                   stderr=subprocess.DEVNULL)
+
+
+def names_test(card, path):
+    for declaration in re.findall(r"^[^\S\n]*-[^\S\n]+\*\*Test file:\*\*([^\n]*)",
+                                  card, re.MULTILINE):
+        for entry in declaration.translate(str.maketrans("", "", "*`")).split(","):
+            if re.sub(r"\s*\([^)]*\)\s*$", "", entry).strip() == path:
+                return True
+    return False
+
+
+def contradicts_opt_out(card):
+    sections = re.findall(r"^## Contract tests?[ \t]*\r?$(.*?)(?=^## |\Z)", card,
+                          re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    if len(sections) > 1:
+        return True
+    metadata = (sections[0] if sections else card).translate(str.maketrans("", "", "*`"))
+    digests = re.findall(r"^[^\S\n]*-?[^\S\n]*Assertions digest:[^\S\n]*(.*?)[^\S\n]*$",
+                         metadata, re.MULTILINE)
+    if len(digests) != 1:
+        return bool(digests)
+    return bool(digests[0]) and not re.fullmatch(r"None(?:\s*\([^\n]*\)|\s*[:\-].*)?\.?",
+                                               digests[0], re.IGNORECASE)
+
+
+try:
+    for path, card_path in pairs:
+        test = base_file(path)
+        card = base_file(card_path).decode("utf-8")
+        if (b"AUTOMETTA-CONTRACT-BEGIN" in test
+                or not re.search(rb"^[^\S\n]*#[^\S\n]*AUTOMETTA-CONTRACT-NONE[^\S\n]+reason=\S",
+                                 test, re.MULTILINE)
+                or not names_test(card, path) or not contradicts_opt_out(card)):
+            sys.exit(1)
+except (OSError, subprocess.CalledProcessError, UnicodeError):
+    sys.exit(1)
+path, card_path = pairs[0]
+print(f"{path} opts out of freezing, but {card_path} names it as its contract test at the dispatch base.")
+PY
+}
+
+# write_contract_check_verdict <repo> <stage> <card> <preflight-output> <dispatch-base>
 # The candidate tree failed the required contract check before any verifier
 # started. Write the verdict a verifier would have had to reach: one FAIL
 # entry, numbered after the card's last acceptance criterion, whose evidence
-# is the checker's command, exit and output from the spawn's receipt.
+# is the checker's command, exit and output from the spawn's receipt. Print
+# the admission detail only when the tick has established a card conflict.
 write_contract_check_verdict() {
-  local repo_root="$1" stage_id="$2" card_path="$3" preflight="$4"
+  local repo_root="$1" stage_id="$2" card_path="$3" preflight="$4" base="$5"
   local artefact="state/verifiers/${stage_id}.json" receipt command checker_exit checker_output base_note
-  local last_criterion test_file evidence tmp_artefact
+  local last_criterion test_file evidence tmp_artefact worktree card_conflict failure_class breaks defect_class
   receipt="$(awk '/^## Required contract check/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }' "$preflight" 2>/dev/null || true)"
   command="$(printf '%s\n' "$receipt" | sed -n 's/^- Command: `\(.*\)`$/\1/p' | head -n 1)"
   checker_exit="$(printf '%s\n' "$receipt" | sed -n 's/^- Checker exit: //p' | head -n 1)"
@@ -6533,11 +6641,20 @@ if len(sections) == 1:
         print(re.sub(r"\s+\([^)]*\)\s*$", "", values[0]))
 PY
   test_file="$(python3 -c "$declared_test_py" "$card_path" 2>/dev/null)"
+  worktree="$(worktree_path_for_stage "$repo_root" "$stage_id")"
   printf -v evidence 'The required contract check refused the candidate tree before any verifier started.\nCommand: %s\nChecker exit: %s\nChecked path: %s\nChecked tree: %s\nChecker output:\n%s\n%s' \
     "${command:-unknown}" "${checker_exit:-unknown}" "${test_file:-unknown (the card declares no Test file)}" \
-    "$(worktree_path_for_stage "$repo_root" "$stage_id")" \
+    "$worktree" \
     "${checker_output:-(no checker output captured)}" "$base_note"
   [[ -n "$test_file" ]] || test_file="the card's frozen test"
+  failure_class=implementation
+  defect_class="A candidate tree that changes, duplicates or adds a frozen contract block the card does not account for"
+  breaks="Contract test: the frozen block of ${test_file} and its Assertions digest on the card"
+  if card_conflict="$(contract_check_card_conflict "$worktree" "$base" "$checker_output")"; then
+    failure_class=card
+    defect_class="A smoke's existing opt-out contradicts an existing card's contract test declaration"
+    breaks="$card_conflict"
+  fi
   tmp_artefact="$repo_root/state/verifiers/.${stage_id}.json.tmp.$$"
   mkdir -p "$repo_root/state/verifiers"
   if ! jq -n \
@@ -6546,20 +6663,21 @@ PY
       --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --argjson id "$((last_criterion + 1))" \
       --arg evidence "$evidence" \
-      --arg breaks "Contract test: the frozen block of ${test_file} and its Assertions digest on the card" \
+      --arg class "$failure_class" --arg defect_class "$defect_class" --arg breaks "$breaks" \
       '{stage_id: $stage,
         verifier_identity: "Autometta tick contract gate (scripts/check-contract-test-gate.sh)",
         verifier_invocation: $invocation,
         ran_at: $now,
         criteria: [{id: $id, name: "Required contract check", verdict: "FAIL", evidence: $evidence,
-                    failure_class: "implementation",
-                    defect_class: "A candidate tree that changes, duplicates or adds a frozen contract block the card does not account for",
+                    failure_class: $class,
+                    defect_class: $defect_class,
                     breaks: $breaks}],
         additional_findings: "No verifier agent was started: the candidate failed the required contract check and the dispatch base tree passed it.",
         overall: "FAIL"}' >"$tmp_artefact" || ! mv -f "$tmp_artefact" "$repo_root/$artefact"; then
     rm -f "$tmp_artefact"
     return 1
   fi
+  printf '%s' "$card_conflict"
 }
 
 write_leak_guard_verdict() {
@@ -6591,18 +6709,9 @@ write_leak_guard_verdict() {
 # log is never read: no verifier ran.
 fail_attempt_before_verifier() {
   local repo_root="$1" state_yaml="$2" stage_id="$3" manifest_path="$4"
-  local return_reserved_attempt="$5"
+  local return_reserved_attempt="$5" card_conflict="${6:-}"
   local artefact="state/verifiers/${stage_id}.json"
-  state_apply_json "$state_yaml" \
-    '(.stages[] | select(.id == $id)).verifier_attempts =
-       (if $return_attempt
-        then ([((.stages[] | select(.id == $id) | .verifier_attempts // 0) - 1), 0] | max)
-        else ((.stages[] | select(.id == $id) | .verifier_attempts // 0))
-        end)
-     | (.stages[] | select(.id == $id)).verifier_pid = null
-     | (.stages[] | select(.id == $id)).verifier_artefact = $artefact' \
-    --arg id "$stage_id" --arg artefact "$artefact" --argjson return_attempt "$return_reserved_attempt" || return 1
-  stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact"
+  stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$return_reserved_attempt" "$card_conflict" || return 1
   settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" fail
 }
 
@@ -8214,7 +8323,7 @@ _process_repo_locked() {
         fi
       fi
       cat "$verifier_preflight" 2>/dev/null || true
-      local contract_verdict_written=false
+      local contract_verdict_written=false contract_conflict contract_base
       # A reassessed candidate already passed this check, so its refusal halts.
       # The status alone is not the verdict: any command in the spawn can exit
       # 65, so a refusal also needs the classifier's own receipt line.
@@ -8222,7 +8331,8 @@ _process_repo_locked() {
          grep -qF "The dispatch base tree passes, so the refusal is the candidate's." "$verifier_preflight" 2>/dev/null &&
          [[ "$(state_json "$state_yaml" | jq -r --arg id "$current_stage" \
               '[.stages[] | select(.id == $id)][0].reassessment // null | type')" == null ]] &&
-         write_contract_check_verdict "$repo_root" "$current_stage" "$card_path" "$verifier_preflight"; then
+         contract_base="$(facts_stage_field "$state_yaml" "$current_stage" dispatch_base_tip)" &&
+         contract_conflict="$(write_contract_check_verdict "$repo_root" "$current_stage" "$card_path" "$verifier_preflight" "$contract_base")"; then
         contract_verdict_written=true
       fi
       local route_fault=null
@@ -8231,7 +8341,7 @@ _process_repo_locked() {
       fi
       rm -f "$verifier_preflight"
       if [[ "$contract_verdict_written" == true ]]; then
-        fail_attempt_before_verifier "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" true
+        fail_attempt_before_verifier "$repo_root" "$state_yaml" "$current_stage" "$manifest_path" true "$contract_conflict"
         log "stage ${current_stage} failed its attempt: the candidate failed the required contract check before a verifier started (exit ${verifier_spawn_rc}); verdict written to state/verifiers/${current_stage}.json, reserved attempt returned"
       elif (( verifier_spawn_rc != 0 )); then
         halt_dispatch_configuration_fault "$repo_root" "$current_stage" verifier true "" "$route_fault" "$card_path" || return 1

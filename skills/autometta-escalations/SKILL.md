@@ -67,9 +67,12 @@ what the loop leaves, in four forms:
   records the rule and the IDs of any unclassified criteria. `unclassified`
   and `malformed-verdict` are about the verdict, `card-missing` and
   `settings-invalid` about the card, `ceiling-zero` means no round was
-  permitted, and `referee-declined` means a class hand-off did not open
-  (`docs/tick-loop.md`, Fix loop). Diagnose from the rule and work the stage
-  under the recovery policy below.
+  permitted, and `referee-declined` means a class hand-off did not open.
+  `card-conflict` means the required contract check found only conflicts
+  already present at the dispatch base. Take the named smoke and declaring
+  card to the author for an amendment to that card or to the card under
+  review. Diagnose the other rules under the recovery policy below
+  (`docs/tick-loop.md`, Fix loop).
 
 Before each requeue, reconcile live state, set `Recovery attempt` to the next
 actual worker attempt (initial value 1), and append a `Recovery log` entry to
