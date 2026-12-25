@@ -23,6 +23,8 @@ real_yq="$(command -v yq)" || fail "yq is not on PATH"
 real_jq="$(command -v jq)" || fail "jq is not on PATH"
 today="$(date -u +%F)"
 export AUTOMETTA_NOTIFY=0
+export AUTOMETTA_CODEX_MODE=subscription AUTOMETTA_CLAUDE_MODE=subscription
+unset AUTOMETTA_CODEX_MODE_WORKER AUTOMETTA_CODEX_MODE_VERIFIER AUTOMETTA_CLAUDE_MODE_WORKER AUTOMETTA_CLAUDE_MODE_VERIFIER
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/167-budget-reads-fail-closed.md
 harness="$tmp/harness"
@@ -166,7 +168,7 @@ new_repo() {
     git config user.name smoke
     git config commit.gpgsign false
     printf 'state/**\n' > .gitignore
-    printf '# stage 01-work\n' > stage-cards/01-work.md
+    printf '# stage 01-work\n\n- **Worker:** GPT-6.2 Sol <gpt-6-2-sol@local>\n- **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>\n' > stage-cards/01-work.md
     git add -A
     git commit -qm seed
   )
