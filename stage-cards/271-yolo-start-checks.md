@@ -112,7 +112,7 @@ Path claims: `skills/yolo/SKILL.md`.
 ## Contract test
 
 - **Test file:** `scripts/yolo-start-checks-contract-smoke.sh`
-- **Assertions digest:** `sha256:06f5f7cc5758264f23c978781e7c7c1bf4a731525488e4b09d98951ea18552fc`
+- **Assertions digest:** `sha256:d16b594583e8fabae4c8cc4a8b7a93f21f2f612b8e229de34bd5045cbad2ef31`
 - **Oracle proof:** On dev `08131bb`, with `AUTOMETTA_HOME` exported to a temporary directory, the full run exits 1; each case run alone gives:
   - `power_check` at "step 4 power check: no single passage names /pmset/".
   - `ask_before_queueing` at "step 2: the passage naming /start questions/ lacks /before[^.]{0,40}queu/".
@@ -144,3 +144,9 @@ Both seats record each Check's command, revision, exit status and observed resul
 ## Family-specific notes
 
 Checks are offline and read only files in the worktree; the oracle exports its own temporary `AUTOMETTA_HOME` and `PHAT_CONTROLLER_HOME`.
+
+## Amendment, 25 December 2026
+
+Card 456 (P-20261224-29d2) changes three passages of `skills/yolo/SKILL.md` that this card's `scope_unchanged` case pins by hash: the Awaiting integration and Card defect rows of the table in Deciding alone, and the first bullet of the Never list in Hard stops. `DECIDING_ROWS_SHA` and `NEVER_SHA` take the hashes of the new text. The case still proves that neither the table nor the list changes unnoticed. Nothing else in the block changes.
+
+Digest before: `sha256:06f5f7cc5758264f23c978781e7c7c1bf4a731525488e4b09d98951ea18552fc`. Digest after: `sha256:d16b594583e8fabae4c8cc4a8b7a93f21f2f612b8e229de34bd5045cbad2ef31`.
