@@ -32,9 +32,11 @@ IFS=$'\n\t'
 #       Verify the named oracle even when unchanged, then gate worktree changes.
 #
 # The change gates also refuse new negated commands and bare [[ ]] tests
-# that bash errexit ignores. Lines already dead on the comparison base are
-# accepted. If ShellCheck is unavailable or fails, the gate notes this once
-# and applies only the freeze checks. Use if cmd; then fail ...; fi,
+# that bash errexit ignores, including tests directly in a case arm. A test
+# ending its arm is accepted when the case supplies the function or script
+# status. Lines already dead on the comparison base are accepted.
+# If ShellCheck is unavailable or fails, the gate notes this once and applies
+# only the freeze checks. Use if cmd; then fail ...; fi,
 # ! cmd || fail ... or [[ ... ]] || fail ... for assertions that must fail.
 
 MARKER_BEGIN='AUTOMETTA-CONTRACT-BEGIN'
@@ -331,8 +333,164 @@ import sys
 
 bare_test = re.compile(rb"^([ \t]*)\[\[ .* \]\][ \t]*;?[ \t]*(?:#.*)?$")
 directive = re.compile(rb"(#[ \t]*)shellcheck\b")
+arm_test = re.compile(rb"^(?:[ \t]*|[ \t]*(?![ \t#]).*?\)[ \t]*)(![ \t]+|\[\[ )")
+arm_terminator = re.compile(rb";;[ \t]*(?:#.*)?$")
+bare_tail = re.compile(rb" \]\][ \t]*;?[ \t]*(?:#.*)?$")
+case_word = re.compile(rb"\bcase\b")
+esac_word = re.compile(rb"\besac\b")
+arm_end = re.compile(rb"[ \t]*;?(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*(?:;;|esac\b)")
+continuation = re.compile(rb"(?:[ \t]*\\\n)*")
+separator = re.compile(rb";|(?<![<>&])&(?![>&])")
 env = os.environ.copy()
 env.pop("SHELLCHECK_OPTS", None)
+bash_env = {key: value for key, value in env.items() if key not in ("BASH_ENV", "ENV")}
+
+
+def ignored_lines(content):
+    try:
+        result = subprocess.run(
+            ["shellcheck", "--shell=bash", "--norc", "--include=SC2251",
+             "--format=json", "-"],
+            input=directive.sub(rb"\1shell-check", content), capture_output=True, env=env)
+        if result.returncode not in (0, 1):
+            raise SystemExit(2)
+        diagnostics = json.loads(result.stdout)
+    except (OSError, ValueError):
+        raise SystemExit(2)
+    return {item["line"] for item in diagnostics if item["code"] == 2251}
+
+
+def parses(content):
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-O", "extglob", "-n"],
+                            input=content, capture_output=True, env=bash_env)
+    return result.returncode == 0 and not result.stderr
+
+
+def arm_boundary(before, after):
+    # A fresh arm parses only at an arm boundary. The invalid variant
+    # distinguishes shell syntax from text Bash does not parse as commands.
+    return (parses(before + b";; (autometta_probe) " + after)
+            and not parses(before + b";; ;; " + after))
+
+
+def in_arm(content, start):
+    before, after = content[:start], content[start:]
+    # A reserved word in command position must be rejected. As an argument
+    # on a continued line it would parse, even if inserting an arm did too.
+    return arm_boundary(before, after) and not parses(before + b"then " + after)
+
+
+def has_extra_command(command):
+    for match in separator.finditer(command):
+        prefix = command[:match.start()]
+        if (len(prefix) - len(prefix.rstrip(b"\\"))) % 2:
+            continue
+        tail = command[match.end():]
+        if match.group() == b";" and re.fullmatch(rb"[ \t]*(?:#.*)?", tail):
+            continue
+        if arm_boundary(b"case x in\n(x) " + prefix, tail + b"\n;;\nesac\n"):
+            return True
+    return False
+
+
+def arm_line_end(content, start, line_end):
+    match = arm_terminator.search(content, start, line_end)
+    if match:
+        delimiter = match.start()
+        before, after = content[:delimiter], content[delimiter + 2:]
+        if (parses(before + b";; (autometta_probe) : ;;" + after)
+                and not parses(before + b";; ;;" + after)):
+            return delimiter, True
+    return line_end, bool(arm_end.match(content, line_end))
+
+
+def bare_arm_test(command):
+    # A bracket in a trailing comment or a guard's arguments cannot close
+    # the conditional. Removing it leaves the shell syntax valid.
+    for closing in re.finditer(rb" \]\]", command):
+        if (bare_tail.fullmatch(command, closing.start())
+                and not parses(command[:closing.start()] + b" autometta_probe"
+                               + command[closing.end():] + b"\n")):
+            return True
+    return False
+
+
+def case_span(content, start, end):
+    # Close the arm at the probe and look for the esac that balances it.
+    # Replacing just a keyword must break the syntax before it can be used
+    # as an endpoint: occurrences in words, comments and strings still parse.
+    for closer in esac_word.finditer(content, end):
+        if not parses(content[:start] + b": ;; " + content[closer.start():]):
+            continue
+        if parses(content[:closer.start()] + b"autometta_probe" + content[closer.end():]):
+            continue
+        for opener in reversed(list(case_word.finditer(content, 0, start))):
+            before = content[:opener.start()]
+            if not parses(before + b"! :" + content[closer.end():]):
+                continue
+            if not parses(before + b"autometta_probe" + content[opener.end():]):
+                return opener.start(), closer.end()
+    return None
+
+
+def ignored_arm_status(content, start, end, ends_arm, probe):
+    while ends_arm:
+        span = case_span(content, start, end)
+        if span is None:
+            return False
+        start, end = span
+        before, after = content[:start], content[end:]
+        if not in_arm(content, start):
+            # The projection may have removed a set -e inside the case.
+            # Ask about the position here and check the original script below.
+            line = before.count(b"\n") + 2
+            if line not in ignored_lines(b"set -e\n" + before + b"! :" + after):
+                return False
+            break
+        suffix = continuation.match(content, end).end()
+        if content[suffix:].lstrip(b" \t").startswith((b"||", b"&&")):
+            return False
+        line_end = content.find(b"\n", suffix)
+        if line_end == -1:
+            line_end = len(content)
+        command_end, ends_arm = arm_line_end(content, suffix, line_end)
+        ends_arm = ends_arm and not has_extra_command(b"! :" + content[suffix:command_end])
+
+    # In a dead position the assertion still needs to be an unhandled test
+    # in a script using errexit. Keep the original script for that check.
+    line = content.count(b"\n") + 2
+    return line in ignored_lines(content + b"\n" + probe + b"\n:\n")
+
+
+def arm_findings(content, original):
+    if not case_word.search(content) or not esac_word.search(content):
+        return {}
+    found = {}
+    offset = 0
+    for number, line in enumerate(original, 1):
+        line_start = offset
+        offset += len(line) + 1
+        match = arm_test.match(line)
+        if not match:
+            continue
+        start = line_start + match.start(1)
+        if not in_arm(content, start):
+            continue
+        end, ends_arm = arm_line_end(content, start, offset - 1)
+        command = content[start:end]
+        # A continued command can swallow the reserved word, for example
+        # after an escaped newline or in a here-document body.
+        if not parses(command + b"\n") or parses(command + b"\nthen\n"):
+            continue
+        if has_extra_command(command):
+            continue
+        bare = match.group(1) == b"[[ "
+        if bare and not bare_arm_test(command):
+            continue
+        probe = b"! :" if bare else command
+        if ignored_arm_status(content, start, end, ends_arm, probe):
+            found[number] = "bare [[ ]] test" if bare else "negated command"
+    return found
 
 
 def findings(content):
@@ -344,24 +502,10 @@ def findings(content):
         if match:
             transformed[index] = match[1] + b"! :"
             bare_lines.add(index + 1)
-        else:
-            transformed[index] = directive.sub(rb"\1shell-check", line)
-
-    try:
-        result = subprocess.run(
-            ["shellcheck", "--shell=bash", "--norc", "--include=SC2251",
-             "--format=json", "-"],
-            input=b"\n".join(transformed), capture_output=True, env=env)
-        if result.returncode not in (0, 1):
-            raise SystemExit(2)
-        diagnostics = json.loads(result.stdout)
-    except (OSError, ValueError):
-        raise SystemExit(2)
-
-    return [(number, original[number - 1],
-             "bare [[ ]] test" if number in bare_lines else "negated command")
-            for number in sorted({item["line"] for item in diagnostics
-                                  if item["code"] == 2251})]
+    found = {number: "bare [[ ]] test" if number in bare_lines else "negated command"
+             for number in ignored_lines(b"\n".join(transformed))}
+    found.update(arm_findings(content, original))
+    return [(number, original[number - 1], found[number]) for number in sorted(found)]
 
 
 base, base_path = sys.argv[1:]
