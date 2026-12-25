@@ -304,11 +304,12 @@ def criterion_items(lines):
 
 shell_operators = set(";|&<>()")
 named_variable = re.compile(r"\$(?:\{[#!]?)?([A-Za-z_][A-Za-z0-9_]*)")
+backtick_body = re.compile(r"((?:\\.|[^`\\])*)`", re.DOTALL)
 criterion_runners = set("bash sh zsh python python3 node npm npx pnpm yarn pytest make swift cargo go uv deno bun ruby perl".split())
 replay_variables = {"HOME", "PWD", "TMPDIR", "PATH"}
 
 
-def shell_tokens(command):
+def shell_tokens(command, *, nested_scripts=None):
     # Keep assignment words intact, including substitutions nested inside quotes.
     # Only lexical inspection is needed; nothing is expanded here.
     position = 0
@@ -326,37 +327,65 @@ def shell_tokens(command):
         start = position
         quote = ""
         substitutions = []
+        word_parts = []
+        part_start = start
         variables = set()
+
         while position < len(command):
             character = command[position]
             if not quote and not substitutions and (character.isspace() or character in shell_operators):
                 break
+            body = None
+            opener = position
             if quote == "'":
                 if character == quote:
                     quote = ""
             elif character == "\\":
+                if nested_scripts is not None and not quote and command.startswith("$(", position + 1):
+                    substitutions.append((")", quote, None))
+                    position += 3
+                    continue
+                if (nested_scripts is not None and quote == '"' and not substitutions
+                        and command[position + 1:position + 2] in {"$", "`"}):
+                    # shlex leaves these backslashes in double-quoted words.
+                    word_parts.append(command[part_start:position])
+                    part_start = position + 1
                 position += 2
                 continue
             elif command.startswith("$(", position):
-                substitutions.append((")", quote))
+                substitutions.append((")", quote, position))
                 quote = ""
                 position += 2
                 continue
             elif character == "$" and (variable := named_variable.match(command, position)):
                 variables.add(variable[1])
             elif not quote and substitutions and character == substitutions[-1][0]:
-                _, quote = substitutions.pop()
+                closer, quote, opener = substitutions.pop()
+                if nested_scripts is not None and closer == ")" and opener is not None and not substitutions:
+                    body = command[opener + 2:position]
             elif character == "`":
-                substitutions.append(("`", quote))
-                quote = ""
+                match = backtick_body.match(command, position + 1) if nested_scripts is not None else None
+                if match is None:
+                    substitutions.append(("`", quote, position))
+                    quote = ""
+                else:
+                    if not substitutions:
+                        body = re.sub(r"\\([\\$`])", r"\1", match[1])
+                    position = match.end() - 1
             elif not quote and substitutions and character == "(":
-                substitutions.append((")", quote))
+                substitutions.append((")", quote, None))
             elif character == quote:
                 quote = ""
             elif not quote and character in "'\"":
                 quote = character
             position += 1
-        yield command[start:position], variables
+            if body is not None:
+                # The parent word receives the output, so only inspect the source separately.
+                nested_scripts.append(body)
+                word_parts.extend((command[part_start:opener], "SUBSTITUTION"))
+                part_start = position
+        word_parts.append(command[part_start:position])
+        yield "".join(word_parts), variables
 
 
 def replace_placeholder(match):
@@ -377,10 +406,9 @@ def replace_placeholder(match):
     return "PLACEHOLDER"
 
 
-def shell_commands(command):
-    command = re.sub(r"<([^<>\s]+(?:[ \t]+[^<>\s]+)*)([ \t]*)>", replace_placeholder, command)
+def shell_command_groups(tokens):
     words = []
-    for word, _ in shell_tokens(command):
+    for word, _ in tokens:
         if word in shell_operators:
             if words:
                 yield words
@@ -395,11 +423,75 @@ def shell_commands(command):
         yield words
 
 
+shell_placeholder = re.compile(r"<([^<>\s]+(?:[ \t]+[^<>\s]+)*)([ \t]*)>")
+
+
+def shell_commands(command):
+    yield from shell_command_groups(shell_tokens(shell_placeholder.sub(replace_placeholder, command)))
+
+
 def command_without_assignments(words):
     for index, word in enumerate(words):
         if not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word):
             return words[index:]
     return []
+
+
+shells = {"sh", "bash", "zsh", "dash", "ksh"}
+shell_wrappers = {"xargs", "env", "nice", "nohup", "time", "timeout", "command", "exec", "sudo"}
+wrapper_duration = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[smhd]")
+
+
+def shell_scripts(words):
+    invocations = [command_without_assignments(words)]
+    while invocations:
+        args = iter(invocations.pop())
+        wrapped = False
+        for word in args:
+            if wrapped and (word.startswith("-") or re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word)
+                            or not re.search(r"[A-Za-z]", word) or wrapper_duration.fullmatch(word)):
+                continue
+            name = os.path.basename(word)
+            if name in shell_wrappers:
+                wrapped = True
+                continue
+            break
+        else:
+            continue
+
+        if name == "find":
+            for word in args:
+                if word in {"-exec", "-execdir"}:
+                    invocation = []
+                    for word in args:
+                        if word == ";" or (word == "+" and invocation[-1:] == ["{}"]):
+                            break
+                        invocation.append(word)
+                    invocations.append(command_without_assignments(invocation))
+        elif name in shells:
+            for option in args:
+                if re.fullmatch(r"[-+][A-Za-z]+", option):
+                    for flag in option[1:]:
+                        if flag in "oO":
+                            next(args, None)
+                    if option.startswith("-") and option.endswith("c"):
+                        script = next(args, None)
+                        if script is not None:
+                            yield script
+                        break
+                elif option in {"--", "-", "+"} or not option.startswith(("-", "+")):
+                    break
+
+
+def nested_shell_commands(command):
+    pending = [command]
+    while pending:
+        script = shell_placeholder.sub(replace_placeholder, pending.pop())
+        substitutions = []
+        for words in shell_command_groups(shell_tokens(script, nested_scripts=substitutions)):
+            yield words
+            pending.extend(shell_scripts(words))
+        pending.extend(substitutions)
 
 
 def code_commands(text):
@@ -417,7 +509,7 @@ def criterion_scope_findings(criteria, operator):
         commits_only = False
         working_tree = False
         for command in code_commands(body):
-            for words in shell_commands(command):
+            for words in nested_shell_commands(command):
                 words = command_without_assignments(words)
                 if words[:2] == ["git", "status"]:
                     working_tree = True
@@ -444,7 +536,7 @@ def index_step(deliverables):
     commands = [(command, False) for command in code_commands(prose)]
     commands.extend((line.strip(), True) for fenced, line in content if fenced)
     for command, fenced in commands:
-        groups = list(shell_commands(command))
+        groups = list(nested_shell_commands(command))
         for words in groups:
             for index in range(len(words) - 1):
                 if words[index] != "git" or words[index + 1] not in {"rm", "mv", "update-index"}:
@@ -605,12 +697,20 @@ def path_tokens(lines):
         if token is not None:
             yield token
     bare_text.append(text[position:])
+    items = []
+    continuation = None
     for line in "".join(bare_text).splitlines():
-        item = re.match(r"^\s*(?:[-+*]|\d+[.)])\s+(.+)", line)
-        if item is None:
-            continue
+        item = re.match(r"^\s*(?:[-+*]|\d+[.)])(?:\s+(.*)|$)", line)
+        if item:
+            continuation = [item[1] or ""]
+            items.append(continuation)
+        elif not line.strip() or not line[0].isspace():
+            continuation = None
+        elif continuation is not None:
+            continuation.append(line.strip())
+    for item_lines in items:
         found_path = False
-        for word in re.split(r"[\s,]+", item[1].partition("`")[0]):
+        for word in re.split(r"[\s,]+", " ".join(item_lines).partition("`")[0].lstrip()):
             if found_path and word in ("and", "or"):
                 continue
             value = word.rstrip(".,:;!?)]}")
