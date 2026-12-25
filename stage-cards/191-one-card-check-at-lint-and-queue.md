@@ -107,3 +107,13 @@ Worker writes `state/envelopes/191-one-card-check-at-lint-and-queue.json`. Verif
 ## Final disposition
 
 Attempt 3 started at 20:44:36 UTC on 26 November 2026. The worker reported PASS and the candidate passed the installed contract gate. Independent verification failed C1 and C2 at 20:52:41; C3 passed. Every earlier defect is fixed: the trailing-space digest is admitted by all three entry points, `worker.` is refused, a backtick-fenced quotation outside Metadata is ignored, and the marker text is assembled. Three cases remain, all from the absence of one shared metadata parser. Two `Evidence capture` lines are read first-match only, so `worker` followed by `verifier` is admitted. A tilde fence is not recognised, so a fenced example decides admission. Insertion re-reads `Gate` and `Depends on` from the whole card after the shared check, so a fenced quotation of both lines is refused. The tick preserved `wip/191-one-card-check-at-lint-and-queue-attempt-3` at `303c030071ca71553f986b448b452f5cfc911bbf`. All three attempt archives are under `state/uat/191-one-card-check-at-lint-and-queue/`. The three pairs used 1,821,484, the attempt-2 worker alone and 1,622,480 cache-inclusive tokens. The stage is parked at its three-attempt cap. Recommended next step: a card whose single deliverable is one metadata parser shared by lint and insertion (Metadata section only, every fence style, duplicate fields refused), building on the preserved work.
+
+## Retired contract test, 24 December 2026
+
+This card was parked after three failed attempts and never landed. Its last attempt is preserved at `303c030071ca71553f986b448b452f5cfc911bbf` on `refs/heads/wip/191-one-card-check-at-lint-and-queue-attempt-3` in the operator's main checkout. The smoke passed on that attempt and independent verification failed.
+
+The operator rejected P-20261125-f756 on 3 December 2026. The operator approved retiring both smokes on 24 December 2026 at 22:28 UTC: "accept your recomedations". Card 461 deleted `scripts/card-check-contract-smoke.sh`.
+
+`222-card-test` replays a card's Checks and runs the contract gate before a card is queued. `225-card-lint-gaps` makes strict lint refuse a card with both Gate and Depends on.
+
+`scripts/add-stage.sh` still admits cards with a stale digest, two digest lines, a test owned by another card or a missing test. Strict lint and the contract gate refuse all four. Strict lint still accepts a digest with prose before it. The contract gate refuses it. There is no `Evidence capture` line. The Test file and digest above describe the test as it was written.
