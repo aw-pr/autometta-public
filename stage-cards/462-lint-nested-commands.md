@@ -131,3 +131,7 @@ The worker and the verifier each run the Checks with `scripts/run-checks.sh --ou
 ## Family-specific notes
 
 Use Bash, Git and Python 3. Everything runs offline in temporary repositories.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-25T13:48:01Z on base 74fadb624c667bbea0bb4f19c2fd09e14aca4d4f. Fixed from a3dec806f48192df8c5dc71b317c85073df418f6 (wip/462-lint-nested-commands-attempt-1) in 4d7a7c0a6f1fc6269d6a295a18690bf070e4d659. The nested shell reader skipped the argument of o or O only when the flag was a standalone word. With a clustered flag it could mistake the option value for a script filename or for the -c script.. Evidence in state/uat/462-lint-nested-commands/fix/1/evidence.md.
