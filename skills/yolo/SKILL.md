@@ -159,8 +159,9 @@ This is the only time you may ask anything. Do all of it in one go.
    `[AUTOMETTA_CHECKIN] Compare the escalations list and repo picture with the last log entry.`
    The prefix keeps scheduled prompts from renewing the lease, so the agreed
    stop time still bounds attendance. Run `scripts/escalations.sh list` and
-   `scripts/phat-controller.sh picture <repo>`. Nothing changed: one
-   line, no log entry, idle again. This is the one sanctioned exception to
+   `scripts/phat-controller.sh picture <repo>`, and read any question file you
+   have open (see Asking the fleet chat). Nothing changed: one line, no log
+   entry, idle again. This is the one sanctioned exception to
    "no model polling" and it never acts on an unchanged episode. With no
    timer, tell the operator the run is attended only as far as wake-ups reach.
 6. **Open the run log and report.** Write the header (see Run log), then tell
@@ -383,6 +384,45 @@ does not carry over. Test the conditions again and repeat the steps once,
 with a second and last verifier. Two verifiers are the limit for one landing.
 A FAIL, a missing verdict or a base branch that moves again parks it. Name
 every conflict you resolved in the hand-back.
+
+## Asking the fleet chat
+
+Once the operator has gone you cannot ask them, but a fleet chat
+(`watch-the-watchers`) can advise on some parked questions. Park first, then
+ask only if `scripts/wakeups.sh status` shows a live `fleet` owner that is not
+this chat. You may ask two things:
+
+- which class a failure belongs to, or which recovery route fits, when the
+  evidence leaves you between two that are both within your own authority;
+- whether a failure here shares a cause with one in another repo.
+
+Everything else waits for the operator. Never send up a changed requirement,
+criterion or threshold, relaxed acceptance or a waiver, a frozen test, a
+referee ruling parked by the card's `Amendment authority`, a halt clear, a
+cap, drain, reserve or gate, an attempt beyond the ceiling, a pairing or auth
+route, a landing conflict, a lease, a push on `ASK`, a publish or a deploy.
+
+Write one file per question at
+`$AUTOMETTA_HOME/fleet/questions/<UTC time>-<repo>-<stage or run>.md`: the
+question, the evidence paths, the options, your recommendation, your session
+id, your log entry and `answer by:` with the UTC time one hour from now, or
+the stop time if that is sooner. Tell the fleet chat its path if your harness
+can message it. Then attend the rest of the run and read the file at each
+turn, even when nothing else has changed.
+
+A message is never the answer. Read the file, and act only if the answer
+comes from the session that holds the `fleet` scope and cites a fleet log
+entry you can read. It is advice: it settles the class or the route for the
+rules here that park when the evidence does not, and the rest of this skill
+still binds. Recheck the episode, log the answer and the file's path before
+you act, and name it in the hand-back.
+
+The question lapses at its `answer by:` time. At your first turn after that,
+write `lapsed` in the file, act on no later answer and leave the question
+parked for the operator with your recommendation. Until it lapses, an open
+question counts as something that can still move under the last rule of Hard
+stops. Every other reason there to end the run applies at once. Ask once per
+episode.
 
 ## Parking an open fix loop
 
