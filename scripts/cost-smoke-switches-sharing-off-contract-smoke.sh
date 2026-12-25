@@ -103,7 +103,9 @@ def owners():
     approval = re.search(r'(?m)^- \*\*Approval:\*\* .*?"([^"\n]{2,})"', ours.read_text())
     if not approval:
         fail("owners", "card 466 quotes no approval from the operator")
-    for want in ("ard 466", approval[1], smoke, "sharing-lost", "card 391", "one subscriber at a time", BEFORE, AFTER):
+    for want in ("ard 466", approval[1], smoke, "sharing-lost", "card 391", "one subscriber at a time", BEFORE, AFTER,
+                 "supersedes", "mktemp", "autometta-build-check.", "Inputs", "Deliverable 1", "criterion 1", "criterion 4",
+                 "Residual risk"):
         if want not in note:
             fail("owners", f"the Amendment does not name {want}")
 

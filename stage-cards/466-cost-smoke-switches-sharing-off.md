@@ -9,7 +9,7 @@
 - **Base branch:** dev
 - **Run branch:** autometta/466-cost-smoke-switches-sharing-off
 - **Source:** Backlog after the 24 December cutover. The operator chose this scope on 24 December 2026, "Owed work + 1ac0".
-- **Approval:** pending, the operator's written words go here in quotation marks
+- **Approval:** the operator, answering the carding chat's question at 2026-12-25T08:57Z, "Yes, amend (Recommended)". The question: "Card 466 repairs the tick-cost smoke by amending the 'sharing-lost' case in card 357's frozen test and pinning both arms to one repo at a time. May it make that amendment?"
 - **Capabilities:** testing
 - **Path claims:** scripts/tick-cost-smoke.sh, scripts/smoke-timing-is-a-same-run-ratio-contract-smoke.sh, stage-cards/357-smoke-timing-is-a-same-run-ratio.md, scripts/cost-smoke-switches-sharing-off-contract-smoke.sh
 - **Worker effort:** medium
@@ -19,23 +19,23 @@
 - **Recovery attempt:** 1
 - **Amendment authority:** park
 - **Pairing rationale:** Sol 6.2 at medium effort for given text in two smokes and one note. Opus 5.6 independently compares the diff with this card. Both use subscription routes.
-- **Open decisions:** needs operator: amend card 357's frozen block
-- **Cold read:** pending, parent
+- **Open decisions:** none
+- **Cold read:** 25 December 2026, read-only at `b24f46ab`, no Checks run. Folded in: the claim that Check 11 protects a slow repo is dropped, since `controls` does not run that case; card 357's amendment now supersedes what card 357 says of the removed share file; the Oracle proof gives the paths of its receipts. Its two questions, approval and the case of the slow repo, are answered by the Approval line and by that dropped claim.
 
 ## Surfacing concern
 
 `scripts/tick-cost-smoke.sh` compares the tick with itself with build-check sharing off (card 357). It switches sharing off with a `mktemp` that refuses the share file. Card 391 (`4f4dd951`) removed that file: `main` in `scripts/tick.sh` now runs the check once before the first subscriber and every visit inherits the result. The shim matches nothing, both arms share, and the smoke fails with `pre-change tick did not compute one build check per repo (got 1, expected 6)`. It passes at `0ef71ac2`, the parent of card 391, and fails from `4f4dd951` to `f0ee1f6e`. Card 357's test fails three of its four cases for the same reason.
 
-Card 391 also made a fire visit up to four repos at once, and that changes what the ratio can show. Sharing saves one build check for each further visit. Visited one at a time, the five saved checks are wall time. Visited four at once they overlap, and the saving shrinks to about one check's length. Measured on a stand-in on 25 December 2026 on a 12-core host at load averages of 17 to 43:
+Card 391 also made a fire visit up to four repos at once, and that changes what the ratio can show. Sharing saves one build check for each further visit. Visited one at a time, the five saved checks are wall time. Visited four at once they overlap, and the saving shrinks to about one check's length. Measured on a stand-in on 25 December 2026 on a 12-core host at load averages of 15 to 18:
 
 | Width | Shared tick over unshared tick | Result at 0.80 |
 | --- | --- | --- |
-| 1 | 0.33, 0.42, 0.47 | 3 of 3 pass |
-| 4, the default | 0.55, about 0.91, 0.70 | 2 of 3 pass |
+| 1 | 0.31, 0.35, 0.33 | 3 of 3 pass |
+| 4, the default | 0.58, 0.66, 0.87 | 2 of 3 pass |
 
 So at the default width the premise of card 357, that a shared tick costs at most 0.80 of an unshared one, does not reliably hold. This card does not force it: both arms visit one repo at a time, which is how the fire ran when card 357 set the limit, and the smoke then claims only what sharing saves per visit. It says nothing about the wall time of a parallel fire.
 
-The recommendation is to approve the amendment to card 357's block. One case, `sharing-lost`, plants a fault through the removed share file, so it cannot run in any repair of the smoke.
+One case of card 357's test, `sharing-lost`, plants its fault through the removed share file, so it cannot run in any repair of the smoke. The operator approved amending it.
 
 ## Objective
 
@@ -93,7 +93,7 @@ The fenced text below is indented by three spaces to sit in the list; the files 
    | `stage-cards/357-smoke-timing-is-a-same-run-ratio.md` | `scripts/smoke-timing-is-a-same-run-ratio-contract-smoke.sh` | `sharing-lost` | `sha256:20f0891b7be4825f26f8a053fb05a06ff4ed698dc599969f62e3a2ca088ec4f2` | `sha256:b8a2c15f2012f422783a12e8c8eb7790bd199f6827d107dfd3c7de88bea87451` |
 
    Old expectation: a tick that cannot make its share file computes six checks and the smoke fails on that count. New expectation: a tick whose visits get no shared check computes six and the smoke fails on that count, with the same message. The case still proves that the smoke cannot pass once sharing is gone. `frozen-block`, `grown-tick` and `sharing-saves-nothing` do not move.
-3. `stage-cards/357-smoke-timing-is-a-same-run-ratio.md`: the `Assertions digest` line takes the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line and a note. The note names card 466, the words on this card's Approval line in full, the smoke, `sharing-lost`, card 391 as the change that turned it red, that the arms now visit one subscriber at a time and why, and both digests. It ends the card.
+3. `stage-cards/357-smoke-timing-is-a-same-run-ratio.md`: the `Assertions digest` line takes the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line and a note. The note names card 466, the words on this card's Approval line in full, the smoke, `sharing-lost`, card 391 as the change that turned it red, that the arms now visit one subscriber at a time and why, and both digests. It says in words that it supersedes what card 357 says of the share file made by `mktemp` with the template `autometta-build-check.`, in its Inputs, its Deliverable 1, its criterion 1, its criterion 4 and its Residual risk. It ends the card.
 
 ## Constraints
 
@@ -129,9 +129,9 @@ The worker and the verifier run all eleven Checks from the checkout root, one at
 ## Contract test
 
 - **Test file:** `scripts/cost-smoke-switches-sharing-off-contract-smoke.sh`
-- **Assertions digest:** `sha256:9fe9cc5c99cc8630c8892f5b60b3abc5f4bb0b1c1ebe646f24de3b11aa0a519b`
-- **Oracle proof:** At `f0ee1f6e` `width`, `visits` and `owners` exit 1: both arms run at the caller's width of 6, the reference computes one check where six are wanted, and the amendment is absent. All eleven Checks exit 0 on a scratch stand-in whose copy of this card and of card 357 carried placeholder approval words, and the contract gate accepts that candidate under cards 105, 357 and 466. Thirteen altered stand-ins each turned their named case red: no width in either arm; width for the reference alone; a reference check that inherits the handed value; a reference that computes inside the heartbeat; the shared tick switched off too; another case of card 357's block edited; the digest line not updated; no Amendment heading; card 357 edited elsewhere; the Approval line still pending; and a note without the words, without card 391 or without the width.
-- **Residual risk:** The smoke no longer says anything about a fire at the default width; `scripts/fleet-fire-parallel-contract-smoke.sh` holds that a slow repo does not hold the others. `owners` pins the new digest, so a later authorised amendment of card 357's block turns it red, and it fails while the Approval line quotes nothing. A burst of load on the shared tick alone can still fail the ratio; run it again alone and record both runs.
+- **Assertions digest:** `sha256:c2a97cd7c8ae5f4c233b0a6fe2c18fb7b4bd80275269261e8b934126f12ba85a`
+- **Oracle proof:** At `f0ee1f6e` `width`, `visits` and `owners` exit 1: both arms run at the caller's width of 6, the reference computes one check where six are wanted, and the amendment is absent. All eleven Checks exit 0 on a scratch stand-in whose card 357 carries the note this card asks for, and the contract gate accepts that candidate under cards 105, 357 and 466. An earlier form of the stand-in also exited 0 on all eleven in the Codex workspace sandbox; only the strings `owners` looks for in the note have changed since. Fourteen altered stand-ins each turned their named case red: no width in either arm; width for the reference alone; a reference check that inherits the handed value; a reference that computes inside the heartbeat; the shared tick switched off too; another case of card 357's block edited; the digest line not updated; no Amendment heading; card 357 edited elsewhere; the Approval line still pending; and a note without the words, without the word that it supersedes, without card 391 or without the width. Receipts are in `autometta-batch-lanes-447/scratch-smokes/`: `standin466.patch`, `base466.log`, `standin466-checks.log`, `ct466-standin.log`, `mut466.py`, `mut466.log` and `timing466.log`.
+- **Residual risk:** The smoke no longer says anything about a fire at the default width, and no Check of this card times one. `owners` pins the new digest, so a later authorised amendment of card 357's block turns it red, and it fails while the Approval line quotes nothing. A burst of load on the shared tick alone can still fail the ratio; run it again alone and record both runs.
 - **Preparation receipt:** Harness card. The diagnosis was checked against the code and its logs, the repair timed at width 1 and at the default, base red and stand-in green recorded, mutants run, and callers of the two smokes searched for. Usage recorded by the parent.
 
 ## Out of scope
