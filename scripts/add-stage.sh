@@ -266,6 +266,50 @@ check_queued_verifier_prompt() (
   return 1
 )
 
+offer_run_wake() {
+  [[ ${AUTOMETTA_WAKEUPS:-} != 0 && -n "${CLAUDE_CODE_SESSION_ID:-}${CODEX_THREAD_ID:-}" ]] || return 0
+  local home
+  home="$(autometta_controller_home)" || return 0
+  [[ -f "$home/wakeups/state.json" ]] || return 0
+  python3 -IB - "$script_dir/lib" "$home/wakeups/state.json" "$1" "$2" <<'PY'
+import json
+import math
+import os
+from pathlib import Path
+import shlex
+import sys
+import time
+
+_, lib, path, repo, run_id = sys.argv
+sys.path.insert(0, lib)
+from wakeups import live
+
+repo = str(Path(repo).resolve())
+with open(path, encoding="utf-8") as source:
+    state = json.load(source)
+if state.get("enabled") is not True or not isinstance(state.get("owners"), dict):
+    sys.exit()
+
+holder = None
+if repo in state["owners"]:
+    owner = state["owners"][repo]
+    expiry = owner["expires_at"]
+    if (type(expiry) not in (int, float) or not math.isfinite(expiry)
+            or owner["family"] not in ("claude", "codex")
+            or not isinstance(owner["session"], str) or not owner["session"]
+            or not isinstance(owner.get("closed", False), bool)):
+        sys.exit()
+    if live(owner, time.time()):
+        holder = owner["family"], owner["session"]
+
+for family, key in (("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID")):
+    session = os.environ.get(key)
+    if session and (family, session) != holder:
+        print(shlex.join(["autometta", "wake", "enable", family, "--session", session,
+                          "--repo", repo, "--run", run_id]))
+PY
+}
+
 main() {
   local lock_wait_setting="${AUTOMETTA_ADD_STAGE_LOCK_WAIT_SECONDS:-60}" lock_wait_seconds
   # Strip leading zeroes before arithmetic so even very long values cannot wrap.
@@ -415,11 +459,13 @@ main() {
 
   # A run remains current while any of its stages are pending or in progress.
   # Records from before run_id existed are historic and do not get backfilled.
+  local new_run=false
   run_id="$(yq -r '
     .stages[]? |
     select((.status == "pending" or .status == "in_progress") and .run_id != null) |
     .run_id' "$state_path" | tail -n1)"
   if [[ -z "$run_id" ]]; then
+    new_run=true
     run_id="$(date -u +"run-%Y%m%d-%H%M%S")"
   fi
 
@@ -459,6 +505,9 @@ main() {
   if [[ "$locked_by_controller" == false ]]; then
     release_repo_lock "$repo_root"
     trap - EXIT
+    if [[ "$new_run" == true ]]; then
+      offer_run_wake "$repo_root" "$run_id" >&2 2>/dev/null || true
+    fi
     request_fleet_tick "$repo_root"
     warn_if_fleet_tick_unloaded "$repo_root" "$stage_id"
   fi
