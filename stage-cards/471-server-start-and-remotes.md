@@ -22,7 +22,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Astra 6.3 at medium effort for two narrow changes in one script. The operator asked for the stronger models while quota is plentiful (P-20261222-7aa8), which answers the frontier-tier note. Opus 5.6 checks from the other family.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at 28330b8b; findings folded in
 
 ## Surfacing concern
 
@@ -46,7 +46,7 @@ An expected red whose test server never started is reported as a seat gap or a w
 
 ## Constraints
 
-**What counts as a server that never started.** A line of the kept output that, without its colour codes, is one of Playwright's four messages and nothing else. Playwright prints them before any test runs.
+**What counts as a server that never started.** A line of the kept output that, without its colour codes, is one of Playwright's four messages and nothing else. Playwright prints them before any test of that run. One such line is enough, whatever else the output holds, so a command that runs Playwright twice and starts only one of the two servers is not PASS.
 
 - `Error: Timed out waiting <N>ms from config.webServer.`
 - `Error: Process from config.webServer was not able to start. Exit code: <N>`
@@ -67,7 +67,7 @@ The reason says that this is a server start-up failure, not the expected red, an
 
 - Each remote in the checkout's own Git config gets the same name and the same `url` values in the clone, as they are written there. A checkout with no remote gives a clone with none.
 - Card-test fetches nothing and creates no remote-tracking ref.
-- A replayed command can run on the host, so a push to any of these remotes from the clone must fail without reaching it, whatever `pushurl` the checkout has.
+- A replayed command can run on the host, so a push to any of these remotes from the clone must fail without contacting any of its addresses, however many `url` and `pushurl` values the checkout has.
 - The checkout's config does not change.
 
 Nobody edits the frozen test.
@@ -97,17 +97,17 @@ The worker and the verifier each run every Check from the checkout root. Each ex
 1. **A server that never started is not an expected red (P-20261226-f4c9).** `seat_gap` and `host`.
 2. **Every other row stays as it was.** `other_reds`, and every Check after the second exits 0.
 3. **The replay copy knows the remotes (P-20261225-19c9).** `remotes` and `no_remotes`.
-4. **It contacts none of them.** `nothing_leaves`.
+4. **It contacts none of them.** `nothing_leaves`, where a stand-in `ssh` records each contact. Two remotes, one with two push URLs.
 5. **The reference says both.** `docs`. The verifier reads the two additions against the script.
 6. **Scope.** The verifier runs `git diff --name-only HEAD -- . ':(exclude)state'` and `git status --short --untracked-files=all -- . ':(exclude)state'` in the run worktree, new files included. Only the files under Path claims changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/server-start-and-remotes-contract-smoke.sh`
-- **Assertions digest:** `sha256:777385ad50a050c9cf1ef178c5f2f2345f906ca8ea709f4686f8f143a07b2dfd`
+- **Assertions digest:** `sha256:16acb5f1021cfe9ff96e9643171767faf324350d23cf2f8ff43c8c9e99f3331f`
 - **Oracle proof:** Red was proved at `8aa16f45`: Check 1 exits 1. First failure, `seat_gap: sandbox-check-1: expected GAP, got {'check': 'sandbox-check-1', 'status': 'PASS', 'reason': 'expected red, exit 1'}`. `host`, `remotes`, `nothing_leaves` and `docs` are red too. `other_reds` and `no_remotes` are controls and pass (Check 2). All seven pass on a disposable stand-in. The altered stand-ins are pending. The `reported` fixture is the end of emergence-lab card 226's receipt, and the timeout is promo-flow card 130's. The logs and the stand-in are author scratch, not committed.
 - **Regression list:** Pending: the other Checks on the stand-in.
-- **Residual risk:** Only Playwright's own messages are read, and only in the last 1,000 bytes that card-test keeps. A test that starts a server by other means, or a command that runs Playwright twice and fails to start only one server, is still judged by its exit code. A test that reads a push URL sees the refusing one. A remote URL that holds a password reaches the disposable clone, as it does a run worktree.
+- **Residual risk:** Only Playwright's own messages are read, and only in the last 1,000 bytes that card-test keeps. A message that later output pushes out of those bytes is not seen, and the row is then judged by its exit code. So is a test that starts a server by other means. A test that reads a push URL sees the refusing one. A remote URL that holds a password reaches the disposable clone, as it does a run worktree.
 - **Preparation receipt:** Harness card. Seat check: no Check needs the process table, the network or a browser. This card amends no frozen test. Usage and the cold read are recorded by the parent.
 
 ## Out of scope

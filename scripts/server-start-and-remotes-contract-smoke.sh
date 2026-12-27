@@ -11,6 +11,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 python3 -IB - "$root" "$@" <<'PY'
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -36,8 +37,8 @@ CARD = """# Stage card 90: fixture
 ## Metadata
 
 - **Authored:** 2026-12-27
-- **Worker:** GPT-6.2 Sol <gpt-6-2-sol@local>
-- **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
+- **Worker:** {worker}
+- **Verifier:** {verifier}
 - **Pairing rationale:** the other family
 - **Open decisions:** none
 - **Dispatch:** serial
@@ -56,7 +57,7 @@ Count fixtures.
 
 ## Acceptance criteria
 
-1. Verifier: the count is right.
+1. Verifier: {criterion}
 
 ## Contract test
 
@@ -68,6 +69,10 @@ Count fixtures.
 - **Worker wall-clock:** 5 minutes
 - **Verifier wall-clock:** 5 minutes
 """
+
+
+SOL_WORKER = ("GPT-6.2 Sol <gpt-6-2-sol@local>", "Claude Opus 5.6 <claude-opus-5-6@local>")
+CODEX_VERIFIER = (SOL_WORKER[1], "GPT-6.1 Sol <gpt-6-1-sol@local>")
 
 
 class Failed(Exception):
@@ -91,8 +96,9 @@ def says(name, host, seat):
     Path(f"repo/{name}.sh").write_text(f'cat "{name}.${{SEAT:-host}}"\nexit 1\n')
 
 
-def card_test(*checks, test="None", digest="None"):
-    Path("repo/stage-cards/90-example.md").write_text(CARD.format(checks="\n".join(checks), test=test, digest=digest))
+def card_test(*checks, test="None", digest="None", seats=SOL_WORKER, criterion="the count is right."):
+    Path("repo/stage-cards/90-example.md").write_text(CARD.format(
+        checks="\n".join(checks), test=test, digest=digest, worker=seats[0], verifier=seats[1], criterion=criterion))
     git("add", "-A")
     git("commit", "-qm", "card", "--allow-empty")
     proc = subprocess.run([root / "scripts/card-test.sh", "repo", "stage-cards/90-example.md"], text=True, capture_output=True)
@@ -114,13 +120,15 @@ def row(rows, check, status, *terms):
 def case_seat_gap():
     """The host reached the assertion and the seat's server never started."""
     seats = [("timeout", TIMED_OUT), ("reported", REPORTED), ("early", EXITED), ("used", IN_USE),
-             ("npm", NO_START + "\nnpm error code 1\nnpm error command failed")]
+             ("npm", NO_START + "\nnpm error code 1\nnpm error command failed"),
+             ("coloured", f"\x1b[31m{TIMED_OUT}\x1b[39m"), ("inner_colour", TIMED_OUT.replace("Error:", "\x1b[1;31mError\x1b[0m:")),
+             ("mixed_before", NO_START + "\n" + ASSERTION), ("mixed_after", ASSERTION + "\n" + NO_START)]
     for name, text in seats:
         says(name, ASSERTION, text)
     code, rows, outputs = card_test(*(f"- red: bash {name}.sh" for name, _ in seats))
     expect(code == 0, f"a seat gap fails card-test: exit {code}")
     for number, (name, text) in enumerate(seats, 1):
-        line = next(line for line in text.splitlines() if "config.webServer" in line)
+        line = next(line for line in (TIMED_OUT, NO_START, EXITED, IN_USE) if line in re.sub(r"\x1b\[[0-9;]*m", "", text))
         row(rows, f"check-{number}", "PASS", "expected red, exit 1")
         row(rows, f"sandbox-check-{number}", "GAP", "server", line)
         expect("71 failed" in outputs[f"check-{number}"] and "config.webServer" in outputs[f"sandbox-check-{number}"],
@@ -140,10 +148,18 @@ def case_host():
     for check in ("frozen-test", "check-1", "sandbox-check-1", "check-2"):
         row(rows, check, "WARN", "server", "config.webServer")
     row(rows, "sandbox-check-2", "PASS")
+    says("mixed", ASSERTION + "\n" + NO_START, ASSERTION)
+    Path("repo/host_green.seat").write_text(NO_START + "\n")
+    Path("repo/host_green.sh").write_text('[ -n "${SEAT:-}" ] || exit 0\ncat host_green.seat\nexit 1\n')
+    code, rows, _ = card_test("- red: bash mixed.sh", "- red: bash host_green.sh")
+    row(rows, "check-1", "WARN", "config.webServer")
+    row(rows, "check-2", "FAIL", "expected red, exit 0")
+    row(rows, "sandbox-check-2", "WARN", "config.webServer")
+    expect(code == 1, f"a red Check that passes on the host exits {code}")
 
 
 def case_other_reds():
-    """Any other output keeps its row, and so does a green Check."""
+    """Any other output keeps its row, and so does a green Check or a criterion command."""
     for name, text in [("plain", ASSERTION), ("quoted", f"AssertionError: expected '{TIMED_OUT}' to be shown"),
                        ("passing_log", "[WebServer] ready\nError: config.webServer is documented here"), ("green", ASSERTION)]:
         says(name, ASSERTION, text)
@@ -155,6 +171,11 @@ def case_other_reds():
     row(rows, "check-4", "FAIL", "expected green, exit 1")
     row(rows, "sandbox-check-4", "FAIL", "expected green, exit 1")
     expect(code == 1, f"a failed green Check exits {code}")
+    says("criterion", NO_START, NO_START)
+    Path("repo/noisy.sh").write_text(f"echo '{NO_START}'\n")
+    _, rows, _ = card_test("- green: true", seats=CODEX_VERIFIER, criterion="`bash criterion.sh` and `bash noisy.sh` exit 0.")
+    row(rows, "criterion-1-command-1", "FAIL", "exit 1")
+    row(rows, "criterion-1-command-2", "PASS", "exit 0")
 
 
 def case_remotes():
@@ -181,24 +202,34 @@ def case_no_remotes():
 
 
 def case_nothing_leaves():
-    """Nothing is fetched into the copy, and a push from it is refused."""
-    git("init", "-q", "--bare", "away.git", cwd=".")
-    away = os.getcwd() + "/away.git"
-    git("remote", "add", "origin", away)
-    git("config", "remote.origin.pushurl", away)
-    git("push", "-q", "origin", "HEAD:refs/heads/dev")
-    git("update-ref", "-d", "refs/remotes/origin/dev")
+    """Neither card-test nor a push from the copy contacts a remote. The ssh on PATH records each contact."""
+    contacted = Path("contacted")
+    Path("bin").mkdir()
+    Path("bin/ssh").write_text(f'#!/bin/sh\necho "$*" >>"{contacted.absolute()}"\nexit 1\n')
+    Path("bin/ssh").chmod(0o700)
+    os.environ["PATH"] = os.getcwd() + "/bin:" + os.environ["PATH"]
+    git("remote", "add", "origin", "git@one.invalid:lab/app.git")
+    for host in ("two", "three"):
+        git("config", "--add", "remote.origin.pushurl", f"git@{host}.invalid:lab/app.git")
+    git("remote", "add", "backup", "git@four.invalid:lab/app.git")
+    for argv in (["push", "origin", "HEAD:leak"], ["push", "backup", "HEAD:leak"], ["fetch", "origin"]):
+        subprocess.run(["git", *argv], cwd="repo", capture_output=True)
+    seen = contacted.read_text() if contacted.exists() else ""
+    expect(all(f"{host}.invalid" in seen for host in ("one", "two", "four")),
+           f"control: the witness missed a contact from the checkout: {seen!r}")
+    contacted.unlink()
+    config = git("config", "--local", "--list")
     Path("repo/push.sh").write_text(
-        'test "$(git remote get-url origin)" = "$1" || exit 1\n'
-        'test -z "$(git for-each-ref refs/remotes)" || exit 2\n'
-        'test ! -e .git/FETCH_HEAD || exit 3\n'
-        '! git push origin HEAD:refs/heads/leak 2>/dev/null || exit 4\n')
-    _, rows, _ = card_test(f"- green: bash push.sh {away}")
-    leaked = git("for-each-ref", "refs/heads/leak", cwd="away.git")
-    expect(not leaked, f"a replayed push reached the remote: {leaked}")
+        'test "$(git remote get-url origin)" = git@one.invalid:lab/app.git || exit 1\n'
+        'test "$(git remote get-url backup)" = git@four.invalid:lab/app.git || exit 2\n'
+        'test -z "$(git for-each-ref refs/remotes)" || exit 3\n'
+        'test ! -e .git/FETCH_HEAD || exit 4\n'
+        'for name in origin backup; do ! git push "$name" HEAD:refs/heads/leak 2>/dev/null || exit 5; done\n')
+    _, rows, _ = card_test("- green: bash push.sh")
+    expect(not contacted.exists(), f"the replay contacted a remote: {contacted.read_text() if contacted.exists() else ''}")
     row(rows, "check-1", "PASS")
     row(rows, "sandbox-check-1", "PASS")
-    expect(git("config", "remote.origin.pushurl").strip() == away, "the checkout's own remote changed")
+    expect(git("config", "--local", "--list") == config, "the checkout's own config changed")
 
 
 def case_docs():
