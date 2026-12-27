@@ -5,6 +5,8 @@ IFS=$'\n\t'
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./subscribers.sh
 source "$script_dir/subscribers.sh"
+# shellcheck source=./vendor-set.sh
+source "$script_dir/vendor-set.sh"
 
 log_msg() {
   printf '%s\n' "$1" >&2
@@ -208,6 +210,62 @@ validate_contract_test() {
   printf '%s\n' "$assertions_digest"
 }
 
+verifier_prompt_current() {
+  [[ -f "$1" && -f "$2" ]] &&
+    { cmp -s "$1" "$2" || autometta_only_filled_placeholders "$1" "$2"; }
+}
+
+check_queued_verifier_prompt() (
+  local repo="$1" prompt=templates/verifier-prompt.md stamp="$autometta_vendor_stamp_name"
+  local stamped=true restore="" entry committed upstream advice quoted_repo unreadable
+  printf -v quoted_repo '%q' "$repo"
+  if [[ ! -f "$repo/$stamp" ]]; then
+    # An unstamped checkout may have no commit yet.
+    entry="$(git -C "$repo" ls-tree HEAD -- "$stamp" 2>/dev/null)" || return 0
+    if [[ -n "$entry" ]]; then
+      restore="run git -C $quoted_repo restore --staged --worktree $stamp, then "
+    elif [[ -f "$repo/scripts/vendor-set.sh" ]]; then
+      return 0
+    else
+      stamped=false
+    fi
+  fi
+
+  # Only a successful empty listing means dispatch falls back to Autometta.
+  unreadable="cannot queue: committed $prompt cannot be read. ${restore}check HEAD and the repository objects"
+  if ! entry="$(git -C "$repo" ls-tree HEAD -- "$prompt" 2>/dev/null)"; then
+    [[ "$stamped" == true ]] || return 0
+    log_msg "$unreadable"
+    return 1
+  fi
+  [[ -n "$entry" ]] || return 0
+  committed="$(mktemp)" || return 1
+  trap 'rm -f "$committed"' EXIT
+  if ! git -C "$repo" cat-file blob "HEAD:$prompt" >"$committed" 2>/dev/null; then
+    [[ "$stamped" == true ]] || return 0
+    log_msg "$unreadable"
+    return 1
+  fi
+
+  autometta_resolve_root "$(autometta_self_root "$script_dir")"
+  upstream="$AUTOMETTA_ROOT_RESOLVED/$prompt"
+  verifier_prompt_current "$committed" "$upstream" && return 0
+  if [[ "$stamped" == false ]]; then
+    log_msg "WARN committed $prompt differs from Autometta's copy"
+    return 0
+  fi
+  if verifier_prompt_current "$repo/$prompt" "$upstream"; then
+    advice="commit the refreshed files"
+  else
+    advice="run autometta refresh-repo $quoted_repo, then commit the refreshed files"
+    if [[ ! -f "$upstream" ]]; then
+      advice="restore the missing $upstream, then $advice"
+    fi
+  fi
+  log_msg "cannot queue: committed $prompt is out of date. ${restore}${advice}"
+  return 1
+)
+
 main() {
   local lock_wait_setting="${AUTOMETTA_ADD_STAGE_LOCK_WAIT_SECONDS:-60}" lock_wait_seconds
   # Strip leading zeroes before arithmetic so even very long values cannot wrap.
@@ -290,6 +348,7 @@ main() {
     [[ "$locked_by_controller" != true ]] || exit 10
     exit 0
   fi
+  check_queued_verifier_prompt "$repo_root"
   worker_identity="$(extract_identity "$stage_card_path" "Worker")"
   verifier_identity="$(extract_identity "$stage_card_path" "Verifier")"
   IFS=$'\t' read -r gate_type gate_stage_id < <(extract_gate "$stage_card_path")
