@@ -10,7 +10,7 @@
 - **Run branch:** autometta/473-terminated-tick-keeps-its-place
 - **Source:** Weekly review, 27 December 2026.
 - **Proposal:** P-20261227-e6a5
-- **Approval:** The operator, 27 December 2026, asked which weekly-review decisions they approve: "All as recommended (Recommended)". The scope recorded for P-20261227-e6a5: "policy yes: add a SIGTERM case to card 450's frozen test".
+- **Approval:** The operator, 27 December 2026, asked which weekly-review decisions they approve: "All as recommended (Recommended)". The scope recorded for P-20261227-e6a5: "policy yes: add a SIGTERM case to card 450's frozen test". For the second amendment, the operator on 27 December 2026, in the parent chat and relayed by the orchestrator: "yes you can change any frozen tests as you see fir in this run."
 - **Capabilities:** testing
 - **Path claims:** scripts/fire-ends-without-a-slow-repo-contract-smoke.sh, stage-cards/450-fire-ends-without-a-slow-repo.md, scripts/terminated-tick-keeps-its-place-contract-smoke.sh
 - **Worker effort:** medium
@@ -29,9 +29,11 @@ A fleet fire can leave a subscriber working. A record then holds its place and p
 
 The landed code is right, so the new case passes on the base's `scripts/tick.sh`. What is red on the base is that card 450's test has no such case. This card's `bites` puts the old defect back in a copy and shows that the new case then fails.
 
+The same test also has a case that fails on a busy host. `the-fire-ends-without-it` lets the fire wait three seconds for its subscribers and expects only `slow` to be left. In one of twelve runs of the case alone on `8aa16f45`, at load averages of 27 to 36, `a` and `b` had not finished in three seconds either. The fire named all three as still working, `a` and `b` then flushed the wake-ups themselves as they should, and the case counted three flushes instead of one. The product is right and the wait is too short.
+
 ## Objective
 
-Card 450's frozen test fails if ending a subscriber's leading process with SIGTERM gives up its place while its group still works.
+Card 450's frozen test fails if ending a subscriber's leading process with SIGTERM gives up its place while its group still works, and its first case no longer depends on two idle subscribers finishing in three seconds.
 
 ## Inputs (read these in your own context)
 
@@ -42,13 +44,18 @@ Card 450's frozen test fails if ending a subscriber's leading process with SIGTE
 
 ## Deliverables
 
-This card authorises one amendment to card 450's frozen block, and nothing else in that block moves. The digest is exact, so copy the text exactly.
+This card authorises two amendments to card 450's frozen block, made together, and nothing else in that block moves. The digest is exact, so copy the text exactly.
 
 | Owning card | Smoke | Case | Digest before | Digest after |
 | --- | --- | --- | --- | --- |
-| `stage-cards/450-fire-ends-without-a-slow-repo.md` | `scripts/fire-ends-without-a-slow-repo-contract-smoke.sh` | `a-terminated-tick-keeps-its-place` (new) | `sha256:95743c2a32a94d50aeae49be24a295139d55c4d051a2e35c1a7398723da6a652` | `sha256:3efb49ae3aadba052e261ba0b7ca69956326aa7599d0412015ea330940c8b55c` |
+| `stage-cards/450-fire-ends-without-a-slow-repo.md` | `scripts/fire-ends-without-a-slow-repo-contract-smoke.sh` | `a-terminated-tick-keeps-its-place` (new) | `sha256:95743c2a32a94d50aeae49be24a295139d55c4d051a2e35c1a7398723da6a652` | `sha256:1819dad5bc218acf14566dde832b4f6e9ab62d3a129455f7ce297816f63dd72e` |
+| `stage-cards/450-fire-ends-without-a-slow-repo.md` | `scripts/fire-ends-without-a-slow-repo-contract-smoke.sh` | `the-fire-ends-without-it` (three lines) | `sha256:95743c2a32a94d50aeae49be24a295139d55c4d051a2e35c1a7398723da6a652` | `sha256:1819dad5bc218acf14566dde832b4f6e9ab62d3a129455f7ce297816f63dd72e` |
 
-Old expectation: none for SIGTERM. New: with two places, a later fire begins one subscriber at a time beside a terminated tick whose work goes on, does not join that tick's repo or take its lock, and begins the repo again once the work is gone. The 16 existing cases stay as they are.
+The digest after covers both rows.
+
+`a-terminated-tick-keeps-its-place`. Old expectation: none for SIGTERM. New: with two places, a later fire begins one subscriber at a time beside a terminated tick whose work goes on, does not join that tick's repo or take its lock, and begins the repo again once the work is gone.
+
+`the-fire-ends-without-it`. Old expectation: the fire waits three seconds, `slow` holds for up to 30 seconds, and only `slow` is left working. New: the fire waits 20 seconds, `slow` holds for up to 60, and only `slow` is left working. Every assertion stays as it is, the count of exactly one flush at the end of the fire and a second after `slow` included. The case still proves that a fire ends without a slow subscriber, says so once, and flushes once then and once when `slow` finishes. That the wait follows its setting stays covered by `the-wait-follows-the-setting`. The other 15 cases stay as they are.
 
 1. `scripts/fire-ends-without-a-slow-repo-contract-smoke.sh`: insert this text, with one blank line after it, directly before the line `# Kill the fire itself while slow is at work. It had no time to say whom it left,`:
 
@@ -82,7 +89,15 @@ case_a_terminated_tick_keeps_its_place() {
 ```
 
    In the `risks` list, put `a-terminated-tick-keeps-its-place` between `places-hold-across-fires` and `a-killed-fire-leaves-its-subscriber`.
-2. `stage-cards/450-fire-ends-without-a-slow-repo.md`: the `Assertions digest` line takes the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line and a note, which ends the card. The note names card 473, the case, SIGTERM, why SIGKILL could not show the defect, both quotes on this card's Approval line, and both digests.
+2. The same file, in `case_the_fire_ends_without_it`: replace the two lines after `new_fleet ends slow a b` with these three:
+
+```bash
+  # a and b must finish in time on a busy host too: one left working flushes again.
+  printf '%s\n' '[ "$name" != slow ] || hold 60' >"$FLEET/hook"
+  fire AUTOMETTA_FIRE_LINGER_SECONDS=20 || die "the fire exited $?"
+```
+
+3. `stage-cards/450-fire-ends-without-a-slow-repo.md`: the `Assertions digest` line takes the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line and a note, which ends the card. The note names card 473, both cases, SIGTERM, why SIGKILL could not show the defect, why the wait went from 3 to 20 seconds, the three quotes on this card's Approval line, and both digests.
 
 ## Constraints
 
@@ -102,7 +117,7 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 
 1. **The case is there and passes (P-20261227-e6a5).** Checks 3 and 4: the new case passes on the landed `scripts/tick.sh`, and so do the 16 others.
 2. **It bites.** Check 2, `bites`: with the old defect back, the new case fails for its own reason.
-3. **Only that moved, and it is recorded.** Check 1, `owners`: the block has the digest after; card 450 declares it, ends with the dated note and is otherwise unchanged. The verifier compares the diff of the smoke with Deliverable 1, and reads the note for the reason SIGKILL could not show the defect and for a heading that carries the real date of the change.
+3. **Only that moved, and it is recorded.** Check 1, `owners`: the block has the digest after; card 450 declares it, ends with the dated note and is otherwise unchanged. The verifier compares the diff of the smoke with Deliverables 1 and 2, and reads the note for the reason SIGKILL could not show the defect, the reason for the longer wait and for a heading that carries the real date of the change.
 4. **Scope.** Judged by the verifier with `git diff --name-only HEAD` and `git status --short --untracked-files=all` in the run worktree, new files included: only the files in Path claims changed, the harness's own `state` link aside, and `scripts/check-contract-test-gate.sh print` on this card's frozen test prints the digest below.
 
 This list is the whole of the criteria. Put anything further in `additional_findings`.
@@ -110,9 +125,9 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/terminated-tick-keeps-its-place-contract-smoke.sh`
-- **Assertions digest:** `sha256:cc0c1b6fdb05cfa6b9995c0a77c9f0923dc7e2717c985cd05bb6017bb89b9146`
-- **Oracle proof:** Red on `8aa16f45`: `owners` exits 1 with `is not amended as card 473 lists`, and `bites` and Check 3 with card 450's `no such case: a-terminated-tick-keeps-its-place`. That is the whole red: the product code is right on the base. With the amendment in a scratch copy, `owners` and `bites` pass, and the new case passes ten times out of ten against the landed `scripts/tick.sh`, at load averages between 130 and 300. In `bites` the old defect, a record removed by the exit trap, gives `with two places, 2 subscribers were begun beside a terminated tick whose work was still running`. The logs are author scratch, not committed: `t473.log`, `ten473.log`.
-- **Residual risk:** `bites` looks for the first two lines of `subscriber_finished` and fails as `setup` if a later card rewrites them. `owners` pins the digest after, so a later authorised amendment of card 450's block turns it red. SIGHUP takes the same path and has no case, because the approval names SIGTERM.
+- **Assertions digest:** `sha256:fe2e6138fab67a70a6f5bf4137ac3db4e5c64ebfefd7052ab45b011f3d4d8ce9`
+- **Oracle proof:** Red on `8aa16f45`: `owners` exits 1 with `is not amended as card 473 lists`, and `bites` and Check 3 with card 450's `no such case: a-terminated-tick-keeps-its-place`. That is the whole red: the product code is right on the base. With the amendment in a scratch copy, `owners` and `bites` pass, and the new case passes ten times out of ten against the landed `scripts/tick.sh`, at load averages between 130 and 300. In `bites` the old defect, a record removed by the exit trap, gives `with two places, 2 subscribers were begun beside a terminated tick whose work was still running`. For the second amendment, the case alone on `8aa16f45` failed one run in twelve, with `flushes: 3` counted; amended, it passed four runs in four at load averages of 22 to 28. The logs are author scratch, not committed: `t473.log`, `ten473.log`, `rate450.log`, `amended450.log`.
+- **Residual risk:** `bites` looks for the first two lines of `subscriber_finished` and fails as `setup` if a later card rewrites them. `owners` pins the digest after, so a later authorised amendment of card 450's block turns it red. SIGHUP takes the same path and has no case, because the approval names SIGTERM. Two idle subscribers that need more than 20 seconds would still fail `the-fire-ends-without-it`, and other cases keep the three-second wait.
 - **Neighbours left out:** The other smokes strict lint names share only a file with this change, card 450's own card, and no product file changes here.
 - **Preparation receipt:** Harness card. Seats, claims, digest pins, base red, stand-in and mutant done. Usage recorded by the parent.
 

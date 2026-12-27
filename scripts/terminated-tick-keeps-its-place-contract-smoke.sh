@@ -18,7 +18,7 @@ fail() { printf 'FAIL: 473-terminated-tick-keeps-its-place: %s\n' "$1" >&2; exit
 smoke=scripts/fire-ends-without-a-slow-repo-contract-smoke.sh
 card=stage-cards/450-fire-ends-without-a-slow-repo.md
 old=sha256:95743c2a32a94d50aeae49be24a295139d55c4d051a2e35c1a7398723da6a652
-new=sha256:3efb49ae3aadba052e261ba0b7ca69956326aa7599d0412015ea330940c8b55c
+new=sha256:1819dad5bc218acf14566dde832b4f6e9ab62d3a129455f7ce297816f63dd72e
 card_before=055961f6cba924d4db1a63f4ca4b5e8f2d152b46e3adf1fa48aef4d32f1d3b78
 case "$only" in ''|owners|bites) ;; *) fail "no case named $only" ;; esac
 
@@ -41,7 +41,8 @@ body, _, note = parts
 if re.search(r"^#", note, re.M):
     sys.exit("the note does not end the card")
 note = " ".join(note.split())
-for word in ("card 473", "a-terminated-tick-keeps-its-place", "SIGTERM", old, new, "All as recommended (Recommended)",
+for word in ("card 473", "a-terminated-tick-keeps-its-place", "SIGTERM", "the-fire-ends-without-it",
+             "yes you can change any frozen tests as you see fir in this run.", old, new, "All as recommended (Recommended)",
              "policy yes: add a SIGTERM case to card 450's frozen test"):
     if word not in note:
         sys.exit(f"the note does not give: {word}")
