@@ -93,9 +93,9 @@ The named cases are the whole of criteria 1 to 3. Put anything further in `addit
 
 - **Test file:** `scripts/late-report-keeps-its-verdict-contract-smoke.sh`
 - **Assertions digest:** `sha256:0aa47dbff90f65ea5ec14cad913cd429e41c79a3f8fe07823e2983e57ec88b64`
-- **Oracle proof:** At `8aa16f45` Check 1 exits 1. First failure, `late: PASS reported at 2026-12-19T09:41:00Z`, where the entry differs from the expected one only in `'verdict': None`. `late_before_a_halt` fails for the same reason. `unbound`, `observed_time_decides` and `controls` hold what must stay null or stay as it is, and pass on the base. All five cases pass on a disposable stand-in. Mutants: pending.
+- **Oracle proof:** At `8aa16f45` Check 1 exits 1. First failure, `late: PASS reported at 2026-12-19T09:41:00Z`, where the entry differs from the expected one only in `'verdict': None`. `late_before_a_halt` fails for the same reason. `unbound`, `observed_time_decides` and `controls` hold what must stay null or stay as it is, and pass on the base. All five cases pass on a disposable stand-in. Seventeen single changes to it each turned their named case red. Author scratch, not committed: `seq2.log`.
 - **Residual risk:** A stage recorded before the tick wrote receipts keeps a null verdict when its report is late. Nothing on disk ties such a report to its dispatch.
-- **Preparation receipt:** Harness card. Consumers read: `scripts/lib/run_history.py` passes the entry through. Base red, stand-in green and mutants recorded. Checks 3 and 4 exit 0 on the base and on the stand-in. `scripts/cost-headroom-contract-smoke.sh` and `scripts/reconcile-costs-contract-smoke.sh`, which card 382 listed, never run this renderer and are left out. Usage recorded by the parent.
+- **Preparation receipt:** Harness card. Consumers read: `scripts/lib/run_history.py` passes the entry through. Base red, stand-in green and mutants recorded. Checks 3 and 4 exit 0 on the base and on the stand-in, and so does `scripts/run-history-smoke.sh` on the stand-in. `scripts/cost-headroom-contract-smoke.sh` and `scripts/reconcile-costs-contract-smoke.sh`, which card 382 listed, never run this renderer and are left out. Usage recorded by the parent.
 
 ## Out of scope
 
