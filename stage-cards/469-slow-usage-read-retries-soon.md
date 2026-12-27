@@ -19,10 +19,10 @@
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
-- **Amendment authority:** park
+- **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Frontier tier on the worker because the operator asked for the stronger models while quota is plentiful (P-20261222-7aa8). Medium effort: a narrow change to one reader with every number given. Opus 5.6 judges from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at 8325800e; six findings folded in
 
 ## Surfacing concern
 
@@ -50,7 +50,7 @@ A Claude usage read that timed out while the last reading was low is tried again
 | `exit` | the command ended with a non-zero status or by a signal |
 | `unrecognised` | the command succeeded and its reply is not JSON, has no text result, has no weekly line, or has a session line the reader cannot parse |
 
-A **low** last reading is a `claude.json` whose windows are valid and all at 50% used or less, however old it is. An absent or malformed one is not low. The reserve holds new work at 80% used by default, so 50 is far below it. The line only decides how soon to ask again, and never admits a card.
+A **low** last reading is a `claude.json` whose windows are valid and all at 50% used or less, however old it is. An absent one is not low, and nor is a malformed one: anything `read_snapshot` already refuses, a missing `source` or `fetched_at` included. The reserve holds new work at 80% used by default, so 50 is far below it. The line only decides how soon to ask again, and never admits a card.
 
 | Last failure | Last reading | Next read after | Time limit of that read |
 |---|---|---|---|
@@ -60,6 +60,7 @@ A **low** last reading is a `claude.json` whose windows are valid and all at 50%
 | `timeout` | not low | 300 seconds | 15 seconds |
 | `exit`, `unrecognised`, or a record with no `cause` | any | 300 seconds | 15 seconds |
 
+- A good reading published after the failure, whoever wrote it, ends the run of failures: when the reading's `fetched_at` is later than `failed_at`, the record counts as no failure, and the next timeout is a first one.
 - 300 stands for `AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS` where it is set. The 60 second wait is never longer than that setting, and zero still means no back-off and no record.
 - A session line is a line of the reply that starts with `Current session`, leading spaces aside. If one does not match the usage pattern, the read fails. A reply with no such line stays valid.
 
@@ -102,9 +103,9 @@ A **low** last reading is a `claude.json` whose windows are valid and all at 50%
 The worker and the verifier run every Check from the checkout root, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
 1. **The cause is on record (P-20261225-99e4).** `cause`: each row of the first table, by a real failing command.
-2. **A slow read is tried again soon.** `retry`: nothing at 45 seconds, and at 65 a reply that takes 22 seconds is accepted. `second-timeout`: the retry stops at 45 seconds, the full wait follows, and the read after that has 45 seconds again.
-3. **Only when that is safe and useful.** `low-line`: 50 is low, 51 in either window is not, and nor is an absent or malformed reading; a read after a high one keeps the 15 second limit. `other-causes`: the other causes and an old record wait in full. `setting`: the environment setting still bounds the wait.
-4. **Unknown stays unknown.** Every case above checks that a failed or held-back read is `unknown` with no windows. `session-line`: three session lines that cannot be parsed each give `unknown`, cause `unrecognised` and an untouched snapshot; a reply with no session line stays known. Check 2 passes, and Check 3 still does.
+2. **A slow read is tried again soon.** `retry`: nothing at 45 seconds, and at 65 a reply that takes 22 seconds is accepted. `second-timeout`: the retry stops at 45 seconds, the full wait follows, and the read after that takes a reply of 36 seconds. `new-streak`: a good reading from another publisher makes the next timeout a first one.
+3. **Only when that is safe and useful.** `low-line`: 50 is low, 51 in either window is not, and nor is a reading that is absent, not JSON or without a source; a read after a high one keeps the 15 second limit. `other-causes`: the other causes and a record with no cause are held at 65 seconds and read again at 305. `setting`: a real failure under 20, 7200 and 0 seconds; zero leaves no record.
+4. **Unknown stays unknown.** Every case above checks that a failed or held-back read is `unknown` with no windows. `session-line`: four session lines that cannot be parsed, one of them indented, each give `unknown`, cause `unrecognised` and an untouched snapshot; a reply with no session line stays known. Check 2 passes, and Check 3 still does.
 5. **Told.** `docs`, and the verifier compares both documents with the rules above.
 6. **What stays.** The verifier cites, from the diff, that no line of the reserve, pace, admission or Codex code changed, and that one call of the reader starts the command at most once. Every Check after the second passes.
 7. **Scope.** Judged by the verifier with `git diff --name-only HEAD` and `git status --short --untracked-files=all` in the run worktree, new files included: only the files in Path claims changed, the harness's own `state` link aside, and `scripts/check-contract-test-gate.sh print` on the frozen test prints the digest below.
@@ -114,8 +115,8 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/slow-usage-read-retries-soon-contract-smoke.sh`
-- **Assertions digest:** `sha256:048ac75566d3310c2c36a3b47315dbaafd87703b38f0d1ea36aaf3eeaf145d79`
-- **Oracle proof:** Red on `8aa16f45`: exit 1, first at `cause recorded for exit: got [null], want [exit]`. Run one at a time there, `cause`, `retry`, `second-timeout`, `low-line`, `session-line` and `docs` fail at their own assertion, and the controls `other-causes` and `setting` pass. A minimal stand-in passes all eight cases on the host. 19 mutants, each without one rule, all turn their case red, the two controls' included. The logs are author scratch, not committed: `mut469.log`, `reg469.log`.
+- **Assertions digest:** `sha256:7a70a4dd2b1367f7f1801702ecec5de270f030d9b79eccbd2131f2a5de9ae061`
+- **Oracle proof:** Red on `8aa16f45`: exit 1, first at `cause recorded for exit: got [null], want [exit]`. A minimal stand-in passes all nine cases on the host. Before the cold read's findings were folded in, 19 mutants, each without one rule, all turned their case red. The logs are author scratch, not committed: `t469.log`, `mut469-loaded.log`.
 - **Residual risk:** No case runs the real CLI. Whether 45 seconds is enough at a load average near 100 is an estimate from the 5 to 8 seconds measured near 38. The new `cause` field will show it. A tick can now spend 45 seconds on this read, at most once per wait.
 - **Neighbours left out:** The other smokes strict lint names share only a file with this change, none of them runs the Claude reader or reads the changed sentences, and they stay out to keep a run of the Checks short.
 - **Preparation receipt:** Harness card. Seats, callers of the reader, base red, stand-in, mutants and regression rehearsal done. Usage recorded by the parent.
@@ -134,7 +135,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 ## Dispatch envelope
 
-Worker and verifier: run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is the copy of this card inside the run worktree, and repeat the same call while it exits 3. Keep FILE outside the deliverables, under `state/`. The contract test takes about two and a half minutes. Colours in Checks describe the base; the candidate must exit 0 on all of them. A Check that times out on a busy host is run again alone, and both runs are recorded. Record revision, command, exit status and last line for each. Do not edit the frozen block, and leave the change uncommitted.
+Worker and verifier: run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is the copy of this card inside the run worktree, and repeat the same call while it exits 3. Keep FILE outside the deliverables, under `state/`. The contract test takes about four minutes. Colours in Checks describe the base; the candidate must exit 0 on all of them. A Check that times out on a busy host is run again alone, and both runs are recorded. Record revision, command, exit status and last line for each. Do not edit the frozen block, and leave the change uncommitted.
 
 ## Family-specific notes
 

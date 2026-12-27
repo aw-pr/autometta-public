@@ -22,7 +22,7 @@ fail() { printf 'FAIL: 469-slow-usage-read-retries-soon: %s\n' "$1" >&2; exit 1;
 run_case() { [[ -z "$only" || "$only" == "$1" ]]; }
 want() { [[ "$2" == "$3" ]] || fail "$1: got [$2], want [$3]"; }
 case "$only" in
-  ''|cause|retry|second-timeout|low-line|other-causes|setting|session-line|docs) ;;
+  ''|cause|retry|second-timeout|new-streak|low-line|other-causes|setting|session-line|docs) ;;
   *) fail "no case named $only" ;;
 esac
 reader="$root/scripts/quota-window.py"
@@ -37,9 +37,11 @@ usage='{"result":"Current session: 12% used\nCurrent week (all models): 39% used
 case "$(cat "${STUB_MODE:?}")" in
   usage) printf '%s\n' "$usage" ;;
   late) sleep 22; printf '%s\n' "$usage" ;;
+  later) sleep 36; printf '%s\n' "$usage" ;;
   hang) exec sleep 90 ;;
   exit) exit 1 ;;
   killed) kill -KILL $$ ;;
+  no-text) printf '{"result":null}\n' ;;
   not-json) printf 'Something else entirely\n' ;;
   bad-session) printf '{"result":"%s\\nCurrent week (all models): 39%% used"}\n' "$(cat "${STUB_MODE}.line")" ;;
   no-session) printf '{"result":"Current week (all models): 39%% used"}\n' ;;
@@ -120,6 +122,7 @@ if run_case cause; then
 exit exit
 killed exit
 not-json unrecognised
+no-text unrecognised
 no-weekly unrecognised
 MODES
   setup cause-hang hang 7 20
@@ -152,10 +155,34 @@ if run_case second-timeout; then
   read_claude
   held "280 s after a second timeout" 1
   aged 305
-  printf 'late\n' > "$STUB_MODE"
+  printf 'later\n' > "$STUB_MODE"
   read_claude
-  fresh "a 22 second reply 305 s after a second timeout" 2
+  fresh "a 36 second reply 305 s after a second timeout" 2
   printf 'PASS second-timeout\n'
+fi
+
+# Another publisher's good reading, newer than the second failure and stale by
+# now, ends the run of timeouts: the next one is a first one again.
+if run_case new-streak; then
+  setup new-streak hang 7 20
+  timed_out
+  aged 65
+  read_claude
+  held "a second timeout in a row" 1
+  aged 2000
+  python3 - "$AI_QUOTA_DIR/claude.json" <<'PY'
+import json, sys, time
+value = json.load(open(sys.argv[1]))
+value["fetched_at"] = value["observed_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1200))
+json.dump(value, open(sys.argv[1], "w"))
+PY
+  read_claude
+  held "a timeout after a good reading" 2
+  aged 65
+  printf 'usage\n' > "$STUB_MODE"
+  read_claude
+  fresh "65 s after a timeout that follows a good reading" 3
+  printf 'PASS new-streak\n'
 fi
 
 if run_case low-line; then
@@ -188,6 +215,17 @@ if run_case low-line; then
     read_claude
     held "a last reading that is $kind" 0
   done
+  setup last-no-source usage 7 20
+  python3 - "$AI_QUOTA_DIR/claude.json" <<'PY'
+import json, sys
+value = json.load(open(sys.argv[1]))
+del value["source"]
+json.dump(value, open(sys.argv[1], "w"))
+PY
+  timed_out
+  aged 65
+  read_claude
+  held "a last reading with low windows and no source" 0
   printf 'PASS low-line\n'
 fi
 
@@ -198,28 +236,44 @@ if run_case other-causes; then
     aged 65
     read_claude
     held "65 s after $mode" 1
+    aged 305
+    printf 'usage\n' > "$STUB_MODE"
+    read_claude
+    fresh "305 s after $mode" 2
   done
   setup other-old-record usage 7 20
   printf '{"failed_at": ""}\n' > "$(record)"
   aged 65
   read_claude
-  held "a record with no cause" 0
+  held "a record with no cause, 65 s" 0
+  aged 305
+  read_claude
+  fresh "a record with no cause, 305 s" 1
   printf 'PASS other-causes\n'
 fi
 
 if run_case setting; then
   export AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS=20
-  setup setting-20 usage 7 20
-  timed_out
+  setup setting-20 hang 7 20
+  read_claude
+  held "a 20 second setting, a read that hangs" 1
   aged 30
+  printf 'usage\n' > "$STUB_MODE"
   read_claude
-  fresh "a 20 second setting, 30 s after a timeout" 1
+  fresh "a 20 second setting, 30 s after a timeout" 2
   export AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS=7200
-  setup setting-7200 usage 7 51
-  timed_out
-  aged 3600
+  setup setting-7200 exit 7 20
   read_claude
-  held "a 7200 second setting, 3600 s after a timeout" 0
+  aged 3600
+  printf 'usage\n' > "$STUB_MODE"
+  read_claude
+  held "a 7200 second setting, 3600 s after a failure" 1
+  export AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS=0
+  setup setting-0 exit 7 20
+  read_claude
+  [[ ! -e "$(record)" ]] || fail "a zero setting left a back-off record"
+  read_claude
+  held "a zero setting, the next read" 2
   unset AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS
   printf 'PASS setting\n'
 fi
@@ -238,6 +292,7 @@ if run_case session-line; then
 Current session: 67 percent used
 Current session: unavailable
 Current session (5 hours): 67% used
+   Current session: 67 percent used
 LINES
   setup session-line-absent no-session 7 20
   read_claude
