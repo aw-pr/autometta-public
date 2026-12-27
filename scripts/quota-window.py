@@ -95,7 +95,7 @@ def quota_path(filename: str) -> Path:
     return Path(os.path.expanduser(directory)) / filename
 
 
-def read_snapshot(family: str) -> dict[str, Any]:
+def read_snapshot(family: str, *, include_stale: bool = False) -> dict[str, Any]:
     snapshot = quota_path(f"{family}.json")
     if not snapshot.is_file():
         return unknown(family, "snapshot absent")
@@ -115,7 +115,7 @@ def read_snapshot(family: str) -> dict[str, Any]:
     except ValueError:
         stale_seconds = DEFAULT_STALE_SECONDS
     age = max(0, int(now_epoch() - fetched_epoch))
-    if age > max(0, stale_seconds):
+    if not include_stale and age > max(0, stale_seconds):
         return {**unknown(family, f"snapshot stale ({age}s old, limit {max(0, stale_seconds)}s)"),
                 "source": source, "fetched_at": iso(fetched_epoch)}
     return {
@@ -136,22 +136,43 @@ def claude_backoff_seconds() -> int:
     return seconds if seconds >= 0 else 300
 
 
-def claude_in_backoff(record: Path, seconds: int) -> bool:
+def claude_retry(record: Path, seconds: int) -> tuple[bool, int, bool]:
+    """Return whether to wait, the command timeout and whether the last read timed out."""
+    initial = False, CLAUDE_LIVE_TIMEOUT_SECONDS, False
     if not seconds:
-        return False
+        return initial
     try:
-        failed_at = json.loads(record.read_text(encoding="utf-8"))["failed_at"]
-        failed = datetime.strptime(failed_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        failure = json.loads(record.read_text(encoding="utf-8"))
+        failed = datetime.strptime(failure["failed_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        return False
-    return 0 <= now_epoch() - failed.timestamp() < seconds
+        return initial
+    elapsed = now_epoch() - failed.timestamp()
+    if elapsed < 0:
+        return initial
+
+    # An old reading can shorten the wait, but cannot determine admission.
+    last = read_claude_snapshot(include_stale=True)
+    timed_out = failure.get("cause") == "timeout"
+    limit = CLAUDE_LIVE_TIMEOUT_SECONDS
+    if last["status"] == "known":
+        if parse_time(last["fetched_at"]) > failed.timestamp():
+            return initial
+        if timed_out and all(window["utilization"] <= 50 for window in last["windows"]):
+            limit = 45
+            if not failure.get("repeated_timeout"):
+                seconds = min(seconds, 60)
+    return elapsed < seconds, limit, timed_out
+
+
+def read_claude_snapshot(*, include_stale: bool = False) -> dict[str, Any]:
+    try:
+        return read_snapshot("claude", include_stale=include_stale)
+    except (ValueError, OverflowError, OSError, RecursionError):
+        return unknown("claude", "snapshot malformed")
 
 
 def read_claude() -> dict[str, Any]:
-    try:
-        snapshot = read_snapshot("claude")
-    except (ValueError, OverflowError, OSError, RecursionError):
-        snapshot = unknown("claude", "snapshot malformed")
+    snapshot = read_claude_snapshot()
     if snapshot["status"] == "known":
         now = now_epoch()
         if all(
@@ -161,19 +182,22 @@ def read_claude() -> dict[str, Any]:
             return snapshot
     record = quota_path("claude-live-backoff.json")
     seconds = claude_backoff_seconds()
-    if claude_in_backoff(record, seconds):
+    held, limit, timed_out = claude_retry(record, seconds)
+    if held:
         return snapshot
-    started, live = read_claude_live()
-    if live is None:
-        if started and seconds:
-            write_quota_json(record, {"failed_at": iso(now_epoch())})
-    elif publish_snapshot(live):
+    cause, live = read_claude_live(limit)
+    if cause and seconds:
+        failure = {"failed_at": iso(now_epoch()), "cause": cause}
+        if cause == "timeout" and timed_out:
+            failure["repeated_timeout"] = True
+        write_quota_json(record, failure)
+    published = live is not None and publish_snapshot(live)
+    if published or not seconds:
         try:
             record.unlink(missing_ok=True)
         except OSError:
             pass
-        return live
-    return snapshot
+    return live if published else read_claude_snapshot()
 
 
 CLAUDE_USAGE_LINE = re.compile(
@@ -227,16 +251,16 @@ def claude_binary() -> str | None:
     return None
 
 
-def read_claude_live() -> tuple[bool, dict[str, Any] | None]:
+def read_claude_live(timeout: int = CLAUDE_LIVE_TIMEOUT_SECONDS) -> tuple[str | None, dict[str, Any] | None]:
     if (
         "AI_QUOTA_NOW_EPOCH" in os.environ
         or os.environ.get("AUTOMETTA_CLAUDE_LIVE_READ") == "0"
         or os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1"
     ):
-        return False, None
+        return None, None
     binary = claude_binary()
     if binary is None:
-        return False, None
+        return None, None
     env = {key: os.environ[key] for key in os.environ
            if key not in {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}}
     try:
@@ -245,22 +269,28 @@ def read_claude_live() -> tuple[bool, dict[str, Any] | None]:
                 [binary, "-p", "/usage", "--output-format", "json",
                  "--setting-sources", "project", "--strict-mcp-config"],
                 cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, check=True, timeout=CLAUDE_LIVE_TIMEOUT_SECONDS,
+                stderr=subprocess.DEVNULL, check=True, timeout=timeout,
             )
         payload = json.loads(reply.stdout)
-    except (subprocess.SubprocessError, ValueError, RecursionError):
-        return True, None
+    except subprocess.TimeoutExpired:
+        return "timeout", None
+    except subprocess.CalledProcessError:
+        return "exit", None
+    except (ValueError, RecursionError):
+        return "unrecognised", None
     except OSError:
-        return False, None
+        return None, None
     result = payload.get("result") if isinstance(payload, dict) else None
     if not isinstance(result, str):
-        return True, None
+        return "unrecognised", None
 
     now = now_epoch()
     windows = {}
     for line in result.splitlines():
         match = CLAUDE_USAGE_LINE.fullmatch(line.strip())
         if match is None:
+            if line.lstrip().startswith("Current session"):
+                return "unrecognised", None
             continue
         scope = match["scope"]
         if scope is None:
@@ -279,11 +309,11 @@ def read_claude_live() -> tuple[bool, dict[str, Any] | None]:
     # A plan with no session limit prints no session line; the weekly line is
     # the one every subscription reports.
     if "weekly" not in windows:
-        return True, None
+        return "unrecognised", None
     sanitised = sanitise_windows(list(windows.values()), allow_overage=True)
     if sanitised is None:
-        return True, None
-    return True, {
+        return "unrecognised", None
+    return None, {
         "family": "claude",
         "status": "known",
         "reason": None,
