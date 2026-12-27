@@ -22,7 +22,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Astra 6.3 at high effort, because the setting must loosen two rules and nothing beside them. The operator asked for the stronger models while quota is plentiful (P-20261222-7aa8), which answers the frontier-tier note. Opus 5.6 checks from the other family.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at 28330b8b; findings folded in
 
 ## Surfacing concern
 
@@ -46,7 +46,7 @@ While the controller home's `config.yaml` says `seating: strong`, strict lint ac
 1. `scripts/card-lint.sh`: read the setting and apply it, by the tables under Constraints.
 2. `scripts/card-test.sh`: its lint step uses the host's own setting. Copy only that line into the disposable controller home of the lint step.
 3. `docs/dispatch-contract.md`: a `### Strong seating` section after the metadata table that defines the setting, how to turn it on and off, what it changes and what it does not. The `Effort approved` row links to it.
-4. `skills/autometta-run-design/SKILL.md`: a paragraph in section 2 that starts `**Strong seating.**`. While the setting is on, an author may choose frontier workers and `xhigh` effort without an approval line, and may use the stronger tier for card authoring and cold reads. It keeps what does not change, and the rule that a frontier verifier needs a reason. It links to deliverable 3.
+4. `skills/autometta-run-design/SKILL.md`: a paragraph in section 2 that starts `**Strong seating.**`. While the setting is on, an author may choose frontier workers and `xhigh` effort without an approval line, and may use the stronger tier for card authoring and cold reads. It keeps what does not change, and the rule that a frontier verifier needs a reason. It links to deliverable 3. The two rules in that section that strong seating relaxes, on effort above `high` and on the `frontier-tier` note, each say that they are the rule under standard seating, the default.
 5. `skills/autometta-card-review/SKILL.md`: the bullet on the model for readiness work and the lint paragraph in section 4 each say what changes under strong seating. The bullet links to deliverable 3.
 6. `scripts/card-lint-smoke.sh` and `scripts/tier-checks-contract-smoke.sh`: point `AUTOMETTA_HOME` and `PHAT_CONTROLLER_HOME` at the smoke's own temporary directory, before the frozen block. Both assert the default, so on a host with strong seating they would fail. Their frozen blocks do not change.
 
@@ -76,7 +76,7 @@ Also:
 - Only lint reads the setting. The tick, the budget, the quota gates and the spawn scripts do not. No cap, reserve or allowance changes.
 - An agent never turns the setting on or off. The docs say that the operator does.
 - The Checks and the frozen test that card-test replays still see an empty controller home.
-- Nobody edits a frozen block. No existing advice is removed from either skill.
+- Nobody edits a frozen block. No existing advice is removed from either skill. The two qualified rules keep their full text.
 
 ## Checks
 
@@ -110,7 +110,7 @@ The worker and the verifier each run every Check from the checkout root. Each ex
 1. **On, the two rules give way.** `strong`, `values` and `homes`.
 2. **Off, nothing changed.** `off` and `values`. A wrong value is reported and does not loosen anything: `wrong_value`.
 3. **Nothing else gives way.** `kept`, and every Check after the second exits 0. The verifier confirms from the diff that nothing but `scripts/card-lint.sh` and the lint step of `scripts/card-test.sh` reads the setting.
-4. **Card-test agrees with lint.** `card_test`.
+4. **Card-test agrees with lint.** `card_test`. Its Checks on both seats and the frozen test still see an empty controller home.
 5. **The suite does not depend on the host's setting.** `isolated`.
 6. **An author finds the setting where it matters.** `guidance`. The verifier reads the new passages, and confirms that they agree with the tables above and with the text around them.
 7. **Scope.** The verifier runs `git diff --name-only HEAD -- . ':(exclude)state'` and `git status --short --untracked-files=all -- . ':(exclude)state'` in the run worktree, new files included. Only the files under Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
@@ -118,8 +118,8 @@ The worker and the verifier each run every Check from the checkout root. Each ex
 ## Contract test
 
 - **Test file:** `scripts/strong-seating-contract-smoke.sh`
-- **Assertions digest:** `sha256:5f066056f2eae6cfecb3c1c90b33be85e3bda85dbc84955d7c3c2382eefade3b`
-- **Oracle proof:** Red was proved at `8aa16f45`, without the prerequisite cards 470 and 471: Check 1 exits 1. First failure, `strong: Worker effort: expected a silent pass, got ['effort'] and []`. `values`, `wrong_value`, `homes`, `kept`, `card_test` and `guidance` are red too, `kept` because the base prints the note beside the findings that must stay. `off` and `isolated` are controls and pass (Check 2). All nine pass on a disposable stand-in built on card 470's. The altered stand-ins are pending. The logs and the stand-in are author scratch, not committed.
+- **Assertions digest:** `sha256:e6450bb6595f1a2ccbdb60a175368431fb2a4714c5052cf70ec01dfdb5c9646e`
+- **Oracle proof:** Red was proved at `8aa16f45`, without the prerequisite cards 470 and 471: Check 1 exits 1. First failure, `strong: Worker effort: expected a silent pass, got ['effort'] and []`. `values`, `wrong_value`, `homes`, `kept`, `card_test` and `guidance` are red too, `kept` because the base prints the note beside the findings that must stay. `off` and `isolated` are controls and pass (Check 2). All nine pass on a disposable stand-in that also has the changes of 470 and 471. The altered stand-ins are pending. The logs and the stand-in are author scratch, not committed.
 - **Regression list:** Pending: the other Checks on the stand-in.
 - **Residual risk:** A card written under strong seating fails strict lint on a host without it, and after the operator turns it off. The tick does not lint, so a queued card still runs. An `xhigh` run costs more tokens per turn. The caps, the reserve and the weekly pace still bind.
 - **Preparation receipt:** Harness card. Seat check: no Check needs the process table, the network or a browser. This card amends no frozen test. Usage and the cold read are recorded by the parent.

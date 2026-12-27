@@ -52,12 +52,16 @@ Count fixtures.
 
 ## Contract test
 
-- **Test file:** None
+- **Test file:** {test}
 
 ## Budget
 
 - **Worker wall-clock:** 5 minutes
 - **Verifier wall-clock:** 5 minutes
+
+## Dispatch envelope
+
+{envelope}
 """
 
 
@@ -79,10 +83,10 @@ def seating(line, home="controller"):
         config.write_text("autometta_root: /nowhere\n" + line + "\nexpected_subscribers: 1\n")
 
 
-def write(worker=SOL, verifier=OPUS, meta="", why="the other family", check="true"):
+def write(worker=SOL, verifier=OPUS, meta="", why="the other family", check="true", test="None", envelope="Return the counts."):
     body = "\n".join(filter(None, ["- **Dispatch:** serial" if "Path claims" not in meta else "", meta]))
     Path("stage-cards/90-example.md").write_text(
-        CARD.format(worker=worker, verifier=verifier, meta=body, why=why, check=check))
+        CARD.format(worker=worker, verifier=verifier, meta=body, why=why, check=check, test=test, envelope=envelope))
 
 
 def lint(label, **fields):
@@ -186,24 +190,35 @@ def case_kept():
         ("older Fable", dict(verifier="Claude Fable 5.1 <claude-fable-5-1@local>"), ([], ["fable-version"])),
         ("a small worker on the harness core", dict(worker="GPT-6.2 Luna <gpt-6-2-luna@local>", meta="- **Path claims:** scripts/tick.sh"),
          ([], ["worker-tier"])),
+        ("a card that tells the worker to commit", dict(envelope="Commit the code before the envelope."), (["worker-commit"], [])),
     ]:
         found, notes, _ = lint(label, **fields)
         expect((found, notes) == want, f"{label}: expected {want}, got {found} and {notes}")
 
 
 def case_card_test():
-    """Card-test lints by the host's setting, and its Checks still see an empty controller home."""
+    """Card-test lints by the host's setting. Its Checks, on either seat, and the frozen test still see an empty controller home."""
     git = ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@local"]
+    launcher = Path("launcher")
+    launcher.write_text('#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n')
+    launcher.chmod(0o700)
+    os.environ["AUTOMETTA_CODEX_BIN"] = str(launcher.absolute())
+    Path("frozen.sh").write_text("#!/usr/bin/env bash\n# AUTOMETTA-CONTRACT-""BEGIN card=stage-cards/90-example.md\n"
+                                 'test -e "$AUTOMETTA_HOME/config.yaml" || test -e "$PHAT_CONTROLLER_HOME/config.yaml"\n'
+                                 "# AUTOMETTA-CONTRACT-""END\n")
+    digest = subprocess.run([root / "scripts/check-contract-test-gate.sh", "print", "frozen.sh"], check=True, text=True,
+                            capture_output=True).stdout.strip()
     for line, want in (("seating: strong", "PASS"), ("seating: standard", "FAIL"), (None, "FAIL")):
         seating(line)
-        write(worker=OPUS, verifier=OPUS, why="same-family fixture", meta="- **Worker effort:** xhigh",
-              check='test ! -e "$AUTOMETTA_HOME/config.yaml"')
-        subprocess.run([*git, "add", "stage-cards"], check=True)
+        write(meta="- **Worker effort:** xhigh", test=f"`frozen.sh`\n- **Assertions digest:** `{digest}`",
+              check='test ! -e "$AUTOMETTA_HOME/config.yaml" && test ! -e "$PHAT_CONTROLLER_HOME/config.yaml"')
+        subprocess.run([*git, "add", "stage-cards", "frozen.sh"], check=True)
         subprocess.run([*git, "commit", "-qm", "card", "--allow-empty"], check=True)
         subprocess.run([root / "scripts/card-test.sh", ".", "stage-cards/90-example.md"], capture_output=True)
         rows = {row["check"]: row for row in json.loads(Path("state/card-tests/90-example.json").read_text())["results"]}
         expect(rows["lint"]["status"] == want, f"{line}: expected {want}, got {rows['lint']}")
-        expect(rows["check-1"]["status"] == "PASS", f"{line}: a Check sees the host's config: {rows['check-1']}")
+        for check in ("check-1", "sandbox-check-1", "frozen-test"):
+            expect(rows[check]["status"] == "PASS", f"{line}: {check} sees the host's config: {rows[check]}")
 
 
 def case_isolated():
@@ -231,6 +246,10 @@ def case_guidance():
     for term in (link, "`seating: strong`", "`max`", "cross-family"):
         expect(term in text.split("**Strong seating.**", 1)[-1] and "**Strong seating.**" in text,
                f"run-design section 2: the strong seating passage does not say {term}")
+    for start in ("**Effort tops out at `high`", "**Place Fable and Astra by role"):
+        expect(text.count(start) == 1, f"run-design section 2: {start!r} is not there once")
+        rule = text.split(start, 1)[1].split(" **", 1)[0]
+        expect("standard seating" in rule, f"run-design section 2: the rule {start!r} does not say that it is for standard seating")
     skill = "skills/autometta-card-review/SKILL.md"
     expect(link in passage(skill, "\n## Preparation must earn its cost\n", "\n### "), f"{skill}: the readiness model bullet has no link")
     text = passage(skill, "\n## 4. Lint, then queue\n", "\n## ")
