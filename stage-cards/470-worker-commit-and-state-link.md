@@ -19,10 +19,10 @@
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
-- **Amendment authority:** park
+- **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Astra 6.3 at medium effort for one narrow lint reader and two passages. The operator asked for the stronger models while quota is plentiful (P-20261222-7aa8), which answers the frontier-tier note. Opus 5.6 checks from the other family.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at 0d633f21; findings folded in
 
 ## Surfacing concern
 
@@ -43,7 +43,7 @@ Strict lint refuses a card whose instructions tell the worker to commit, and bot
 ## Deliverables
 
 1. `scripts/card-lint.sh`: a `worker-commit` finding, by the tables under Constraints.
-2. `templates/stage-card.md`: the comment under Acceptance criteria says that a criterion naming exact paths leaves out the harness's own `state` link, and gives the two commands below.
+2. `templates/stage-card.md`: the comment under Acceptance criteria says that a criterion naming exact paths leaves out the harness's own `state` link, and gives the two commands below. It adds that they leave out everything under `state/`, so a card with a deliverable there names those files separately.
 3. `skills/autometta-card-review/SKILL.md`: step 5, "Claims closure", says the same.
 
 The two commands are `git diff --name-only HEAD -- . ':(exclude)state'` and `git status --short --untracked-files=all -- . ':(exclude)state'`.
@@ -52,35 +52,35 @@ The two commands are `git diff --name-only HEAD -- . ':(exclude)state'` and `git
 
 **What is read.** Prose under `Constraints`, `Dispatch envelope`, `Family-specific notes` and any `##` heading that starts with `Re-brief`. Fenced blocks and HTML comments are not read. A paragraph or list item is joined over its lines, then split into sentences at `.`, `!`, `?`, `;` or `:` followed by white space. Bold markers are ignored. Case does not matter.
 
-**What tells the worker to commit.**
+**What tells the worker to commit.** The tables and the word lists are the whole rule. A word outside a list is no match.
 
-| Form | Example |
-| --- | --- |
-| "Commit" opens the sentence, alone or before an object, a time or a manner | "Commit the code before the envelope.", "Commit only this one PNG.", "Commit `package.json` with the change." |
-| "commit" follows a comma, "and", "or" or "then", and an article, "your", "all", "it" or a like word follows it | "Run the Checks and commit the result." |
-| "worker" with "must", "should", "may", "can", "will" or "to" before "commit" | "The worker must commit the code." |
-| "The worker commits" opens the sentence | "The worker commits the code." |
-| "Run" with a `git commit` command opens the sentence | "Run `git commit -am done`." |
+| Form | Words | Example |
+| --- | --- | --- |
+| "Commit" opens the sentence, or follows an opening "Then" or "Please". It stands alone, or before a listed word or a code span | the, your, all, both, every, each, it, them, what, only, this, these, those, any, everything, code, changes, work, files, before, after, on, when, once, with, as, and, then, to, atomically | "Commit the code before the envelope.", "Commit `package.json` with the change.", "Run the Checks; commit." |
+| "commit" follows a comma, "and", "or" or "then", and stands before a listed word | the, your, all, both, every, each, it, them, what, only, this, these, those, any, everything | "Run the Checks and commit the result." |
+| "worker" or "workers", a listed word, then "commit". "then" or "also" may stand before "commit" | must, should, may, can, will, to | "The worker must commit the code." |
+| "The worker commits" opens the sentence | | "The worker commits the code." |
+| "Run" and a `git commit` command open the sentence, or follow an opening "Then" or "Please" | | "Run `git commit -am done`." |
 
-**What does not.**
+**What does not, although a form above matches.**
 
-| Form | Example |
-| --- | --- |
-| "no", "not", "never", "cannot", "without" or the like comes before it in the sentence | "Do not tell the worker to commit." |
-| Another actor comes before it, or "by the" or "through the" and that actor after it: orchestrator, operator, parent, tick, harness, verifier, fixer, referee or lead | "On PASS the orchestrator will stage and commit the code." |
-| "Commit nothing", or "commit" as a noun | "Commit messages name the stage.", "Commit `50a58a77` corrected those lines." |
+| Form | Words | Example |
+| --- | --- | --- |
+| A listed word before the match in the sentence | no, not, never, cannot, without, nor, neither, and any word that ends in "n't" | "Do not tell the worker to commit." |
+| A listed actor, singular or plural, before the match | orchestrator, operator, parent, tick, harness, verifier, fixer, referee, lead | "On PASS the orchestrator will stage and commit the code." |
+| "by the" or "through the" and a listed actor, after the match | the same | "Commit the evidence by the orchestrator after PASS." |
+| The code span after "Commit" is a commit hash, 7 to 40 hexadecimal digits | | "Commit `50a58a77` corrected those lines." |
 
 Also:
 
-- A card gets at most one such finding. It names the section, and says that the tick commits on PASS.
-- A wording in neither table is not refused. When in doubt, stay silent.
+- A card gets at most one such finding. It names the section, and says "the tick commits on PASS".
 - Every other finding and note stays as it is, and so does the existing scope text in the template and the skill. Add to it, in one to three sentences each.
 - Nobody edits the frozen test.
 
 ## Checks
 
 - red: bash scripts/worker-commit-and-state-link-contract-smoke.sh
-- green: bash scripts/worker-commit-and-state-link-contract-smoke.sh quiet commands
+- green: bash scripts/worker-commit-and-state-link-contract-smoke.sh negations actors other_words commands
 - green: bash scripts/card-lint-smoke.sh
 - green: bash scripts/card-lint-checks-contract-smoke.sh
 - green: bash scripts/card-lint-gaps-contract-smoke.sh
@@ -104,16 +104,16 @@ Also:
 
 The worker and the verifier each run every Check from the checkout root. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **An instruction to commit is refused (P-20261225-625d).** `sections` and `wordings`.
-2. **Nothing else is.** `quiet`, and every Check after the second exits 0.
-3. **Scope criteria leave out the state link (P-20261225-91a3).** `guidance` for the two passages, `commands` for what the two commands list in a worktree with the link. The verifier reads both passages and confirms that they are true and contradict nothing around them.
+1. **An instruction to commit is refused (P-20261225-625d).** `sections`, and one case for the rows of the first table and each listed word: `opening`, `joined` and `worker`. `exceptions_are_narrow` keeps an exception to the commit it covers.
+2. **Nothing else is.** `negations` and `actors` for the second table and each listed word, `other_words` for the rest, and every Check after the second exits 0.
+3. **Scope criteria leave out the state link (P-20261225-91a3).** `guidance` for the two passages, `commands` for what the two commands list in a plain repository with a `state` link. The verifier prompt already covers the link itself and the rest of what the harness does to `state/` in a run worktree. The verifier reads both passages and confirms that they are true and contradict nothing around them.
 4. **Scope.** The verifier runs `git diff --name-only HEAD -- . ':(exclude)state'` and `git status --short --untracked-files=all -- . ':(exclude)state'` in the run worktree, new files included. Only the files under Path claims changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/worker-commit-and-state-link-contract-smoke.sh`
-- **Assertions digest:** `sha256:6b1d43666f48ecbe518aaac4f4815794da8265af330ff6b8ed99e7903a09b1ea`
-- **Oracle proof:** Red was proved at `8aa16f45`: Check 1 exits 1. First failure, `sections: reported form: expected one worker-commit finding, got []`. `wordings` and `guidance` are red too, `guidance` because the template does not give the first of the two commands. `quiet` and `commands` are controls and pass (Check 2). All five pass on a disposable stand-in. Twenty-four altered stand-ins, each breaking one rule, turned the case that covers the rule red (`mut470.log`, `mut470b.log`, `mut470c.log`). Over 1,530 real cards from this machine's repositories the stand-in refuses 17, each of which does tell the worker to commit, and no Autometta card (`fast.py`). The logs and the stand-in are author scratch, not committed.
+- **Assertions digest:** `sha256:794407b53dd32b882589d0cc29f7e834499f66167765a2c9f61dc98ec55af885`
+- **Oracle proof:** Red was proved at `8aa16f45`: Check 1 exits 1. First failure, `sections: reported form: expected one worker-commit finding, got []`. `opening`, `joined`, `worker`, `exceptions_are_narrow` and `guidance` are red too, `guidance` because the template does not give the first of the two commands. `negations`, `actors`, `other_words` and `commands` are controls and pass (Check 2). All ten pass on a disposable stand-in. The altered stand-ins are pending. Over 1,530 real cards from this machine's repositories the stand-in refuses 17, each of which does tell the worker to commit, and no Autometta card. The logs and the stand-in are author scratch, not committed.
 - **Regression list:** Every other Check exits 0 on the stand-in (`reg470.tsv`, author scratch).
 - **Residual risk:** Lint reads the listed forms only. "Run the suite, commit, and write the envelope" and an instruction under Deliverables pass, the second because deliverables often describe a script that commits.
 - **Preparation receipt:** Harness card. Seat check: no Check needs the process table, the network or a browser. This card amends no frozen test. Usage and the cold read are recorded by the parent.
