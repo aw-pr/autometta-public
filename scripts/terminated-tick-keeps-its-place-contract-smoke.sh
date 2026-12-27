@@ -34,7 +34,7 @@ text = open(path, encoding="utf-8").read()
 declared = f"- **Assertions digest:** `{new}`\n"
 if text.count(declared) != 1:
     sys.exit("the Assertions digest line does not give the new digest")
-parts = re.split(r"\n## Amendment, (\d{1,2} (?:December|January|February) 20\d\d)\n", text)
+parts = re.split(r"\n## Amendment, (\d{1,2} [A-Z][a-z]+ 20\d\d)\n", text)
 if len(parts) != 3:
     sys.exit("no single dated amendment heading")
 body, _, note = parts

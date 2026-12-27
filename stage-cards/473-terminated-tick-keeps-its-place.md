@@ -21,7 +21,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Frontier tier on the worker because the operator asked for the stronger models while quota is plentiful (P-20261222-7aa8). Medium effort: given text and one note. Opus 5.6 judges from the other family. No Check needs the process table, a socket or the network; the test signals only process groups it started, which the Codex workspace sandbox allowed for card 450.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at d4088f0d; one finding folded in
 
 ## Surfacing concern
 
@@ -110,7 +110,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/terminated-tick-keeps-its-place-contract-smoke.sh`
-- **Assertions digest:** `sha256:340793358ec5ebc849f8cced7ee13bcf55f6475d0a6a7c77c5fcde9501cbe0ee`
+- **Assertions digest:** `sha256:cc0c1b6fdb05cfa6b9995c0a77c9f0923dc7e2717c985cd05bb6017bb89b9146`
 - **Oracle proof:** Red on `8aa16f45`: `owners` exits 1 with `is not amended as card 473 lists`, and `bites` and Check 3 with card 450's `no such case: a-terminated-tick-keeps-its-place`. That is the whole red: the product code is right on the base. With the amendment in a scratch copy, `owners` and `bites` pass, and the new case passes ten times out of ten against the landed `scripts/tick.sh`, at load averages between 130 and 300. In `bites` the old defect, a record removed by the exit trap, gives `with two places, 2 subscribers were begun beside a terminated tick whose work was still running`. The logs are author scratch, not committed: `t473.log`, `ten473.log`.
 - **Residual risk:** `bites` looks for the first two lines of `subscriber_finished` and fails as `setup` if a later card rewrites them. `owners` pins the digest after, so a later authorised amendment of card 450's block turns it red. SIGHUP takes the same path and has no case, because the approval names SIGTERM.
 - **Neighbours left out:** The other smokes strict lint names share only a file with this change, card 450's own card, and no product file changes here.
