@@ -29,10 +29,11 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def summary(work, ran_at, overall="PASS", receipt=(), stage=(), others=(), halted_at=None, no_receipt=False):
+def summary(work, ran_at, overall="PASS", receipt=(), stage=(), others=(), halted_at=None, no_receipt=False, run_id=None):
     """The stage's entry. `receipt` and `stage` change fields of a record the tick would write."""
     (work / "state/verifiers").mkdir(parents=True)
-    body = json.dumps(dict(stage_id=CARD, overall=overall, ran_at=ran_at))
+    report = dict(stage_id=CARD, overall=overall, ran_at=ran_at, run_id=run_id)
+    body = json.dumps({key: value for key, value in report.items() if value is not None})
     (work / REPORT).write_text(body)
     bound = dict(dispatch=f"1:{STARTED}", artefact=REPORT, reported_at=ran_at,
                  sha256=hashlib.sha256(body.encode()).hexdigest())
@@ -66,6 +67,7 @@ def case_late(work):
         want = dict(id=CARD, status="completed", verdict=overall, worker_attempts=1, retries=0,
                     total_tokens=20, landed_commit=COMMIT)
         require(got == want, f"{overall} reported at {ran_at}: {got}, not {want}")
+    shows("the receipt's own reported_at does not bind", summary(work / "reported", LATE, receipt=dict(reported_at=None)), "PASS")
 
 
 def case_late_before_a_halt(work):
@@ -92,6 +94,7 @@ def case_observed_time_decides(work):
     """The observed time must itself belong to this run."""
     shows("observed after the halt", summary(work / "halt", LATE, halted_at="2026-12-19T09:25:00Z"), None)
     shows("observed after completion", summary(work / "after", LATE, stage=dict(verifier_completed_at="2026-12-19T09:35:00Z")), None)
+    shows("observed before the verifier started", summary(work / "before", LATE, stage=dict(verifier_completed_at="2026-12-19T09:04:00Z")), None)
     other = dict(id=CARD, run_id=OTHER, status="pending")
     shows("another run holds the same card", summary(work / "shared", LATE, others=[other]), None)
 
@@ -99,6 +102,10 @@ def case_observed_time_decides(work):
 def case_controls(work):
     shows("in time", summary(work / "in-time", IN_TIME), "PASS")
     shows("in time, no receipt", summary(work / "plain", IN_TIME, no_receipt=True), "PASS")
+    shows("in time, malformed receipt", summary(work / "malformed", IN_TIME, stage=dict(verifier_completed_receipt="seen")), "PASS")
+    shows("exactly at completion, no receipt", summary(work / "equal", COMPLETED, no_receipt=True), "PASS")
+    shows("no ran_at, no receipt", summary(work / "undated", None, no_receipt=True), "PASS")
+    shows("late, but the report names this run", summary(work / "named", LATE, no_receipt=True, run_id=RUN), "PASS")
     shows("before the verifier started", summary(work / "early", "2026-12-19T09:04:00Z"), None)
 
 
