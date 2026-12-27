@@ -87,6 +87,9 @@ This is the only time you may ask anything. Do all of it in one go.
    - **Attempts per stage:** default ten. In force: each card's `Recovery
      attempts`. A higher figure applies only to the cards that carry it, and
      only for this run.
+   - **Card wording fixes?** Default no. A yes lets you correct a path or
+     command the card gets wrong about the code. Never change criteria,
+     thresholds or a frozen test under this permission.
    - **Routine landing conflicts:** default yes: you may resolve one alone
      within the limits under Landing conflicts, behind a fresh independent
      PASS. A no parks every conflict, and so does leaving without an answer.
@@ -192,6 +195,8 @@ log and the start report. Default carry-over to no and arm
 `autometta hold <repo> --on-next-pause`. Use the stop-time default from the
 start questions, capped at seven days from now. Record it in UTC. Park every
 landing conflict, because no start prompt allowed resolving one.
+An unanswered start prompt gives no permission for card wording fixes.
+Park each one.
 
 Check the repo owner in `scripts/wakeups.sh status`. If it is closed or
 lapsed, register this attending chat with the enable command in step 4,
@@ -299,7 +304,7 @@ without spending an implementation attempt.
 | Broad implementation defect | Repair re-brief through `autometta-requeue`: preserve, archive the attempt, `--keep-budget`, next attempt recorded on the card. |
 | Dead or silent agent | Let the tick's single mechanical retry run. A second death is diagnosed as a failed attempt. |
 | Oracle or harness defect, criteria unchanged | Correct it under the recovery policy (`autometta-oracle` for a re-freeze), with the proof that policy asks for. |
-| Card defect, or a contract that contradicts a criterion | Park. Append `propose-amendment`; never apply it, unless the operator's own answer says so (see An answer given in another chat). |
+| Card defect, or a contract that contradicts a criterion | Park. Append `propose-amendment`; never apply it, unless the operator's own answer says so (see An answer given in another chat). A wording fix the start prompt allowed is made as Card wording fixes says. |
 | Claude session at its ceiling | See Session holds. |
 | Other quota hold, usage limit, network deferral | Wait. It is not a failure and not an attempt. |
 | Awaiting integration | `merge-awaiting` when clean. A path changed on both sides is an overlap only if its final content, mode or presence differs. Any overlap: park, except `memory/facts.jsonl` alone when Git gives it the union driver, it is a plain file of mode 100644 at the dispatch base and both tips, and both sides only added lines. The tick lands that case itself, so read the diff of both sides before you merge one it parked. A conflict: park, unless the start prompt allows resolving it. |
@@ -348,6 +353,29 @@ you where to look.
 
 If you cannot find the words, or they do not settle the question, it stays
 parked.
+
+## Card wording fixes
+
+Correct card wording only if the operator answered yes at the start prompt
+for this run. A later message, the fleet chat or a relayed answer grants
+nothing.
+
+You may correct a stale path or command, a preflight that cannot pass as
+written or wording that contradicts landed code. If in doubt whether the
+card or the code is wrong, park it.
+
+Never change the objective, acceptance criteria, thresholds, a frozen block
+or its digest, Path claims or a Check's expected colour. Never add or drop
+a Check. Park any such change.
+
+Leave a card with an open fix loop alone. For each fix, log the old and new
+text and cite the file and line in the landed code as evidence. Give the fix
+its own commit, run `scripts/card-lint.sh --strict` on the card and requeue
+with `--keep-budget` only if lint passes. Never use `approve-amendment` for
+a wording fix. List each fix at hand-back.
+
+This permission lifts no cap, gate or attempt ceiling. It changes no lease,
+push verdict or authority to resolve landing conflicts.
 
 ## Landing conflicts
 
@@ -597,7 +625,9 @@ Never, whatever the evidence says:
 
 - edit a card's objective, criteria, specification or thresholds, or change
   what a frozen oracle accepts, unless the operator's own answer to that
-  parked question says so (see An answer given in another chat);
+  parked question says so (see An answer given in another chat). A wording
+  correction that Card wording fixes allows, by a yes at the start prompt, is
+  the one other exception and reaches no criterion, threshold or frozen test;
 - raise, bypass or reset a spend or quota gate: no drain start or replace,
   no `--reset-tokens`, no `AUTOMETTA_IGNORE_RESERVE` or `AUTOMETTA_IGNORE_PACE`,
   no mandate edit after the operator has gone;
