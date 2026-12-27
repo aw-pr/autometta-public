@@ -82,16 +82,16 @@ def case_only_new_reds():
     base, live, clone = world("reds", {
         **smoke("earlier", "grep -q old tick.txt"), **smoke("always", "exit 3"), **smoke("mended", "grep -q new tick.txt"),
         **smoke("green", "exit 0"), **smoke("flaky", f'test -e "{seen}" || {{ touch "{seen}"; exit 1; }}'),
-        **smoke("unfrozen", "exit 1", "NONE reason=fixture")},
+        **smoke("nocommand", "no-such-command-here"), **smoke("unfrozen", "exit 1", "NONE reason=fixture")},
         {"tick.txt": "new\n", **smoke("added", "exit 5")})
     result = run(base, live, clone)
     expect_done(result)
     rows = smoke_rows(result)
     require(set(rows) == {"earlier", "added"}, f"smoke rows {sorted(rows)}, expected only the two that are newly red")
     require(rows["earlier"] == ["1", "1", "0"], f"merged, merged again, live: {rows['earlier']}, expected 1, 1, 0")
-    require(rows["added"] == ["5", "5", "127"], f"a smoke LIVE does not have: {rows['added']}, expected 5, 5, 127")
-    said = re.search(r"6 contract smokes.*", result.stdout)
-    require(said and re.search(r"\b2 newly red\b", said[0]) and re.search(r"\b1 also red on live\b", said[0])
+    require(rows["added"] == ["5", "5", "absent"], f"a smoke LIVE does not have: {rows['added']}, expected 5, 5, absent")
+    said = re.search(r"7 contract smokes.*", result.stdout)
+    require(said and re.search(r"\b2 newly red\b", said[0]) and re.search(r"\b2 also red on live\b", said[0])
             and re.search(r"\b1 that passed when run again\b", said[0]), f"the counts: {said and said[0]!r}")
     require((base / "out/report.md").read_text().strip() == result.stdout.strip(), "report.md is not the printed report")
     require(result.stdout.count("operator decides") == 1, "the report does not leave the reds to the operator")
@@ -103,6 +103,26 @@ def case_no_new_red():
     expect_done(result)
     require(not smoke_rows(result) and re.search(r"1 contract smokes?, 0 newly red", result.stdout),
             f"a pass with no new red: {result.stdout[-300:]!r}")
+
+
+def case_no_frozen_smoke():
+    base, live, clone = world("none", smoke("unfrozen", "exit 1", "NONE reason=fixture"), {"tick.txt": "new\n"})
+    result = run(base, live, clone)
+    expect_done(result)
+    require("1 Checks, 0 red" in result.stdout and "contract smoke" not in result.stdout,
+            f"a merged tree with no frozen smoke: {result.stdout[-300:]!r}")
+
+
+def case_fresh_each_time():
+    seen = scratch / "homes"
+    body = (f'dirty=new; if [ -e "$HOME/dirt" ] || [ -e dirt ]; then dirty=used; fi\n'
+            f'echo "$HOME $PWD $dirty" >>"{seen}"; touch "$HOME/dirt" dirt; exit 1')
+    base, live, clone = world("fresh", smoke("homes", body), {"tick.txt": "new\n"})
+    expect_done(run(base, live, clone))
+    runs = [line.split() for line in seen.read_text().splitlines()]
+    require(len(runs) == 3 and all(entry[2] == "new" for entry in runs), f"merged, merged again and live: {runs}")
+    require(all(len({entry[place] for entry in runs}) == 3 for place in (0, 1)), f"two runs shared a home or a checkout: {runs}")
+    require(not any(entry[0].startswith(str(scratch)) for entry in runs), "a smoke ran with the caller's home")
 
 
 def case_in_parallel():
@@ -142,26 +162,32 @@ def case_a_failed_sweep_is_no_pass():
 
 
 def case_interrupted():
-    late, started = scratch / "late", scratch / "started"
-    base, live, clone = world("stop", smoke("slow", f'pwd >"{started}"; (trap "" TERM INT HUP; sleep 9; echo late >"{late}") & wait'),
-                              {"tick.txt": "new\n"})
+    hang = '(trap "" TERM INT HUP; sleep 9; echo late >"{late}") & wait'
+    stopped("sweep", signal.SIGTERM, 'pwd >"{started}"; ' + hang)
+    stopped("again", signal.SIGINT, 'test -e "{seen}" || {{ touch "{seen}"; exit 1; }}; pwd >"{started}"; ' + hang)
+
+
+def stopped(name, number, body):
+    late, started = scratch / f"{name}-late", scratch / f"{name}-started"
+    body = body.format(late=late, started=started, seen=scratch / f"{name}-seen")
+    base, live, clone = world(name, smoke("slow", body), {"tick.txt": "new\n"})
     process = subprocess.Popen(args(base, live, clone), cwd=base, stdin=subprocess.DEVNULL, text=True, start_new_session=True,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     deadline = time.monotonic() + 120
     while not (started.exists() and started.read_text().strip()) and time.monotonic() < deadline and process.poll() is None:
         time.sleep(0.1)
-    require(started.exists(), "the sweep never started the slow smoke")
+    require(started.exists(), f"{name}: the slow smoke never started")
     began = time.monotonic()
-    os.kill(process.pid, signal.SIGTERM)
+    os.kill(process.pid, number)
     try:
         out, _ = process.communicate(timeout=8)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
-        raise AssertionError("it did not stop") from None
-    require(process.returncode in (143, -signal.SIGTERM) and not out, f"stopped with exit {process.returncode}")
-    require(not Path(started.read_text().strip()).exists(), "the smoke's checkout was left behind")
+        raise AssertionError(f"{name}: it did not stop") from None
+    require(process.returncode in (128 + number, -number) and not out, f"{name}: stopped with exit {process.returncode}")
+    require(not Path(started.read_text().strip()).exists(), f"{name}: the smoke's checkout was left behind")
     time.sleep(max(0.0, 12 - (time.monotonic() - began)))
-    require(not late.exists(), "the running smoke's child survived")
+    require(not late.exists(), f"{name}: the running smoke's child survived")
 
 
 cases = {name[5:]: value for name, value in list(globals().items()) if name.startswith("case_")}
