@@ -21,6 +21,19 @@ root, scratch, only = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 BASELINE = root / "scripts/batch-baseline.sh"
 LIST = "scripts/known-red-smokes.tsv"
 WORDS = "yes you can change any frozen tests as you see fir in this run."
+LISTED = [
+    ("scripts/cwd-independence-smoke.sh", "ledger", "card 122",
+     "Its dry run reads state/state.yaml, which is never committed. It passes in a subscriber checkout and in a run worktree."),
+    ("scripts/dependency-graph-smoke.sh", "python:jsonschema", "operator",
+     "One schema case imports jsonschema. Install scripts/requirements-core.txt for the python3 on PATH."),
+    ("scripts/sdk-cache-smoke.sh", "env:ANTHROPIC_API_KEY", "operator",
+     "It makes two paid API calls, so it runs only by hand with a key."),
+    ("scripts/sdk-pin-smoke.sh", "python:claude_agent_sdk", "operator",
+     "It checks that this host has the pinned SDK. Install scripts/requirements-sdk.txt for the python3 on PATH."),
+    ("scripts/superseded-status-smoke.sh", "none", "operator",
+     "It allows no script but alert-statuses.sh to name the failed statuses, and later state logic does. "
+     "Whether to narrow that check is undecided. It also imports jsonschema."),
+]
 # Smoke, the commit that overtook it, digest before, digest after, the cards that declare it.
 AMENDED = (
     ("scripts/run-totals-smoke.sh", "158d2af0",
@@ -114,7 +127,9 @@ def case_table_stays():
 def case_refuses_a_bad_list():
     for number, (label, listed, word) in enumerate((
             ("no reason", row("a", reason=""), "line 1"), ("three fields", "scripts/a-smoke.sh\tnone\tcard 12\n", "line 1"),
-            ("no owner", row("a", owner=""), "line 1"), ("a vague owner", row("a", owner="somebody"), "somebody"),
+            ("five fields", row("a").rstrip("\n") + "\tmore\n", "line 1"), ("no owner", row("a", owner=""), "line 1"),
+            ("no module name", row("a", "python:"), "python:"), ("a bad module name", row("a", "python:json; x"), "json; x"),
+            ("no variable name", row("a", "env:"), "env:"), ("a bad variable name", row("a", "env:1-KEY"), "1-KEY"), ("a vague owner", row("a", owner="somebody"), "somebody"),
             ("an unknown need", row("a", "weather"), "weather"), ("an absent smoke", "# x\n" + row("gone"), "line 2"),
             ("a smoke listed twice", row("a") + row("a"), "line 2"))):
         repo = fixture(f"bad-{number}", {"a": 1}, listed)
@@ -134,10 +149,11 @@ def case_real_list():
     path = root / LIST
     require(path.is_file(), f"{LIST} is missing")
     listed = path.read_text(encoding="utf-8")
-    names = [line.split("\t")[0] for line in listed.splitlines() if line.strip() and not line.startswith("#")]
+    rows = [tuple(line.split("\t")) for line in listed.splitlines() if line.strip() and not line.startswith("#")]
+    require(rows == LISTED, f"{LIST} holds other rows than the card's: {sorted(set(rows) ^ set(LISTED))[:2]}")
+    names = [row[0] for row in rows]
     for name in names:
         require((root / name).is_file(), f"{LIST} names {name}, which does not exist")
-    require("scripts/run-totals-smoke.sh" not in names, "run-totals is repaired, so it is not listed")
     smokes = {Path(name).name.removesuffix("-smoke.sh"): 1 for name in names}
     result = baseline(fixture("real", {**smokes, "zz-fixture": 0}, listed))
     require(result.returncode == 0, f"batch-baseline refuses the real list: {result.stderr.strip()[-200:]}")

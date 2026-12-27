@@ -14,16 +14,17 @@
 - **Also closes:** P-20261222-98b9
 - **Capabilities:** testing
 - **Dispatch:** serial
+- **Depends on:** 469-slow-usage-read-retries-soon
 - **Scope:** scripts/batch-baseline.sh, scripts/known-red-smokes.tsv, scripts/run-totals-smoke.sh, scripts/dependency-graph-smoke.sh, stage-cards/142-dependency-readiness-has-evidence.md, stage-cards/143-stage-cards-declare-all-their-prerequisites.md, stage-cards/144-the-operator-can-inspect-the-dependency-graph.md, stage-cards/151-the-run-totals-tick-above-the-table.md, scripts/red-smokes-have-an-owner-contract-smoke.sh
 - **Worker effort:** medium
 - **Verifier effort:** high
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
-- **Amendment authority:** park
-- **Pairing rationale:** Astra 6.3 at medium effort for an addition to one script, a six-row list and three amended lines. The operator asked for the stronger models while quota is plentiful (P-20261222-7aa8). Opus 5.6 checks from the other family that no real fault is excused. Both use subscription routes.
+- **Amendment authority:** decide-and-flag
+- **Pairing rationale:** Astra 6.3 at medium effort for an addition to one script, a five-row list and three amended lines. The operator asked for the stronger models while quota is plentiful (P-20261222-7aa8). Opus 5.6 checks from the other family that no real fault is excused. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at 927f8023; findings folded in
 
 ## Surfacing concern
 
@@ -33,7 +34,7 @@ Later cards leave a smoke out of their Checks because it is "already red", and n
 | --- | --- | --- |
 | `run-totals` | Overtaken. It looks for the literal `<h2>Per stage</h2>`, and commit `158d2af0` gave that heading a title. | Repaired here |
 | `dependency-graph` | Two causes. Overtaken: card 236 (`b3aa7424`) made the tick check each role's route before it starts a worker, and the fixture's "Fixture worker" has none. Host gap: one case imports `jsonschema`, which the `python3` on `PATH` lacks. | First cause repaired here, second listed |
-| `claude-usage-segments` | A real fault: commit `68aa76cc` made the reader accept a `/usage` reply whose session line cannot be read. | Listed, owner card 469, which repairs `scripts/quota-window.py` |
+| `claude-usage-segments` | A real fault: commit `68aa76cc` made the reader accept a `/usage` reply whose session line cannot be read. | Repaired by card 469, which lands first |
 | `superseded-status` | It allows no script but `scripts/alert-statuses.sh` to name the failed statuses together, and 15 later files do, as state logic and not as display. It also imports `jsonschema`. | Listed, owner the operator: narrowing the check is a decision |
 | `sdk-pin` | Host gap: that `python3` has no `claude-agent-sdk`. | Listed, owner the operator |
 | `sdk-cache` | It makes two paid API calls and needs a key. | Listed, owner the operator |
@@ -53,11 +54,10 @@ Later cards leave a smoke out of their Checks because it is "already red", and n
 
 ## Deliverables
 
-1. `scripts/known-red-smokes.tsv` (new): a comment that says what reads it and what the columns are, then these six rows, in this order. Fields are separated by one tab. A blank line and a line that begins with `#` are skipped.
+1. `scripts/known-red-smokes.tsv` (new): a comment that says what reads it and what the columns are, then these five rows, in this order. Fields are separated by one tab. A blank line and a line that begins with `#` are skipped.
 
    | Smoke | Need | Owner | Reason |
    | --- | --- | --- | --- |
-   | `scripts/claude-usage-segments-smoke.sh` | `none` | `card 469` | A /usage reply whose session line cannot be read is taken as known. Card 469 repairs scripts/quota-window.py. |
    | `scripts/cwd-independence-smoke.sh` | `ledger` | `card 122` | Its dry run reads state/state.yaml, which is never committed. It passes in a subscriber checkout and in a run worktree. |
    | `scripts/dependency-graph-smoke.sh` | `python:jsonschema` | `operator` | One schema case imports jsonschema. Install scripts/requirements-core.txt for the python3 on PATH. |
    | `scripts/sdk-cache-smoke.sh` | `env:ANTHROPIC_API_KEY` | `operator` | It makes two paid API calls, so it runs only by hand with a key. |
@@ -81,7 +81,7 @@ Later cards leave a smoke out of their Checks because it is "already red", and n
    | `python:MODULE` | `python3` on `PATH`, in isolated mode, finds the module |
    | `env:NAME` | The variable is set and not empty |
 
-   A list with a bad line is refused before any smoke runs: exit 2, nothing on standard output, and the list's path, the line number and the fault on standard error. A line is bad when it does not have four non-empty fields, names a smoke the base does not have or one already listed, has a need outside the table, or an owner other than `operator` or `card N`.
+   A list with a bad line is refused before any smoke runs: exit 2, nothing on standard output, and the list's path, the line number and the fault on standard error. A line is bad when it does not have exactly four fields, none empty, names a smoke the base does not have or one already listed, has a need outside the table (MODULE and NAME are each one plain identifier: letters, digits and underscores, not beginning with a digit), or an owner other than `operator` or `card N`.
 3. Two amendments to frozen blocks. The digests are exact, so copy the text exactly.
 
    - `scripts/run-totals-smoke.sh`: `page.find("<h2>Per stage</h2>")` becomes `page.find(">Per stage</h2>")`.
@@ -120,23 +120,23 @@ Later cards leave a smoke out of their Checks because it is "already red", and n
 The worker and the verifier run every Check from the root of the run worktree, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
 1. **A red smoke has an owner or is called out (P-20261225-f61b).** `accounts_for_reds`: one smoke for each row of the two tables in Deliverable 2.
-2. **The seven known reds are settled (P-20261222-98b9).** Checks 2 and 3 for the repairs, and `real_list` for the list. The verifier compares the six rows with Deliverable 1. It also runs `bash scripts/dependency-graph-smoke.sh dispatch`: on a host without `jsonschema` the only test that does not pass is `test_queue_parsing_and_schema`, with `ModuleNotFoundError`; on a host with it, all pass.
-3. **A bad list is refused.** `refuses_a_bad_list`, seven kinds, and `committed_list`.
+2. **The seven known reds are settled (P-20261222-98b9).** Checks 2 and 3 for the repairs, and `real_list` for the exact five rows. `claude-usage-segments` is card 469's, and no Check here needs it. The verifier also runs `bash scripts/dependency-graph-smoke.sh dispatch`: on a host without `jsonschema` the only test that does not pass is `test_queue_parsing_and_schema`, with `ModuleNotFoundError`; on a host with it, all pass.
+3. **A bad list is refused.** `refuses_a_bad_list`, twelve kinds, and `committed_list`.
 4. **The report is otherwise as it was.** `table_stays` and Check 5.
-5. **Only the named lines moved, and that is recorded.** `owners`. The verifier reads the diff of both smokes and the four notes against Deliverables 3 and 4, and runs `bash scripts/check-contract-test-gate.sh --verify-card CARD` for cards 142 and 151, which exits 0. The gate refuses cards 143 and 144 by design, since the block names card 142; `owners` covers their digests.
+5. **Only the named lines moved, and that is recorded.** `owners`. `owners` does not judge what a note says the smoke still proves: that is the verifier's reading duty. The verifier reads the diff of both smokes and the four notes against Deliverables 3 and 4, and runs `bash scripts/check-contract-test-gate.sh --verify-card CARD` for cards 142 and 151, which exits 0. The gate refuses cards 143 and 144 by design, since the block names card 142; `owners` covers their digests.
 6. **Scope.** A scope criterion measures the working tree against the run worktree's `HEAD`, new files included: `git diff --name-only HEAD` with `git status --short --untracked-files=all`. Only files under Scope changed, leaving out the harness's own `state` link and records. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/red-smokes-have-an-owner-contract-smoke.sh`
-- **Assertions digest:** `sha256:aec0e6dd387ecf0c8b2c125e7396b93f1cd9ef1d48db80b7c004700d0f4ed209`
+- **Assertions digest:** `sha256:9ea6ffa18bf7f07b85aa6d5c1098ba795aa4e276ca6e99686c042f342190a8b3`
 - **Oracle proof:** pending
 - **Residual risk:** pending
 - **Preparation receipt:** pending
 
 ## Out of scope
 
-- Repairing `scripts/quota-window.py`: card 469. Whichever lands first, nothing goes red: once that smoke passes, its row is only ready to remove.
+- Repairing `scripts/quota-window.py`, and `claude-usage-segments` with it: card 469. That smoke has no frozen block, so this baseline does not run it.
 - Narrowing the check in `superseded-status`, and giving `cwd-independence` a ledger of its own, which would amend card 122's frozen test.
 - Installing the missing packages on the host, which is the operator's.
 - `skills/autometta-run-design/SKILL.md`. Its step already tells the parent to run this baseline, and the new lines appear in that report.
