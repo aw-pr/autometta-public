@@ -18,10 +18,10 @@
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
-- **Amendment authority:** park
+- **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Astra 6.3 at medium effort for a narrow change to one script and one sentence of a prompt. The operator asked for the stronger models while quota is plentiful (P-20261222-7aa8). Opus 5.6 checks from the other family. Both use subscription routes.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at 927f8023; findings folded in
 
 ## Surfacing concern
 
@@ -56,7 +56,7 @@ A checkout with no commit yet says `no commit` for the hash. A refusal prints no
 | The caller's current directory, with cards named as arguments | Behaviour |
 | --- | --- |
 | In the worktree that holds the cards, at any depth | Runs |
-| In another worktree of the same repository, in either direction (base and run worktree) | Refused, exit 2, before any Check runs and before FILE is created or changed. This holds too when FILE already has every result. Standard error names both checkouts and says to pass the card's copy in the tree under test. |
+| In another worktree of the same repository, in either direction (base and run worktree) | Refused, exit 2, before any Check runs and before FILE is created or changed. This holds too when FILE already has every result. Standard error names both checkouts and gives the absolute path of the card's copy in the caller's worktree as the one to pass. |
 | In a separate clone, in another repository, or in no repository | Runs |
 
 Two worktrees are of the same repository when they share one common Git directory. `--collect` and `--plan` name their checkout with `--checkout`, so the refusal does not apply to them.
@@ -84,8 +84,8 @@ Two worktrees are of the same repository when they share one common Git director
 
 The worker and the verifier run every Check from the root of the run worktree, one at a time. Each exits 0 after the change. Named cases belong to Check 1.
 
-1. **The output says what was tested.** `names_checkout`, for a first run and for a finished FILE reported again, and `plan`.
-2. **Another worktree's card is refused.** `refuses_base` and `refuses_other_way`: nothing runs, FILE is untouched and both checkouts are named.
+1. **The output says what was tested.** The exact line: `names_checkout` for exit 1, on a first run and for a finished FILE reported again, `every_exit` for exits 3 and 0, `no_commit`, and `plan`.
+2. **Another worktree's card is refused.** `refuses_base` and `refuses_other_way`: nothing runs, FILE is untouched, and both checkouts and the copy to pass are named.
 3. **Ordinary calls still run.** `allows` and `plan`, and Checks 2 and 3 for the existing behaviour and the caller that uses `--plan`.
 4. **The verifier is told.** `prompt`. The verifier reads the diff of the template: only the two edits of Deliverable 2, and the added sentence is true of the script as changed.
 5. **No bypass.** The verifier reads the diff of the script and cites the line that refuses. No new option or environment variable is read.
@@ -94,7 +94,7 @@ The worker and the verifier run every Check from the root of the run worktree, o
 ## Contract test
 
 - **Test file:** `scripts/checks-name-their-checkout-contract-smoke.sh`
-- **Assertions digest:** `sha256:dd2192e7371fc36f196150adbe84b97810b0a2e68640cf8db84c01acc1c5bf3d`
+- **Assertions digest:** `sha256:de544e2db0a5058c635773705b4a0c235181bb0c3040ffa3c87136587dabf2f7`
 - **Oracle proof:** pending
 - **Residual risk:** pending
 - **Preparation receipt:** pending
@@ -110,7 +110,7 @@ The worker and the verifier run every Check from the root of the run worktree, o
 - **Preparation allowance:** Measured separately by the parent.
 - **Worker wall-clock:** 45 minutes
 - **Verifier wall-clock:** 45 minutes
-- **Spend basis:** 3M cache-inclusive tokens per worker/verifier pair. Card 424, which wrote the script, measured 3.4M, and this is a smaller change to it. Initial attempt plus at most nine diagnosed repairs within existing caps.
+- **Spend basis:** 3M cache-inclusive tokens per worker/verifier pair. Comparable: 424-run-checks, which wrote the script, measured 3.4M, and this is a smaller change to it. Initial attempt plus at most nine diagnosed repairs within existing caps.
 
 ## Dispatch envelope
 

@@ -59,8 +59,12 @@ def ran(log):
 def tested(result, checkout, log, label):
     require(result.returncode == 1, f"{label}: exit {result.returncode}, expected the Check's 1: {result.stderr.strip()[-200:]}")
     require(ran(log) == [str(checkout)], f"{label}: the Check ran in {ran(log)}, expected {checkout}")
+    header(result, checkout, git(checkout, "rev-parse", "HEAD"), label)
+
+
+def header(result, checkout, head, label):
     first = (result.stdout.splitlines() or [""])[0]
-    require(str(checkout) in first.split() and git(checkout, "rev-parse", "HEAD") in first.split(),
+    require(first == f"checkout {checkout} at {head}",
             f"{label}: the first line does not give the checkout and its HEAD: {first!r}")
 
 
@@ -70,6 +74,7 @@ def refused(result, card_checkout, here, log, label):
     require(result.stdout == "", f"{label}: a refusal printed results")
     require(str(card_checkout) in result.stderr and str(here) in result.stderr,
             f"{label}: the refusal does not name both checkouts: {result.stderr.strip()[-300:]}")
+    require(str(here / CARD) in result.stderr, f"{label}: the refusal does not name the copy to pass, {here / CARD}")
 
 
 def case_names_checkout():
@@ -78,6 +83,26 @@ def case_names_checkout():
     tested(call(run, out, run / CARD), run, log, "the run worktree's card")
     again = call(run, out, run / CARD)
     tested(again, run, log, "a finished file, reported again")
+
+
+def case_every_exit():
+    base, run, log = fixture("exits")
+    (run / CARD).write_text("# Stage card 50\n\n## Metadata\n\n## Checks\n\n- green: sleep 2\n- green: true\n\n## Budget\n")
+    out, head = scratch / "exits.jsonl", git(run, "rev-parse", "HEAD")
+    for code, extra in ((3, ("--stop-after", "1")), (0, ())):
+        result = call(run, out, *extra, run / CARD)
+        require(result.returncode == code, f"exit {result.returncode}, expected {code}: {result.stderr.strip()[-200:]}")
+        header(result, run, head, f"exit {code}")
+
+
+def case_no_commit():
+    repo = scratch / "unborn"
+    (repo / "stage-cards").mkdir(parents=True)
+    git(repo, "init", "-q")
+    (repo / CARD).write_text("# Stage card 50\n\n## Metadata\n\n## Checks\n\n- green: true\n\n## Budget\n")
+    result = call(repo, scratch / "unborn.jsonl", repo / CARD)
+    require(result.returncode == 0, f"a checkout with no commit: exit {result.returncode}: {result.stderr.strip()[-200:]}")
+    header(result, repo, "no commit", "a checkout with no commit")
 
 
 def case_refuses_base():
