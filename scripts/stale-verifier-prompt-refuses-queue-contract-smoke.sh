@@ -132,12 +132,37 @@ def case_locked(work):
     s.lock.mkdir()
     (s.lock / "pid").write_text(f"{os.getpid()}\n")
     s.refused("--locked", "--locked")
+    held = {path.name: path.read_text() for path in s.lock.iterdir()}
+    require(held == {"pid": f"{os.getpid()}\n"}, f"--locked: the controller's lock now holds {held}")
 
 
 def case_stamp_deleted(work):
-    s = Subscriber(work, STALE)
-    (s.repo / STAMP).unlink()
-    s.refused("stamp deleted, not committed")
+    """Refresh skips a repository with no stamp on disk, so the stamp comes back first."""
+    for label, remove in (("deleted", lambda s: (s.repo / STAMP).unlink()), ("git rm", lambda s: s.git("rm", "-q", STAMP))):
+        s = Subscriber(work / label.replace(" ", "-"), STALE)
+        remove(s)
+        said = s.refused(f"stamp {label}")
+        restore = f"git -C {s.repo} restore --staged --worktree {STAMP}"
+        refresh = f"autometta refresh-repo {s.repo}"
+        require(restore in said and refresh in said and said.index(restore) < said.index(refresh),
+                f"stamp {label}: not told to restore the stamp and then refresh: {said}")
+        subprocess.run(["bash", "-c", restore], env=s.env, check=True)
+        subprocess.run([str(root / "scripts/refresh-repo.sh"), str(s.repo)], env=s.env, check=True, stdout=subprocess.DEVNULL)
+        s.commit()
+        require(s.queued(f"stamp {label}, advice followed") == [], f"stamp {label}: the prompt is still mentioned")
+
+
+def case_unreadable(work):
+    """The prompt is committed, and Git cannot say what it holds."""
+    s = Subscriber(work / "blob")
+    blob = subprocess.check_output(["git", "-C", str(s.repo), "rev-parse", f"HEAD:{PROMPT}"], env=s.env, text=True).strip()
+    (s.repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    listed = subprocess.check_output(["git", "-C", str(s.repo), "ls-tree", "HEAD", "--", PROMPT], env=s.env, text=True)
+    require(blob in listed, "fixture: Git no longer lists the prompt")
+    s.refused("the committed prompt cannot be read")
+    s = Subscriber(work / "head")
+    (s.repo / ".git/HEAD").write_text("ref: refs/heads/none\n")
+    s.refused("a stamped repository with no commit to read")
 
 
 def case_which_autometta(work):

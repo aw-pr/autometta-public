@@ -18,10 +18,10 @@
 - **Verifier panel:** false
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
-- **Amendment authority:** park
+- **Amendment authority:** decide-and-flag
 - **Pairing rationale:** The operator asked for the stronger models while quota is plentiful (P-20261222-7aa8), so Astra 6.3 takes a narrow admission rule at medium effort. Opus 5.6 judges from the other family that the refusal has no quiet way round and stops nobody else.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at 3598d352; findings folded in
 
 ## Surfacing concern
 
@@ -52,10 +52,12 @@ Do not read anything else unless you need to; keep your context lean.
 | --- | --- | --- |
 | Has `.autometta-vendor`, in the working tree or at `HEAD` | Same as Autometta's, or differs only in filled placeholders by the existing rule | As today |
 | Same | Differs, or Autometta's copy is missing | Refused |
+| Same | Git cannot answer: any Git command fails, or the prompt is listed and cannot be read | Refused |
 | No stamp, and holds `scripts/vendor-set.sh`: Autometta or a build clone | Any | As today, nothing printed |
 | No stamp, any other repository | Differs | Queued, with one line on stderr beginning `WARN ` that names the file |
 | No stamp, any other repository | Same as Autometta's | As today, nothing printed |
-| Any | Not committed at `HEAD`. The verifier then uses Autometta's own | As today, nothing printed |
+| No stamp, any other repository | Git cannot answer, for example with no commit yet | As today |
+| Any | Not committed: `git ls-tree HEAD -- templates/verifier-prompt.md` succeeds and prints nothing. The verifier then uses Autometta's own | As today, nothing printed |
 
 2. The refusal exits 1 before anything is written to the queue, with and without `--locked`. It releases a lock `add-stage.sh` took and leaves the controller's alone. Its line on stderr names `templates/verifier-prompt.md` and the way out:
 
@@ -63,6 +65,8 @@ Do not read anything else unless you need to; keep your context lean.
 | --- | --- |
 | Also out of date | Run `autometta refresh-repo REPO`, with the path given to `add-stage.sh`, then commit the refreshed files |
 | Already current, so refreshed and not committed | Commit it. `refresh-repo` is not named, because it refuses uncommitted vendored files |
+
+   When the stamp is at `HEAD` but not in the working tree, the line first says to run `git -C REPO restore --staged --worktree .autometta-vendor`, because `refresh-repo` skips a repository with no stamp on disk. That command serves both a deleted file and `git rm`. When Git cannot answer, the line says that the committed prompt cannot be read.
 
 3. `scripts/stale-verifier-prompt-refuses-queue-contract-smoke.sh`: authored and frozen with this card. It must pass; leave the file unchanged.
 
@@ -90,10 +94,10 @@ Do not read anything else unless you need to; keep your context lean.
 
 The worker and the verifier run every Check from the checkout root, one at a time, and each exits 0 on the candidate. Named cases belong to Check 1.
 
-1. **Refusal and remedy (P-20261225-baef).** `refused_until_refreshed` is refused, follows the printed advice with the real `refresh-repo.sh`, is refused again until the commit, and is then queued. `locked` covers `--locked`.
-2. **What is compared.** `which_autometta` sets a configured root whose prompt differs from the script's own tree, and one with no prompt. `stamp_deleted` removes the stamp from the working tree only.
+1. **Refusal and remedy (P-20261225-baef).** `refused_until_refreshed` is refused, follows the printed advice with the real `refresh-repo.sh`, is refused again until the commit, and is then queued. `stamp_deleted` removes the stamp from the working tree, with and without `git rm`, and follows its advice the same way. `locked` covers `--locked` and the contents of the controller's lock.
+2. **What is compared.** `which_autometta` sets a configured root whose prompt differs from the script's own tree, and one with no prompt. `unreadable` deletes the committed prompt's object, and then leaves `HEAD` on a branch with no commit.
 3. **Who is not refused.** `unstamped` is queued with one `WARN ` line. `controls` holds the rows of the first table that stay as today, a stale file other than the prompt, an edited working copy over a current commit, and a duplicate.
-4. **By reading.** The verifier cites the lines that show there is no switch for the refusal, and that a failure to read the committed prompt refuses rather than queues.
+4. **By reading.** The verifier cites the lines that show there is no switch for the refusal, and that in a stamped repository every Git failure on the way to the prompt refuses.
 5. **Scope.** The verifier measures the working tree against the run worktree's `HEAD`, new files included, with `git diff --name-only HEAD` and `git status --short --untracked-files=all`. Outside `state/`, only claimed paths changed.
 
 The named cases and Checks settle criteria 1 to 3. Put anything further in `additional_findings`.
@@ -101,8 +105,8 @@ The named cases and Checks settle criteria 1 to 3. Put anything further in `addi
 ## Contract test
 
 - **Test file:** `scripts/stale-verifier-prompt-refuses-queue-contract-smoke.sh`
-- **Assertions digest:** `sha256:ee7f289398f45ff5e1d9f4693cc8c254c540f302c107c0a402b8b49c75d59087`
-- **Oracle proof:** At `8aa16f45` Check 1 exits 1. First failure, `refused_until_refreshed: stale prompt: add-stage exited 0, not 1: ['added: 01-first']`. `locked`, `stamp_deleted` and `which_autometta` fail the same way, and `unstamped` because no line is printed. `controls` holds what must go on being queued and passes on the base. All six cases pass on a disposable stand-in. Fourteen single changes to it each turned their named case red, one for each row and constraint. Author scratch, not committed: `mut476.json`, `mut476b.log`.
+- **Assertions digest:** `sha256:99de2ad51b8531453da464a15894589af0d872f9e81555d6b6ba6409494fb4b8`
+- **Oracle proof:** At `8aa16f45` Check 1 exits 1. First failure, `refused_until_refreshed: stale prompt: add-stage exited 0, not 1: ['added: 01-first']`. `locked`, `stamp_deleted`, `unreadable` and `which_autometta` fail the same way, and `unstamped` because no line is printed. `controls` holds what must go on being queued and passes on the base. All seven cases pass on a disposable stand-in. Mutants: pending.
 - **Residual risk:** `refresh-repo` refuses while a stage is in flight, so a subscriber whose prompt goes out of date during a run cannot take another card until its running stage ends. An unstamped repository keeps its own prompt with a warning only: fin-ops changed its copy on purpose, and adopting the stamp there would overwrite it.
 - **Preparation receipt:** Harness card. Callers of `add-stage.sh` read: `bin/autometta` and `phat-controller.sh queue-card`. Base red, stand-in green and mutants recorded. Checks 3 to 9, and `scripts/fleet-ticker-smoke.sh` and `scripts/enqueue-tick-smoke.sh`, exit 0 on the stand-in. `scripts/dependency-graph-smoke.sh` exits 1 on the base and on the stand-in and is not a Check. The other smokes that call `add-stage.sh` queue into fixtures with neither a stamp nor a differing committed prompt, so they take the first or last row of the first table and are left out. Usage recorded by the parent.
 
