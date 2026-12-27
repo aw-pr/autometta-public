@@ -95,9 +95,9 @@ The worker and the verifier run every Check from the root of the run worktree, o
 
 - **Test file:** `scripts/checks-name-their-checkout-contract-smoke.sh`
 - **Assertions digest:** `sha256:de544e2db0a5058c635773705b4a0c235181bb0c3040ffa3c87136587dabf2f7`
-- **Oracle proof:** pending
-- **Residual risk:** pending
-- **Preparation receipt:** pending
+- **Oracle proof:** red on `8aa16f45`, exit 1, first `FAIL: 468-checks-name-their-checkout: names_checkout`: the first line does not give the checkout and its HEAD. A minimal stand-in (author scratch, not committed) passes all eight cases, on the host and in the Codex `workspace` sandbox. Of 22 single-rule mutants of it 21 are red, each in its own case. The other, a refusal that leaves out the caller's checkout, changes nothing a caller loses: the path of the copy to pass still holds it.
+- **Residual risk:** `prompt` proves that the sentence is in the method, not that a verifier follows it. A verifier who ignores it is now refused, or shown the base's path in the first line. Running from a directory outside the repository with the base's card still tests the base, and says so.
+- **Preparation receipt:** 27 December 2026, on the stand-in: 29 existing smokes that name `run-checks`, `merged-checks` or the verifier prompt pass. Two of them, `fire-ends-without-a-slow-repo` and `merged-checks`, first failed at a load above 250 and passed when run again at a load below 20. The ones not under Checks were left out because they read other parts of these files, and they are green here.
 
 ## Out of scope
 
