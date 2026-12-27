@@ -68,18 +68,18 @@ def up_to_ceiling_question():
 
 def case_start_gate():
     carried(up_to_ceiling_question(), "step 2, up to the ceiling question",
-            r"quota-window\.py", r"\b(?:known|fresh)\b", r"5-hour", r"\bwindow\b", r"\bonly (?:when|if|where)\b")
+            r"quota-window\.py", r"\bknown\b", r"\bfresh\b", r"5-hour", r"\bwindow\b", r"\bonly (?:when|if|where)\b")
 
 
 def case_unknown_reading():
-    carried(up_to_ceiling_question(), "step 2, up to the ceiling question", r"5-hour", r"\bunknown\b", r"\bstale\b",
+    carried(up_to_ceiling_question(), "step 2, up to the ceiling question", r"5-hour", r"\bunknown\b", r"\bstale\b", r"\bempty\b",
             r"\bkeep\b|\bkept\b|\bstill (?:appl|ask)|\bask (?:them|both) anyway")
 
 
 def case_questions_skipped():
     carried(units(step(2)), "step 2", ABSENT, r"\bceiling\b", r"\bcarry",
             r"\b(?:skip|leave out|omit|drop|do not ask|don't ask|ask neither)\b",
-            r"\breserve\b", r"\bunchanged\b|\bin force\b|\bas it (?:is|stands)\b|\bleave\b")
+            r"\breserve\b", r"\bunchanged\b|\bin force\b|\bas it (?:is|stands)\b|\bleave\b", r"start report")
 
 
 def case_setting_not_added():
@@ -87,13 +87,36 @@ def case_setting_not_added():
 
 
 def case_no_arm_when_absent():
+    forbid = r"\b(?:do not arm|don't arm|never arm|arm no)\b"
     carried(units(section("Run yolo, I'm off")), "Run yolo, I'm off", r"on-next-pause",
-            ABSENT + r"|\bonly (?:when|where|if)\b[^.]*5-hour")
+            ABSENT + r"[^.]*" + forbid + "|" + forbid + r"[^.]*" + ABSENT)
+
+
+def case_existing_setting():
+    carried(units(step(2)), "step 2", r"claude_window: 5-hour", ABSENT, r"\bhold\b",
+            r"\bholds? nothing\b|\bholds? no\b", r"start (?:prompt|question)", r"\boffer\w*\b", r"\bempty\b",
+            r"host-wide", r"(?:\bnever\b|\bnot\b)[^.]*\b(?:report|show|state|give)\b[^.]*ceiling[^.]*in force")
+
+
+def case_existing_setting_after_leaving():
+    carried(units(section("Run yolo, I'm off")), "Run yolo, I'm off", r"claude_window: 5-hour", ABSENT,
+            r"\bchange nothing\b|\bchanges nothing\b|\bleave it\b", r"\breport\b")
+
+
+def case_window_appears_later():
+    carried(units(section("Session holds"))[:2], "start of Session holds", r"5-hour window", r"\bappears?\b",
+            r"after the operator (?:has )?(?:left|gone)", r"run yolo, i'm off", r"ceiling[^.]*in force",
+            r"carry-over (?:is |to )?no\b|no carry-over", r"on-next-pause", r"\blog\b")
+
+
+def case_stale_stop_always():
+    carried(units(section("Session holds"))[:2], "start of Session holds", r"\bstale\b", r"\bunknown\b",
+            r"30 minutes", r"\bend\b", r"whether or not|with or without|either way|\bregardless\b")
 
 
 def case_session_holds_gated():
     carried(units(section("Session holds"))[:1], "first passage of Session holds", r"5-hour window",
-            r"\bonly (?:when|where|if)\b|\bwith no\b|\bwithout\b", r"\bweekly\b", r"\breset", r"\bends?\b")
+            r"\bonly\b[^.]*5-hour|5-hour[^.]*\bonly\b|" + ABSENT + r"[^.]*(?:\bskip|not apply)", r"\bweekly\b", r"\breset", r"\bends?\b")
 
 
 def case_template_says():
@@ -106,7 +129,8 @@ def case_template_says():
         else:
             blocks.append([])
     carried([plain(" ".join(b)) for b in blocks if b], TEMPLATE + " comments", r"claude_window", ABSENT,
-            r"\bholds? no\b|\bholds? nothing\b|\bprotects? nothing\b", r"\bempty\b")
+            r"\bknown\b", r"\bholds? no\b|\bholds? nothing\b|\bmatches nothing\b", r"\bunknown\b",
+            r"\bstill holds?\b", r"5-hour \(", r"\bempty\b")
 
 
 def case_kept():
