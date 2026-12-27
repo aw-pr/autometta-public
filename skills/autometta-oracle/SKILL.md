@@ -189,6 +189,13 @@ exemption for a card with executable acceptance.
    of the dispatch baseline unless it is deliberately delivered as a separate
    implementation change.
 
+   If the oracle is expensive to run, take the small iteration sample,
+   the final matrix by runtime and seat, and the changes that invalidate
+   a result from the card. Run targeted cases from the sample while editing.
+   Reuse a result only for the same seat and revision if nothing has
+   invalidated it. Reuse never removes a frozen gate or replaces fresh
+   independent verification of the final candidate.
+
    For a case that sends a signal or depends on the order of concurrent work,
    use two conforming stand-ins that do the work in different orders and
    prove ten passing runs on each. The fixture writes its witness before
@@ -212,6 +219,9 @@ exemption for a card with executable acceptance.
    carries `Test file`, `Assertions digest` and an `Oracle proof` line:
    which assertion fails today and why. Fill in `## Checks` with the literal
    commands and their expected base outcomes. Commit the test and card together.
+
+   Leave `Oracle proof`, baseline counts, `Cold read` and preparation lines
+   marked `pending`. Fill in each entry only once its evidence exists.
 
    Use `git log` to find the last five cards that landed on each file this
    card changes. Include their Checks wherever they exercise that file.
