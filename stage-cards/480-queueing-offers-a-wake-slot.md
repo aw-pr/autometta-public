@@ -22,7 +22,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** The operator asked for the stronger models while quota is plentiful (P-20261222-7aa8), so Astra 6.3 takes one printed line and its conditions at medium effort. Opus 5.6 judges from the other family that queueing never touches a registration.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at 37bf2269; findings folded in
 
 ## Surfacing concern
 
@@ -61,16 +61,17 @@ Do not read anything else unless you need to; keep your context lean.
 | Situation | Offers |
 | --- | --- |
 | The card starts a run, wake-ups are enabled on the host, and one variable is set | One, whoever else owns the repository's slot |
-| Both variables are set | One for each, since one agent's shell can carry the other's variable |
+| Both variables are set | One for each, since one agent's shell can carry the other's variable. If one of the two holds the repository's own slot, live, only the other is offered |
 | That chat already holds the repository's own slot, live | None for that chat |
 | It holds that slot, but lapsed or closed | One |
 | The card joins a run that is already open | None |
 | Neither variable is set | None |
 | `--locked` | None: the output goes to the controller's log |
 | The host has no wake-up state, wake-ups are disabled, or `AUTOMETTA_WAKEUPS=0` | None |
-| The wake-up state cannot be read or has the wrong shape | None, with no error shown |
+| The wake-up state cannot be read or has the wrong shape. That covers the whole file and the record of this repository's own slot, a missing or non-numeric `expires_at` included | None, and nothing printed about it |
+| Another slot's record is broken | As if it were sound |
 
-   "Live" is the rule of `live` in `scripts/lib/wakeups.py`: not closed, and not past `expires_at`.
+   "Live" is the rule of `live` in `scripts/lib/wakeups.py`: not closed, and not past `expires_at`. The state is `wakeups/state.json` under the home that `autometta_controller_home` gives.
 2. `scripts/queueing-offers-a-wake-slot-contract-smoke.sh`: authored and frozen with this card. It must pass; leave the file unchanged.
 
 ## Constraints
@@ -84,7 +85,7 @@ Do not read anything else unless you need to; keep your context lean.
 ## Checks
 
 - red: bash scripts/queueing-offers-a-wake-slot-contract-smoke.sh
-- green: bash scripts/queueing-offers-a-wake-slot-contract-smoke.sh quiet unreadable
+- green: bash scripts/queueing-offers-a-wake-slot-contract-smoke.sh quiet
 - green: bash scripts/wake-run-owner-contract-smoke.sh
 - green: bash scripts/add-stage-waits-for-the-lock-contract-smoke.sh zero controls
 - green: bash scripts/enqueue-tick-smoke.sh
@@ -95,10 +96,10 @@ Do not read anything else unless you need to; keep your context lean.
 
 The worker and the verifier run every Check from the checkout root, one at a time, and each exits 0 on the candidate. Named cases belong to Check 1.
 
-1. **The offer works (P-20261222-c241).** `offer_works` runs the printed command as it stands, in a repository whose path holds a space and a quote and whose slot another chat owns. The run slot is this chat's and the other registration is unchanged. `codex` and `both_identities` compare the command word by word.
-2. **When it is made.** `once_per_run`, `lapsed_owner` and `quiet` cover the rows of the table. `unreadable` covers the last.
-3. **Queueing registers nobody.** Every case compares the wake-up state's bytes before and after `add-stage.sh`.
-4. **By reading.** The verifier cites the lines that show `add-stage.sh` neither writes the wake-up state nor calls `wakeups.sh`, and that no failure of the offer reaches the exit status.
+1. **The offer works (P-20261222-c241).** `offer_works` runs the printed command as it stands, in a repository whose path holds a space and a quote and whose slot another chat owns. The run slot is this chat's and the other registration is unchanged. `codex` and `both_identities` compare the command word by word, and `path_given` names the repository by a relative path and by a symlink.
+2. **When it is made.** `once_per_run`, `lapsed_owner`, `one_identity_registered` and `quiet` cover the rows of the table. `unreadable` covers the last two and compares stderr with that of a host without wake-ups.
+3. **The wake-up state is left as it was.** Every case finds the same bytes in the file after `add-stage.sh` as before. That does not show that nothing wrote or called `wakeups.sh`, which criterion 4 settles.
+4. **By reading.** The verifier cites the lines that show `add-stage.sh` neither writes the wake-up state nor calls `wakeups.sh`, and that no failure of the offer reaches the exit status. The verifier also cites `autometta_controller_home` beside `home` in `scripts/lib/lifecycle_events.py` and confirms the same order: `AUTOMETTA_HOME`, `PHAT_CONTROLLER_HOME`, then the directory under the user's home.
 5. **Scope.** The verifier measures the working tree against the run worktree's `HEAD`, new files included, with `git diff --name-only HEAD` and `git status --short --untracked-files=all`. Outside `state/`, only the Scope paths changed.
 
 The named cases and Checks settle criteria 1 to 3. Put anything further in `additional_findings`.
@@ -106,10 +107,10 @@ The named cases and Checks settle criteria 1 to 3. Put anything further in `addi
 ## Contract test
 
 - **Test file:** `scripts/queueing-offers-a-wake-slot-contract-smoke.sh`
-- **Assertions digest:** `sha256:60670e3c5659284666d932972e951a3ae3980605d03d51b3b20ccd3923fe922e`
-- **Oracle proof:** At `8aa16f45` Check 1 exits 1. First failure, `offer_works: 0 offers, not one`. `codex`, `both_identities`, `once_per_run` and `lapsed_owner` fail because nothing is offered. `quiet` and `unreadable` hold where nothing may be offered and pass on the base. All seven cases pass on a disposable stand-in built on card 476's. Mutants: pending.
+- **Assertions digest:** `sha256:cbfc7cf9e4e1cc771029055ce1e98b1f269881a000f5df31f94ee97909335449`
+- **Oracle proof:** At `8aa16f45` Check 1 exits 1. First failure, `offer_works: 0 offers, not one`. Every other case but `quiet` fails because nothing is offered; `unreadable` does so at its last step, where another slot's broken record must not stop the offer. `quiet` holds where nothing may be offered and passes on the base. All nine cases pass on a disposable stand-in built on card 476's. Twenty single changes to it each turned their named case red. Author scratch, not committed: `grp1.log`.
 - **Residual risk:** A chat can ignore the line, and its run's wakes then go to the repository's owner as today. `queue-card` through the controller makes no offer.
-- **Preparation receipt:** Harness card. Cards 368, 379 and 387 read: none of them registers or tells the queueing chat. Base red and stand-in green recorded. Regression rehearsal: pending. Usage recorded by the parent.
+- **Preparation receipt:** Harness card. Cards 368, 379 and 387 read: none of them registers or tells the queueing chat. Base red and stand-in green recorded. Checks 3 to 7, `scripts/worktree-readiness-contract-smoke.sh` and `scripts/serial-claims-contract-smoke.sh` exit 0 on a stand-in for this card and 476 together. Two other smokes queue on a host with wake-ups enabled, `scripts/action-wake-policy-contract-smoke.sh` and `scripts/operator-hold-is-announced-contract-smoke.sh`; neither reads what `add-stage.sh` prints. The rest that call it have no wake-up state, so they get no offer, and are left out. Usage recorded by the parent.
 
 ## Out of scope
 

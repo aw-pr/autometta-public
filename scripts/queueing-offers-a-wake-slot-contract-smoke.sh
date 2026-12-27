@@ -63,19 +63,18 @@ class Subscriber:
                 version=1, enabled=enabled, attempts=[], seen_actions={}, decisions={},
                 owners={str(self.repo) + suffix: value for suffix, value in dict(owners).items()})))
 
-    def add(self, stage="01-first", *before):
+    def add(self, stage="01-first", *before, given=None):
         """The offers printed. Queueing succeeds and leaves the wake-up state alone in every case."""
         card = self.repo / f"stage-cards/{stage}.md"
         card.write_text(CARD)
-        was = self.wake.read_bytes() if self.wake.exists() else None
-        done = subprocess.run([str(root / "scripts/add-stage.sh"), *before, str(self.repo), str(card)], env=self.env,
-                              cwd=self.repo, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-        lines = done.stderr.splitlines()
+        was = self.wake.read_bytes() if self.wake.is_file() else None
+        done = subprocess.run([str(root / "scripts/add-stage.sh"), *before, given or str(self.repo), str(card)], env=self.env,
+                              cwd=self.repo.parent, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        lines = self.lines = done.stderr.replace(str(self.repo), "REPO").replace(str(self.home), "HOME").splitlines()
         require(done.returncode == 0 and f"added: {stage}" in lines, f"not queued, exit {done.returncode}: {lines[-1:]}")
-        require("Traceback" not in done.stderr, "a traceback was printed")
         require(OFFER not in done.stdout, "the offer is on stdout")
-        require((self.wake.read_bytes() if self.wake.exists() else None) == was, "add-stage changed the wake-up state")
-        return [line[line.index(OFFER):] for line in lines if OFFER in line]
+        require((self.wake.read_bytes() if self.wake.is_file() else None) == was, "add-stage changed the wake-up state")
+        return [line[line.index(OFFER):] for line in done.stderr.splitlines() if OFFER in line]
 
     def run_id(self):
         return json.loads(subprocess.check_output(["yq", "-o=json", ".stages[-1].run_id", str(self.yaml)], env=self.env))
@@ -112,6 +111,25 @@ def case_both_identities(work):
     require(offers == [s.command("claude", "chat-a"), s.command("codex", "thread-b")], f"the offers are {offers}")
 
 
+def case_one_identity_registered(work):
+    for index, (holder, left) in enumerate(((("claude", "chat-a"), ("codex", "thread-b")), (("codex", "thread-b"), ("claude", "chat-a")))):
+        s = Subscriber(work / str(index), {**CLAUDE, **CODEX}, owners={"": owner(*holder)})
+        offers = [shlex.split(line) for line in s.add()]
+        require(offers == [s.command(*left)], f"{holder[0]} holds the repo's slot, and the offers are {offers}")
+
+
+def case_path_given(work):
+    """The slot is keyed by the resolved path, however the repository was named."""
+    s = Subscriber(work / "relative", CLAUDE)
+    offers = [shlex.split(line) for line in s.add(given=s.repo.name)]
+    require(offers == [s.command("claude", "chat-a")], f"a relative path: the offers are {offers}")
+    s = Subscriber(work / "link", CLAUDE, owners={"": owner("claude", "chat-a")})
+    link = work / "link/alias"
+    link.symlink_to(s.repo)
+    offers = s.add(given=str(link))
+    require(offers == [], f"a symlink to a repository this chat owns: {offers}")
+
+
 def case_once_per_run(work):
     s = Subscriber(work, CLAUDE)
     require(len(s.add()) == 1, "the card that starts the run has no offer")
@@ -143,10 +161,29 @@ def case_quiet(work):
 
 
 def case_unreadable(work):
+    """Nothing is printed beyond what a host without wake-ups prints."""
+    plain = Subscriber(work / "plain", CLAUDE, enabled=None)
+    plain.add()
+    require("added: 01-first" in plain.lines, "fixture: the control printed nothing to compare")
+
+    def silent(label, s):
+        require(s.add() == [], f"{label}: an offer is made from state nobody can read")
+        require(s.lines == plain.lines, f"{label}: stderr is {s.lines}, not {plain.lines}")
+
     for index, text in enumerate(("{", "[]", '{"version": 1, "enabled": true, "owners": []}')):
         s = Subscriber(work / str(index), CLAUDE)
         s.wake.write_text(text)
-        require(s.add() == [], f"{text}: an offer is made from state nobody can read")
+        silent(text, s)
+    s = Subscriber(work / "directory", CLAUDE, enabled=None)
+    s.wake.mkdir()
+    silent("a directory in place of the file", s)
+    bare = owner("claude", "chat-a")
+    del bare["expires_at"]
+    for label, broken in (("no expires_at", bare), ("expires_at is text", owner("claude", "chat-a", expires_at="soon")),
+                          ("the record is not an object", "chat-a")):
+        silent(f"the repo's slot: {label}", Subscriber(work / label.replace(" ", "-"), CLAUDE, owners={"": broken}))
+    s = Subscriber(work / "elsewhere", CLAUDE, owners={"-other": "broken", "#run-1": bare})
+    require(len(s.add()) == 1, "a broken record of another slot stopped the offer")
 
 
 cases = {name[5:]: run for name, run in list(globals().items()) if name.startswith("case_")}
