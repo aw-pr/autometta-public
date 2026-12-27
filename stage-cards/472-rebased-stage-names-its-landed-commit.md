@@ -120,10 +120,10 @@ This list is the whole of the criteria. Put anything further in `additional_find
 
 - **Test file:** `scripts/rebased-stage-names-its-landed-commit-contract-smoke.sh`
 - **Assertions digest:** `sha256:3c24ec727db545cb873ff090073d30140ec1f556e5a4ca57cb4c665a39c78781`
-- **Oracle proof:** Red on `8aa16f45`: `rebased`, `awaiting` and `interrupted` each exit 1 because `commit` is the head from before the rebase, `no-order-link` because the fallback reads a head's changes from `commit`, and `owners` because card 437's test still has the old digest. `not-rebased` is a control and passes there. A minimal stand-in passes all six cases and the amended `scripts/reassessment-landing-smoke.sh` on the host. The logs are author scratch, not committed: `t472.log`.
+- **Oracle proof:** Red on `8aa16f45`: `rebased`, `awaiting` and `interrupted` each exit 1 because `commit` is the head from before the rebase, `no-order-link` because the fallback reads a head's changes from `commit`, and `owners` because card 437's test still has the old digest. `not-rebased` is a control and passes there. A minimal stand-in passes all six cases and the amended `scripts/reassessment-landing-smoke.sh` on the host. Eight mutants, among them one that overwrites the earlier head on the retry and one that measures an unlinked pair from `commit`, each turn their case red. With the stand-in every Check passes, and so does `bites` of card 437's test. The logs are author scratch, not committed: `mut472.log`, `reg472.log`.
 - **Residual risk:** `interrupted` runs the `rebase` fault of `scripts/reassessment-landing-smoke.sh` in a copy and fails as `setup` if a later card rewrites its loop. `owners` pins the digest after, so a later authorised amendment of card 437's block turns it red. An `awaiting` record from before ticks recorded `rebased_tip` keeps the earlier head in `commit` when `merge-awaiting` closes it.
 - **Neighbours left out:** The other smokes strict lint names share only a file with this change, and do not read a stage's `commit` after a rebase. They stay out to keep a run of the Checks short.
-- **Preparation receipt:** Harness card. Seats, every reader of `commit`, digest pins, base red and stand-in done. Mutants and the regression rehearsal are pending. Usage recorded by the parent.
+- **Preparation receipt:** Harness card. Seats, every reader of `commit`, digest pins, base red, stand-in, mutants and regression rehearsal done. Usage recorded by the parent.
 
 ## Out of scope
 
