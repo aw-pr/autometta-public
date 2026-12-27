@@ -51,6 +51,16 @@ This is the only time you may ask anything. Do all of it in one go.
 
    Use one prompt. Show the default, the value in force and its source for
    each question.
+   - Check `python3 scripts/quota-window.py claude`. On a known, fresh,
+     non-empty reading, ask the next two questions and apply Session holds
+     only if it lists a `5-hour` window (including labels starting `5-hour (`).
+     If the reading is unknown, stale or empty, keep both questions and holds.
+     With no 5-hour window, skip the ceiling and carry-over questions, leave
+     the reserve unchanged and say so in the start report.
+   - With no 5-hour window and `claude_window: 5-hour` under a hold reserve,
+     say in the start prompt that the Claude reserve holds nothing. Never
+     report that ceiling as in force. While the operator is present, offer
+     to empty the field, a host-wide change that covers all Claude windows.
    - **Claude session ceiling:** default 90% used. In force:
      `100 - window_reserve.percent`, or `overnight.percent` inside a declared
      overnight window.
@@ -94,6 +104,7 @@ This is the only time you may ask anything. Do all of it in one go.
    --cap N --hours H --repo <repo> --reason "yolo <date>"` for a token cap.
    Use `autometta caps <repo> --ticks N --failures N` to set the tick and
    consecutive failure caps while the operator is present.
+   With no 5-hour window, never set `claude_window: 5-hour`.
    Carry-over works only if the reserve holds: `action: hold`, and
    `claude_window: 5-hour` so a weekly window is not what stops the queue.
    For a no, record `operator_hold` before and after running
@@ -169,6 +180,11 @@ This is the only time you may ask anything. Do all of it in one go.
    woken, what you will do alone and what you will park.
 
 ## Run yolo, I'm off
+
+Apply the reading check in step 2 first. With no 5-hour window, do not arm
+`--on-next-pause` and skip the carry-over default below. In that case, if
+`claude_window: 5-hour` is set, change nothing and report that the Claude
+reserve holds nothing.
 
 If the operator asks you to attend and leaves without answering the start
 questions, use every value already in force. State those values in the run
@@ -441,6 +457,15 @@ Log the stage, diagnosis, queue evidence and confirmed hold. Leave the hold
 for the operator and give `autometta release <repo>` at hand-back.
 
 ## Session holds
+
+On a known, fresh, non-empty reading, the session rules apply only with a
+5-hour window. Keep them if the reading is unknown, stale or empty.
+A weekly or model-scoped limit still ends the run when its reset is days away.
+Whether or not there is a session window, end the run if a stale or unknown
+reading still prevents dispatch after 30 minutes without a start.
+
+If a 5-hour window appears after the operator has left, follow “Run yolo, I'm off”.
+Keep the ceiling in force, set carry-over to no, arm `--on-next-pause` and log it.
 
 Under a hold reserve the tick refuses new work that names
 a Claude worker or verifier once the session window reaches the ceiling.
