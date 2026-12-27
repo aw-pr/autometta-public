@@ -104,7 +104,7 @@ The worker and the verifier each run every Check from the checkout root. Each ex
 ## Contract test
 
 - **Test file:** `scripts/server-start-and-remotes-contract-smoke.sh`
-- **Assertions digest:** `sha256:16acb5f1021cfe9ff96e9643171767faf324350d23cf2f8ff43c8c9e99f3331f`
+- **Assertions digest:** `sha256:5da1ef7db7753974e5f323dc125893ce3c7add08e24f4068be2cdd3ede251369`
 - **Oracle proof:** Red was proved at `8aa16f45`: Check 1 exits 1. First failure, `seat_gap: sandbox-check-1: expected GAP, got {'check': 'sandbox-check-1', 'status': 'PASS', 'reason': 'expected red, exit 1'}`. `host`, `remotes`, `nothing_leaves` and `docs` are red too. `other_reds` and `no_remotes` are controls and pass (Check 2). All seven pass on a disposable stand-in. The altered stand-ins are pending. The `reported` fixture is the end of emergence-lab card 226's receipt, and the timeout is promo-flow card 130's. The logs and the stand-in are author scratch, not committed.
 - **Regression list:** Pending: the other Checks on the stand-in.
 - **Residual risk:** Only Playwright's own messages are read, and only in the last 1,000 bytes that card-test keeps. A message that later output pushes out of those bytes is not seen, and the row is then judged by its exit code. So is a test that starts a server by other means. A test that reads a push URL sees the refusing one. A remote URL that holds a password reaches the disposable clone, as it does a run worktree.

@@ -161,15 +161,17 @@ def case_host():
 def case_other_reds():
     """Any other output keeps its row, and so does a green Check or a criterion command."""
     for name, text in [("plain", ASSERTION), ("quoted", f"AssertionError: expected '{TIMED_OUT}' to be shown"),
+                       ("prefixed", f"Received: {TIMED_OUT}"),
                        ("passing_log", "[WebServer] ready\nError: config.webServer is documented here"), ("green", ASSERTION)]:
         says(name, ASSERTION, text)
     says("green", NO_START, NO_START)
-    code, rows, _ = card_test("- red: bash plain.sh", "- red: bash quoted.sh", "- red: bash passing_log.sh", "- green: bash green.sh")
-    for number in (1, 2, 3):
+    code, rows, _ = card_test("- red: bash plain.sh", "- red: bash quoted.sh", "- red: bash passing_log.sh",
+                           "- red: bash prefixed.sh", "- green: bash green.sh")
+    for number in (1, 2, 3, 4):
         for prefix in ("check-", "sandbox-check-"):
             row(rows, f"{prefix}{number}", "PASS", "expected red, exit 1")
-    row(rows, "check-4", "FAIL", "expected green, exit 1")
-    row(rows, "sandbox-check-4", "FAIL", "expected green, exit 1")
+    row(rows, "check-5", "FAIL", "expected green, exit 1")
+    row(rows, "sandbox-check-5", "FAIL", "expected green, exit 1")
     expect(code == 1, f"a failed green Check exits {code}")
     says("criterion", NO_START, NO_START)
     Path("repo/noisy.sh").write_text(f"echo '{NO_START}'\n")
