@@ -105,7 +105,7 @@ The named cases are the whole of criteria 1 to 3. Put anything further in `addit
 - **Preparation allowance:** Measured separately by the parent.
 - **Worker wall-clock:** 25 minutes
 - **Verifier wall-clock:** 25 minutes
-- **Spend basis:** 1.5M cache-inclusive tokens per worker/verifier pair, for one function and four Checks. Card 382, three small fixes in the same family of reports, landed on its first attempt for 1.26M. Initial attempt plus at most nine diagnosed repairs within existing caps.
+- **Spend basis:** 1.5M cache-inclusive tokens per worker/verifier pair, for one function and four Checks. 382-cost-reports-do-not-miscount, three small fixes to the same reports, landed on its first attempt for 1.26M tokens. Initial attempt plus at most nine diagnosed repairs within existing caps.
 
 ## Dispatch envelope
 
