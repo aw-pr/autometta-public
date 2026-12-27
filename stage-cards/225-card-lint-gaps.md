@@ -185,3 +185,7 @@ Worker writes `state/envelopes/225-card-lint-gaps.json`. Verifier writes `state/
 ## Family-specific notes
 
 The Sol worker uses Codex workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`); the Claude verifier runs through `claude -p` outside the worker sandbox, and judges with the same offline commands. The frozen test runs offline without a GUI: temporary directories and fixture Git repositories only. It needs `yq` and `jq` on the path for `add-stage.sh`, as the existing queue smokes do.
+
+## Retired contract test, 24 December 2026
+
+Card 461 deleted `scripts/card-check-contract-smoke.sh` (Check 3 here) and `scripts/shared-preflight-contract-smoke.sh`. Criterion 2 names both. Both were red when this card landed, and the cards that own them never landed.

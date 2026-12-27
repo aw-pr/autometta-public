@@ -21,7 +21,7 @@ another model-driven controller loop.
 - `state/logs/<stage-id>-worker.log`: worker process log.
 - `state/logs/<stage-id>-verifier.log`: verifier process log.
 - `state/logs/<stage-id>-fixer.log` records the current fixer dispatch. Collection copies it to `state/uat/<stage-id>/fix/<round>/fixer.log`.
-- `state/fixers/<stage-id>.json` records the fixer's result. The registry role is `fixer` and the lifecycle notices are `fixer_started` and `fixer_finished`.
+- `state/fixers/<stage-id>.json` records the fixer's result. The registry role is `fixer` and the lifecycle notices are `fixer_started`, `fixer_finished` (the fixer's claim) and `fixer_collected` (the collection outcome, refusal reason and round directory). A refused regular, non-symlink envelope is copied to `state/uat/<stage-id>/fix/<round>/rejected-envelope.json`.
 - `state/verifiers/<stage-id>.json`: structured verifier result.
 - `state/uat/<stage-id>/attempts.jsonl` records the ordered events for a stage across requeues.
 - `state/active-agents/<pid>.json`: per-agent liveness registry, one file
@@ -74,10 +74,14 @@ To summarise a run at its finish or halt boundary, `scripts/run-summary.sh REPO 
 ### First-attempt history
 
 `scripts/first-attempt-history.sh <repo>` and `autometta first-attempts <repo>`
-list landed stages and the first-attempt clean rate. A stage is clean only when
-its history has no failed WIP attempt, no `## Re-brief` section in its card and
-no phat-controller re-brief commit. The command reads git history and cards
-only, so its rate also covers eras before `state/cost-log.jsonl`.
+list landed stages and the first-attempt clean rate. A stage is clean when
+it has no further worker attempts, fixer rounds, referee changes, card
+re-briefs or controller re-brief commits. The landing's token trailer, card
+and ancestral commits supply these counts where a trailer exists, with a
+separate rate for older landings judged from local WIP history, re-brief
+commits and the current card. Verifier and referee dispatch counts from the
+attempt ledgers are labelled as checkout-local information independent of
+the clean rate.
 
 ### Stage attempt ledger
 
@@ -91,10 +95,11 @@ zero. Fixer rounds have their own count.
 | --- | --- |
 | `worker_started` | `register-agent.sh` after worker registration. Keyed by PID and registry start time. |
 | `verifier_started` | `register-agent.sh` after each verifier registration, including the panel parent and each member. Keyed by PID and registry start time. |
+| `verifier_exited` | The macOS exit observer when a single verifier ends without a report. Keyed by PID and registry start time, with `pid`, `identity` and `started_at` from the registration. `exit_status` holds the dispatch process's exit code and `signal` holds the terminating signal. Both are null when the end was seen without a status, and only one can be set. If no observer ran, there is no event. The tick reports the exit status, signal or `exit not observed` before re-dispatching, even if the observer has yet to append the event. |
 | `verdict` | `tick.sh` when it consumes the verifier artefact. Keyed by the report's SHA-256. |
 | `requeued` | `requeue-stage.sh` after the state reset. Keyed by UTC time and script PID. |
 | `reassessed` | `phat-controller reassess` after arming the stage. Keyed by the decision file's SHA-256. |
-| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. `candidate` is null for a dispute, a blocked round or a round with no valid envelope. |
+| `fixer_round` | `phat-controller fix-collect` after accounting for spend and determining the outcome. Keyed by round number and fixer start time. `candidate` is null for a dispute, a blocked round or a round with no valid envelope. `reason` records the refusal reason if any and `envelope` the relative path of a retained rejected envelope, each null when absent. |
 | `landed` | `tick.sh` after the PASS commit is available, before integration. Keyed by commit SHA. |
 
 Readers skip lines that do not parse. Event summaries skip event types they
@@ -149,6 +154,37 @@ timezone, so its generation time and freshness clock can be compared directly.
 The aggregator still writes `generated_at` to `data.json` as a UTC ISO stamp;
 hover over the generation time in the header to see that full UTC value.
 
+### Dashboard spend
+
+The Spend summary follows the repo filter and uses ledger rows reaped today
+in UTC. Token volume and budget-window usage have their own totals.
+Amounts are in USD and provider billing records establish actual charges.
+
+- **API equivalent** adds each dispatch's standard API value including any
+  advisor once. Older rows can supply their primary equivalent as a fallback.
+- **Metered API est.** adds incremental estimates recorded for API routes.
+- **Subscription equivalent** shows standard API value for subscription routes.
+- **Cache reads saved**, **Cache writes** and **Batch saved** are separate
+  gross pricing measures across nonlocal rows.
+
+For these estimates, identical rows with a nonblank dispatch ID count once
+after day selection. Conflicting rows with the same ID are omitted and count
+as one partial dispatch. Rows without an ID are counted individually.
+A partial marker means some visible ledger coverage is incomplete, for
+example when pricing is missing or approximate, the route is unresolved or
+a required amount is absent. Free local rows with a recorded zero need no
+pricing breakdown. The summary adds available subtotals across visible repos.
+A measure with no applicable rows is zero, and an entirely unpriced measure
+is unknown. A subscriber state error makes its economics unavailable.
+Older snapshots without economics also make the summary partial.
+
+The per-role table shows the primary equivalent estimate excluding advisor
+cost. Provider-window quota readings appear separately as account capacity
+and have no part in the dollar estimates. See [the cost log](cost-log.md)
+for the ledger fields.
+
+### TUI run and history
+
 The TUI has run and history pages. On the run page the number row
 focuses a panel, matching the `[0]`-`[5]` labels the boxes carry (`[5]` is Status updates); on the
 history page, where no numbered panels are drawn, it switches page as the footer's tab
@@ -157,6 +193,10 @@ card detail pane, which carries the stage card under the metadata and scrolls
 with `j`/`k`; `o` pages that card read-only in a tmux window, and `O` opens it in
 the desktop's default viewer, which can usually write to it. The escalations
 panel title carries the pending count from `scripts/escalations.sh list`.
+When no run is current, Card detail pins the last failed, verifier-failed or
+stalled stage in the payload order of the greatest run ID, if any, ignoring
+stages with no run ID. This run and Escalations retain their current-run
+scope, and Card detail follows the run again when one becomes current.
 
 The pinned card shows `attempts_ledger.attempts` against
 `attempts_ledger.ceiling` (`?` if unknown) with up to the last twelve
@@ -177,6 +217,12 @@ and any fixer rounds from `current_run.run_totals`. In both totals, tokens
 are displayed in thousands. A `+` marks a lower bound for tokens when some
 dispatch usage was unread, or for cost when some rows could not be priced.
 A null cost is omitted.
+When none of a run's stages has a recorded cost row, the TUI omits its total
+and uses the same layout as a payload without run totals.
+
+A box with one content row keeps its first line and shows the number of hidden
+lines beside it, cutting the first line at its right-hand end if necessary to
+fit the whole count.
 
 The `[3] Agents` panel shows live agents followed by the queued next stages.
 Queued rows come from the aggregate payload's `queue` field and are display-only;
@@ -323,8 +369,10 @@ first when the width will not hold them all, never truncation by the
 terminal, never a fixed 40-column guess. The itemised failures list moved out
 of the live pane entirely: `scripts/failures-history.sh <repo-path>`
 (`autometta failures <repo-path>`) prints every terminal-status stage and
-every non-pass dispatch on demand, reading the same one aggregated JSON so it
-never disagrees with the ticker's SPEND AND LOSS totals.
+dispatch loss on demand, using the same aggregated JSON as the ticker's
+SPEND AND LOSS totals. It also reads the repo's cost log and attempt ledgers
+to report recovered failures, their causes and extra tokens from this
+checkout's records. The recovered spend has its own total.
 
 `scripts/agent-ticker.sh` and `scripts/status-ticker.sh` (the ALERTS / SPEND /
 ACTIVE / LIVE / RECENT / SCHEDULED ticker and the status-plus-COMPLETED pane
@@ -375,7 +423,9 @@ subject; the other rows are the fleet view's business) and TOTALS narrows to
 that repo's own figures. The itemised failures list and the per-role spend
 breakdown moved to `scripts/failures-history.sh --fleet`
 (`autometta failures --fleet`), the fleet-wide sibling of the per-repo command
-card 63 shipped.
+card 63 shipped. The fleet report also reads each enabled repo's cost log
+and attempt ledgers to list stages that landed after failures, with causes
+and extra spend drawn from those checkouts' records.
 
 A separate tmux background job runs the existing dashboard aggregator every
 `AUTOMETTA_FLEET_REFRESH_INTERVAL` seconds (default 120), feeding the

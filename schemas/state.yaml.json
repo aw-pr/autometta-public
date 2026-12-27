@@ -225,6 +225,10 @@
             "pattern": "^[0-9a-f]{7,40}$",
             "description": "Git commit SHA of the stage's atomic commit. Null until step 7 of the dispatch contract executes."
           },
+          "failure_counted": {
+            "type": "boolean",
+            "description": "Marks a stage counted in the current run of consecutive failures; stale marks are cleared on the first subsequent counted failure after a reset."
+          },
           "reassessment": {
             "type": "object",
             "required": ["candidate", "archive", "card_sha256", "handoff_sha256", "implementation_attempt", "verifier_floor"],
@@ -274,6 +278,11 @@
             }
           },
           "referee_tokens": {"type": "integer", "minimum": 0},
+          "referee_exit": {
+            "type": "object", "additionalProperties": false,
+            "required": ["round", "reason"],
+            "properties": {"round": {"type": "integer", "minimum": 1}, "reason": {"type": "string"}}
+          },
           "fixer_step_up": {
             "type": "object", "additionalProperties": false, "required": ["from", "to", "round"],
             "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "round": {"type": "integer", "minimum": 1}}
@@ -291,7 +300,7 @@
               "decided_at": {"type": "string"},
               "rule": {
                 "enum": ["unclassified", "malformed-verdict", "card-missing", "settings-invalid",
-                         "ceiling-zero", "referee-declined"]
+                         "ceiling-zero", "referee-declined", "card-conflict"]
               },
               "detail": {"type": "string", "maxLength": 240},
               "unclassified": {"type": "array", "items": {"type": "string"}}
@@ -308,8 +317,19 @@
               "allowance_tokens": {"type": "integer", "minimum": 0},
               "spend_tokens": {"type": "integer", "minimum": 0},
               "reason": {
-                "enum": [null, "passed", "rounds-spent", "allowance", "no-progress", "class", "dispute",
-                         "blocked", "no-envelope", "fix-refused", "fixer-timeout"]
+                "enum": [null, "passed", "rounds-spent", "allowance", "forecast", "no-progress", "class", "dispute",
+                         "blocked", "no-envelope", "fix-refused", "repeated-refusals", "fixer-timeout", "environment-reverify"]
+              },
+              "forecast": {
+                "type": "object",
+                "required": ["remaining_tokens", "projected_tokens", "fixer_tokens", "verifier_tokens"],
+                "additionalProperties": false,
+                "properties": {
+                  "remaining_tokens": {"type": "integer"},
+                  "projected_tokens": {"type": "integer"},
+                  "fixer_tokens": {"type": "integer"},
+                  "verifier_tokens": {"type": "integer"}
+                }
               },
               "cost_offset": {"type": "integer", "minimum": 0},
               "failure_streaks": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
@@ -323,7 +343,18 @@
                 }
               },
               "referee_next": {"enum": ["reassess", "fix"]},
+              "refusal": {"type": "string", "minLength": 1, "maxLength": 512, "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"},
+              "reassessment_refused": {
+                "type": "object",
+                "required": ["decision", "reason"],
+                "additionalProperties": false,
+                "properties": {
+                  "decision": {"type": "string", "pattern": "^state/uat/[0-9]{2,}[a-z]*-[a-z0-9-]+/referee/[1-9][0-9]*/decision\\.json$"},
+                  "reason": {"type": "string", "minLength": 1, "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"}
+                }
+              },
               "fixer_timed_out": {"type": "boolean"},
+              "refused_round": {"type": "integer", "minimum": 1},
               "collection": {
                 "type": "object",
                 "required": ["outcome", "candidate", "timed_out"],
@@ -331,7 +362,9 @@
                 "properties": {
                   "outcome": {"enum": ["fixed", "refused", "dispute", "blocked", "none"]},
                   "candidate": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$"},
-                  "timed_out": {"type": "boolean"}
+                  "timed_out": {"type": "boolean"},
+                  "reason": {"type": ["string", "null"]},
+                  "envelope": {"type": ["string", "null"]}
                 }
               }
             }
@@ -413,7 +446,8 @@
               "dispatch": {"type": "string", "description": "verifier_attempts and verifier_started_at at observation, as attempts:started_at."},
               "artefact": {"type": "string", "description": "Repo-relative verifier artefact path that was observed."},
               "reported_at": {"type": ["string", "null"], "description": "The report's ran_at at observation, null when absent."},
-              "sha256": {"type": "string", "description": "SHA-256 of the report bytes observed. A report whose bytes differ is a different report and never inherits this stamp."}
+              "sha256": {"type": "string", "description": "SHA-256 of the report bytes observed. A report whose bytes differ is a different report and never inherits this stamp."},
+              "card_conflict": {"type": "string", "description": "Admission detail for a card conflict established by the tick's pre-dispatch contract check."}
             }
           },
           "notes": {
@@ -423,13 +457,13 @@
           "integration": {
             "type": ["object", "null"],
             "additionalProperties": false,
-            "description": "What happened to this stage's run branch on PASS, written by tick.sh and read by scripts/status.sh and scripts/reap-worktrees.sh. Absent for a stage that has not passed, or one dispatched before worktree-per-run landed.",
+            "description": "What happened to this stage's run branch on PASS or on a FAIL the operator accepted, written by tick.sh or phat-controller.sh and read by scripts/status.sh and scripts/reap-worktrees.sh. Absent when neither has occurred, or for a stage dispatched before worktree-per-run landed.",
             "required": ["state"],
             "properties": {
               "state": {
                 "type": "string",
                 "enum": ["merged", "awaiting"],
-                "description": "merged: the run branch was fast-forwarded into base_branch and the worktree removed, nothing outstanding. awaiting: base_branch had moved since dispatch, so the commit sits on the run branch only and a person has to merge it. reap-worktrees.sh will not remove a worktree while this reads awaiting, and closes the record out to merged once the run branch is contained in base."
+                "description": "merged: the candidate was integrated into base_branch by fast-forward or merge; a FAIL the operator accepted always lands as a merge commit. Cleanup of the run worktree and branch may still be outstanding. awaiting: base_branch had moved since dispatch, so the commit sits on the run branch only and a person has to merge it. reap-worktrees.sh will not remove a worktree while this reads awaiting, and closes the record out to merged once the run branch is contained in base."
               },
               "base_branch": {
                 "type": ["string", "null"],
@@ -466,6 +500,17 @@
                 "type": ["string", "null"],
                 "format": "date-time",
                 "description": "ISO 8601 timestamp the orchestrator hand-integrated the run branch (for example after a manual rebase). Not written by tick.sh; present only where a human recorded the intervention."
+              },
+              "operator_accepted": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["waived_criteria", "note", "accepted_at"],
+                "description": "Operator waiver of the criteria left open by the bound FAIL report.",
+                "properties": {
+                  "waived_criteria": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+                  "note": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                  "accepted_at": {"type": "string", "format": "date-time"}
+                }
               },
               "note": {
                 "type": "string",

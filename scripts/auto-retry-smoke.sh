@@ -169,7 +169,7 @@ retry "$l"
 [[ "$(yq -r '.stages[] | select(.id == "08-done") | .status' "$l/state/state.yaml")" == "completed" ]] \
   || fail "(l) the retry touched another stage"
 
-"$script_dir/requeue-stage.sh" "$a" "$stage" >/dev/null 2>&1 || fail "(m) an operator requeue of the retried stage failed"
+"$script_dir/requeue-stage.sh" --discard "$a" "$stage" >/dev/null 2>&1 || fail "(m) an operator requeue of the retried stage failed"
 [[ "$(field "$a" auto_retries)" == "" || "$(field "$a" auto_retries)" == "0" ]] \
   || fail "(m) an operator requeue did not reset auto_retries"
 

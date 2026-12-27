@@ -33,6 +33,7 @@ source "$script_dir/quota-window.sh"
 # was spawned and no stage state was written. A tick never sees 4 (it applies the
 # gate itself and marks its spawns AUTOMETTA_RESERVE_GATED=1); a manual
 # orchestrator does, and may override with AUTOMETTA_IGNORE_RESERVE=1.
+# Exit 5 means a resume's launch signature changed after tick's preflight.
 
 log_msg() {
   printf '%s\n' "$1" >&2
@@ -196,14 +197,48 @@ notice_changed_card() {
     "$current_card" "$stage_id" "$run_id" "$summary" "$card_path" 2>/dev/null || true
 }
 
+claude_launch_argv() {
+  CLAUDE_LAUNCH_ARGV=(--model "$(claude_model_for_identity "$1")"
+    ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"}
+    ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"}
+    --dangerously-skip-permissions --output-format stream-json --verbose)
+}
+
+# Compare the actual argv as well as the MCP file it names. The auth route
+# is resolved separately and does not form part of the session's launch flags.
+claude_launch_signature() {
+  local card_path="$1" work_dir="$2"
+  python3 - "$card_path" "$work_dir" "${CLAUDE_LAUNCH_ARGV[@]}" -p <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+card, work, *flags = sys.argv[1:]
+mcp = Path(work) / flags[flags.index("--mcp-config") + 1]
+try:
+    card_sha = hashlib.sha256(Path(card).read_bytes()).hexdigest()
+    mcp_sha = hashlib.sha256(mcp.read_bytes()).hexdigest()
+except OSError:
+    sys.exit(1)
+flags_sha = hashlib.sha256(json.dumps([flags, mcp_sha]).encode()).hexdigest()
+print(json.dumps({"card_sha256": card_sha, "flags_sha256": flags_sha}))
+PY
+}
+
 main() {
-  local role=worker auth_role=worker
+  local role=worker auth_role=worker resume_session="" signature_only=false
+  case "${1:-}" in
+    --resume-signature) signature_only=true; shift ;;
+    --resume-session) resume_session="${2:?session ID required}"; shift 2 ;;
+  esac
   if [[ "${1:-}" == --role && ( "${2:-}" == fixer || "${2:-}" == referee ) ]]; then
     role="$2"
     shift 2
   fi
+  [[ -z "$resume_session" || "$role" == worker ]] || return 1
   if [[ $# -lt 2 || $# -gt 3 ]]; then
-    log_msg "usage: $0 [--role fixer|referee] <stage-card-path> <repo-root> [work-dir]"
+    log_msg "usage: $0 [--role fixer|referee | --resume-session ID | --resume-signature] <stage-card-path> <repo-root> [work-dir]"
     exit 1
   fi
 
@@ -216,6 +251,18 @@ main() {
   local work_dir="${3:-$repo_root}"
   local state_path="$repo_root/state/state.yaml"
   local logs_dir="$repo_root/state/logs"
+
+  if [[ "$signature_only" == true ]]; then
+    [[ "$role" == worker ]] || return 1
+    local identity
+    identity="$(extract_worker_identity "$card_path")"
+    [[ "$(worker_family "$identity")" == claude ]] || return 1
+    effort_argv_for_family claude "$(extract_worker_effort "$card_path")"
+    claude_mcp_config_argv_for_repo "$repo_root" "$(extract_requires_gui "$card_path")"
+    claude_launch_argv "$identity"
+    claude_launch_signature "$card_path" "$work_dir"
+    return
+  fi
 
   mkdir -p "$logs_dir"
 
@@ -290,6 +337,30 @@ main() {
     codex_state_argv_for_repo "$repo_root"
   fi
   claude_mcp_config_argv_for_repo "$repo_root" "$requires_gui"
+  local session_record="$repo_root/state/worker-sessions/$stage_id.json"
+  local launch_signature="" session_id
+  local -a session_argv=()
+  if [[ "$family" == claude ]]; then
+    claude_launch_argv "$worker_identity"
+    if [[ "$role" == worker ]]; then
+      launch_signature="$(claude_launch_signature "$card_path" "$work_dir")" || launch_signature=""
+      if [[ -n "$resume_session" ]]; then
+        # A change after tick's preflight must not open an old session with
+        # different flags. Exit 5 asks tick to start afresh on its next fire.
+        if [[ -z "$launch_signature" ]] || ! jq -e --arg session "$resume_session" --argjson sig "$launch_signature" '
+          .session_id == $session and .card_sha256 == $sig.card_sha256 and .flags_sha256 == $sig.flags_sha256
+        ' "$session_record" >/dev/null 2>&1; then
+          return 5
+        fi
+        session_argv=(--resume "$resume_session")
+      else
+        session_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+        session_argv=(--session-id "$session_id")
+      fi
+    fi
+  elif [[ -n "$resume_session" ]]; then
+    return 5
+  fi
   # Codex registers apply_patch from per-model metadata fetched from OpenAI's
   # model catalogue. A local Ollama model is not in that catalogue, so it falls
   # back to metadata carrying no apply_patch_tool_type and the tool is never
@@ -305,10 +376,14 @@ main() {
       worker_family_notes="${worker_family_notes} The apply_patch tool is NOT registered on this local route. Do not call it; every call fails with \"unsupported call: apply_patch\". Create and edit files with shell commands through exec_command instead, for example a python3 heredoc, or a shell heredoc that writes the file. Read each file back after writing it to confirm the change landed."
     fi
   fi
-  prompt="$(render_prompt "$work_dir" "$card_path" "$worker_identity" "$stage_id" "$(basename "$repo_root")" "$worker_family_notes")"
   local lessons=""
-  if [[ "$role" == worker ]] && lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role worker 2>/dev/null)"; then
-    prompt+="$lessons"
+  if [[ -n "$resume_session" ]]; then
+    prompt="A usage limit stopped you. Carry on with the stage card at $card_path in the same worktree at $work_dir. Ignored files that are not deliverables may be gone, and nothing you left running survived. When finished, write your dispatch envelope to state/envelopes/$stage_id.json."
+  else
+    prompt="$(render_prompt "$work_dir" "$card_path" "$worker_identity" "$stage_id" "$(basename "$repo_root")" "$worker_family_notes")"
+    if [[ "$role" == worker ]] && lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role worker 2>/dev/null)"; then
+      prompt+="$lessons"
+    fi
   fi
   log_path="$logs_dir/${stage_id}-${role}.log"
 
@@ -362,6 +437,22 @@ main() {
     fi
   fi
 
+  if [[ "$role" == worker ]]; then
+    if [[ "$family" != claude || -z "$launch_signature" ]]; then
+      rm -f "$session_record"
+    else
+      mkdir -p "$(dirname "$session_record")"
+      local record_tmp
+      record_tmp="$(mktemp "$session_record.XXXXXX")"
+      if [[ -n "$resume_session" ]]; then
+        jq '.resuming = true' "$session_record" >"$record_tmp"
+      else
+        jq --arg id "$session_id" '. + {session_id:$id, resuming:false}' <<<"$launch_signature" >"$record_tmp"
+      fi
+      mv -f "$record_tmp" "$session_record"
+    fi
+  fi
+
   local cloud_model="$AUTOMETTA_MODEL_CODEX"
   if [[ "$family" == "codex" ]]; then
     cloud_model="$(codex_cloud_model_for_identity "$worker_identity")"
@@ -399,12 +490,13 @@ main() {
       fi
       ;;
     claude)
+      claude_role_settings
       # Stream JSON + claude-token-log.sh forward progress and restore the
       # "Total tokens:" line budget_parse_tokens_from_log needs. stderr goes
       # straight to the log so errors are never filtered.
       # Redirect the wrapper so it cannot hold open the caller's PID pipe.
       # shellcheck disable=SC2086
-      ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} claude --model "$(claude_model_for_identity "$worker_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" | "$script_dir/claude-token-log.sh" ) </dev/null >"$log_path" 2>&1 &
+      ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") "${AUTOMETTA_CLAUDE_SETTINGS_ARGV[@]}" ${receipt_env[@]+"${receipt_env[@]}"} -- ${receipt_handover[@]+"${receipt_handover[@]}"} claude "${CLAUDE_LAUNCH_ARGV[@]}" ${session_argv[@]+"${session_argv[@]}"} -p "$prompt" | "$script_dir/claude-token-log.sh" ) </dev/null >"$log_path" 2>&1 &
       ;;
     *)
       log_msg "unsupported $role family for identity: ${worker_identity}"

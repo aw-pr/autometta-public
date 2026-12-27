@@ -2,6 +2,7 @@
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -9,7 +10,8 @@ import sys
 import tempfile
 import time
 
-from reassessment import episode, receipt_path, require, stage_state
+from reassessment import (check_deadline, checked_evidence, contents, episode, receipt_path,
+                          require, sha, stage_state)
 
 
 LEASE_SECONDS = 30 * 60
@@ -115,6 +117,48 @@ def owner_check(claim, now):
         require(claim["session"] == session_key(), f"repair claimed by {claim['owner']}")
 
 
+def pending_file(repo):
+    return repo / "state/pending-reassessment.json"
+
+
+def pending_reassessment(repo, stage, mode, args):
+    card, envelope, source = map(Path, args)
+    path = pending_file(repo)
+    _, row = stage_state(repo, stage)
+    claim = current_claim(repo, row)
+    now = time.time()
+    if mode == "read-pending":
+        request = contents(source)
+        decision = request["decision"]
+        deadline = check_deadline(decision, waiting=True).timestamp()
+        require(request["stage"] == stage and request["deadline"] == deadline, "request stage or deadline changed")
+        require(claim and now < claim["expires_at"] and claim["session"] == request["session"],
+                "repair claim lost, expired or held by another session")
+    else:
+        require(claim, "a current repair claim is required")
+        owner_check(claim, now)
+        if path.exists():
+            other = contents(path)["stage"]
+            require(other == stage, f"reassessment already waiting for {other}")
+        decision = contents(source)
+        deadline = check_deadline(decision, waiting=True).timestamp()
+        if mode == "check-wait":
+            return
+
+    digests = dict(card=sha(card.read_bytes()), envelope=sha(envelope.read_bytes()),
+                   evidence=sha(checked_evidence(repo, stage, decision)))
+    if mode == "read-pending":
+        for name, digest in digests.items():
+            require(request["digests"][name] == digest, f"{name} changed while waiting")
+        print(json.dumps(decision))
+        return
+
+    claim["expires_at"] = max(claim["expires_at"], math.ceil(deadline))
+    save_claim(claim_file(repo, stage), claim)
+    save_claim(path, dict(stage=stage, session=claim["session"], deadline=deadline,
+                          decision=decision, digests=digests))
+
+
 def mutate(repo, stage, args, now):
     action, form, *labels = args
     require(action in ("claim", "takeover", "investigating", "fixing", "release"), "unknown repair action")
@@ -144,11 +188,14 @@ def mutate(repo, stage, args, now):
         require(claim, "no current claim; claim this episode first")
         owner_check(claim, now)
         if action == "release":
+            pending = pending_file(repo)
+            if pending.exists() and contents(pending)["stage"] == stage:
+                pending.unlink()
             path.unlink()
             print(f"Released repair claim · {claim['owner']}")
             return
         claim["phase"] = action
-    claim.update(updated_at=now, expires_at=now + LEASE_SECONDS)
+    claim.update(updated_at=now, expires_at=max(claim.get("expires_at", 0), now + LEASE_SECONDS))
     save_claim(path, claim)
     print(activity_text(current_view(repo, row, now), now))
 
@@ -220,6 +267,9 @@ def main():
             return
         if mode == "mutate":
             mutate(repo, stage, args, int(time.time()))
+            return
+        if mode in ("check-wait", "wait", "read-pending"):
+            pending_reassessment(repo, stage, mode, args)
             return
         if mode in ("require-owner", "extend-fixer"):
             _, row = stage_state(repo, stage)

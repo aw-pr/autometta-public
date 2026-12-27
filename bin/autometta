@@ -32,7 +32,10 @@ Usage:
   autometta card-test REPO CARD [--timeout SECS]
   autometta status
   autometta hold REPO [--at UTC | --on-next-pause]
+  autometta schedule REPO --at UTC [--reason TEXT]
   autometta release REPO
+  autometta caps REPO [--ticks N] [--failures N]
+    For hold, schedule, release and caps, REPO is a registry name or a repo path.
   autometta prep-start CARD [--source ROLE FAMILY FILE ...]
     Start passive preparation measurement. Repeat --source to record extra
     preparation or cold-read transcript paths (claude or codex).
@@ -47,7 +50,9 @@ Usage:
   autometta tick [--repair]
   autometta tick --reset-halt <repo-path>      # one enabled repo, keeps the spend latch
   autometta tick --reset-halt [--reset-tokens] # all enabled repos, optional token reset
-  autometta wake <enable|disable|status|acknowledge|renew> [options]  (enable accepts --lease-until UTC)
+  autometta wake <enable|disable|status|acknowledge|renew> [options]  (enable accepts --lease-until UTC and --run RUN_ID)
+  autometta wake release <claude|codex> --session ID
+  autometta wake limits [--set NAME=VALUE ...|--clear]
   autometta phat-controller <verb> [args]   # picture | preserve |
                                             # rebrief | propose-amendment |
                                             # requeue | repair-activity | recovery-plan | recovery-report | fix | fix-collect | referee | referee-flags | reassess | resume-to-verifier |
@@ -68,12 +73,12 @@ Usage:
   autometta failures (<repo-path> | --fleet) [--json]
   autometta first-attempts <repo-path> [--json] [--since <n>]
   autometta retro-grade [--last N] [--dry-run]
-  autometta proposals <add|list|show|approve|reject|merge|card|land|dismiss|unlifted|lint> [args]
+  autometta proposals <add|recur|list|show|approve|reject|merge|card|land|dismiss|unlifted|lint> [args]
   autometta lessons match REPO CARD --role author|worker|verifier [--json]
   autometta lessons match REPO --role orchestrator [--json]
   autometta lessons outcomes REPO [--id ID] [--json]
   autometta install-launchagent [<repo-path>] [--interval N]
-  autometta uninstall-launchagent [<repo-path>]
+  autometta uninstall-launchagent [--dry-run|--keep-plist|<repo-path>]
   autometta uninstall-launchagent-phat-controller
   autometta install-homebrew-local [--dry-run]
   autometta auth status
@@ -150,8 +155,8 @@ case "$command_name" in
     run_script init-host.sh
     run_script subscribe-repo.sh "$repo_path"
     run_script attach.sh --ensure "$repo_path"
-    printf '\nNext: review and commit the generated repo setup before running autometta tick.\n'
-    printf 'Typical files: .gitignore, state/state.yaml, state/budget.json; .autometta.local.yaml stays gitignored.\n'
+    printf '\nNext: add state/ to .gitignore, then review and commit .gitignore before running autometta tick.\n'
+    printf '.autometta.local.yaml stays gitignored.\n'
     ;;
   subscribe)
     repo_path="${1:-.}"
@@ -231,7 +236,7 @@ case "$command_name" in
   cost-tolerance)
     run_script cost-tolerance.sh "$@"
     ;;
-  hold|release)
+  hold|schedule|release|caps)
     run_script hold.sh "$command_name" "$@"
     ;;
   check-deps)
@@ -266,7 +271,7 @@ case "$command_name" in
     ;;
   uninstall-launchagent)
     if [[ $# -gt 1 ]]; then
-      printf 'usage: autometta uninstall-launchagent [<repo-path>]\n' >&2
+      printf 'usage: autometta uninstall-launchagent [--dry-run|--keep-plist|<repo-path>]\n' >&2
       exit 1
     fi
     run_script uninstall-launchagent.sh "$@"

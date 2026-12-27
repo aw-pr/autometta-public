@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://autometta.local/schemas/proposals-ledger.json",
   "title": "Harness proposals ledger line",
-  "description": "One event in the append-only harness proposals ledger at memory/proposals.jsonl. A proposal is a suggested change to the harness itself (a script, skill, template, schema, doc or policy) raised while a run was being worked. Every line is an event against a proposal id; the proposal's current status is its newest event. Lines are never rewritten. The contract is docs/learning-log.md; the gate is scripts/proposals.sh lint.",
+  "description": "One event in the append-only harness proposals ledger at memory/proposals.jsonl. A proposal is a suggested change to the harness itself (a script, skill, template, schema, doc or policy) raised while a run was being worked. Every line is an event against a proposal id; the proposal's current status is its newest event other than recurred. Lines are never rewritten. The contract is docs/learning-log.md; the gate is scripts/proposals.sh lint.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "event", "agent", "recorded_at"],
@@ -14,8 +14,8 @@
     },
     "event": {
       "type": "string",
-      "enum": ["proposed", "approved", "rejected", "merged", "carded", "landed", "dismissed"],
-      "description": "Closed vocabulary. proposed opens; approved and rejected are the operator's weekly decision; merged folds a duplicate into another id; carded names the stage card the change became; landed names the commit that closed it; dismissed opens and closes in one event, recording a verifier HARNESS: line judged to be outside the harness so scripts/proposals.sh unlifted stops listing it. Legal transitions are enforced by scripts/proposals.sh, not by this schema."
+      "enum": ["proposed", "approved", "rejected", "merged", "carded", "landed", "dismissed", "recurred"],
+      "description": "Closed vocabulary. proposed opens; approved and rejected are the operator's weekly decision; merged folds a duplicate into another id; carded names the stage card the change became; landed names the commit that closed it; dismissed opens and closes in one event, recording a verifier HARNESS: line judged to be outside the harness so scripts/proposals.sh unlifted stops listing it. recurred records additional evidence on a proposed, approved or carded item without changing its status. The newest event other than recurred determines the status. Legal transitions are enforced by scripts/proposals.sh, not by this schema."
     },
     "agent": {
       "type": "string",
@@ -49,12 +49,12 @@
     },
     "evidence": {
       "type": "array",
-      "description": "proposed and dismissed only. References a reviewer can open: stage ids, escalation ids, memory/facts.jsonl subjects, repo-relative paths with optional #anchor, commit SHAs. At least one. A proposal with no evidence is an opinion. A citation of state/verifiers/<file>.json under the same repo marks that artefact's HARNESS: lines as lifted."
+      "description": "Required on proposed, dismissed and recurred only. References a reviewer can open: stage ids, escalation ids, memory/facts.jsonl subjects, repo-relative paths with optional #anchor, commit SHAs. At least one non-empty string. A proposal with no evidence is an opinion. A citation on any of these three events of state/verifiers/<file>.json under the same repo marks that artefact's HARNESS: lines as lifted if recorded after its completion."
     },
     "repo": {
       "type": "string",
       "minLength": 1,
-      "description": "Subscriber registry key of the source repo, normally its basename. Defaults to autometta for scoped lesson lookup. Required on dismissed."
+      "description": "Subscriber registry key of the source repo, normally its basename. Optional on proposed and recurred; required on dismissed. Defaults to autometta for scoped lesson lookup. An omitted repo on an evidence citation uses the ledger root's own name for unlifted."
     },
     "advice": {
       "type": "string",
@@ -78,17 +78,17 @@
     "stage_id": {
       "type": "string",
       "pattern": "^[0-9]{2,}[a-z]*-[a-z0-9-]+$",
-      "description": "Optional on proposed; required on carded, where it names the card the proposal became."
+      "description": "Optional on proposed, dismissed and recurred; required on carded, where it names the card the proposal became. A recurred event's stage identifies the recurrence and is ignored by the list stage column."
     },
     "run_id": {
       "type": "string",
       "pattern": "^run-[0-9]{8}-[0-9]{6}$",
-      "description": "Optional. The run during which the observation was made."
+      "description": "Optional on proposed and recurred. The run during which the observation was made."
     },
     "note": {
       "type": "string",
       "minLength": 1,
-      "description": "Decision context. Required on rejected (why not), approved (what was agreed, naming the operator and date) and dismissed (why the line is not a harness change); optional elsewhere."
+      "description": "Decision or recurrence context. Required on rejected (why not), approved (what was agreed, naming the operator and date) and dismissed (why the line is not a harness change); optional on recurred and elsewhere."
     },
     "into": {
       "type": "string",

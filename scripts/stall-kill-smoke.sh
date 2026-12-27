@@ -44,9 +44,9 @@ write_transcript "$errors_only" errors-only
 write_transcript "$errors_and_tool" with-tool
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/109-a-worker-retrying-a-dead-api-is-not-working.md
-[[ "$(claude_api_error_stall_count "$errors_only" 10 "$now_epoch")" == "6" ]]
-[[ "$(claude_api_error_stall_count "$errors_and_tool" 10 "$now_epoch")" == "0" ]]
-[[ "$(claude_api_error_stall_count "$missing" 10 "$now_epoch")" == "0" ]]
+[[ "$(claude_api_error_stall_count "$errors_only" 10 "$now_epoch")" == "6" ]] || { echo "FAIL: 109: a run of six trailing API errors is not counted as six" >&2; exit 1; }
+[[ "$(claude_api_error_stall_count "$errors_and_tool" 10 "$now_epoch")" == "0" ]] || { echo "FAIL: 109: a tool result after the errors does not reset the count to 0" >&2; exit 1; }
+[[ "$(claude_api_error_stall_count "$missing" 10 "$now_epoch")" == "0" ]] || { echo "FAIL: 109: a missing transcript is not counted as 0" >&2; exit 1; }
 
 marker="autometta-stall-kill-smoke-$$"
 bash -c 'marker="$1"; sleep 60 & child=$!; printf "%s\n" "$child" > "$2"; wait "$child"' \
@@ -58,10 +58,11 @@ for _ in 1 2 3 4 5; do
 done
 child_pid="$(cat "$tmp/child.pid")"
 terminate_process_tree "$wrapper_pid"
+# Judge before the wait: it returns only once the wrapper has gone by itself.
+if kill -0 "$wrapper_pid" 2>/dev/null; then printf 'FAIL: 109: the wrapper is still alive\n' >&2; exit 1; fi
+if kill -0 "$child_pid" 2>/dev/null; then printf 'FAIL: 109: the child is still alive\n' >&2; exit 1; fi
+if pgrep -f "$marker" >/dev/null 2>&1; then printf 'FAIL: 109: a process still carries the marker\n' >&2; exit 1; fi
 wait "$wrapper_pid" 2>/dev/null || true
-! kill -0 "$wrapper_pid" 2>/dev/null
-! kill -0 "$child_pid" 2>/dev/null
-! pgrep -f "$marker" >/dev/null 2>&1
 # AUTOMETTA-CONTRACT-END
 
 wrapper_pid=""

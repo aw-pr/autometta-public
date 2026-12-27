@@ -35,7 +35,7 @@ TEMPLATE = Path("templates/verifier-prompt.md")
 # suggests, and artefacts carried the Agent SDK's name until 2026-09-01.
 # Superseded artefacts keep the label they were written with.
 VERIFIER_IDENTITY = "Claude API SDK verifier <claude-api-sdk@local>"
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-6"
 MAX_TOKENS = 4096
 # Keep a broad fallback from consuming an unbounded portion of the verifier
 # context. This applies to source bytes before line numbering expands them.
@@ -115,6 +115,8 @@ def identity_for_model(model: str) -> str:
         return f"Claude Fable 5.1 (SDK) <{model}@local>"
     if "fable-5" in model:
         return f"Claude Fable 5 (SDK) <{model}@local>"
+    if "opus-5-6" in model:
+        return f"Claude Opus 5.6 (SDK) <{model}@local>"
     if "opus-5-5" in model:
         return f"Claude Opus 5.5 (SDK) <{model}@local>"
     if "opus-5" in model:
@@ -125,6 +127,8 @@ def identity_for_model(model: str) -> str:
         return f"Claude Opus 4.7 (SDK) <{model}@local>"
     if "opus-4" in model:
         return f"Claude Opus 4 (SDK) <{model}@local>"
+    if "sonnet-5-6" in model:
+        return f"Claude Sonnet 5.6 (SDK) <{model}@local>"
     if "sonnet-5-5" in model:
         return f"Claude Sonnet 5.5 (SDK) <{model}@local>"
     if "sonnet-5" in model:
@@ -146,8 +150,13 @@ def identity_for_model(model: str) -> str:
 _CAPABILITY_RANK = {"haiku": 0, "sonnet": 1, "opus": 2, "fable": 3}
 _UNKNOWN_RANK = _CAPABILITY_RANK["sonnet"]
 # Rank alone is not enough: some request models refuse advisors that outrank
-# them. claude-sonnet-5-5 returns HTTP 400 on these advisor ids.
+# them. These request models return HTTP 400 on these advisor ids.
 _REJECTED_ADVISORS = {
+    "claude-opus-5-6": ("claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6"),
+    "claude-sonnet-5-6": (
+        "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
+        "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6",
+    ),
     "claude-sonnet-5-5": (
         "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
         "claude-sonnet-5", "claude-sonnet-4-6",
@@ -185,8 +194,8 @@ def assert_advisor_ordering(request_model: str, advisor_model: str) -> None:
     if advisor_model.split("[", 1)[0] in rejected:
         raise AdvisorOrderingError(
             f"advisor pairing: request model '{request_model}' does not accept "
-            f"advisor '{advisor_model}'; pick a newer advisor such as claude-opus-5-5 "
-            f"or claude-fable-5-1."
+            f"advisor '{advisor_model}'; pick a newer advisor such as claude-opus-5-6 "
+            f"or claude-fable-5-2."
         )
 
 # Stable guidance appended to the cacheable block so the block exceeds the
@@ -754,7 +763,10 @@ def run_sdk(
 
     if not response.content:
         raise ValueError("API returned no content")
-    text = response.content[0].text
+    # Thinking blocks can come before the text.
+    text = "".join(block.text for block in response.content if block.type == "text")
+    if not text:
+        raise ValueError(f"API returned no text (stop_reason={response.stop_reason})")
     data = _extract_json(text)
     return validate_envelope(data, validator)
 

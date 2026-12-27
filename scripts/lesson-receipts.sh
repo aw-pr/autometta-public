@@ -13,6 +13,11 @@
 # Each consumed verdict is first pinned in consumed/<run>__<stage>__<dispatch>.json
 # (atomic, first write wins); events missing from the ledger after a crash are
 # re-appended from those records on the next consume, reconcile or read.
+# Handover and launched publish their halves in a private launch directory.
+# The side that finds both and claims recording removes the directory. Neither
+# waits for the other or the ledger lock. Under a held lock, resolved events
+# are published atomically in pending/ and merged in recording order before
+# the next locked write, reconcile or read. Replays are deduplicated.
 # A reader row is one `shown` exposure; the other events only decorate it.
 # Observation only: the writers fail open and never change dispatch, budget
 # or verdict handling. Contract: docs/learning-log.md, Lesson outcomes.
@@ -29,46 +34,6 @@
 
 set -uo pipefail
 
-if ! command -v python3 >/dev/null 2>&1; then
-  printf 'lesson-receipts: python3 not found on PATH\n' >&2
-  exit 2
-fi
-
-# launched publishes the dispatch pid to a handover waiting on its launch dir.
-if [[ "${1:-}" == "launched" ]]; then
-  [[ -n "${2:-}" && -d "${2:-}" && -n "${3:-}" ]] || exit 0
-  printf '%s\n' "$3" >"$2/pid.tmp" 2>/dev/null && mv "$2/pid.tmp" "$2/pid" 2>/dev/null
-  exit 0
-fi
-
-# handover runs inside the command op-fetch admits. It waits for the launching
-# script to publish the dispatch pid (AUTOMETTA_RECEIPT_LAUNCH_DIR/pid), records
-# the exposure, then execs the provider, so a refusal before hand-over records
-# nothing. The lessons block arrives in AUTOMETTA_DISPATCH_LESSONS. Observation
-# only: any failure here still execs the provider.
-if [[ "${1:-}" == "handover" ]]; then
-  h_repo="${2:-}" h_stage="${3:-}" h_role="${4:-}"
-  shift 4 2>/dev/null || exit 2
-  [[ "${1:-}" == "--" ]] && shift
-  [[ $# -gt 0 ]] || exit 2
-  h_dir="${AUTOMETTA_RECEIPT_LAUNCH_DIR:-}"
-  if [[ -n "$h_dir" && -n "$h_repo" ]]; then
-    for _ in $(seq 1 200); do
-      [[ -s "$h_dir/pid" ]] && break
-      sleep 0.05
-    done
-    if [[ -s "$h_dir/pid" ]]; then
-      h_pid="$(cat "$h_dir/pid" 2>/dev/null || true)"
-      h_args=(dispatch "$h_repo" "$h_stage" "$h_role")
-      [[ "$h_role" == "worker" && -n "$h_pid" ]] && h_args+=(--pid "$h_pid")
-      printf '%s\n' "${AUTOMETTA_DISPATCH_LESSONS-}" | "$0" "${h_args[@]}" >/dev/null 2>&1 || true
-    fi
-    rm -rf "$h_dir" 2>/dev/null || true
-  fi
-  unset AUTOMETTA_RECEIPT_LAUNCH_DIR
-  exec "$@"
-fi
-
 # The program is read into a variable so stdin stays free for the lessons block.
 IFS= read -r -d '' program <<'PY' || true
 import argparse
@@ -77,9 +42,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 LESSON = re.compile(r"P-\d{8}-[0-9a-f]{4}")
@@ -113,30 +80,35 @@ def dedupe_key(event):
     return json.dumps([event.get("event"), *exposure_key(event), event.get("panellist")], sort_keys=True)
 
 
+def take_lock(lock):
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        # Preserve the stale-lock rule. A competing writer may acquire the
+        # lock after removal; the caller then handles the refusal as usual.
+        try:
+            if time.time() - lock.stat().st_mtime <= 60:
+                return False
+            lock.rmdir()
+            lock.mkdir()
+        except OSError:
+            return False
+    return True
+
+
 @contextlib.contextmanager
-def locked(repo):
+def locked(repo, *, wait=True):
     """Directory lock beside the ledger; yields False when it cannot be taken."""
     lock = Path(str(repo / EVENTS) + ".lock")
     held = False
     try:
         lock.parent.mkdir(parents=True, exist_ok=True)
+        held = take_lock(lock)
         waited = 0.0
-        while True:
-            try:
-                lock.mkdir()
-                held = True
-                break
-            except FileExistsError:
-                try:
-                    if time.time() - lock.stat().st_mtime > 60:
-                        lock.rmdir()
-                        continue
-                except OSError:
-                    pass
-                if waited >= 10:
-                    break
-                time.sleep(0.05)
-                waited += 0.05
+        while wait and not held and waited < 10:
+            time.sleep(0.05)
+            waited += 0.05
+            held = take_lock(lock)
     except OSError:
         held = False
     try:
@@ -197,14 +169,59 @@ def append_locked(repo, new_events):
         os.close(fd)
 
 
-def append_events(repo, new_events):
+def write_temp(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        write_all(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def publish(path, data):
+    tmp = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
+    write_temp(tmp, data)
+    os.replace(tmp, path)
+
+
+def pending_dir(repo):
+    return repo / EVENTS.parent / "pending"
+
+
+def pending_files(repo):
+    return sorted(pending_dir(repo).glob("*.json"))
+
+
+def set_aside(repo, events):
+    directory = pending_dir(repo)
+    directory.mkdir(parents=True, exist_ok=True)
+    token = uuid.uuid4().hex
+    tmp = directory / f".{token}.tmp"
+    write_temp(tmp, json.dumps(events, sort_keys=True).encode("utf-8"))
+    # Order receipts by recording time, independently of dispatch pid.
+    os.replace(tmp, directory / f"{time.time_ns():020d}-{token}.json")
+
+
+def merge_pending_locked(repo):
+    for path in pending_files(repo):
+        events = json.loads(path.read_text(encoding="utf-8"))
+        append_locked(repo, events)
+        # append_locked deduplicates a replay if a crash leaves this file.
+        path.unlink()
+
+
+def append_events(repo, new_events, *, wait=True):
     """Append events not already present, under a directory lock. Fails open."""
     if not new_events:
         return False
     try:
-        with locked(repo) as held:
+        with locked(repo, wait=wait) as held:
             if not held:
+                if not wait:
+                    set_aside(repo, new_events)
+                    return True
                 return False
+            merge_pending_locked(repo)
             append_locked(repo, new_events)
             return True
     except OSError:
@@ -237,14 +254,26 @@ def record_events(repo):
 
 
 def reconcile(repo):
-    """Re-append events from consumption records that never reached the ledger."""
+    """Merge deferred receipts and replay pinned consumption records."""
     pending = record_events(repo)
-    if pending:
-        append_events(repo, pending)
+    if pending or pending_files(repo):
+        try:
+            with locked(repo) as held:
+                if held:
+                    merge_pending_locked(repo)
+                    append_locked(repo, pending)
+        except OSError:
+            pass
+
+
+def read_ledger(repo):
+    return parse_lines(repo / EVENTS) + record_events(repo)
 
 
 def read_events(repo):
-    return parse_lines(repo / EVENTS) + record_events(repo)
+    if pending_files(repo):
+        reconcile(repo)
+    return read_ledger(repo)
 
 
 def load_state_stage(repo, stage_id):
@@ -297,19 +326,14 @@ def verifier_dispatch_id(stage):
     return f"{attempts}:{started}" if started else None
 
 
-def verb_dispatch(args):
-    repo = args.repo
-    if os.environ.get("AUTOMETTA_DRY_RUN") == "1":
-        return
-    stage = load_state_stage(repo, args.stage)
+def dispatch_events(args, block, events):
+    stage = load_state_stage(args.repo, args.stage)
     if not stage:
-        return
+        return []
     run_id = run_of(stage)
-    events = read_events(repo)
-    block = sys.stdin.read()
     if args.role == "worker":
         if not args.pid or not stage.get("started_at"):
-            return
+            return []
         dispatch = f"worker:{stage['started_at']}:{args.pid}"
         started = [dict(event="started", run_id=run_id, stage_id=args.stage, role="worker",
                         dispatch_id=dispatch, attempt=None, recorded_at=now())]
@@ -318,7 +342,7 @@ def verb_dispatch(args):
     else:
         parent = verifier_dispatch_id(stage)
         if not parent:
-            return
+            return []
         worker = current_worker_start(events, stage, args.stage)
         attempt = worker["attempt"] if worker else 0
         dispatch = f"{parent}#{args.member}" if args.member is not None else parent
@@ -329,7 +353,57 @@ def verb_dispatch(args):
     shown = [dict(event="shown", run_id=run_id, stage_id=args.stage, role=args.role, dispatch_id=d,
                   attempt=attempt, lesson_id=lesson, recorded_at=now())
              for d in dispatches for lesson in lessons_in(block)]
-    append_events(repo, started + shown)
+    return started + shown
+
+
+def verb_dispatch(args):
+    if os.environ.get("AUTOMETTA_DRY_RUN") == "1":
+        return
+    events = dispatch_events(args, sys.stdin.read(), read_events(args.repo))
+    append_events(args.repo, events)
+
+
+def record_launch(directory):
+    handover = directory / "handover.json"
+    pid_file = directory / "pid"
+    if not handover.is_file() or not pid_file.is_file():
+        return
+    claimed = directory / "claimed.json"
+    try:
+        # Consuming the hand-over file is the exclusive claim. Its original
+        # name cannot reappear, even while the claimant removes the directory.
+        handover.rename(claimed)
+    except OSError:
+        # The other side claimed recording, possibly already removing the dir.
+        return
+    try:
+        half = json.loads(claimed.read_text(encoding="utf-8"))
+        args = argparse.Namespace(repo=Path(half["repo"]), stage=half["stage"],
+                                  role=half["role"], member=None,
+                                  pid=pid_file.read_text(encoding="utf-8").strip())
+        events = dispatch_events(args, half["block"], read_ledger(args.repo))
+        append_events(args.repo, events, wait=False)
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def verb_handover(args):
+    launch = os.environ.get("AUTOMETTA_RECEIPT_LAUNCH_DIR")
+    if not launch or os.environ.get("AUTOMETTA_DRY_RUN") == "1":
+        return
+    directory = Path(launch)
+    half = dict(repo=str(args.repo), stage=args.stage, role=args.role,
+                block=os.environ.get("AUTOMETTA_DISPATCH_LESSONS", ""))
+    publish(directory / "handover.json", json.dumps(half).encode("utf-8"))
+    record_launch(directory)
+
+
+def verb_launched(args):
+    if not args.launch or not args.pid or os.environ.get("AUTOMETTA_DRY_RUN") == "1":
+        return
+    directory = Path(args.launch)
+    publish(directory / "pid", (args.pid + "\n").encode("utf-8"))
+    record_launch(directory)
 
 
 def verb_bind_worker(args):
@@ -434,6 +508,7 @@ def pin_consumption(repo, args, stage, run_id, parent):
         if not held or path.exists():
             return
         try:
+            merge_pending_locked(repo)
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.name + f".tmp{os.getpid()}")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
@@ -515,6 +590,13 @@ p.add_argument("stage")
 p.add_argument("role", choices=("worker", "verifier"))
 p.add_argument("--pid")
 p.add_argument("--member", type=int)
+p = sub.add_parser("handover")
+p.add_argument("repo", type=Path)
+p.add_argument("stage")
+p.add_argument("role", choices=("worker", "verifier"))
+p = sub.add_parser("launched")
+p.add_argument("launch")
+p.add_argument("pid")
 p = sub.add_parser("bind-worker")
 p.add_argument("repo", type=Path)
 p.add_argument("stage")
@@ -527,12 +609,45 @@ for name in ("worker-applied", "consume"):
     p.add_argument("stage")
     p.add_argument("file")
 args = parser.parse_args(sys.argv[1:])
-if not args.repo.is_dir():
-    sys.stderr.write("lesson-receipts: REPO must be a directory\n")
-    raise SystemExit(2)
-args.repo = args.repo.resolve()
-{"outcomes": verb_outcomes, "dispatch": verb_dispatch, "worker-applied": verb_worker_applied,
- "consume": verb_consume, "bind-worker": verb_bind_worker,
- "reconcile": lambda a: reconcile(a.repo)}[args.verb](args)
+if args.verb in ("handover", "launched"):
+    try:
+        if args.verb == "handover":
+            if args.repo.is_dir():
+                args.repo = args.repo.resolve()
+                verb_handover(args)
+        else:
+            verb_launched(args)
+    except (OSError, ValueError):
+        pass
+else:
+    if not args.repo.is_dir():
+        sys.stderr.write("lesson-receipts: REPO must be a directory\n")
+        raise SystemExit(2)
+    args.repo = args.repo.resolve()
+    {"outcomes": verb_outcomes, "dispatch": verb_dispatch, "worker-applied": verb_worker_applied,
+     "consume": verb_consume, "bind-worker": verb_bind_worker,
+     "reconcile": lambda a: reconcile(a.repo)}[args.verb](args)
 PY
+
+# Receipt recording must preserve the provider's arguments, stdin and exit
+# status, even when Python or any receipt file is unavailable.
+if [[ "${1:-}" == "handover" ]]; then
+  h_args=("$1" "${2:-}" "${3:-}" "${4:-}")
+  shift 4 2>/dev/null || exit 2
+  [[ "${1:-}" == "--" ]] && shift
+  [[ $# -gt 0 ]] || exit 2
+  python3 -I -c "$program" "${h_args[@]}" >/dev/null 2>&1 || true
+  unset AUTOMETTA_RECEIPT_LAUNCH_DIR
+  exec "$@"
+fi
+
+if [[ "${1:-}" == "launched" ]]; then
+  python3 -I -c "$program" "$@" >/dev/null 2>&1 || true
+  exit 0
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+  printf 'lesson-receipts: python3 not found on PATH\n' >&2
+  exit 2
+fi
 exec python3 -I -c "$program" "$@"

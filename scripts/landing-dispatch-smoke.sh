@@ -54,7 +54,8 @@ write_worker_stub() {
 #!/usr/bin/env bash
 printf 'worker %s\n' "$(basename "$1" .md)" >>"$AUTOMETTA_LANDING_SMOKE_LOG"
 STUB
-  chmod +x "$harness/scripts/spawn-worker.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$harness/scripts/auth.sh"
+  chmod +x "$harness/scripts/spawn-worker.sh" "$harness/scripts/auth.sh"
 }
 
 new_fixture() {
@@ -67,6 +68,16 @@ new_fixture() {
   printf 'fixture\n' >"$fixture_repo/README.md"
   printf '# stage 01\n' >"$fixture_repo/docs/stages/01-land.md"
   printf '# stage 02\n' >"$fixture_repo/docs/stages/02-next.md"
+  local card
+  for card in "$fixture_repo"/docs/stages/*.md; do
+    cat >>"$card" <<'CARD'
+
+## Metadata
+
+- **Worker:** GPT-6.3 Astra <gpt-6-3-astra@local>
+- **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
+CARD
+  done
   cat >"$fixture_repo/state/budget.json" <<'JSON'
 {"halted":false,"clock_ticks_used":0,"idle_ticks_used":0}
 JSON

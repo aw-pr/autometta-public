@@ -63,7 +63,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/auto-retry-smoke.sh`
-- **Assertions digest:** `sha256:adde7059e0ea9d98c9b53cf207b6c02536778e87b88b38445d9b58ff50a96371`
+- **Assertions digest:** `sha256:5985c8500831869b9da97ecb977fba195f13c13d0a9f48a7b408108351de599b`
 - **Oracle proof:** fails on dev at its first assertion (`tick.sh defines no auto_retry_dead_workers`). A throwaway reference (a 20-line function in `tick.sh`, `--keep-budget` and the `auto_retries` reset in `requeue-stage.sh`), built on the throwaway references for 159 and 160, passed every assertion and left the escalations, session-start, phat-controller, state-branch and budget-cap smokes green. Mutations each tripped their own case: no `--keep-budget` (a), no halt check (h), no live-pid check (i), no fault exclusion (g), no once-only check (b), retrying past a preservation failure (j), no reset in requeue (m). Traps: a fixture `budget.json` must carry every cap field, or `budget_spend_caps_blown` reports a blown cap and `requeue-stage.sh` exits 3; `preserve_failed_work` returns 0 on a clean worktree, so "preservation failed" means a non-zero return, not "nothing preserved".
 
 ## Out of scope
@@ -85,3 +85,9 @@ Write `state/envelopes/161-the-tick-retries-a-dead-worker-once.json` using `sche
 ## Family-specific notes
 
 None
+
+## Amendment, 22 December 2026
+
+Card 364 (P-20261222-b0ee, approved by the operator on 22 December 2026, "Approve non-policy, report after") refuses a requeue that would delete unpinned work. Case (m) now passes `--discard` to its operator requeue over unpinned work. It still proves that an operator requeue resets `auto_retries`.
+
+Digest before `sha256:adde7059e0ea9d98c9b53cf207b6c02536778e87b88b38445d9b58ff50a96371`. Digest after `sha256:5985c8500831869b9da97ecb977fba195f13c13d0a9f48a7b408108351de599b`.

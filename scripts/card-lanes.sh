@@ -10,7 +10,8 @@ import subprocess
 import sys
 
 
-USAGE = "Usage: bash scripts/card-lanes.sh [--create] REPO PARENT BATCH LANE..."
+USAGE = ("Usage: bash scripts/card-lanes.sh [--create] REPO PARENT BATCH LANE...\n"
+         "       bash scripts/card-lanes.sh --shared CARD OTHER...")
 NAME = re.compile(r"[a-z][a-z0-9-]*")
 
 
@@ -37,10 +38,91 @@ def identity(path):
     return entry.st_dev, entry.st_ino
 
 
+def normalise_path(path):
+    return path.removeprefix("./").rstrip("/")
+
+
+def read_card(path):
+    try:
+        if not path.is_file():
+            refuse("invalid-card", str(path))
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        refuse("unreadable-card", f"{path}: {error}")
+
+    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
+    claims = set()
+    for value in re.findall(r"^[ \t]*-[ \t]+\*\*(?:Path claims|Scope):\*\*[ \t]*(.*)$", text, re.M):
+        for item in value.split(","):
+            item = item.strip().strip("`")
+            if re.fullmatch(r"[a-zA-Z0-9._/-]+", item):
+                claims.add(normalise_path(item))
+
+    sections = {"Path claims": claims, "Inputs": set(), "Checks": set()}
+    for match in re.finditer(r"^##[ \t]+(Inputs|Checks)\b[^\n]*\n(.*?)(?=^##[ \t]|\Z)", text, re.M | re.S):
+        paths = re.findall(r"([a-zA-Z0-9._/-]+)(?::[0-9]+(?:-[0-9]+)?)?", match[2])
+        sections[match[1]].update(normalise_path(path) for path in paths)
+    for paths in sections.values():
+        paths.discard("")
+    return sections
+
+
+def meeting_paths(changes, uses):
+    for changed in changes:
+        for used in uses:
+            if changed == used or changed.startswith(used + "/"):
+                yield changed
+            elif used.startswith(changed + "/"):
+                yield used
+
+
+def card_files(directory):
+    if not directory.is_dir():
+        refuse("invalid-card-directory", str(directory))
+    return sorted(path for path in directory.iterdir() if path.name.endswith(".md"))
+
+
+def shared(args):
+    if len(args) < 2:
+        print(USAGE, file=sys.stderr)
+        return 2
+
+    card = Path(args[0])
+    mine = read_card(card)
+    local_names = {path.name for path in card_files(card.parent)}
+    groups = {}
+
+    def record(changes, uses, where, changed_by_card, other_id):
+        for file in meeting_paths(changes, uses):
+            groups.setdefault((file, where, changed_by_card), set()).add(other_id)
+
+    for clone in args[1:]:
+        for other in card_files(Path(clone) / "stage-cards"):
+            if other.name in local_names:
+                continue
+            theirs = read_card(other)
+            record(mine["Path claims"], theirs["Path claims"], "Path claims", True, other.stem)
+            for where in ("Inputs", "Checks"):
+                record(mine["Path claims"], theirs[where], where, True, other.stem)
+                record(theirs["Path claims"], mine[where], where, False, other.stem)
+
+    rows = []
+    for (file, where, changed_by_card), other_ids in sorted(groups.items()):
+        changed_by, used_by = [card.stem], sorted(other_ids)
+        if not changed_by_card:
+            changed_by, used_by = used_by, changed_by
+        rows.append({"file": file, "where": where, "changed_by": changed_by, "used_by": used_by})
+    print(json.dumps({"mode": "shared", "card": card.stem, "rows": rows}))
+    return 0
+
+
 def main(args):
     if not args or args in (["-h"], ["--help"]):
         print(USAGE, file=sys.stdout if args else sys.stderr)
         return 0 if args else 2
+
+    if args[0] == "--shared":
+        return shared(args[1:])
 
     create = args[0] == "--create"
     if create:

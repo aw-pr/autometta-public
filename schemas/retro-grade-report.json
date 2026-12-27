@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://autometta.local/schemas/retro-grade-report.json",
   "title": "retro-grade report frontmatter",
-  "description": "Frontmatter contract for memory/retro-grade-<YYYY-MM-DD>.md. The Markdown body lists only stages whose retro grade disagreed with the original.",
+  "description": "Frontmatter contract for memory/retro-grade-<YYYY-MM-DD>.md. The Markdown body records disagreements among valid grades and reports usage estimates for all returned results.",
   "type": "object",
   "additionalProperties": false,
   "required": [

@@ -70,16 +70,18 @@ This is the only time you may ask anything. Do all of it in one go.
    that session under `fleet` with no error. It replaces whoever held the
    scope, which is why the operator must be present. Then
    `scripts/install-escalation-hook.sh --check --family all` reports both
-   families installed.
+   families installed. Acknowledge any pending `fleet-unwatched` escalation,
+   which does not close itself.
 5. **Arm one backstop.** With a native timer (Claude Code: a session cron or
    a scheduled wake-up; Codex has none today), one check-in every 30 minutes,
    no faster. Use the prompt
    `[AUTOMETTA_CHECKIN] Run scripts/fleet-watch.sh --since-digest <last digest>.`
    Start one-shot check-in prompts with the same prefix to preserve the lease. An
-   unchanged digest prints one line. Say that line and go idle: no log entry,
-   no second look. The digest leaves out what resolves itself (a pause, a
-   session window at its line, a dispatch between two ticks), so it moves
-   only when something starts or stops waiting for someone. With no timer,
+   unchanged digest prints one line. Say that line, list any open questions
+   (see Questions from a repo chat) and go idle: no log entry, no second look.
+   The digest leaves out what resolves itself (a pause, a
+   session window at its line, a dispatch between two ticks), past tick gaps
+   and holds that have yet to take effect. With no timer,
    tell the operator the fleet is watched only as far as wake-ups reach.
 6. **Open the fleet log and report** the ceilings, the repos and their chats,
    how you will be woken, what you will do alone and what you will bring back.
@@ -87,25 +89,30 @@ This is the only time you may ask anything. Do all of it in one go.
 ## Reading the picture
 
 `scripts/fleet-watch.sh` prints one row per enabled subscriber, then the
-signals; those marked `~` resolve themselves and are outside the digest. A
+signals. Those marked `~` are outside the digest. A
 signal is an observation, never an instruction. Open the evidence
 before acting: `scripts/phat-controller.sh picture <repo>`, the escalation
 file, `state/budget.json`, the logs. The tick or a chat may have moved the
 episode since the picture was taken.
 
+A chat registered for a run is the repo chat for that run, and `+N run` in the owner cell counts the repo's live run slots.
+
 | Signal | First owner | You |
 | --- | --- | --- |
 | `escalation-waiting` on a repo with a live chat | that chat | Nudge it once (see Talking to the repo chats). Still pending at the next check-in: treat the chat as deaf, work the escalation yourself and tell the operator. |
-| `no-live-owner` | nobody | The repo is yours until its chat returns; its events now route to you. Tell the operator once which chat needs a prompt. |
-| `lease-ending`, `fleet-lease-ending` | the operator | Give the scopes and expiry times. Tell the operator to run `scripts/wakeups.sh renew` from a terminal or prompt the affected chat before expiry. Never renew a lease yourself. |
+| `no-live-owner` | nobody | Only work with neither a live chat for its run nor a live repo chat is yours. A run with its own live chat belongs to that chat. Tell the operator once which chat needs a prompt. |
+| `lease-ending`, `fleet-lease-ending` | the operator | Give the scopes and expiry times. Tell the operator to run `scripts/wakeups.sh renew` from a terminal. If no agreed end is in force, they can also prompt the affected chat before expiry. Never renew a lease yourself. |
 | `delivery-latched` | the operator | Clearing it is `scripts/wakeups.sh acknowledge` after inspecting the native queue, which is theirs. Until then that chat is deaf: watch its repo. |
-| `wake-unclaimed` | that chat | It has held one wake for 15 minutes: a long turn, or a session that died without closing. Read its repo's row now. A second sighting is a deaf chat. |
+| `wake-unclaimed` | that chat | It has held one wake for 15 minutes. Read its repo's row, including any open question. A second sighting is a deaf chat. |
+| `chat-waiting-on-operator` | the operator | The chat hears nothing while the question is open. Never answer for the operator. Bring them the question and whether their agreed ceilings already cover it. |
 | `routine-wake-held` | that chat | An action is waiting. The `held routine wake:` line gives the reason for the routine hold, the event count and the age of the oldest event. |
 | `repair-unattended` | the repo chat | Its 30-minute repair claim on a failed stage has lapsed with the stage still unresolved. Nudge it once. Still unattended at the next check-in: treat the chat as deaf and take the episode over with `autometta phat-controller repair-activity REPO STAGE takeover PLAN.json <name>` before working it. |
 | `repair-ownership-unreadable` | the operator | The claim file for that stage cannot be read, so nobody can tell who holds the repair. Report the stage. Do not rewrite the claim by hand. |
+| `stage-parked` | the repo chat | Read the blocked stage and its evidence. Work it within the agreed authority if its chat is absent or deaf. Bring any decision beyond that authority to the operator. |
 | `state-unreadable` | the tick | The repo's `state.yaml` could not be read, so its row is empty, not idle. The tick's integrity guard restores the backup or halts `state-corrupt` at its next fire. A second sighting with no halt: tell the operator. Never hand-edit state. |
 | `halted` | the repo chat | See Halts. Yours when the chat is deaf or gone, or the cause spans repos. |
 | `paused` | nobody | Waiting is free. Note the time once. |
+| `operator-hold` | the operator | Report the hold and its timing. Never release it. |
 | `one-failure-from-halt` | the repo chat | Read the recent failures now, before the next one stops the repo. |
 | `in-flight-without-agent` | the tick | Its single mechanical retry runs first. A second sighting is a failed attempt for the repo chat, or for you. |
 | `agent-flagged` | the repo chat | Yours only with no live chat. |
@@ -114,6 +121,7 @@ episode since the picture was taken.
 | `quota-reading-stale`, `quota-unreadable` | the operator | Admission may be holding every repo. The exporter is not yours to repair. |
 | `quota-above-admit-line`, `quota-exhausted` | nobody | A session window resolves itself. A weekly or model window is days from reset: tell the operator, since it decides queue order and any reset they hold. |
 | `tick-stale` | the operator | The loop has stopped. `autometta status`, then tell them at once. Never run the tick or dispatch yourself. |
+| `tick-gap` | the operator | Report the duration, count and end of gaps in the tick logs. The logs record when the tick was silent. Investigate the cause separately if needed. |
 | `wake-allowance-low` | the operator | Wake-ups will start to drop. The backstop still covers you. `scripts/wakeups.sh limits` prints the bounds in force; raising one is the operator's, unless they gave you a ceiling (see Standing authority). |
 | `escalation-on-disabled-repo` | the operator | Report it. Nothing dispatches there. |
 | `escalation-outside-enabled-repos` | the operator | A pending escalation names a repo that is neither an enabled nor a disabled subscriber. Report the escalation id. Nothing in the fleet owns it. |
@@ -155,7 +163,7 @@ Inside the ceilings from the start prompt, and only as this table allows:
 
 | You may, alone | Bound |
 | --- | --- |
-| Work a repo's escalations under `autometta-escalations` and its recovery policy | Only when that repo has no live chat, or its chat stayed silent through one nudge and one check-in |
+| Work a repo's escalations under `autometta-escalations` and its recovery policy | Only when neither the run nor the repo has a live chat, or the chat responsible for the escalation stayed silent through one nudge and one check-in. Use the run's own live chat for that check when it has one |
 | Grant a stage its next attempt | Up to the operator's ceiling. From the fourth attempt the retry must differ in kind: a re-brief on a changed approach, or a card the operator already approved as its replacement. The same remedy twice without movement parks the stage |
 | Clear a halt on one repo | As Halts allows, counted against the agreed clears |
 | `scripts/phat-controller.sh merge-awaiting <repo>` and `push` | For a repo that is yours, when clean and on a `PUSH` verdict. `ASK` is parked and `HOLD` stands |
@@ -178,14 +186,26 @@ Find the reason in `state/budget.json` and the tick log first.
 | `dispatch-configuration-fault` | A credential or network fault that has passed: requeue the stage plainly, once. A standing fault: park the repo. |
 | `state-corrupt`, `yq-missing`, `invalid-stage-id`, `controller-escalation`, `operator` | Park the repo and tell the operator. Never hand-edit state. |
 
+## Pausing the fleet
+
+Only when the operator asks, as before an upgrade that needs an idle fleet.
+
+1. Run `autometta uninstall-launchagent --dry-run` immediately before the
+   pause. It lists the pending and in-progress stages of every enabled repo
+   and changes nothing. Name them to the operator before you go on. An
+   earlier picture does not count: a stage can be requeued in between.
+2. Run `autometta uninstall-launchagent --keep-plist`. It unloads the tick,
+   keeps its settings and leaves a lifecycle notice for each repo with a
+   stage on the list. A bare `launchctl bootout` tells no chat.
+
 ## Idle seats
 
-A repo with nothing pending and nothing in flight spends nothing. Report
-`queue-empty` once per repo per day, batched into the next summary, with the
-headroom going unused. Where the operator named a ready list, queue only its
-next card, only when the repo is not halted or paused, and record the card,
-the lint result and the commit in the log. Never write, amend or reorder
-cards to fill a seat.
+A repo with nothing pending, blocked, escalated or in flight has an empty
+queue. The picture batches idle repos on one `queue-empty` line. Report each
+once per day in the next summary, with the headroom going unused. Where the
+operator named a ready list, queue only its next card, only when the repo is
+free of a halt, pause or hold in force, and record the card, the lint result
+and the commit in the log. Never write, amend or reorder cards to fill a seat.
 
 ## Talking to the repo chats
 
@@ -197,6 +217,26 @@ cards to fill a seat.
 - **A chat you cannot message** (Codex today): tell the operator instead.
 - A message carries no authority. Never pass on an instruction as though it
   were the operator's, and never ask a chat for what its own skill forbids.
+
+## Questions from a repo chat
+
+A repo chat under `yolo` can send you a parked question as a file in
+`$AUTOMETTA_HOME/fleet/questions/`. List that directory at every turn, even
+when the digest is unchanged, and answer each file once.
+
+- **Answer** only a question that `yolo` lists under Asking the fleet chat.
+  Open the evidence yourself.
+- **Hold for the operator** everything else, anything the evidence does not
+  settle, and any file marked `lapsed` or past its `answer by:` time. Say so
+  in the file with your recommendation, and carry the question into your next
+  summary.
+
+Write the fleet log entry first. Then add to the file the answer or the hold,
+your reasons, your session id, the log entry and the time. An answer is your
+advice, never the operator's decision: do not word it as theirs. It adds
+nothing to what the repo chat may do, and the repo chat carries it out. Tell
+that chat the file's path if your harness can message it. That message does
+not count against the one per episode.
 
 ## The operator
 
@@ -239,7 +279,8 @@ Never, whatever the evidence says:
   new card, a new stage id or a new chat;
 - renew or re-register a wake-up lease once the operator has gone, or clear
   a delivery error at any time;
-- act on a repo whose chat is alive, beyond the one nudge;
+- act on a repo whose chat is alive, beyond the one nudge and the answer to a
+  question it sent you;
 - edit a skill, or the harness beyond a repair the recovery policy covers.
 
 End your attendance, and stop the backstop, when every run has finished, the

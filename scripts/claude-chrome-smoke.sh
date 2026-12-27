@@ -61,8 +61,9 @@ cat >"$stub_dir/op-fetch" <<'STUB'
 #!/usr/bin/env bash
 # Capture the argv the dispatch built instead of running it. One element per
 # line, so `claude`'s own flags can be inspected without ever invoking it.
-: >"$AUTOMETTA_SMOKE_CAPTURE"
-for a in "$@"; do printf '%s\n' "$a" >>"$AUTOMETTA_SMOKE_CAPTURE"; done
+# The reader waits for the capture to be non-empty, so it appears whole or not at all.
+for a in "$@"; do printf '%s\n' "$a"; done >"$AUTOMETTA_SMOKE_CAPTURE.part"
+mv "$AUTOMETTA_SMOKE_CAPTURE.part" "$AUTOMETTA_SMOKE_CAPTURE"
 STUB
 chmod +x "$stub_dir/op-fetch"
 
@@ -126,9 +127,10 @@ capture_dispatch() {
   cat "$capture" 2>/dev/null || true
 }
 
-dispatched() { printf '%s\n' "$1" | grep -qxF -- '--strict-mcp-config' && printf 'ok\n' || printf 'no dispatch captured\n'; }
-has_token() { printf '%s\n' "$1" | grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' && printf 'yes\n' || printf 'no\n'; }
-has_chrome() { printf '%s\n' "$1" | grep -qxF -- '--chrome' && printf 'yes\n' || printf 'no\n'; }
+# A here-string gives grep the captured text without a writer that can die of SIGPIPE.
+dispatched() { grep -qxF -- '--strict-mcp-config' <<<"$1" && printf 'ok\n' || printf 'no dispatch captured\n'; }
+has_token() { grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' <<<"$1" && printf 'yes\n' || printf 'no\n'; }
+has_chrome() { grep -qxF -- '--chrome' <<<"$1" && printf 'yes\n' || printf 'no\n'; }
 
 set_manifest_chrome() {
   if [[ "$1" == "true" ]]; then

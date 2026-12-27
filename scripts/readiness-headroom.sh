@@ -28,6 +28,37 @@ def reject(message):
     sys.exit(2)
 
 
+def hold_time(value, field):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value):
+        try:
+            return datetime.fromisoformat(value[:-1] + "+00:00")
+        except ValueError:
+            pass
+    reject(f"operator_hold.{field} must be a real UTC second (YYYY-MM-DDTHH:MM:SSZ)")
+
+
+def reported_hold(hold):
+    required = {"state", "set_at", "at", "held_at", "cause", "pause_reason"}
+    if not isinstance(hold, dict) or not required.issubset(hold):
+        reject("operator_hold must be an object with all six fields")
+    state = hold["state"]
+    at = hold["at"]
+    if state == "held":
+        hold_time(hold["held_at"], "held_at")
+        if at is not None:
+            hold_time(at, "at")
+        return dict(state=state, cause=hold["cause"], since=hold["held_at"], at=at)
+    if state == "scheduled":
+        if hold_time(at, "at") <= datetime.now(timezone.utc):
+            return dict(state="held", cause="cutoff", since=at, at=at)
+    elif state == "armed":
+        at = None
+    else:
+        reject("operator_hold has an unknown state")
+    hold_time(hold["set_at"], "set_at")
+    return dict(state=state, cause=None, since=hold["set_at"], at=at)
+
+
 def forecast_ticks(budget, demand):
     cap = budget.get("clock_tick_cap")
     used = budget.get("clock_ticks_used")
@@ -76,6 +107,8 @@ if demand is not None:
 try:
     with open(budget_path, encoding="utf-8") as budget_file:
         budget = json.load(budget_file)
+    if isinstance(budget, dict) and budget.get("operator_hold") is not None:
+        report["operator_hold"] = reported_hold(budget["operator_hold"])
     spent = budget.get("tokens_spent") if isinstance(budget, dict) else None
     if type(spent) is not int or spent < 0:
         raise ValueError("tokens_spent must be a recorded nonnegative integer")

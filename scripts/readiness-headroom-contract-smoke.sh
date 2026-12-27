@@ -24,7 +24,7 @@ jq '.expires_at = 1' "$drain" > "$tmp/expired"
 cp "$tmp/expired" "$drain"
 report | jq -e '.cap == 650000 and .with_retry_shortfall == 750000'
 cmp "$tmp/expired" "$drain"
-[[ "$(cksum < "$budget")" == "$unchanged" ]]
+[[ "$(cksum < "$budget")" == "$unchanged" ]] || { echo "FAIL: 178: reading the headroom changed the budget file" >&2; exit 1; }
 jq -n --argjson expires "$(( $(date +%s) + 900 ))" '{repos:["/other"],expires_at:$expires,token_cap_total:2000000}' > "$drain"
 report | jq -e '.cap == 650000'
 rm "$drain"

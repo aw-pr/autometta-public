@@ -7,12 +7,15 @@ import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+from math import fsum
 import os
 from pathlib import Path
 import re
 import sys
 import time
 from typing import Any, Iterable
+
+from lib.cost_estimate import price_usage
 
 
 # These paths must not depend on the directory this script was started
@@ -25,10 +28,11 @@ VERIFIER_SCHEMA = AUTOMETTA_ROOT / "schemas" / "verifier.json"
 VERIFIER_TEMPLATE = AUTOMETTA_ROOT / "templates" / "verifier-prompt.md"
 REPORT_TEMPLATE = AUTOMETTA_ROOT / "memory" / "retro-grade-template.md"
 DRY_RUN_PAYLOAD = Path("/tmp/retro-grade-batch.jsonl")
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-6"
 MAX_TOKENS = 4096
 DEFAULT_LAST = 20
 DEFAULT_TIMEOUT_SECONDS = 25 * 60 * 60
+USD_COLUMNS = ("equivalent_usd", "service_usd", "cache_savings_usd", "batch_savings_usd")
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,14 @@ class StageRun:
     card_path: Path
     original_overall: str
     repo: Path
+
+
+@dataclass(frozen=True)
+class BatchEstimate:
+    stage_id: str
+    result: str
+    model: str
+    pricing: dict[str, Any]
 
 
 def parse_args() -> argparse.Namespace:
@@ -315,32 +327,65 @@ def extract_json(text: str) -> dict[str, Any]:
     return data
 
 
-def result_text(result: Any) -> tuple[str, dict[str, int]]:
+def result_status(result: Any) -> str:
     result_type = _get(result, "type")
+    if result_type in ("errored", "canceled", "expired"):
+        return result_type
     if result_type != "succeeded":
-        raise RuntimeError(f"batch request did not succeed: {result_type}")
-    message = _get(result, "message")
-    content = _get(message, "content", [])
-    if not content:
-        raise RuntimeError("batch result has no message content")
-    first = content[0]
-    text = _get(first, "text")
-    if not text:
-        raise RuntimeError("batch result has no text content")
-    usage = _get(message, "usage", {})
-    return text, {
-        "input_tokens": int(_get(usage, "input_tokens", 0) or 0),
-        "output_tokens": int(_get(usage, "output_tokens", 0) or 0),
-    }
+        return "invalid"
+    content = _get(_get(result, "message"), "content")
+    if not isinstance(content, (list, tuple)) or not content:
+        return "invalid"
+    # Thinking blocks can come before the text.
+    text_block = next((block for block in content if _get(block, "type", "text") == "text"), None)
+    text = _get(text_block, "text")
+    if not isinstance(text, str):
+        return "invalid"
+    try:
+        overall = extract_json(text).get("overall")
+    except ValueError:
+        return "invalid"
+    return overall if overall in ("PASS", "FAIL") else "invalid"
 
 
-def collect_results(client: Any, batch_id: str) -> dict[str, tuple[dict[str, Any], dict[str, int]]]:
-    collected: dict[str, tuple[dict[str, Any], dict[str, int]]] = {}
+def token_count(usage: Any, name: str, default: int | None = None) -> int | None:
+    count = _get(usage, name)
+    if count is None:
+        return default
+    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+        return count
+    return None
+
+
+def price_batch_usage(
+    model: str | None, usage: Any, fresh_input: int | None, output_tokens: int | None
+) -> dict[str, Any]:
+    cache_creation = _get(usage, "cache_creation")
+    cache_creation_tokens = token_count(usage, "cache_creation_input_tokens", 0)
+    input_tokens = None
+    if fresh_input is not None and cache_creation_tokens is not None:
+        input_tokens = fresh_input + cache_creation_tokens
+    return price_usage(
+        model,
+        input_tokens=input_tokens,
+        cached_input_tokens=token_count(usage, "cache_read_input_tokens", 0),
+        output_tokens=output_tokens,
+        cache_creation_input_tokens=cache_creation_tokens,
+        cache_write_short_tokens=token_count(cache_creation, "ephemeral_5m_input_tokens", 0),
+        cache_write_long_tokens=token_count(cache_creation, "ephemeral_1h_input_tokens", 0),
+        service_tier="batch",
+    )
+
+
+def collect_results(client: Any, batch_id: str) -> dict[str, Any]:
+    collected: dict[str, Any] = {}
     for item in client.messages.batches.results(batch_id):
         custom_id = _get(item, "custom_id")
-        text, usage = result_text(_get(item, "result"))
-        envelope = extract_json(text)
-        collected[custom_id] = (envelope, usage)
+        if not isinstance(custom_id, str):
+            raise RuntimeError(f"batch returned unexpected stage: {custom_id!r}")
+        if custom_id in collected:
+            raise RuntimeError(f"batch returned duplicate stage: {custom_id}")
+        collected[custom_id] = _get(item, "result")
     return collected
 
 
@@ -358,15 +403,56 @@ def markdown_table(rows: list[dict[str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def pricing_table(estimates: list[BatchEstimate]) -> str:
+    def row(cells: Iterable[str]) -> str:
+        return "| " + " | ".join(cells) + " |"
+
+    def usd(amount: float | None) -> str:
+        return "null" if amount is None else f"{amount:.9f}"
+
+    lines = [
+        row(("stage", "result", "model", "pricing_status", *USD_COLUMNS)),
+        row(["---"] * (4 + len(USD_COLUMNS))),
+    ]
+    for estimate in estimates:
+        lines.append(row((
+            estimate.stage_id,
+            estimate.result,
+            estimate.model,
+            estimate.pricing["pricing_status"],
+            *(usd(estimate.pricing[column]) for column in USD_COLUMNS),
+        )))
+
+    subtotals = []
+    for column in USD_COLUMNS:
+        amounts = [
+            estimate.pricing[column]
+            for estimate in estimates
+            if estimate.pricing[column] is not None
+        ]
+        subtotals.append(fsum(amounts) if amounts else None)
+
+    if all(amount is None for amount in subtotals):
+        status = "unknown"
+    elif all(estimate.pricing["pricing_status"] == "exact" for estimate in estimates):
+        status = "exact"
+    else:
+        status = "partial"
+    lines.append(row(("subtotal", "-", "-", status, *(usd(amount) for amount in subtotals))))
+    return "\n".join(lines)
+
+
 def render_report(
     *,
     date: str,
     batch_id: str,
     model: str,
     stage_count: int,
+    graded_count: int,
     drift_rows: list[dict[str, str]],
     input_tokens: int,
     output_tokens: int,
+    estimates: list[BatchEstimate],
 ) -> str:
     template = read_text(REPORT_TEMPLATE)
     total_tokens = input_tokens + output_tokens
@@ -375,11 +461,13 @@ def render_report(
         "<<batch-id>>": batch_id,
         "<<model>>": model,
         "<<stage-count>>": str(stage_count),
+        "<<graded-count>>": str(graded_count),
         "<<drift-count>>": str(len(drift_rows)),
         "<<input-tokens>>": str(input_tokens),
         "<<output-tokens>>": str(output_tokens),
         "<<total-tokens>>": str(total_tokens),
         "<<drift-table>>": markdown_table(drift_rows),
+        "<<pricing-table>>": pricing_table(estimates),
     }
     for old, new in replacements.items():
         template = template.replace(old, new)
@@ -392,27 +480,43 @@ def report_path(date: str) -> Path:
 
 def write_report(
     runs: list[StageRun],
-    results: dict[str, tuple[dict[str, Any], dict[str, int]]],
+    results: dict[str, Any],
     batch_id: str,
     model: str,
-) -> Path:
+) -> tuple[Path, bool]:
     drift_rows: list[dict[str, str]] = []
+    estimates: list[BatchEstimate] = []
+    graded_count = 0
     input_tokens = 0
     output_tokens = 0
-    by_id = {run.stage.stage_id: run for run in runs}
-    missing = set(by_id) - set(results)
+    expected_ids = {run.stage.stage_id for run in runs}
+    missing = expected_ids - results.keys()
     if missing:
         raise RuntimeError(f"batch result missing stage(s): {', '.join(sorted(missing))}")
-
-    for stage_id, (envelope, usage) in results.items():
-        run = by_id.get(stage_id)
-        if run is None:
+    for stage_id in results:
+        if stage_id not in expected_ids:
             raise RuntimeError(f"batch returned unexpected stage: {stage_id}")
-        input_tokens += usage["input_tokens"]
-        output_tokens += usage["output_tokens"]
-        retro_overall = envelope.get("overall")
-        if retro_overall not in {"PASS", "FAIL"}:
-            raise RuntimeError(f"{stage_id}: retro overall must be PASS or FAIL")
+
+    for run in runs:
+        stage_id = run.stage.stage_id
+        result = results[stage_id]
+        message = _get(result, "message")
+        returned_model = _get(message, "model")
+        if message is not None and returned_model is None:
+            returned_model = model
+        usage = _get(message, "usage")
+        fresh_input = token_count(usage, "input_tokens")
+        output = token_count(usage, "output_tokens")
+        input_tokens += fresh_input or 0
+        output_tokens += output or 0
+        pricing = price_batch_usage(returned_model, usage, fresh_input, output)
+        displayed_model = returned_model.strip() if isinstance(returned_model, str) else ""
+        retro_overall = result_status(result)
+        estimates.append(BatchEstimate(stage_id, retro_overall, displayed_model or "unknown", pricing))
+
+        if retro_overall not in ("PASS", "FAIL"):
+            continue
+        graded_count += 1
         if retro_overall != run.original_overall:
             drift_rows.append(
                 {
@@ -431,13 +535,15 @@ def write_report(
             batch_id=batch_id,
             model=model,
             stage_count=len(runs),
+            graded_count=graded_count,
             drift_rows=drift_rows,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            estimates=estimates,
         ),
         encoding="utf-8",
     )
-    return path
+    return path, graded_count == len(runs)
 
 
 def main() -> int:
@@ -468,9 +574,9 @@ def main() -> int:
             print(f"retro-grade: {exc}; recover manually from batch_id={batch_id}", file=sys.stderr)
             return 1
         results = collect_results(client, batch_id)
-        path = write_report(runs, results, batch_id, args.model)
+        path, all_graded = write_report(runs, results, batch_id, args.model)
         print(f"retro-grade: wrote {path}")
-        return 0
+        return 0 if all_graded else 1
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"retro-grade: {exc}", file=sys.stderr)
         return 1

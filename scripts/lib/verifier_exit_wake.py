@@ -3,14 +3,15 @@
 from contextlib import closing
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import select
 import subprocess
 import sys
 import time
 
-
 USAGE_LIMIT_INSTANT_SECONDS = 60
+NOTE_EXITSTATUS = 0x04000000  # Darwin sys/event.h; not exported by select.
 
 
 def within_instant_window(row, exited_at):
@@ -53,6 +54,29 @@ def start_registered_repair(repo, pid, stage, role):
         start_observer(repo, entry, registration, stage)
 
 
+def record_verifier_exit(repo, stage, registration, entry, exit_status, signal):
+    try:
+        from attempt_ledger import append
+
+        try:
+            current = json.loads(Path(entry).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            # The tick may already have retired the registration.
+            current = registration
+        if current.get("registration_id") != registration["registration_id"]:
+            return
+        pid = registration["pid"]
+        started_at = registration["started_at"]
+        append(repo, stage, dict(
+            event="verifier_exited", key=f"verifier_exited:{pid}:{started_at}",
+            pid=pid, identity=registration["identity"], started_at=started_at,
+            exit_status=exit_status, signal=signal,
+        ))
+    except Exception:
+        # The attempt ledger is advisory; a failed append must not cost the wake.
+        pass
+
+
 def main(repo, entry, registration_id, pid, stage, budget, role="verifier"):
     if pid <= 0 or not registration_id or role not in ("worker", "verifier", "fixer", "referee"):
         return
@@ -83,20 +107,34 @@ def main(repo, entry, registration_id, pid, stage, budget, role="verifier"):
         registration = json.loads(Path(entry).read_text(encoding="utf-8"))
         if (registration_matches(registration, pid, stage, role)
                 and registration.get("registration_id") == registration_id):
-            return recorded
+            return recorded, registration
         return None
 
     subscriber('tick_request_dir_safe "$(tick_request_dir)" && enabled_subscriber_for_repo "$2"')
-    if current_registration() is None:
+    initial = current_registration()
+    if initial is None:
         return
+    _, registration = initial
 
+    exit_status = signal = None
     with closing(select.kqueue()) as queue:
-        watch = select.kevent(
-            pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-            fflags=select.KQ_NOTE_EXIT,
-        )
-        try:
+        def watch_exit(fflags):
+            watch = select.kevent(
+                pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                fflags=fflags,
+            )
             queue.control([watch], 0, 0)
+
+        try:
+            if role == "verifier":
+                try:
+                    watch_exit(select.KQ_NOTE_EXIT | NOTE_EXITSTATUS)
+                except ProcessLookupError:
+                    raise
+                except OSError:
+                    watch_exit(select.KQ_NOTE_EXIT)
+            else:
+                watch_exit(select.KQ_NOTE_EXIT)
         except ProcessLookupError:
             # The dispatch process may exit before its PID is published.
             pass
@@ -104,14 +142,29 @@ def main(repo, entry, registration_id, pid, stage, budget, role="verifier"):
             events = queue.control(None, 1, max(0, deadline - time.monotonic()))
             if not events or not events[0].fflags & select.KQ_NOTE_EXIT:
                 return
+            if role == "verifier" and events[0].fflags & NOTE_EXITSTATUS:
+                status = events[0].data
+                if os.WIFEXITED(status):
+                    exit_status = os.WEXITSTATUS(status)
+                elif os.WIFSIGNALED(status):
+                    signal = os.WTERMSIG(status)
     exited_at = time.time()
     worker_without_envelope = role == "worker" and not any(
         (state_dir / directory / f"{stage}.json").exists()
         for directory in ("envelopes", "handoffs")
     )
 
-    row = current_registration()
-    if row is None or (worker_without_envelope and within_instant_window(row, exited_at)):
+    verifier_without_report = role == "verifier" and not (
+        state_dir / "verifiers" / f"{stage}.json"
+    ).exists()
+    try:
+        current = current_registration()
+    finally:
+        if verifier_without_report:
+            # The exit belongs to the dispatch we watched even if the timer
+            # has since cleared its PID from stage state.
+            record_verifier_exit(repo, stage, registration, entry, exit_status, signal)
+    if current is None or (worker_without_envelope and within_instant_window(current[0], exited_at)):
         return
     subscriber('request_fleet_tick "$2"')
 

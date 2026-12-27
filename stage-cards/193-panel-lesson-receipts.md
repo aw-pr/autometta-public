@@ -108,3 +108,19 @@ Worker writes `state/envelopes/193-panel-lesson-receipts.json`. Verifier writes 
 Attempt 3 started at 21:58:50 UTC on 26 November 2026 from `0e68709`. The worker reported PASS. Independent verification failed C1 at 22:21:56; C2 and C3 passed. The held-lock and delayed-`yq` cases now match the control, but three cases remain. A nine-second delay in the first receipt-directory `mkdir`, before the members launch, let the tick reap the verifier: the tick stamps `verifier_started_at` before the panel's own deadline starts. A nine-second delay in the post-synthesis conversion left the frozen smoke reading zero member exposures, because the synthesis is written before member records are converted. With the lock held and the pending-spill path blocked, the spill swallowed its I/O error and the caller deleted the hand-over record, losing six exposures. The tick preserved `wip/193-panel-lesson-receipts-attempt-3` at `c97ee69b06f72c7c4302a12586cbf11273c2d3c4`. Archives for all three attempts are under `state/uat/193-panel-lesson-receipts/`, with the attempt-3 verifier's replay drivers. The three pairs used 3,042,469, 2,635,023 and 4,700,714 cache-inclusive tokens. The stage is parked at its three-attempt cap.
 
 Recommended next step: a re-card that states the non-interference rule as a bounded, testable rule, with an oracle that injects the delays. No receipt-path external command may run between the tick's verifier clock and a member's exec. Hand-over records must be readable before consumption without any post-synthesis work. A hand-over record is deleted only once it is in the ledger. Alternatively, the operator's timing-resilience variant gives each receipt step a small fail-open time bound instead. Lessons: `P-20261126-e4a4` and `P-20261126-aabd`.
+
+## Retired contract test, 25 December 2026
+
+Card 193 was parked after three failed attempts and never landed. The smoke passed on its last attempt, but verification failed. That attempt is preserved at `c97ee69b06f72c7c4302a12586cbf11273c2d3c4` on `refs/heads/wip/193-panel-lesson-receipts-attempt-3` in the operator's main checkout. Card 467 deleted `scripts/panel-receipts-contract-smoke.sh`.
+
+The operator approved the retirement on 25 December 2026 by choosing "Cards + retire 193's (Recommended)", described as "Run cards 461, 465 and 466 as written, and add one small card that retires parked card 193's smoke the same way card 461 retires the smokes of parked cards 185 and 191."
+
+`192-lesson-receipts-core` records receipts for ordinary workers and verifiers. `385-receipt-handover-never-waits` removed the waits from their hand-over. `scripts/lesson-receipts-panel-smoke.sh` checks that a panel launch, a read-only panel and a panel dry run write no receipts.
+
+Nothing took over the rest. No panel member's exposure is recorded, no panel verdict is joined to a member or to the worker it verified, and a member's `USED-LESSON:` line is ignored.
+
+To take this card up again, restore the test from `git show f0ee1f6e:scripts/panel-receipts-contract-smoke.sh`, which matches the digest above, or freeze a new test that injects the delays as the Final disposition recommends. Either way, `scripts/lesson-receipts-panel-smoke.sh` must change with it because it asserts the opposite.
+
+Landed cards `198-verdict-failure-class`, `205-tier-checks`, `234-verifier-prompt-wording`, `268-lesson-lookup-and-ledger-guard` and `270-verifier-launch-hygiene` tell a verifier to run this smoke and confirm it still fails as it did on the base. A rerun of those criteria leaves it out.
+
+The Test file and digest above describe the test as it was written.

@@ -181,6 +181,37 @@ case_land_committed() {
     || fail "(land-committed) no measured total_tokens fact waits in state/facts-pending.jsonl"
 }
 
+# A subscriber without memory/ has not adopted the fact ledger. Its landing
+# still records tokens, but no fact line in the commit, the checkout or the spool.
+noadopt_landing() { # case name [candidate already committed]
+  new_repo "$1"; spend_rows; local wt
+  git -C "$repo" rm -rq memory; git -C "$repo" commit -q --amend --no-edit
+  [[ ! -e "$repo/memory" ]] || fail "($1) the fixture still has memory/"
+  if [[ -n "${2:-}" ]]; then
+    wt="$( source "$root/scripts/tick.sh"; ensure_run_worktree "$repo" "$stage" dev 2>/dev/null )"
+    printf 'candidate\n' >"$wt/candidate.txt"
+    git -C "$wt" add candidate.txt; git -C "$wt" commit -qm candidate
+    printf '{"overall":"PASS","stage_id":"%s"}\n' "$stage" >"$repo/state/verifiers/$stage.json"
+    ( source "$root/scripts/tick.sh"
+      settle_verifier_verdict "$repo" "$yaml" "$stage" "state/verifiers/$stage.json" "" pass ) >>"$scratch/settle.log" 2>&1 || true
+  else
+    settle "{\"overall\":\"PASS\",\"stage_id\":\"$stage\",\"headline\":\"ledger fixture\"}" pass
+  fi
+  [[ "$(field status)" == completed && "$(field commit)" == "$(git -C "$repo" rev-parse dev)" ]] || fail "($1) the stage did not land"
+  lines | jq -se --arg c "$(field commit)" 'map(select(.event == "landed")) | length == 1 and .[0].commit == $c and .[0].total_tokens == 4200000' >/dev/null 2>&1 \
+    || fail "($1) the attempt ledger does not hold one landed line with the total"
+  [[ -z "$(git -C "$repo" ls-tree -r --name-only dev -- memory)" ]] || fail "($1) the landing commit created memory/ in a repo that has not adopted it"
+  [[ ! -e "$repo/memory" ]] || fail "($1) the landing created memory/ in the checkout"
+  [[ ! -s "$repo/state/facts-pending.jsonl" ]] || fail "($1) the landing left a fact in state/facts-pending.jsonl"
+}
+
+case_noadopt_diff() {
+  noadopt_landing noadopt-diff
+  git -C "$repo" log -1 --format=%B dev | grep -q '^Autometta-Tokens: 4200000+' || fail "(noadopt-diff) the landing commit lost the token trailer"
+}
+
+case_noadopt_committed() { noadopt_landing noadopt-committed committed; }
+
 requeue_fixture() {
   new_repo "$1"
   yq -i "(.stages[] | select(.id == \"$stage\")).status = \"verifier_failed\" | .current_stage = null" "$yaml"
@@ -289,7 +320,7 @@ case_backfill() {
   cmp -s "$has" "$scratch/has.before" || fail "(backfill) --write touched a stage that already had a ledger"
 }
 
-cases=(register verdict land-trailer land-kept land-fact land-ledger land-unwritable land-committed requeue requeue-reset torn summarise aggregate trailers-clean backfill)
+cases=(register verdict land-trailer land-kept land-fact land-ledger land-unwritable land-committed noadopt-diff noadopt-committed requeue requeue-reset torn summarise aggregate trailers-clean backfill)
 # AUTOMETTA-CONTRACT-END
 
 selected=("${cases[@]}")

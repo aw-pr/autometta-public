@@ -94,11 +94,11 @@ CARD
   "$root/bin/autometta" card-test "$PWD" "$card" > "$work/result" || rc=$?
   cat "$work/result"
   if [[ "$variant" == malformed ]]; then
-    [[ "$rc" == 1 ]]
+    [[ "$rc" == 1 ]] || { printf 'FAIL malformed frozen test should exit 1\n' >&2; exit 1; }
     grep -q '^FAIL frozen-test invalid frozen Python test:' "$work/result"
   else
-    [[ "$rc" == 0 ]]
+    [[ "$rc" == 0 ]] || { printf 'FAIL replay with a valid frozen test should exit 0\n' >&2; exit 1; }
     grep -q '^PASS frozen-test expected red, exit 1$' "$work/result"
   fi
-  [[ ! -e "$PROVIDER_LOG" && ! -e "$AI_QUOTA_DIR/seen" ]]
+  [[ ! -e "$PROVIDER_LOG" && ! -e "$AI_QUOTA_DIR/seen" ]] || { printf 'FAIL replay should leave providers uncalled and caller quota untouched\n' >&2; exit 1; }
 done

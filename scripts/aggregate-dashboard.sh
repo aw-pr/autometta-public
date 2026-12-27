@@ -695,6 +695,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     fi
   fi
 
+  empty_economics='{"equivalent_usd":0,"subscription_equivalent_usd":0,"metered_api_usd_est":0,"cache_savings_usd":0,"cache_write_usd":0,"batch_savings_usd":0,"partial_rows":0}'
   spend='{"scope":"today_utc","input_tokens":0,"cached_input_tokens":0,"output_tokens":0,"tokens_total":0,"cost_usd_est":0,"productive":{"tokens":0,"cost_usd_est":0},"lost":{"tokens":0,"cost_usd_est":0},"lost_seven_day":{"tokens":0,"cost_usd_est":0},"openai_zero_output_caveat":false,"by_role":[],"by_stage":[],"model_rates":[],"failures":[],"last_dispatch_at":null,"seven_day_cost_usd_est":0,"last_hour_tokens":0,"history":{"summary":{"card_count":0,"lost_seven_day_tokens":0,"lost_seven_day_marked":false,"seven_day_cost_usd_est":0,"seven_day_cost_marked":false},"cards":[],"fortnight":{"by_day":[],"by_model":[]}}}'
   if [[ -f "$cost_log_path" ]]; then
     if ! spend="$(jq -s -c --argjson now "$now_epoch" --argjson today "$today_epoch" \
@@ -730,6 +731,43 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
       def zero_output_read: .row_zero_output;
       def dispatch_tokens: (.total_tokens // .row_tokens);
       def dispatch_cost: (.total_cost_usd_est // .cost_usd_est // 0);
+      def amount: (numbers | select(isfinite)) // null;
+      def equivalent: (.total_cost_usd_est | amount) // (.cost_usd_est | amount);
+      def identified: any(.dispatch_id | strings; test("\\S"));
+      def known_sum: if length == 0 then 0 else map(numbers) | add end;
+      def economics:
+        # Select the day before grouping. Anonymous rows have no replay key.
+        map(select(epoch < ($today + 86400))) |
+        (map(select(identified)) | group_by(.dispatch_id) | map(unique)) as $groups |
+        ([.[] | select(identified | not)] + [$groups[] | select(length == 1) | .[0]]) as $daily |
+        ($daily | map(
+          .auth_route as $route |
+          (.pricing | objects // {}) as $pricing |
+          {route:$route, equivalent_usd:equivalent,
+           metered_api_usd_est:(.metered_api_usd_est | amount),
+           cache_savings_usd:($pricing.cache_savings_usd | amount),
+           cache_write_usd:($pricing.cache_write_usd | amount),
+           batch_savings_usd:($pricing.batch_savings_usd | amount),
+           pricing_exact:($pricing.pricing_status == "exact")}
+        )) as $priced |
+        ($priced | map(select(.route == "api"))) as $api |
+        ($priced | map(select(.route != "local"))) as $nonlocal |
+        {equivalent_usd: ([$priced[].equivalent_usd] | known_sum),
+         subscription_equivalent_usd: ([$priced[] | select(.route == "subscription") | .equivalent_usd] | known_sum),
+         metered_api_usd_est: ([$api[].metered_api_usd_est] | known_sum),
+         cache_savings_usd: ([$nonlocal[].cache_savings_usd] | known_sum),
+         cache_write_usd: ([$nonlocal[].cache_write_usd] | known_sum),
+         batch_savings_usd: ([$nonlocal[].batch_savings_usd] | known_sum),
+         partial_rows: (([$groups[] | select(length > 1)] | length) +
+           ([$priced[] | select(
+             .equivalent_usd == null or
+             (.route == "api" and .metered_api_usd_est == null) or
+             (if .route == "local" and .equivalent_usd == 0 then false
+              else (.pricing_exact | not) or
+                (.route != "local" and any(.cache_savings_usd, .cache_write_usd, .batch_savings_usd; . == null))
+              end) or
+             (.route != "api" and .route != "subscription" and .route != "local")
+           )] | length))};
       def median: sort | length as $n |
         if $n == 0 then null elif $n % 2 == 1 then .[($n - 1) / 2]
         else ((.[$n / 2 - 1] + .[$n / 2]) / 2) end;
@@ -763,6 +801,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
       {scope:"today_utc", input_tokens:$t.input_tokens,
        cached_input_tokens:$t.cached_input_tokens, output_tokens:$t.output_tokens,
        tokens_total:$t.tokens, cost_usd_est:$t.cost_usd_est,
+       economics:($rows | economics),
        productive:(totals($pass) | {tokens, cost_usd_est}),
        lost:(totals($lost) | {tokens, cost_usd_est}),
        lost_seven_day:(totals($lost_week) | {tokens, cost_usd_est}),
@@ -902,7 +941,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     --argjson stages "$stages_json" --argjson alerts "$alerts_json" --argjson agents "$agents_json" \
     --argjson queue "$queue_json" --argjson queue_counts "$queue_counts_json" \
     --argjson unqueued "$unqueued_json" \
-    --argjson quota "$quota" --argjson state_error "$state_error" \
+    --argjson quota "$quota" --argjson state_error "$state_error" --argjson empty_economics "$empty_economics" \
     --argjson heartbeat_checked_at "$heartbeat_checked_at" --argjson drain_active "$drain_active" \
     --argjson heartbeat_baselines "$heartbeat_baselines" \
     --argjson heartbeat_outlier_policy "$heartbeat_outlier_policy" \
@@ -911,7 +950,10 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
     --argjson vendor_from "$vendor_from" --arg vendor_current "$autometta_current_sha" \
     --argjson vendor_files_current "$vendor_files_current" --argjson vendor_drifted "$vendor_drifted" \
     --argjson build_check "$build_check" '
-    input as $spend | input as $attempt_views |
+    (input | .economics = (
+      if $state_error != null then ($empty_economics | map_values(null) | .partial_rows = 1)
+      else .economics // $empty_economics end
+    )) as $spend | input as $attempt_views |
     # A stage estimate is the median uncached tokens (input plus output) the
     # named model has spent per dispatch in that role here, the same measure
     # the stage cells show. A model with no history here falls back to the

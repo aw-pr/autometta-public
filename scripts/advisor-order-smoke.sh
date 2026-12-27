@@ -85,6 +85,24 @@ except m.AdvisorOrderingError:
     ok = False
 check("sonnet 5.5 + fable 5.1 advisor passes", ok)
 
+for advisor, accepted in (("claude-sonnet-5-5", False), ("claude-opus-4-8", False),
+                          ("claude-sonnet-5-6", True), ("claude-opus-5-6", True)):
+    try:
+        m.assert_advisor_ordering("claude-sonnet-5-6", advisor)
+        got = True
+    except m.AdvisorOrderingError:
+        got = False
+    check(f"sonnet 5.6 {'accepts' if accepted else 'refuses'} a {advisor} advisor", got == accepted)
+
+rejected = False
+try:
+    m.assert_advisor_ordering("claude-opus-5-6", "claude-opus-4-8")
+except m.AdvisorOrderingError:
+    rejected = True
+check("opus 5.6 refuses an opus 4.8 advisor", rejected)
+
+check("identity names the 5.6 models", m.identity_for_model("claude-sonnet-5-6").startswith("Claude Sonnet 5.6 (SDK)")
+      and m.identity_for_model("claude-opus-5-6").startswith("Claude Opus 5.6 (SDK)"))
 check("identity names the minor version", m.identity_for_model("claude-sonnet-5-5").startswith("Claude Sonnet 5.5 (SDK)")
       and m.identity_for_model("claude-opus-5-5").startswith("Claude Opus 5.5 (SDK)")
       and m.identity_for_model("claude-fable-5-2").startswith("Claude Fable 5.2 (SDK)")

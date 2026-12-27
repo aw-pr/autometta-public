@@ -66,7 +66,7 @@ PY
     if [[ -n "$stage" ]]; then
       for alert in "${AUTOMETTA_ALERT_STAGE_STATUSES[@]}"; do
         [[ "$kind" == "$alert" ]] || continue
-        facts="$(python3 -B - "$escalations_script_dir/lib" "$repo" "$stage" "$verifier" \
+        facts="$(python3 -B - "$escalations_script_dir/lib" "$repo" "$stage" "$verifier" "$kind" \
           3<<<"$stage_row" <<'PY'
 import json
 import os
@@ -75,8 +75,8 @@ import re
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from attempt_ledger import cost_rows
-from reassessment import failure_details, field
+from attempt_ledger import cost_rows, read
+from reassessment import RECOVERY_ATTEMPTS_DEFAULT, failure_details, field, fixer_rounds_used
 
 
 def attempt_fact(repo, stage, row):
@@ -89,13 +89,38 @@ def attempt_fact(repo, stage, row):
                           ("stage-cards", "docs/stages", "examples/self-host"))
             card = next(path for path in candidates if path.exists())
         metadata = card.read_text(encoding="utf-8")
-        attempt = field(metadata, "Recovery attempt")
-        limit = field(metadata, "Recovery attempts")
-        if not all(re.fullmatch(r"[1-9][0-9]{0,5}", number) for number in (attempt, limit)):
-            return "unavailable"
     except (OSError, StopIteration, TypeError, ValueError):
         return "unavailable"
-    return f"{attempt} of {limit}, {max(0, int(limit) - int(attempt))} left"
+
+    values = []
+    for name in ("Recovery attempt", "Recovery attempts"):
+        try:
+            value = field(metadata, name)
+        except ValueError:
+            return f"malformed {name}"
+        if value and not re.fullmatch(r"[1-9][0-9]{0,5}", value):
+            return f"malformed {name}"
+        values.append(value)
+
+    attempt, limit = values
+    defaults = []
+    if not attempt:
+        defaults.append("attempt")
+    if not limit:
+        defaults.append("limit")
+    attempt = int(attempt or 1)
+    limit = int(limit or RECOVERY_ATTEMPTS_DEFAULT)
+    fact = f"{attempt} of {limit}, {max(0, limit - attempt)} left"
+    if defaults:
+        fact += f" (default {' and '.join(defaults)})"
+
+    try:
+        starts = sum(row.get("event") == "worker_started" for row in read(repo, stage))
+    except (OSError, ValueError, RecursionError):
+        return fact
+    if starts and starts != attempt:
+        fact += f"\nWorker starts: {starts} recorded, card says attempt {attempt}"
+    return fact
 
 
 def pin_fact(row):
@@ -154,16 +179,48 @@ def criteria_fact(verifier):
     return "\n" + "\n".join(failures) if failures else " none"
 
 
+def environment_guidance(repo, stage, row):
+    loop = row.get("fix_loop") or {}
+    if (row.get("status") != "verifier_failed" or loop.get("state") != "closed"
+            or loop.get("reason") != "environment-reverify"):
+        return
+    from reassessment import contents, episode, receipt_path
+    from referee import plain_path, round_path
+
+    # A later verifier can fail on identical bytes with the old loop still closed.
+    try:
+        folder = round_path(repo, stage, row["referee_round"])
+        decision = contents(plain_path(folder, "decision.json"))
+        ref = decision["referee"]
+        relative = folder.relative_to(repo)
+        if (ref["kind"] != "reverify" or ref["round"] != row["referee_round"]
+                or ref["ruling"] != f"{relative}/ruling.json"
+                or decision["episode"] != episode(repo, stage, row, receipt_path(repo, stage, row))):
+            return
+    except (KeyError, OSError, TypeError, ValueError, RecursionError):
+        return
+    print(f"\nenvironment-reverify. Read the reason in {relative}/ruling.json "
+          f"and the evidence in {relative}/evidence.md.")
+    print(f"Confirm and record the prerequisite before requesting reassess with {relative}/decision.json.")
+
+
 repo, stage, verifier = Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
 with os.fdopen(3) as state:
     try:
         row = json.load(state)
     except (ValueError, RecursionError):
         row = None
+rounds = fixer_rounds_used(row or {})
+if rounds:
+    print("Worker recovery attempts (card only)")
 print(f"Attempt: {attempt_fact(repo, stage, row or {})}")
+if rounds:
+    print(f"Fixer rounds used: {rounds}")
 print(f"Pinned: {pin_fact(row)}")
 print(f"Spent: {spend_fact(repo, stage)}")
 print(f"Failed criteria:{criteria_fact(verifier)}")
+if sys.argv[5] == "verifier_failed":
+    environment_guidance(repo.resolve(), stage, row or {})
 PY
         )" || facts=$'Attempt: unavailable\nPinned: unavailable\nSpent: unavailable\nFailed criteria: unavailable'
         printf '\n%s\n' "$facts"
@@ -238,6 +295,8 @@ escalations_scan() (
           admission:(if .status == "verifier_failed" and .fix_loop_admission then .fix_loop_admission |
             "No fix loop opened: \(.rule). \(.detail)" + (if (.unclassified | length) > 0 then
               " Unclassified criteria: \(.unclassified | join(", "))." else "" end)
+            elif .status == "verifier_failed" and .fix_loop.refusal then
+              "Repair refused: \(.fix_loop.refusal)"
             else "" end),
           episode:[.id, .status, .started_at, .verifier_attempts, .stall_marker]}]')" \
       || { stages='[]'; result=1; }
@@ -272,6 +331,106 @@ escalations_scan() (
   return "$result"
 )
 
+escalations_census() {
+  local dir="$1"
+  shift
+  python3 -B - "$dir/processed" "$@" <<'PY'
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+
+def census_row(path, escalation_id):
+    lines = path.read_text(encoding="utf-8").split("\n")
+    if lines[0] != "---":
+        raise ValueError("missing front matter")
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        raise ValueError("unclosed front matter") from None
+
+    fields = {}
+    for line in lines[1:end]:
+        key, separator, value = line.partition(":")
+        key, value = key.strip(), value.strip()
+        if not separator or not key:
+            raise ValueError("invalid front matter line")
+        if key in fields:
+            raise ValueError("repeated front matter key")
+        fields[key] = json.loads(value) if value.startswith('"') else value
+
+    kind, repo = fields.get("kind"), fields.get("repo")
+    if not kind or not repo:
+        raise ValueError("missing kind or repo")
+    body = lines[end + 1:]
+    headline = next((line for line in body if line.strip()), None)
+    if headline is None:
+        raise ValueError("missing headline")
+
+    note_start = len(body)
+    for index, line in enumerate(body):
+        if line.startswith("acked: "):
+            note_start = index + 1
+    note = "\n".join(body[note_start:])
+    proposals = dict.fromkeys(re.findall(r"P-[0-9]{8}-[0-9a-f]{4}", note))
+
+    repo = os.path.basename(repo.rstrip("/")) or "/"
+    columns = [field.replace("\t", " ") for field in (kind, repo, headline)]
+    columns.extend((escalation_id, ",".join(proposals) or "-"))
+    if any("\n" in field or "\r" in field or "\t" in field for field in columns):
+        raise ValueError("field contains a row delimiter")
+    return "\t".join(columns).encode("utf-8")
+
+
+args = sys.argv[2:]
+if len(args) == 2 and args[0] == "--days" and re.fullmatch(r"[0-9]+", args[1]):
+    days = args[1].lstrip("0")
+else:
+    days = ""
+if not days or len(days) > 4:
+    print("Usage: escalations.sh census --days N (1..9999)", file=sys.stderr)
+    sys.exit(2)
+
+cutoff = datetime.now(timezone.utc) - timedelta(days=int(days))
+rows = []
+result = 0
+try:
+    paths = list(Path(sys.argv[1]).iterdir())
+except FileNotFoundError:
+    sys.exit(0)
+except OSError as error:
+    print(f"census: {error}", file=sys.stderr)
+    sys.exit(1)
+
+for path in paths:
+    if not path.name.endswith(".md"):
+        continue
+    escalation_id = path.name[:-3]
+    try:
+        if path.is_dir():
+            continue
+        stamp = re.match(r"[0-9]{8}T[0-9]{6}Z", escalation_id)
+        if not stamp:
+            raise ValueError("missing creation stamp")
+        created = datetime.strptime(stamp.group(), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        if created < cutoff:
+            continue
+        if not path.is_file():
+            raise ValueError("unreadable file")
+        rows.append(census_row(path, escalation_id))
+    except (OSError, ValueError) as error:
+        print(f"census: malformed {escalation_id}: {error}", file=sys.stderr)
+        result = 1
+
+for row in sorted(rows):
+    sys.stdout.buffer.write(row + b"\n")
+sys.exit(result)
+PY
+}
+
 escalations_main() {
   local command="${1:-}" id="${2:-}" note="${3:-}" dir path
   dir="$(escalations_dir)" || return 1
@@ -301,8 +460,11 @@ escalations_main() {
         rm -f "$dir/.episodes/$id.md.json" "$dir/pending/.episodes/$id.md.json" || true
       fi
       ;;
+    census)
+      escalations_census "$dir" "${@:2}"
+      ;;
     *)
-      printf 'Usage: escalations.sh list | show <id> | ack <id> [note]\n' >&2
+      printf 'Usage: escalations.sh list | show <id> | ack <id> [note] | census --days N\n' >&2
       return 2
       ;;
   esac

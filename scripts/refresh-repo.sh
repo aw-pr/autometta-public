@@ -72,7 +72,8 @@ autometta_repo_stage_in_flight() {
   local lock_dir="$repo_root/state/.tick.lock"
   if [[ -d "$lock_dir" ]]; then
     lock_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
-    if [[ -n "$lock_pid" ]] && kill -0 "$lock_pid" 2>/dev/null; then
+    if [[ "$lock_pid" =~ ^[1-9][0-9]*$ ]] &&
+        { kill -0 "$lock_pid" 2>/dev/null || kill -0 -- "-$lock_pid" 2>/dev/null; }; then
       printf 'a tick is running in it (pid %s holds state/.tick.lock)' "$lock_pid"
       return 0
     fi

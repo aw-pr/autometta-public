@@ -59,6 +59,14 @@ argv_is() {
   [[ "$1" == "$2" ]] && printf 'ok\n' || printf 'no\n'
 }
 
+# A short-reading grep can kill a pipe writer with SIGPIPE under pipefail.
+argv_has_adjacent() {
+  local first="$1" second="$2" argv="$3" matches
+  matches="$(grep -A1 -x -F -e "$first" <<<"$argv")" || matches=""
+  grep -q -x -F -e "$second" <<<"$matches" \
+    && printf 'ok\n' || printf 'no\n'
+}
+
 # shellcheck source=resolve-root.sh
 . "$script_dir/resolve-root.sh"
 # Self root: a smoke test exercises the tree it ships in, never one an env
@@ -67,6 +75,20 @@ autometta_root="$(autometta_self_root "$script_dir")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export AUTOMETTA_HOME="$tmp/controller-home" PHAT_CONTROLLER_HOME="$tmp/controller-home"
+
+export AI_QUOTA_DIR="$tmp/quota"
+export AUTOMETTA_CODEX_LIVE_READ=0 AUTOMETTA_CLAUDE_LIVE_READ=0
+mkdir -p "$AI_QUOTA_DIR"
+for quota_family in claude codex; do
+  jq -nc 'now as $fetched_at | {
+    source: "fixture",
+    fetched_at: ($fetched_at | todate),
+    windows: [
+      {key: "five_hour", label: "5-hour", utilization: 1, resets_at: (($fetched_at + 18000) | todate)},
+      {key: "seven_day", label: "Weekly", utilization: 1, resets_at: (($fetched_at + 604800) | todate)}
+    ]
+  }' >"$AI_QUOTA_DIR/$quota_family.json"
+done
 
 # Directories that hold the tools every scenario needs (yq, jq, python3, git,
 # core utils), deliberately excluding /usr/local/bin so the real ollama
@@ -77,10 +99,12 @@ stub_dir="$tmp/bin"
 mkdir -p "$stub_dir"
 cat >"$stub_dir/op-fetch" <<'STUB'
 #!/usr/bin/env bash
+set -e
 {
   printf 'CODEX_HOME=%s\n' "${CODEX_HOME-<unset>}"
   for a in "$@"; do printf '%s\n' "$a"; done
-} >"$AUTOMETTA_SMOKE_CAPTURE"
+} >"$AUTOMETTA_SMOKE_CAPTURE.part"
+mv "$AUTOMETTA_SMOKE_CAPTURE.part" "$AUTOMETTA_SMOKE_CAPTURE"
 STUB
 chmod +x "$stub_dir/op-fetch"
 
@@ -237,7 +261,7 @@ ollama_stub_with_model "$ok_ollama_dir" "$AUTOMETTA_MODEL_CODEX_LOCAL"
 dispatch_local() {
   # dispatch_local <spawn-script> <card> <stage-id> <ollama-bin-dir-or-empty>
   local spawn="$1" card="$2" stage_id="$3" ollama_dir="${4:-}"
-  local capture="$tmp/capture.txt"
+  local capture="$tmp/$stage_id.argv"
   rm -f "$capture"
   write_state "$stage_id"
   local dispatch_path
@@ -258,7 +282,7 @@ dispatch_local() {
   # as capture_dispatch does in effort-flags-smoke.sh; the fail-closed
   # scenarios never write it at all and correctly time out to empty.
   local waited=0
-  while [[ ! -s "$capture" && $waited -lt 30 ]]; do
+  while [[ ! -s "$capture" && $waited -lt 100 ]]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -269,15 +293,15 @@ card="$repo/cards/50-local-worker.md"
 write_card "$card" "$codex_id" "$codex_id"
 argv="$(dispatch_local spawn-worker.sh "$card" 50-local-worker "$ok_ollama_dir")"
 check "local worker argv carries --oss" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- '--oss' && printf 'ok\n' || printf 'no\n')"
+  "$(grep -qxF -- '--oss' <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 check "local worker argv carries --local-provider=ollama" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- '--local-provider=ollama' && printf 'ok\n' || printf 'no\n')"
+  "$(grep -qxF -- '--local-provider=ollama' <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 check "local worker argv carries -m and the model as separate elements" \
-  "$(printf '%s\n' "$argv" | grep -A1 -x -F -e '-m' | grep -q -x -F -e "$AUTOMETTA_MODEL_CODEX_LOCAL" && printf 'ok\n' || printf 'no\n')"
+  "$(argv_has_adjacent '-m' "$AUTOMETTA_MODEL_CODEX_LOCAL" "$argv")"
 check "local worker argv carries no --model flag (that is the api/subscription form)" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- '--model' && printf 'no\n' || printf 'ok\n')"
+  "$([[ -n "$argv" ]] && ! grep -qxF -- '--model' <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 check "local worker dispatch does not require the sibling CODEX_HOME" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- 'CODEX_HOME=<unset>' && printf 'ok\n' || printf 'no\n')"
+  "$(grep -qxF -- 'CODEX_HOME=<unset>' <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 check "local worker writes a worker_pid" \
   "$([[ -n "$(worker_pid_written 50-local-worker)" ]] && printf 'ok\n' || printf 'no\n')"
 
@@ -285,11 +309,11 @@ card="$repo/cards/51-local-verifier.md"
 write_card "$card" "$codex_id" "$codex_id"
 argv="$(dispatch_local spawn-verifier.sh "$card" 51-local-verifier "$ok_ollama_dir")"
 check "local verifier argv carries --oss" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- '--oss' && printf 'ok\n' || printf 'no\n')"
+  "$(grep -qxF -- '--oss' <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 check "local verifier argv carries -m and the model as separate elements" \
-  "$(printf '%s\n' "$argv" | grep -A1 -x -F -e '-m' | grep -q -x -F -e "$AUTOMETTA_MODEL_CODEX_LOCAL" && printf 'ok\n' || printf 'no\n')"
+  "$(argv_has_adjacent '-m' "$AUTOMETTA_MODEL_CODEX_LOCAL" "$argv")"
 check "local verifier dispatch does not require the sibling CODEX_HOME" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- 'CODEX_HOME=<unset>' && printf 'ok\n' || printf 'no\n')"
+  "$(grep -qxF -- 'CODEX_HOME=<unset>' <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 check "local verifier writes a verifier_pid" \
   "$([[ -n "$(verifier_pid_written 51-local-verifier)" ]] && printf 'ok\n' || printf 'no\n')"
 
@@ -338,7 +362,7 @@ printf '\n== subscription / api dispatch unchanged (acceptance 5) ==\n' >&2
 dispatch_route() {
   # dispatch_route <spawn-script> <card> <stage-id> <codex-mode> [codex-home]
   local spawn="$1" card="$2" stage_id="$3" mode="$4" codex_home="${5:-}"
-  local capture="$tmp/capture.txt"
+  local capture="$tmp/$stage_id.argv"
   rm -f "$capture"
   write_state "$stage_id"
   (
@@ -352,6 +376,11 @@ dispatch_route() {
     fi
     "$autometta_root/scripts/$spawn" "$card" "$repo" >/dev/null 2>>"$tmp/spawn.log"
   )
+  local waited=0
+  while [[ ! -s "$capture" && $waited -lt 100 ]]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
   cat "$capture" 2>/dev/null || true
 }
 
@@ -359,9 +388,9 @@ card="$repo/cards/54-subscription.md"
 write_card "$card" "$codex_id" "$codex_id"
 argv="$(dispatch_route spawn-worker.sh "$card" 54-subscription subscription)"
 check "subscription-mode worker still uses --model, not --oss" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- '--model' && ! printf '%s\n' "$argv" | grep -qxF -- '--oss' && printf 'ok\n' || printf 'no\n')"
+  "$([[ -n "$argv" ]] && grep -qxF -- '--model' <<<"$argv" && ! grep -qxF -- '--oss' <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 check "subscription-mode worker CODEX_HOME still unset" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- 'CODEX_HOME=<unset>' && printf 'ok\n' || printf 'no\n')"
+  "$(grep -qxF -- 'CODEX_HOME=<unset>' <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 
 codex_home_dir="$tmp/codex-api-only"
 mkdir -p "$codex_home_dir"
@@ -371,9 +400,9 @@ card="$repo/cards/55-api.md"
 write_card "$card" "$codex_id" "$codex_id"
 argv="$(dispatch_route spawn-worker.sh "$card" 55-api api "$codex_home_dir")"
 check "api-mode worker still uses --model, not --oss" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- '--model' && ! printf '%s\n' "$argv" | grep -qxF -- '--oss' && printf 'ok\n' || printf 'no\n')"
+  "$([[ -n "$argv" ]] && grep -qxF -- '--model' <<<"$argv" && ! grep -qxF -- '--oss' <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 check "api-mode worker still passes the sibling CODEX_HOME" \
-  "$(printf '%s\n' "$argv" | grep -qxF -- "CODEX_HOME=$codex_home_dir" && printf 'ok\n' || printf 'no\n')"
+  "$(grep -qxF -- "CODEX_HOME=$codex_home_dir" <<<"$argv" && printf 'ok\n' || printf 'no\n')"
 
 # ---------------------------------------------------------------------------
 printf '\n== headless approvals: every codex route pins approval_policy ==\n' >&2
@@ -387,8 +416,7 @@ printf '\n== headless approvals: every codex route pins approval_policy ==\n' >&
 # one token they would reach codex as a single option name containing a
 # space, which is lessons.md gotcha 12 all over again.
 approval_pinned() {
-  printf '%s\n' "$1" | grep -A1 -x -F -e '-c' | grep -q -x -F -e 'approval_policy="never"' \
-    && printf 'ok\n' || printf 'no\n'
+  argv_has_adjacent '-c' 'approval_policy="never"' "$1"
 }
 
 check "subscription-mode worker pins approval_policy=never" \
@@ -404,9 +432,10 @@ check "subscription-mode verifier pins approval_policy=never" \
 check "local-route worker pins approval_policy=never" \
   "$(approval_pinned "$(dispatch_local spawn-worker.sh "$repo/cards/50-local-worker.md" 59-approval-local "$ok_ollama_dir")")"
 
+argv="$(dispatch_route spawn-worker.sh "$repo/cards/54-subscription.md" 60-approval-sandbox subscription)"
 check "no route drops the sandbox to silence the prompt" \
-  "$(printf '%s\n' "$(dispatch_route spawn-worker.sh "$repo/cards/54-subscription.md" 60-approval-sandbox subscription)" \
-     | grep -qxF -- '--dangerously-bypass-approvals-and-sandbox' && printf 'no\n' || printf 'ok\n')"
+  "$([[ -n "$argv" ]] && ! grep -qxF -- '--dangerously-bypass-approvals-and-sandbox' <<<"$argv" \
+    && printf 'ok\n' || printf 'no\n')"
 
 # ---------------------------------------------------------------------------
 printf '\n== attribution (amended criterion 4): agent-whoami and the step-7 trailer ==\n' >&2

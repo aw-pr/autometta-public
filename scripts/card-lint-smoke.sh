@@ -259,7 +259,7 @@ if "$lint" --strict "$repo/stage-cards/42-high.md" | grep -q NOTE; then
 fi
 
 variant 44-sol62-verifier \
-  '- **Worker:** Codex GPT-5.6 Terra <codex-gpt-5-6-terra@local>' '- **Worker:** Claude Opus 5.5 <claude-opus-5-5@local>' \
+  '- **Worker:** Codex GPT-5.6 Terra <codex-gpt-5-6-terra@local>' '- **Worker:** Claude Opus 5.6 <claude-opus-5-6@local>' \
   '- **Verifier:** Claude Sonnet 5.5 <claude-sonnet-5-5@local>' '- **Verifier:** GPT-6.2 Sol <gpt-6-2-sol@local>'
 sol62_out="$("$lint" --strict "$repo/stage-cards/44-sol62-verifier.md" 2>&1)" \
   && [[ "$sol62_out" != *verifier-model* ]] \

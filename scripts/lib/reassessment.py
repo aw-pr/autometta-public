@@ -106,6 +106,11 @@ def recovery_ceiling(card):
     return number(card, "Recovery attempts", RECOVERY_ATTEMPTS_DEFAULT)
 
 
+def fixer_rounds_used(row):
+    rounds = row.get("fixer_round")
+    return rounds if type(rounds) is int and rounds > 0 else 0
+
+
 def loop_field(card, name):
     values = re.findall(r"^- \*\*" + re.escape(name) + r":\*\*[ \t]*(.*)$", card, re.M)
     require(len(values) <= 1, "duplicate " + name)
@@ -259,6 +264,44 @@ def card_comparison(card, route, fixer=False):
     return text.strip()
 
 
+def carries_recovery_card(repo, candidate, base, path, accepted_sha):
+    cards = []
+    for tip in (candidate, base):
+        entry = git(repo, "--literal-pathspecs", "ls-tree", tip, "--", path)
+        if not entry.startswith(b"100644 blob "):
+            return False
+        cards.append(git(repo, "cat-file", "blob", entry.split()[2]))
+    run_card, base_card = cards
+    if sha(base_card) != accepted_sha or run_card == base_card:
+        return False
+
+    # Keep all bytes other than the attempt number, including line endings.
+    attempt = re.compile(rb"^(- \*\*Recovery attempt:\*\* )[0-9]+(?=[ \t]*\r?$)", re.M)
+    before, run_attempts = attempt.subn(rb"\g<1>0", run_card)
+    after, base_attempts = attempt.subn(rb"\g<1>0", base_card)
+    if run_attempts != base_attempts or run_attempts > 1 or not after.startswith(before):
+        return False
+    if after == before:
+        return True
+
+    appendix = after[len(before):]
+    if not before.endswith(b"\n") and not appendix.startswith((b"\n", b"\r\n")):
+        return False
+    heading = re.compile(rb" {0,3}##[ \t]+Recovery log(?:[ \t]+#+)?[ \t]*")
+    lines = appendix.splitlines()
+    first = next((line for line in lines if line.strip()), b"")
+    if not heading.fullmatch(first):
+        return False
+    previous = b""
+    for line in lines:
+        if re.match(rb" {0,3}#{1,2}(?:[ \t]|$)", line) and not heading.fullmatch(line):
+            return False
+        if previous.strip() and re.fullmatch(rb" {0,3}(?:=+|-+)[ \t]*", line):
+            return False
+        previous = line
+    return True
+
+
 def declared_contract_tests(repo, revision):
     layouts = ("stage-cards", "docs/stages", "examples/self-host")
     result = subprocess.run(
@@ -300,23 +343,30 @@ def frozen_blocks(repo, revision, path):
     return blocks
 
 
-def check_deadline(decision):
+def check_deadline(decision, *, waiting=False):
     value = decision.get("dispatch_before")
+    if waiting:
+        require(isinstance(value, str) and value, "waiting requires dispatch_before")
     if value is not None:
         deadline = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-        require(deadline.tzinfo and dt.datetime.now(dt.timezone.utc) < deadline, "verifier dispatch deadline passed or lacks timezone")
+        now = dt.datetime.now(dt.timezone.utc)
+        require(deadline.tzinfo and now < deadline, "verifier dispatch deadline passed or lacks timezone")
+        if waiting:
+            require(deadline <= now + dt.timedelta(hours=24), "dispatch_before must be within 24 hours")
+        return deadline
 
 
 def check_referee_decision(repo, stage, card, state, row, decision, previous_card, current):
     # The flag and the ruling bind the exact card appendix and candidate.
-    from referee import checked_dispatch, round_path, plain_path, ruling_section, validate_ruling
+    from referee import checked_dispatch, parked_card, round_path, plain_path, ruling_section, validate_ruling
     ref = decision["referee"]
     require(isinstance(ref, dict) and not row.get("referee_pid"), "collect the referee before reassessment")
     record, flags = checked_dispatch(repo, stage, card, state, row, collected=True)
     folder = round_path(repo, stage, ref["round"])
     path = plain_path(folder, "ruling.json")
     require(ref["ruling"] == str(path.relative_to(repo)), "referee ruling is outside its round")
-    data = contents(path)
+    raw = path.read_bytes()
+    data = json.loads(raw)
     validate_ruling(data)
     kind = data["kind"]
     binding = decision["episode"]
@@ -338,13 +388,24 @@ def check_referee_decision(repo, stage, card, state, row, decision, previous_car
     if kind == "reverify":
         require(not flags, "unexpected hand-back flag for reverify")
         return current
-    if kind == "amend":
-        require(dispatch["referee_authority"] == "decide-and-flag" and
-                ref.get("reads_after") == data["amendment"]["reads_after"], "unapproved referee amendment")
     expected = dict(stage_id=stage, round=ref["round"], kind=kind, criteria=data["criteria"], old_digest=old,
                     new_digest=new, meaning_changed=kind == "amend", candidate=decision["candidate"], ruling=ref["ruling"])
+    parked = kind == "amend" and dispatch["referee_authority"] == "park"
+    if kind == "amend":
+        require(ref.get("reads_after") == data["amendment"]["reads_after"], "unapproved referee amendment")
+        if parked:
+            require("test_file" not in data and old == new and isinstance(ref.get("approval"), dict),
+                    "unapproved referee amendment")
+            original, approval = parked_card(repo, card, dispatch, data, ref["ruling"], sha(raw))
+            require(approval == ref["approval"], "approval differs from the card")
+            expected["approval"] = approval
+        else:
+            require(dispatch["referee_authority"] == "decide-and-flag" and "approval" not in ref,
+                    "unapproved referee amendment")
     require(len(flags) == 1 and all(flags[0].get(k) == v for k, v in expected.items()),
             "referee ruling lacks its hand-back flag")
+    if parked:
+        return original
     section = "\n\n" + ruling_section(data, old, new, ref["ruling"]) + "\n"
     require(current.endswith(section), "card differs from the flagged referee ruling")
     return current[:-len(section)]
@@ -368,14 +429,8 @@ def fixer_round_record(decision, archive):
                 decision_digest=archive.name)
 
 
-def validate_decision(repo, stage, card, state, row, decision, binding, archive):
-    require(decision["episode"] == binding, "stale episode; inspect this failure again")
-    check_deadline(decision)
-    route = decision["route"]
-    require(route in ("evidence", "repair", "oracle"), "choose evidence, repair or oracle after diagnosis")
-    for key in ("diagnosis", "evidence"):
-        require(isinstance(decision[key], str) and decision[key].strip(), "missing " + key)
-    candidate, preserved = decision["candidate"], binding["preserved"]
+def check_preserved(repo, stage, row, binding, candidate):
+    preserved = binding["preserved"]
     for commit in (preserved, candidate, row.get("dispatch_base_tip")):
         require(isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit), "missing exact commit")
         require(git(repo, "rev-parse", commit + "^{commit}").decode().strip() == commit, "invalid commit")
@@ -391,6 +446,18 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
         start = dt.datetime.fromisoformat(binding["worker_started"].replace("Z", "+00:00"))
         require(int(git(repo, "show", "-s", "--format=%ct", preserved)) >= int(start.timestamp()),
                 "preserved commit predates this worker")
+
+
+def validate_decision(repo, stage, card, state, row, decision, binding, archive):
+    require(decision["episode"] == binding, "stale episode; inspect this failure again")
+    check_deadline(decision)
+    route = decision["route"]
+    require(route in ("evidence", "repair", "oracle"), "choose evidence, repair or oracle after diagnosis")
+    for key in ("diagnosis", "evidence"):
+        require(isinstance(decision[key], str) and decision[key].strip(), "missing " + key)
+    candidate, preserved = decision["candidate"], binding["preserved"]
+    check_preserved(repo, stage, row, binding, candidate)
+    previous = row.get("reassessment") or {}
     require((route == "evidence") == (candidate == preserved), "route and candidate delta disagree")
     rel = str(card.relative_to(repo))
     previous_card = (repo / previous["archive"] / "card.md").read_text() if previous else git(
@@ -465,6 +532,51 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
     return record
 
 
+def evidence_files(repo, stage):
+    root = repo / "state/uat" / stage
+    records = {"attempts.jsonl", "fix", "reassessments", "referee", "verification-history", "verifier"}
+    pending = [root]
+    files = {}
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if directory == root and entry.name in records:
+                    continue
+                path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                elif entry.is_file(follow_symlinks=False) and entry.stat().st_size:
+                    digest = hashlib.sha256()
+                    with path.open("rb") as stream:
+                        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                    files[str(path.relative_to(repo))] = digest.hexdigest()
+    return files
+
+
+def changed_evidence(repo, stage, envelope, snapshot):
+    if snapshot.is_symlink() or not snapshot.is_file():
+        return {}
+    before = contents(snapshot)
+    try:
+        raw = envelope.read_bytes()
+        worker = json.loads(raw)
+    except (OSError, ValueError) as error:
+        raise ValueError("unreadable worker envelope") from error
+    require(isinstance(worker, dict) and isinstance(worker.get("notes"), str) and worker["notes"].strip(),
+            "worker envelope needs non-empty notes")
+    original = before["worker"]
+    require(worker == {**original, "notes": worker["notes"]}, "worker envelope changed outside notes")
+    changes = {}
+    if worker != original:
+        changes[str(envelope.relative_to(repo))] = sha(raw)
+    for path, digest in evidence_files(repo, stage).items():
+        if before["files"].get(path) != digest:
+            changes[path] = digest
+    return changes
+
+
 def checked_evidence(repo, stage, decision):
     root = repo / "state/uat" / stage
     source = (repo / decision["evidence"]).resolve(strict=True)
@@ -523,6 +635,97 @@ def checked_archive(repo, stage, record):
     return archive
 
 
+def check_manual_fix(repo, stage, row, binding, archive):
+    """An applied amendment takes precedence until its own reassessment is bound."""
+    from referee import flag_lines, plain_path, round_path
+
+    number = row.get("referee_round")
+    if number is None:
+        return
+    folder = round_path(repo, stage, number)
+    path = plain_path(folder, "decision.json")
+    relative = path.relative_to(repo)
+    try:
+        decision = contents(path)
+    except FileNotFoundError:
+        # A parked proposal has neither a decision nor an amendment flag.
+        for flag in map(json.loads, flag_lines(repo)):
+            require((flag["stage_id"], flag["round"], flag["kind"]) != (stage, number, "amend"),
+                    f"missing flagged decision {relative}; operator review required")
+        return
+
+    ref = decision["referee"]
+    require(ref["kind"] in ("amend", "correct", "tighten", "reverify")
+            and ref["round"] == number and ref["ruling"] == str(folder.relative_to(repo) / "ruling.json")
+            and "fixer_round" not in decision, f"invalid referee decision {relative}; operator review required")
+    if ref["kind"] != "amend":
+        return
+    prior = decision["episode"]
+    # Identical candidate and report bytes can recur on a fresh dispatch.
+    dispatch = ("run", "worker_started", "verifier_started", "verifier_attempts")
+    require(isinstance(prior, dict) and prior["stage"] == stage and all(key in prior for key in dispatch),
+            f"invalid episode in {relative}; operator review required")
+    if any(prior[key] != binding[key] for key in dispatch):
+        return
+    previous = row.get("reassessment")
+    if (previous and checked_archive(repo, stage, previous) == archive
+            and contents(archive / "decision.json") == decision):
+        return
+    require(prior == binding, f"failure evidence differs from {relative}; operator review required")
+    raise ValueError(f"pending referee amendment {relative}; resolve the guard and reassess this decision before fixing")
+
+
+def corrected_contract_notice(work, stage, row, archive, decision):
+    ref = decision["referee"]
+    if decision.get("route") != "oracle" or ref["kind"] != "correct":
+        return ""
+    binding = decision["episode"]
+    record = row["reassessment"]
+    candidate, base = record["candidate"], row["dispatch_base_tip"]
+    if (binding.get("stage") != stage or binding.get("dispatch_base") != base
+            or decision.get("candidate") != candidate
+            or not all(isinstance(rev, str) and re.fullmatch("[0-9a-f]{40}", rev)
+                       for rev in (base, candidate))):
+        return ""
+
+    # Only the comparison is optional. The caller has already checked the handoff.
+    try:
+        card = (archive / "card.md").read_bytes()
+        text = card.decode()
+        name = field(text, "Test file")
+        digest = field(text, "Assertions digest")
+        if (not name or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+                or digest != ref["new_digest"] or digest == ref["old_digest"]
+                or sha(card) != record.get("card_sha256")):
+            return ""
+        preserved = binding.get("preserved")
+        if git(work, "show", "-s", "--format=%H %P", "HEAD").decode().split() != [candidate, preserved]:
+            return ""
+        # The correction commits the revised card alongside its one replacement test.
+        paths = git(work, "diff", "--no-renames", "--name-only", "-z",
+                    preserved, candidate).decode().split("\0")[:-1]
+        if len(paths) != 2 or name not in paths:
+            return ""
+        card_path, = (path for path in paths if path != name)
+        if git(work, "cat-file", "blob", candidate + ":" + card_path) != card:
+            return ""
+        test = work.resolve() / name
+        if (not test.is_file() or test.resolve() != test
+                or test.read_bytes() != git(work, "cat-file", "blob", candidate + ":" + name)):
+            return ""
+        # Raw bytes catch filtered edits. Git also checks the executable bit.
+        git(work, "--literal-pathspecs", "diff", "--quiet", candidate, "--", name)
+        checker = Path(__file__).resolve().parents[1] / "check-contract-test-gate.sh"
+        if subprocess.check_output([checker, "print", test], text=True).strip() != digest:
+            return ""
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return ""
+    return (f"Corrected contract baseline: {candidate} for {name} only ({digest}).\n"
+            f"Review the full scope against {base}. Report the authorised correction separately. "
+            "Explicit frozen criteria still apply. If a frozen criterion conflicts with the correction, "
+            "report the conflict and withhold PASS.\n")
+
+
 def verifier_context(work, stage):
     # Legacy and ordinary dispatches have no archive and keep the existing prompt.
     if not (work / "state/uat" / stage / "reassessments").is_dir():
@@ -542,6 +745,10 @@ def verifier_context(work, stage):
                    f"Previous digest: {ref['old_digest']}. Current digest: {ref['new_digest']}.\n")
         if ref["kind"] == "amend":
             referee += f"Amended reading: {ref['reads_after']}\n"
+            if "approval" in ref:
+                approval = ref["approval"]
+                referee += f"The operator approved this amendment at {approval['at']}. Operator's words: {approval['note']}\n"
+        referee += corrected_contract_notice(work, stage, row, archive, decision)
         referee += "FAIL the stage if this change removes anything the card's Objective asks for.\n"
     return (f"\n## Independent reassessment\nCandidate {record['candidate']}. "
             f"Review the implementation with git diff {row['dispatch_base_tip']} {record['candidate']}. "
@@ -551,8 +758,64 @@ def verifier_context(work, stage):
             + referee + decision["diagnosis"] + "\n" + (json.dumps(proof) + "\n" if proof else "") + (archive / "evidence.md").read_text() + "\n")
 
 
+def fix_schema_reason(data, schema, property_valid):
+    generic = "envelope does not match schemas/fix-envelope.json"
+    if not isinstance(data, dict):
+        return generic
+
+    properties = schema["properties"]
+    unknown = data.keys() - properties.keys()
+    clauses = []
+    if unknown:
+        names = sorted(key for key in unknown if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", key))
+        other = len(unknown) - len(names)
+        if other:
+            names.append("1 other key" if other == 1 else f"{other} other keys")
+        clauses.append("unexpected keys: " + ", ".join(names))
+
+    status = data.get("status")
+    branch = next((branch for branch in schema["oneOf"]
+                   if branch["properties"]["status"]["const"] == status), None)
+    forbidden = set()
+    required = set(schema["required"])
+    if branch is None:
+        clauses.append("status: expected fixed, dispute or blocked")
+    else:
+        forbidden = {key for key, rule in branch["properties"].items() if rule is False}
+        rejected = sorted(forbidden & data.keys())
+        if rejected:
+            clauses.append(f"not accepted with status {status}: " + ", ".join(rejected))
+        required.update(branch["required"])
+    missing = sorted(required - data.keys())
+    if missing:
+        clauses.append("missing keys: " + ", ".join(missing))
+
+    accepted = sorted((data.keys() & properties.keys()) - forbidden)
+    for key in accepted:
+        rule = properties[key]
+        if "$ref" in rule:
+            rule = schema["$defs"][rule["$ref"].rsplit("/", 1)[-1]]
+        expected = rule["type"]
+        value = data[key]
+        if expected == "integer":
+            matches = type(value) is int or (type(value) is float and value.is_integer())
+        else:
+            matches = isinstance(value, {"array": list, "string": str, "object": dict}[expected])
+        if not matches:
+            clauses.append(f"{key}: expected {expected}")
+    if clauses:
+        return "; ".join(clauses)
+
+    for key in accepted:
+        property_schema = {"$schema": schema["$schema"], "$defs": schema["$defs"], **properties[key]}
+        if not property_valid(data[key], property_schema):
+            return f"{key}: does not match schemas/fix-envelope.json"
+    return generic
+
+
 def validate_fix_schema(data):
-    schema = Path(__file__).resolve().parents[2] / "schemas/fix-envelope.json"
+    path = Path(__file__).resolve().parents[2] / "schemas/fix-envelope.json"
+    schema = contents(path)
     try:
         from jsonschema import Draft202012Validator
     except ImportError:
@@ -560,20 +823,38 @@ def validate_fix_schema(data):
         cli = shutil.which("jsonschema")
         if not cli:
             sys.exit("fix-collect requires the Python jsonschema package or its CLI")
-        result = subprocess.run([cli, str(schema)], input=json.dumps(data), text=True, capture_output=True)
-        if result.returncode not in (0, 1):
-            sys.exit(result.stderr.strip() or "could not run jsonschema")
-        require(result.returncode == 0, result.stderr.strip())
+        def cli_valid(value, schema_path):
+            result = subprocess.run([cli, str(schema_path)], input=json.dumps(value),
+                                    text=True, capture_output=True)
+            if result.returncode not in (0, 1):
+                sys.exit("could not run jsonschema")
+            return result.returncode == 0
+
+        def property_valid(value, rule):
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as temporary:
+                json.dump(rule, temporary)
+                temporary.flush()
+                return cli_valid(value, temporary.name)
+
+        if not cli_valid(data, path):
+            raise ValueError(fix_schema_reason(data, schema, property_valid))
         return
-    error = next(Draft202012Validator(contents(schema)).iter_errors(data), None)
-    if error is not None:
-        raise ValueError(error.message)
+    if not Draft202012Validator(schema).is_valid(data):
+        raise ValueError(fix_schema_reason(data, schema,
+                                           lambda value, rule: Draft202012Validator(rule).is_valid(value)))
 
 
 def inspect_fix_envelope(path, expected, plan, started):
     data = None
     try:
-        data = contents(path)
+        try:
+            data = contents(path)
+        except FileNotFoundError:
+            raise ValueError("no fix envelope was written") from None
+        except UnicodeDecodeError:
+            raise ValueError("fix envelope is not readable JSON") from None
+        except OSError:
+            raise ValueError("could not read fix envelope") from None
         validate_fix_schema(data)
         require(data["stage_id"] == plan["episode"]["stage"] and data["round"] == expected and
                 data["started_from"] == plan["episode"]["preserved"], "fix envelope belongs to another dispatch")
@@ -606,12 +887,24 @@ def main():
         _, _, path, round_number, started = sys.argv
         print(json.dumps(inspect_fix_envelope(Path(path), int(round_number), json.load(sys.stdin), int(started))))
         return
+    if sys.argv[1] == "fix-evidence-before":
+        _, _, root, stage, envelope = sys.argv
+        print(json.dumps(dict(worker=contents(Path(envelope)), files=evidence_files(Path(root), stage))))
+        return
+    if sys.argv[1] == "fix-evidence-index":
+        _, _, root, stage, envelope, snapshot = sys.argv
+        changes = changed_evidence(Path(root), stage, Path(envelope), Path(snapshot))
+        for path, digest in sorted(changes.items()):
+            print(f"- {json.dumps(path, ensure_ascii=False)} sha256:{digest}")
+        return
     if sys.argv[1] == "integrity":
         _, _, root, stage, record, phase = sys.argv
         archive = checked_archive(Path(root), stage, json.loads(record))
         if phase == "dispatch":
             check_deadline(contents(archive / "decision.json"))
         return
+    if sys.argv[1] == "carry-recovery-card":
+        sys.exit(0 if carries_recovery_card(*sys.argv[2:]) else 1)
     mode, root, stage, card_arg, envelope_arg, cap, *args = sys.argv[1:]
     repo, card, envelope = Path(root).resolve(), Path(card_arg).resolve(), Path(envelope_arg)
     state, row = stage_state(repo, stage)
@@ -621,6 +914,9 @@ def main():
                 f"{stage} is still on its stacked snapshot")
     archive = receipt_path(repo, stage, row)
     binding, report, report_data = read_episode(repo, stage, row, archive)
+    if mode == "manual-fixable":
+        check_manual_fix(repo, stage, row, binding, archive)
+        mode = "fixable"
     live_report = repo / "state/verifiers" / (stage + ".json")
     searched = f"Searched {live_report.relative_to(repo)} and {archive.parent.relative_to(repo)}/*/verifier.json."
     candidate = binding["preserved"]
@@ -645,11 +941,16 @@ def main():
             review = " ".join(review_parts)
         if not binding["report_sha256"]:
             review += " " + searched
+        card_text = card.read_text()
+        worker_attempt = number(card_text, "Recovery attempt", 1)
+        worker_cap = recovery_ceiling(card_text)
         print(json.dumps(dict(
             review=review, repair_activity=current_view(repo, row), episode=binding, route="park", candidate=candidate, diagnosis="", evidence="", dispatch_before=None,
             verifier_cap=int(cap), verifier_attempts_left=attempts_left,
-            implementation_attempt=number(card.read_text(), "Recovery attempt", 1),
-            implementation_cap=recovery_ceiling(card.read_text()),
+            implementation_attempt=worker_attempt, implementation_cap=worker_cap,
+            worker_attempt=worker_attempt, worker_attempt_cap=worker_cap,
+            worker_attempts_left=max(0, worker_cap - worker_attempt),
+            fixer_rounds_used=fixer_rounds_used(row),
             verifier_report=verdict_path, verdict=verdict_path,
             **({"not_judged_criteria": not_judged} if not_judged else {}),
             failed_criteria=[dict(id=c.get("id"), name=c.get("name"), verdict=c.get("verdict"),
@@ -661,16 +962,37 @@ def main():
         require(report, f"missing matching FAIL. {searched}")
     loop_open = (row.get("fix_loop") or {}).get("state") == "open"
     active = [r for r in state["stages"] if r["status"] == "in_progress"]
-    if loop_open:
+    pair = state.get("pipeline_pair") or {}
+    waiting = False
+    if mode == "when-idle":
+        require(not loop_open, "stage belongs to an open fix loop")
+        require(stage not in (pair.get("head"), pair.get("tail")), "stage belongs to the running pair")
+        waiting = bool(active or state.get("current_stage") or pair or
+                       any((r.get("fix_loop") or {}).get("state") == "open" for r in state["stages"]))
+    elif loop_open:
+        from repair_activity import live_pid
+
         def on_head_snapshot(other):
             stacked = other.get("stacked") or {}
             return (stacked.get("head") == stage and stacked.get("cut_commit") and
                     stacked["cut_commit"] == other.get("dispatch_base_tip"))
 
         active = [r for r in active if not on_head_snapshot(r)]
-    require(not active and not state.get("current_stage"), "repo already has active work")
-    require(not state.get("pipeline_pair") and
-            (row.get("integration") or {}).get("state") != "merged", "resolve the prior integration first")
+        if pair.get("head") == stage:
+            # The tail cannot be verified until the head's verdict is settled.
+            active = [r for r in active if r["id"] != pair.get("tail")
+                      or live_pid(r.get("worker_pid")) or live_pid(r.get("verifier_pid"))]
+            pair = {}
+        elif pair.get("tail") == stage:
+            # Rebase can already have removed lands_after.
+            head = next((s for s in state["stages"] if s["id"] == pair.get("head")), {})
+            if (head.get("status") == "completed" and (head.get("integration") or {}).get("state") == "merged"
+                    and head.get("commit")):
+                pair = {}
+    if not waiting:
+        require(not active and not state.get("current_stage"), "repo already has active work")
+        require(not pair, "resolve the prior integration first")
+    require((row.get("integration") or {}).get("state") != "merged", "resolve the prior integration first")
     if row.get("lands_after"):
         head = next((s for s in state["stages"] if s["id"] == row["lands_after"]), {})
         require(head.get("status") == "completed" and (head.get("integration") or {}).get("state") == "merged"
@@ -728,6 +1050,8 @@ def main():
         return
     decision = contents(Path(args[0]))
     record = validate_decision(repo, stage, card, state, row, decision, binding, archive)
+    if waiting:
+        record["waiting"] = True
     if mode == "archive":
         archive_episode(repo, stage, card, envelope, archive, decision, binding, row, report)
         record["handoff_sha256"] = handoff_digest(archive)

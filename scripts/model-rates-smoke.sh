@@ -19,6 +19,10 @@ check() {  # check <label> <got> <want>
 }
 
 check 'Opus 5.5 priced below Opus 5' "$(rate_for_model claude-opus-5-5)" '4.0 0.2 20.0'
+check 'Opus 5.6 at Opus 5.5 price'    "$(rate_for_model claude-opus-5-6)"   '4.0 0.2 20.0'
+check 'Sonnet 5.6 at Sonnet 5.5 price' "$(rate_for_model claude-sonnet-5-6)" '2.0 0.2 10.0'
+check 'Opus 5.6 cache writes'   "$(write_rates_for_model claude-opus-5-6)"   '5.0 8.0'
+check 'Sonnet 5.6 cache writes' "$(write_rates_for_model claude-sonnet-5-6)" '2.5 4.0'
 check 'Opus 5 at list'               "$(rate_for_model claude-opus-5)"   '5.0 0.5 25.0'
 check 'Sonnet 5.5 at Sonnet 5 price' "$(rate_for_model claude-sonnet-5-5)" '2.0 0.2 10.0'
 check 'Sol shares T1 but not price'  "$(rate_for_model gpt-5.6-sol)"     '5.0 0.5 30.0'

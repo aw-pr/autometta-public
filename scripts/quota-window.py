@@ -721,25 +721,27 @@ def pace_slot_base(family: str, week_reset: str, slot: int, candidate: float) ->
     if path is None:
         return candidate
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(state, dict):
-            state = {}
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        state = {}
-    entry = state.get(family)
-    if (
-        isinstance(entry, dict)
-        and entry.get("week_resets_at") == week_reset
-        and entry.get("slot") == slot
-        and isinstance(entry.get("base"), (int, float))
-    ):
-        return float(entry["base"])
-    state[family] = {"week_resets_at": week_reset, "slot": slot, "base": candidate}
-    try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-        tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        with path.with_name(f"{path.name}.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                state = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(state, dict):
+                    state = {}
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                state = {}
+            entry = state.get(family)
+            if (
+                isinstance(entry, dict)
+                and entry.get("week_resets_at") == week_reset
+                and entry.get("slot") == slot
+                and isinstance(entry.get("base"), (int, float))
+            ):
+                return float(entry["base"])
+            state[family] = {"week_resets_at": week_reset, "slot": slot, "base": candidate}
+            tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+            tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+            tmp.replace(path)
     except OSError:
         pass
     return candidate

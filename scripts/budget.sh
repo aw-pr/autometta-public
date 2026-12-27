@@ -128,9 +128,15 @@ budget_drain_lock_acquire() {
   max_attempts="${AUTOMETTA_DRAIN_LOCK_ATTEMPTS:-200}"
   while ! mkdir "$lock_path" 2>/dev/null; do
     owner="$(sed -n '1p' "$lock_path/pid" 2>/dev/null || true)"
-    if [[ "$owner" =~ ^[0-9]+$ ]] && ! kill -0 "$owner" 2>/dev/null; then
-      rm -f "$lock_path/pid"
-      rmdir "$lock_path" 2>/dev/null || true
+    if [[ "$owner" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$owner" 2>/dev/null &&
+        ! kill -0 -- "-$owner" 2>/dev/null && mkdir "$lock_path/reclaim" 2>/dev/null; then
+      # Another subscriber may already have replaced the dead owner.
+      if [[ "$(sed -n '1p' "$lock_path/pid" 2>/dev/null || true)" == "$owner" ]]; then
+        rm -f "$lock_path/pid"
+        rmdir "$lock_path/reclaim" "$lock_path" 2>/dev/null || true
+      else
+        rmdir "$lock_path/reclaim" 2>/dev/null || true
+      fi
       continue
     fi
     attempts=$(( attempts + 1 ))
@@ -140,14 +146,14 @@ budget_drain_lock_acquire() {
     fi
     sleep 0.05
   done
-  printf '%s\n' "$$" > "$lock_path/pid"
+  printf '%s\n' "${tick_subscriber_pid:-$$}" > "$lock_path/pid"
 }
 
 budget_drain_lock_release() {
   local lock_path owner
   lock_path="$(budget_drain_file).lock"
   owner="$(sed -n '1p' "$lock_path/pid" 2>/dev/null || true)"
-  [[ "$owner" == "$$" ]] || return 0
+  [[ "$owner" == "${tick_subscriber_pid:-$$}" ]] || return 0
   rm -f "$lock_path/pid"
   rmdir "$lock_path" 2>/dev/null || true
 }
@@ -667,6 +673,83 @@ budget_release_hold() {
   budget_write_atomic "$1" 'del(.operator_hold)'
 }
 
+budget_publish_hold_refusal() {
+  local repo="$1" stage="$2" held_at published
+  held_at="$(jq -er "$budget_hold_filters"' effective_hold
+    | select(.state == "held" and .refusal_notified != true)
+    | .held_at // empty' "$(budget_file "$repo")" 2>/dev/null)" || return 0
+  published="$(python3 -B "$budget_script_dir/lib/lifecycle_events.py" operator-hold-refused \
+    "$repo" "$stage" "$held_at" 2>/dev/null)" || return 0
+  [[ "$published" == true ]] || return 0
+  budget_write_atomic "$repo" '.operator_hold.refusal_notified = true' >/dev/null 2>&1 || true
+}
+
+_budget_report_cap_change() {
+  local before="$1" after="$2" cap="$3" counter="$4" old new
+  old="$(jq -r --arg cap "$cap" '.[$cap]' <<<"$before")" || return 1
+  new="$(jq -r --arg cap "$cap" '.[$cap]' <<<"$after")" || return 1
+  printf '%s: %s -> %s\n' "$cap" "$old" "$new"
+  jq -r --arg cap "$cap" --arg counter "$counter" '
+    select(.[$counter] >= .[$cap]) |
+    "warning: \($cap) \(.[$cap]) is at or below \($counter) \(.[$counter]); the repo will halt at the next tick"
+  ' <<<"$after" >&2
+}
+
+# The caller holds the tick lock and has validated both flags. An empty value
+# means the operator did not ask to change that cap.
+budget_set_caps() {
+  local repo="$1" ticks="$2" failures="$3" before after
+  before="$(budget_read "$repo")" || return 1
+  budget_write_atomic "$repo" '
+    if $ticks != "" then .clock_tick_cap = ($ticks | tonumber) else . end
+    | if $failures != "" then .consecutive_failure_cap = ($failures | tonumber) else . end
+  ' --arg ticks "$ticks" --arg failures "$failures" || return 1
+  after="$(budget_read "$repo")" || return 1
+  printf 'caps for %s\n' "$repo"
+  if [[ -n "$ticks" ]]; then
+    _budget_report_cap_change "$before" "$after" clock_tick_cap clock_ticks_used || return 1
+  fi
+  if [[ -n "$failures" ]]; then
+    _budget_report_cap_change "$before" "$after" consecutive_failure_cap consecutive_failures || return 1
+  fi
+}
+
+# The caller holds the tick lock. A scheduled start begins a fresh notice
+# episode, but must retain any still-active limit it covers.
+budget_schedule_start() {
+  local repo_root="$1" until_epoch="$2" reason="$3"
+  local now limits unchanged covered latest episode
+  now="$(date -u +%s)" || return 1
+  limits="$(jq -er --argjson now "$now" --argjson until "$until_epoch" --arg reason "$reason" '
+    ((.paused_until | tonumber?) // 0) as $paused
+    | ($paused > $now) as $active
+    | ($active and .dispatch_pause.window == "scheduled" and .dispatch_pause.reason == .paused_reason) as $scheduled
+    | ([0,
+        (if $active and ($scheduled | not) then $paused else 0 end),
+        (if $active then (.dispatch_pause.limit_until // 0) else 0 end)
+      ] | map(select(. > $now)) | max // 0) as $covered
+    | ($scheduled and $paused == $until and .paused_reason == $reason) as $unchanged
+    | ([$covered, (.pause_windows // [])[]?.until] | map(select(. > $now)) | max // 0) as $latest
+    | [$unchanged, $covered, $latest] | @tsv
+  ' "$(budget_file "$repo_root")")" || return 1
+  IFS=$'\t' read -r unchanged covered latest <<<"$limits"
+  if (( until_epoch < latest )); then
+    printf 'schedule: provider or quota pause ends at %s\n' \
+      "$(jq -nr --argjson latest "$latest" '$latest | todateiso8601')" >&2
+    return 1
+  fi
+  [[ "$unchanged" != true ]] || return 0
+
+  episode="$(python3 -c 'import uuid; print(uuid.uuid4())')" || return 1
+  budget_write_atomic "$repo_root" '
+    .paused_until = $until | .paused_reason = $reason
+    | .dispatch_pause = {id:$id, until_epoch:$until, window:"scheduled", reason:$reason}
+    | if $covered > 0 then .dispatch_pause.limit_until = $covered else . end
+  ' --argjson until "$until_epoch" --arg reason "$reason" --arg id "$episode" \
+    --argjson covered "$covered" || return 1
+  budget_publish_pause_lifecycle "$repo_root"
+}
+
 # budget_pause_until: suspend dispatch until an epoch second, because the
 # provider refused for a limit reason rather than because anything failed.
 #
@@ -1115,7 +1198,12 @@ if sessions:
     valid = [item[2] for item in selected if item[2] is not None]
     if valid:
         inp, cached, out = (sum(values) for values in zip(*valid))
-        print(f"{inp} {cached} {out}" + (" 0" if os.environ.get("AUTOMETTA_TOKEN_CACHE_WRITES") == "1" else ""))
+        fields = [inp, cached, out]
+        if os.environ.get("AUTOMETTA_TOKEN_CACHE_WRITES") == "1":
+            fields.append(0)
+            if os.environ.get("AUTOMETTA_TOKEN_CACHE_DURATIONS") == "1":
+                fields.extend((0, 0))
+        print(*fields)
 PY
 }
 
@@ -1128,7 +1216,7 @@ PY
 # token_cap_total could ever fire. The transcript JSONL is appended per turn
 # and survives the kill, so it is the ground truth for the claude family.
 #
-# Prints "INPUT CACHED OUTPUT" where INPUT folds cache creation in, matching
+# The default "INPUT CACHED OUTPUT" folds cache creation into INPUT, matching
 # costlog_parse_breakdown's triple. Prints nothing when no usage is found.
 # Entries are deduplicated on requestId (a resumed or forked session repeats
 # earlier turns verbatim) and filtered to those at or after since_epoch so a
@@ -1152,7 +1240,9 @@ except ValueError:
     since = 0
 
 seen = set()
-inp = cached = out = writes = 0
+inp = cached = out = writes = short = long = 0
+include_writes = os.environ.get("AUTOMETTA_TOKEN_CACHE_WRITES") == "1"
+include_durations = include_writes and os.environ.get("AUTOMETTA_TOKEN_CACHE_DURATIONS") == "1"
 
 for base, _dirs, files in os.walk(root):
     for name in files:
@@ -1189,13 +1279,28 @@ for base, _dirs, files in os.walk(root):
                         continue
                     seen.add(key)
                 inp += usage.get("input_tokens", 0) or 0
-                inp += usage.get("cache_creation_input_tokens", 0) or 0
-                writes += usage.get("cache_creation_input_tokens", 0) or 0
+                creation = usage.get("cache_creation_input_tokens", 0) or 0
+                inp += creation
+                writes += creation
                 cached += usage.get("cache_read_input_tokens", 0) or 0
                 out += usage.get("output_tokens", 0) or 0
+                if include_durations:
+                    details = usage.get("cache_creation")
+                    if isinstance(details, dict):
+                        five_min = details.get("ephemeral_5m_input_tokens", 0)
+                        one_hour = details.get("ephemeral_1h_input_tokens", 0)
+                        if type(five_min) is int and five_min >= 0:
+                            short += five_min
+                        if type(one_hour) is int and one_hour >= 0:
+                            long += one_hour
 
 if inp or cached or out:
-    print(f"{inp} {cached} {out}" + (f" {writes}" if os.environ.get("AUTOMETTA_TOKEN_CACHE_WRITES") == "1" else ""))
+    fields = [inp, cached, out]
+    if include_writes:
+        fields.append(writes)
+        if include_durations:
+            fields.extend((short, long))
+    print(*fields)
 PY
 }
 
@@ -1203,6 +1308,12 @@ PY
 # for the family that actually ran. Keeping this explicit prevents a manual
 # Codex session in the same cwd from being charged to a Claude dispatch, or
 # vice versa.
+# The default fields are input, cached reads and output. Set
+# AUTOMETTA_TOKEN_CACHE_WRITES=1 on the call to append aggregate writes. Also
+# set AUTOMETTA_TOKEN_CACHE_DURATIONS=1 to append observed five-minute and
+# one-hour writes, in that order. Missing duration counts and Codex write
+# fields are zero. Claude input includes aggregate writes once. Duration
+# counts are reported as observed even if they exceed the aggregate.
 budget_parse_dispatch_tokens_from_transcript() {
   local work_dir="$1"
   local since_epoch="${2:-0}"

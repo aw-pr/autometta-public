@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dashboard-fail-closed-smoke.sh: unavailable spend must never render as zero.
-# shellcheck disable=SC2016,SC2251
+# shellcheck disable=SC2016
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -59,7 +59,7 @@ assert_unavailable_payload() {
   ' >/dev/null
 }
 
-# AUTOMETTA-CONTRACT-BEGIN
+# AUTOMETTA-CONTRACT-BEGIN card=stage-cards/103-the-dashboard-does-not-invent-a-zero.md
 printf '%s\n' '{"ts":"2026-09-01T12:00:00Z","stage_id":"sample","role":"worker","result":"pass","input_tokens":7,"cached_input_tokens":0,"output_tokens":3,"cost_usd_est":0.01}' \
   > "$fixture_repo/state/cost-log.jsonl"
 broken_payload="$(REAL_JQ="$real_jq" PATH="$scratch/bin:$PATH" run_aggregate)"
@@ -95,8 +95,8 @@ print(render(state, 120, 40).text())
 PY
 )"
 grep -q 'spend unavailable' <<<"$tui_capture"
-! grep -q '0 cards' <<<"$tui_capture"
-! grep -q '\$0.00 actual' <<<"$tui_capture"
+if grep -q '0 cards' <<<"$tui_capture"; then printf 'FAIL: 103: the TUI shows 0 cards\n' >&2; exit 1; fi
+if grep -q '\$0.00 actual' <<<"$tui_capture"; then printf 'FAIL: 103: the TUI shows $0.00 actual\n' >&2; exit 1; fi
 # AUTOMETTA-CONTRACT-END
 
 printf 'tui capture: %s\n' "$(grep -m 1 'spend unavailable' <<<"$tui_capture" | sed 's/^[[:space:]│]*//')"

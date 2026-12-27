@@ -26,6 +26,9 @@ usually stays with the parent. If delegation is unavailable, needs explicit
 permission or would exceed the agreed budget, do the work locally. Respect
 any request for serial preparation.
 
+Prepare a batch in a fresh chat from a written handover and keep the parent
+chat short.
+
 1. The parent checks existing work, settles shared decisions and maps card
    IDs, dependencies, file ownership and any frozen cases moving between
    cards. Keep coupled drafts with one author. Two cards can be drafted
@@ -35,18 +38,37 @@ any request for serial preparation.
    Give each author a distinct worktree at the same committed base. Preview
    `bash "$autometta_root/scripts/card-lanes.sh" REPO PARENT BATCH LANE...`
    using the root from `autometta --version` and an existing parent directory
-   outside the checkouts. Insert `--create` before REPO to create the lanes.
-   Check the returned base and paths. Uncommitted edits stay in the original
-   checkout.
+   outside the checkouts. Keep each lane worktree beside the repo, never in
+   session scratch or a temporary folder. Insert `--create` before REPO to
+   create the lanes. Check the returned base and paths. Uncommitted edits
+   stay in the original checkout.
 3. Assign each author the outcome, constraints, judging seat, owned card and
    test paths, and spend allowance. Use `autometta-card-review` and
    `autometta-oracle` for the draft, focused test, red proof and strict lint.
+   Commit each card and its test as soon as each is written.
    Return commits, checks, gaps and preparation usage. Drafting gives no
    authority to implement, amend existing frozen tests, queue or dispatch.
-4. While authors draft, the parent runs the common baseline once. Review
+
+   After each drafting round, back up the lane branches to the private remote
+   under their own names using the route in `docs/setup.md`. Push only when
+   `git-push-check` prints `PUSH` and, on `ASK` or `HOLD`, report the verdict
+   without pushing.
+4. While authors draft, the parent runs the common baseline once using
+   `scripts/batch-baseline.sh REPO`. Review
    the combined changes for missing coverage and conflicting claims. Obtain
-   the required independent cold reads, resolve findings, then repeat strict
-   lint and `autometta card-test` on the final admission commit for every
+   the required independent cold reads and resolve findings.
+
+   Before admission, merge the cards' scratch stand-ins in queue order onto
+   a disposable copy of the cards tip and run every card's Checks there one
+   at a time. Resolve conflicts between stand-ins by hand. Where a later card
+   replaces an expectation by an authorised amendment, run the amended test
+   in place of the old one and list the amendment, and treat any other red
+   Check as a coupling to fix in the cards.
+
+   Take timing figures in a quiet, serial pass after the drafts and cold
+   reads have finished.
+
+   Repeat strict lint and `autometta card-test` on the final admission commit for every
    card. Include every author and reviewer in the preparation receipt.
    The parent owns integration and any authorised queue insertion.
 
@@ -60,6 +82,14 @@ Before writing a criterion, name the seat that will judge it and the command
 that produces its evidence (lessons gotcha 16). Never let a smoke supply the
 value it is testing.
 
+A run worktree starts with the tracked files, the shared `state/` link and,
+where the subscriber has a `node_modules`, a link to it or a private copy
+when the card declares `Worktree dependencies: local-copy`
+(`ensure_run_worktree` in `scripts/tick.sh`). Nothing else gitignored is
+present. For any private or gitignored input or local interpreter the card
+needs, prove from a fresh worktree of the base that each seat can reach it
+before queueing.
+
 Plan one frozen case per criterion and testable constraint. Record the base
 red and digest, fill in `## Checks` with the expected outcome of each command,
 and run strict lint. Commit the card and oracle, then run
@@ -67,6 +97,12 @@ and run strict lint. Commit the card and oracle, then run
 Allow for one independent cross-family cold read by default and record any
 authorised pairing exception. A larger test, reference implementation, code
 map or conventions survey needs a named risk on the card first.
+
+In each card's `Dispatch envelope`, tell the worker and the verifier to run
+its Checks with `scripts/run-checks.sh --out FILE CARD` and repeat the same
+call while it exits 3. The command runs the Checks one at a time. Put FILE
+in the verifier's evidence directory or the worker's temporary directory,
+never among the deliverables.
 
 **Instrumentation and alarm cards dispatch first.** The 2026-08-25 run
 queued the outlier alarm behind the heavy refactor it should have been
@@ -127,6 +163,12 @@ gets there sooner. `card-lint` prints a `frontier-tier` NOTE (never an
 error) for either pin; answer it in the pairing rationale by saying why the
 role needs the tier.
 
+When a batch reseats a card, probe the new worker's seat for hardware,
+network and packages, and update the card's `Requires` lines.
+
+Check the referee and fixer routes as well as the worker and verifier
+before a single-provider run.
+
 ## 3. Gates
 
 Draw the dependency DAG before ordering the list. Any stage that reads what
@@ -137,6 +179,12 @@ queue time).
 Queue order alone gives no ordering guarantee, so declare `Depends on` when
 one card must follow another.
 Cleanup and migration cards that need a quiet tree gate on `queue-empty`.
+
+When a card's `## Checks` run an earlier batch card's contract before that
+card lands, write the row as `red/green after STAGE-ID:` and name that card
+under `Depends on`. Strict lint refuses a qualified row whose stage is
+missing from `Depends on`. In a serial batch, each card names every earlier
+card whose contract its qualified Checks run.
 
 ## 4. The parallelism plan
 
@@ -228,7 +276,7 @@ and the deprecated commit in the subscriber checkout.
   its own PASS.
 - A FAIL in an overlapped pair drops only that pair to `serial`, and the next
   eligible pair may overlap again (card 113).
-- A pair is two cards. A tail does not head the next pair.
+- A claims-only tail whose order link is gone and whose verifier is live may head the next pair. Ready siblings never chain.
 
 ### Stacked
 
@@ -301,14 +349,28 @@ expected result, include every card that runs that regression in the batch
 dependency check. Each of those cards declares `Depends on` for the card
 that re-pinned it.
 
+### Two build clones
+
+Before a card is queued while the other clone has a batch, run
+`bash scripts/card-lanes.sh --shared CARD OTHER...`. Keep a file that both change
+in one clone. For any other row, run the Checks of the card that relies on the
+file against the change before queueing, or queue both cards in the same clone.
+
+Run `bash scripts/merged-checks.sh --out DIR LIVE CLONE_A CLONE_B` whenever
+both clones are idle and always before a cutover. Use a fresh report
+directory outside the checkouts. Report the reds to the operator. A red
+blocks nothing by itself; the operator decides about the cutover.
+
 ## 5. Spend plan
 
-Size preparation by tier during the
-[preparation trial](../autometta-card-review/SKILL.md#preparation-trial).
+Size preparation by card tier according to
+[Preparation by card tier](../autometta-card-review/SKILL.md#preparation-by-card-tier).
 An ordinary card need only allow for the preparation steps it will run.
 
 Estimate the batch from `state/cost-log.jsonl` (median per role, and the
-p95 for the headroom rule). `autometta cost-tolerance show <repo>` prints the
+p95 for the headroom rule). Where a comparable card has landed, take the
+spend basis from its measured cost in the cost log and name its stage id
+and figure in the run design. `autometta cost-tolerance show <repo>` prints the
 caps in force and their sources beside the selected profile; it is read-only
 and no gate enforces the profile yet, so plan against the caps. If the operator authorises a drain, size its
 total cap to cover recorded window spend plus the estimate and one outlier,
@@ -326,6 +388,19 @@ useful preflight that makes one bounded attempt actionable. Preserve independent
 verification and final acceptance instead of paying for a full implementation
 in a preparation session. Explain material differences between dashboard
 predictions and historical estimates before using them for the cost comparison.
+
+Before the first card is queued, write one receipt for the batch in the
+target repo at `state/prep-receipts/BATCH.json`, creating the directory if
+needed. Run `autometta prep-usage --since START --source ROLE FAMILY FILE ...`
+and send its output to that file. Include a source with role `preparation`
+for the parent chat and each author, and role `cold-read` for each cold read.
+Claude Code keeps subagent transcripts under the session's `subagents/`
+directory.
+
+At hand-back, write a second receipt at
+`state/prep-receipts/BATCH-hand-back.json` using the same command with the
+role `attendance` for the attending chat, from admission onwards. Keep the
+first receipt as requested by card review. Name both receipts in the handover.
 
 Before queue review, run
 `scripts/readiness-headroom.sh REPO CARD BATCH RETRY WORK_TICKS`
@@ -348,6 +423,10 @@ and the reset time (`reset_at`, the next UTC midnight). For an earlier
 recorded window, only the tick forecast starts from zero used. The token
 figures still use recorded spend. The forecast is advisory and grants no
 dispatch authority.
+
+Report any `operator_hold` before queue review, whether held, armed or
+scheduled. Only `autometta release` lifts it, and a release needs the
+operator's word.
 
 The helper resolves an active scoped drain, repo cap, host default and floor
 in that order, without changing any of them, even for an expired drain.

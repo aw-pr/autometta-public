@@ -189,8 +189,8 @@ def check_steps(text):
     require("wakeups.sh enable" in found[3], "step 4 no longer holds the wakeups.sh enable command")
 
 
-NEVER_SHA = "79f41fe06e3e448091d29953c68b41731a0eccfa5c987ca257d888fbbfeb600f"
-DECIDING_ROWS_SHA = "af73d7a1e919399d946be62e1f3bf7e6425bf58b95bcaa286c6772e991802c3a"
+NEVER_SHA = "16e2ec95b29b6a924e7c09f097fda30139da61ae600d8ebc60f79680d98cccce"
+DECIDING_ROWS_SHA = "5ea5c411ef8395d9d3a7f8d3d54b7cdbc89651d6482e9d08224df959f8e396a0"
 HALT_ROWS_SHA = "984c5048970f94468b1363bec1123120af96f20f276c3b266bb18355c391b08b"
 AUTHORITY_SHA = "00cb804331d114d3c6b63ad2098bef70e285a26496c529458f0d82c016a42005"
 AUTHORITY_LEADS = ["Choose the recovery route autonomously.", "Act first, report in the log.",

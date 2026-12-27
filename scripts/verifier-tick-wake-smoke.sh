@@ -116,7 +116,7 @@ print(result.stdout.strip())
 PY
   )" || { cat "$tmp/$mode.stderr" >&2; fail "$mode spawn"; }
   [[ "$pid" =~ ^[0-9]+$ ]] || fail "$mode spawn lost its PID to redirected output"
-  [[ "$(yq -r '.stages[0].verifier_pid' "$repo/state/state.yaml")" == "$pid" ]]
+  [[ "$(yq -r '.stages[0].verifier_pid' "$repo/state/state.yaml")" == "$pid" ]] || fail "$mode spawn should record the returned verifier PID in stage state"
   registration="$repo/state/active-agents/$pid.json"
   jq -e --argjson pid "$pid" '.pid == $pid and .role == "verifier"' "$registration" >/dev/null
   before="$(shasum "$repo/state/state.yaml")"

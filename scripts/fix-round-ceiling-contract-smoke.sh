@@ -35,7 +35,7 @@ zero_and_one() (
   case_name=no-rounds; verdicts I1; meta='- **Recovery attempts:** 1' fixture
   fire; fire
   todays_path zero-no-loop
-  [[ "$(field '.referee_pid // "none"')" == none && "$(count_event referee_started)" == 0 ]]
+  [[ "$(field '.referee_pid // "none"')" == none && "$(count_event referee_started)" == 0 ]] || { echo "FAIL: 228: a referee started when no fix round was allowed" >&2; exit 1; }
   case_name=one-round; verdicts I1 P; meta='- **Recovery attempts:** 2' fixture
   fire
   ev_is fix_loop_opened 'length == 1 and .[0].rounds_limit == 1'
@@ -44,16 +44,20 @@ requeue_and_rounds() (
   load_fixture fix-loop
   case_name=requeue; verdicts I1 I2 I1 I2 I1 I2
   extra='{"fixer_round":3,"fix_loop":{"state":"closed"},"fixer_pid":99999999}' fixture
-  "$root/scripts/requeue-stage.sh" --keep-budget "$repo" "$stage" >/dev/null
-  [[ "$(field .fixer_round)" == 3 && "$(yq -o=json ' .stages[0]' "$yaml" | jq '[.fixer_pid,.fix_loop,.reassessment] | all(. == null)')" == true ]]
+  "$root/scripts/requeue-stage.sh" --keep-budget --discard "$repo" "$stage" >/dev/null
+  [[ "$(field .fixer_round)" == 3 && "$(yq -o=json ' .stages[0]' "$yaml" | jq '[.fixer_pid,.fix_loop,.reassessment] | all(. == null)')" == true ]] || { echo "FAIL: 228: a requeue lost the fixer round or kept live fixer fields" >&2; exit 1; }
   case_name=next-attempt; export FIX_ROUND_BASE=3
   verdicts I1 I2 I1 I2 I1 I2; extra='{"fixer_round":3}' fixture
   sed -i.bak 's/Recovery attempt:\*\* 1$/Recovery attempt:** 2/' "$card"
   rm "$card.bak"
   git -C "$repo" commit -qam 'record attempt two'
+  base="$(git -C "$repo" rev-parse HEAD)"
+  git -C "$work" merge -q --ff-only "$base"
+  state_apply_json "$yaml" '.stages[0].dispatch_base_tip = $base' --arg base "$base"
   drive 50
   ev_is fix_loop_opened 'length == 1 and .[0].rounds_limit == 8'
   stopped cumulative rounds-spent 5
+  ev_is fix_collected 'map(.round) == [4,5,6,7,8] and all(.[]; .outcome == "fixed")'
 )
 round_checks() (
   load_fixture fix-collect
@@ -85,6 +89,7 @@ round_checks() (
   done
 )
 archive_cases() (
+  export AUTOMETTA_REPAIR_SESSION=ceiling-archive
   local dir="$root/scripts"
   local setup
   setup="$(mktemp)"
@@ -110,7 +115,7 @@ archive_cases() (
   cp "$tmp/live" "$hist/verifier.json"
   refuse arm
   cp "$tmp/original" "$hist/verifier.json"; arm
-  [[ "$(yq -r '.stages[0].status' "$yaml")" == in_progress ]]
+  [[ "$(yq -r '.stages[0].status' "$yaml")" == in_progress ]] || { echo "FAIL: 228: arming from the archived report did not put the stage in progress" >&2; exit 1; }
   fixture; rm "$report"; plan
   jq -e '.episode.report_sha256 == null' "$decision" >/dev/null
   refuse arm
@@ -121,6 +126,6 @@ for testcase in settings_cases zero_and_one requeue_and_rounds round_checks arch
   (set -e; "$testcase")
   ran=true
 done
-[[ "$ran" == true ]]
+[[ "$ran" == true ]] || { echo "FAIL: 228: no test case ran" >&2; exit 1; }
 # AUTOMETTA-CONTRACT-END
 echo 'PASS: 228 fix round ceiling'

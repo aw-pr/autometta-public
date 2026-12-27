@@ -18,13 +18,19 @@ Batch id: `<<batch-id>>`
 
 Model: `<<model>>`
 
-Stages graded: <<stage-count>>
+Stages graded: <<graded-count>>
 
 Batch token log: batch=true input_tokens=<<input-tokens>> output_tokens=<<output-tokens>> total_tokens=<<total-tokens>>
 
 ## Disagreements
 
 <<drift-table>>
+
+## Batch estimates (USD)
+
+<<pricing-table>>
+
+Subtotals sum the available estimates for each column, including partially priced rows. A partial subtotal has incomplete coverage or uses an estimated cache-write rate. `null` means the amount is unavailable.
 
 ## Reading note
 

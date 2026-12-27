@@ -64,7 +64,7 @@ choices and exceptions rather than extending this runbook.
    adjacent cards disjoint path claims only when they may safely pipeline; the
    queue rules are in [setup](setup.md#queueing-path-claims).
 
-   To check the token budget before queueing, run `scripts/readiness-headroom.sh REPO CARD BATCH RETRY`. It is read-only and takes token estimates for the card, the batch (which includes the card) and the retry allowance. It prints JSON with the cap, the spend, the headroom and the card, batch and with-retry shortfalls. It exits 1, with null figures, when recorded spend is unknown, and 2 on bad arguments. It is a script, not an `autometta` verb.
+   To check the token budget before queueing, run `scripts/readiness-headroom.sh REPO CARD BATCH RETRY`. It is read-only and takes token estimates for the card, the batch (which includes the card) and the retry allowance. It prints JSON with the cap, the spend, the headroom and the card, batch and with-retry shortfalls, and names an operator hold when one is recorded. It exits 1, with null figures, when recorded spend is unknown, and 2 on bad arguments. It is a script, not an `autometta` verb.
 
    When a card builds on earlier stages' landed code, declare them with
    `Depends on` and plan to queue parents first; existing `Gate` cards keep their
@@ -159,20 +159,22 @@ not; [observability](observability.md#what-an-operator-now-has) compares them.
 5. Read a halt before clearing it: inspect its reason in status and the repo's
    `state/state.yaml` and `state/budget.json`, fix the stated cause, then use
    the reset only when it is safe to resume. See the [tick loop](tick-loop.md)
-   for halt semantics.
+   for halt semantics. The form with no path covers every enabled subscriber.
 
    ```sh
    autometta status
-   autometta tick --reset-halt
+   autometta tick --reset-halt <repo-path>
    ```
 
 6. After a verifier FAIL, preserve the failed worktree for inspection, revise
    the card if needed, then re-queue through the canonical
    `autometta-requeue` path. That path owns cleanup of the run worktree,
-   branch and envelope artefacts.
+   branch and envelope artefacts. Without the flag, the requeue also clears the
+   repo's halt and its consecutive failure count unless a spend cap is still
+   exhausted, in which case it resets the stage, keeps the halt and exits 3.
 
    ```sh
-   scripts/requeue-stage.sh <repo-path> <stage-id>
+   scripts/requeue-stage.sh --keep-budget <repo-path> <stage-id>
    ```
 
 7. Land a stage awaiting integration only after checking its pinned worktree

@@ -67,7 +67,7 @@ prompt="$(sed \
   -e "s|<<family-specific-notes-or-none>>|None|g" \
   templates/worker-prompt.md)"
 
-codex exec --sandbox workspace-write "$prompt" </dev/null > /tmp/refactor-fft-worker.log 2>&1 &
+op-fetch -- codex exec --sandbox workspace-write "$prompt" </dev/null > /tmp/refactor-fft-worker.log 2>&1 &
 worker_pid=$!
 echo "worker PID: $worker_pid"
 ```
@@ -97,7 +97,9 @@ For pass 2, prefer the installed CLI rather than copied scripts:
 ```sh
 scripts/install-homebrew-local.sh        # from the Autometta checkout
 autometta init /path/to/target-repo
-git -C /path/to/target-repo add .gitignore state/state.yaml state/budget.json
+# init ignores only state/logs/ under state/, so add state/ to .gitignore.
+printf '\nstate/\n' >> /path/to/target-repo/.gitignore
+git -C /path/to/target-repo add .gitignore
 git -C /path/to/target-repo commit -m "Initialise Autometta"
 autometta status
 autometta attach /path/to/target-repo --dry-run
@@ -124,7 +126,7 @@ Two failure modes:
 
 ### `state/` logs keep appearing in `git status`
 
-The repo should track `state/state.yaml` and `state/budget.json`, but not `state/logs/`. `autometta init` adds the expected `.gitignore` entry. If logs are already committed, do `git rm -r --cached state/logs/` then commit.
+Under `state/`, `autometta init` ignores only `state/logs/`. Add `state/` to the repo's `.gitignore` to ignore all runtime state. If logs are already committed, do `git rm -r --cached state/logs/` then commit.
 
 ### `tick.sh` switches the operator's working branch mid-session
 

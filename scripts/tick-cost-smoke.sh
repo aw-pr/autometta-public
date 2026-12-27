@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline fleet-cost regression check. The fixture has six drained repos, so
-# no dispatches occur. A one-second build-check stub makes the pre-change
-# six-per-repo cost observable without depending on machine speed.
+# no dispatches occur. A five-second build-check stub makes the cost of
+# sharing observable against the same tick run with sharing off.
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -20,44 +20,17 @@ assert_eq() {
 }
 
 copy_harness() {
-  local destination="$1" version="$2"
+  local destination="$1"
   mkdir -p "$destination"
   cp -R "$repo_root/scripts" "$repo_root/templates" "$repo_root/bin" "$destination/"
-  if [[ "$version" == "pre-change" ]]; then
-    write_legacy_tick_fixture "$destination/scripts/tick.sh"
-  fi
   cat > "$destination/scripts/check-installed-build.sh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 printf x >> "$AUTOMETTA_TICK_COST_BUILD_CHECK_COUNT"
-sleep "${AUTOMETTA_TICK_COST_BUILD_CHECK_SLEEP:-1}"
+sleep "${AUTOMETTA_TICK_COST_BUILD_CHECK_SLEEP:-5}"
 printf '{"status":"current","stale":false,"installed_sha":"fixture","checkout_sha":"fixture","checked_at":"2026-09-01T00:00:00Z"}\n'
 STUB
   chmod +x "$destination/scripts/check-installed-build.sh"
-}
-
-write_legacy_tick_fixture() {
-  local destination="$1"
-  cat > "$destination" <<'FIXTURE'
-#!/usr/bin/env bash
-# Frozen offline model of the pre-cache fleet tick. It deliberately performs
-# the controller-wide build check through every subscriber heartbeat.
-set -euo pipefail
-IFS=$'\n\t'
-
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-controller="${PHAT_CONTROLLER_HOME:?PHAT_CONTROLLER_HOME is required}"
-
-for subscriber in "$controller"/subscribers/*.yaml; do
-  repo_root="$(yq -r '.repo_path' "$subscriber")"
-  "$script_dir/heartbeat.sh" "$repo_root" >/dev/null
-  yq -i '.tick_count += 1' "$repo_root/state/state.yaml"
-  jq '.idle_ticks_used = ((.idle_ticks_used // 0) + 1)' "$repo_root/state/budget.json" \
-    > "$repo_root/state/budget.json.next"
-  mv "$repo_root/state/budget.json.next" "$repo_root/state/budget.json"
-done
-FIXTURE
-  chmod +x "$destination"
 }
 
 make_fleet() {
@@ -98,9 +71,10 @@ JSON
 timed_tick() {
   local harness="$1" controller="$2" label="$3"
   local timing="$fixture_root/$label.time"
-  AUTOMETTA_ROOT="$harness" AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" \
+  # Visit one subscriber at a time so parallel checks do not hide the time saved by sharing.
+  AUTOMETTA_FIRE_PARALLEL=1 AUTOMETTA_ROOT="$harness" AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" \
     AUTOMETTA_TICK_COST_BUILD_CHECK_COUNT="$fixture_root/$label.count" \
-    AUTOMETTA_TICK_COST_BUILD_CHECK_SLEEP=1 \
+    AUTOMETTA_TICK_COST_BUILD_CHECK_SLEEP=5 \
     /usr/bin/time -lp "$harness/scripts/tick.sh" \
       >"$fixture_root/$label.out" 2>"$timing"
   awk '/^real / { print $2; exit }' "$timing"
@@ -110,20 +84,32 @@ within_budget() {
   awk -v elapsed="$1" -v cap="$2" 'BEGIN { exit !(elapsed <= cap) }'
 }
 
-budget_seconds="${AUTOMETTA_TICK_COST_MAX_SECONDS:-6.0}"
 legacy_root="$fixture_root/legacy-autometta"
 candidate_root="$fixture_root/candidate-autometta"
-copy_harness "$legacy_root" pre-change
-copy_harness "$candidate_root" candidate
+copy_harness "$legacy_root"
+copy_harness "$candidate_root"
+
+# Sharing off: the tick gets no build check to share, and every visit computes its own.
+mv "$legacy_root/scripts/heartbeat.sh" "$legacy_root/scripts/heartbeat-shared.sh"
+cat > "$legacy_root/scripts/heartbeat.sh" <<'SH'
+#!/usr/bin/env bash
+real="$(dirname "$0")/heartbeat-shared.sh"
+[[ "${1:-}" != --build-check-json ]] || exit 1
+check="$(env -u AUTOMETTA_BUILD_CHECK_JSON "$real" --build-check-json)"
+AUTOMETTA_BUILD_CHECK_JSON="$check" exec "$real" "$@"
+SH
+chmod +x "$legacy_root/scripts/heartbeat.sh"
 
 legacy_controller="$(make_fleet legacy)"
 candidate_controller="$(make_fleet candidate)"
 
 legacy_elapsed="$(timed_tick "$legacy_root" "$legacy_controller" legacy)"
 candidate_elapsed="$(timed_tick "$candidate_root" "$candidate_controller" candidate)"
+budget_seconds="$(awk -v elapsed="$legacy_elapsed" 'BEGIN { printf "%.2f", 0.80 * elapsed }')"
 legacy_checks="$(wc -c < "$fixture_root/legacy.count" | tr -d '[:space:]')"
 candidate_checks="$(wc -c < "$fixture_root/candidate.count" | tr -d '[:space:]')"
 
+# "Pre-change" in the messages below means the same tick with sharing off.
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/105-the-cost-smoke-survives-its-own-commit.md
 assert_eq "$legacy_checks" 6 "pre-change tick did not compute one build check per repo"
 assert_eq "$candidate_checks" 1 "candidate tick did not share the build check across the fleet"
@@ -142,5 +128,5 @@ for n in 1 2 3 4 5 6; do
   assert_eq "$(jq -r '.idle_ticks_used' "$repo/state/budget.json")" 1 "repo-$n did not record its idle tick"
 done
 
-printf 'PASS tick cost: pre-change %ss (%s build checks), candidate %ss (%s build check), budget %ss\n' \
+printf 'PASS tick cost: sharing off %ss (%s build checks), sharing on %ss (%s build check), limit %ss\n' \
   "$legacy_elapsed" "$legacy_checks" "$candidate_elapsed" "$candidate_checks" "$budget_seconds"

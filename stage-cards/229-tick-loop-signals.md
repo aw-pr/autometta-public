@@ -83,7 +83,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/tick-loop-signals-contract-smoke.sh`
-- **Assertions digest:** `sha256:419ff5a1885c623d9f7938e7481d767ec30d5acee190b31eaa7da68907fcc007`
+- **Assertions digest:** `sha256:e882dcfd3c386418fdabc9f5d9479e863ef18f5a7bccb3fb724d012b70b41ac5`
 - **Oracle proof:** Base `584e397` returned exit 1. An unclassified FAIL on criteria 7 and 9 produced a null fix_loop_admission record after a real tick.
 
 **Cold-read disposition.** Record the gate invoked for the returned dependant and trace both landing paths in the verifier evidence. The numbered fixture uses ordered string IDs 7 and 9. The ordinary budget gate and operator hold are exercised separately. Fixture code is pinned to the preparation base.
@@ -128,3 +128,19 @@ The referee decided this reading and flagged it for the operator.
 ## Recovery log
 
 - Fixer round 1, dispatched 2026-12-04T13:14:11Z on base 441fb624abc144bdbb14f5b84c3cc6f6d9665d09. Fixed from 8da9e33595727d618036da5454be0410dba6238d (wip/229-tick-loop-signals-attempt-1) in b5981429c64d638020d66b5bea79a8a09e38a33f. The strict stage-row schema omits the optional fix_loop_admission object written by every decline path.. Evidence in state/uat/229-tick-loop-signals/fix/1/evidence.md.
+
+## Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). In `scripts/tick-loop-signals-contract-smoke.sh`, the following assertions now print a distinct FAIL line and exit 1 when false. Bash 3.2 ignores the failure of bare tests under `set -e` in these positions. The completed-stage assertion already stopped the smoke when false, but without a diagnostic.
+
+- `[[ "$(loop_phase)" == open && "$(field .fix_loop_admission)" == null ]]`
+- `[[ "$(field .status)" == completed && "$(field .fix_loop_admission)" == null ]]`
+- `[[ "$(failures)" == 1 && "$(escalations)" == 1 && "$(count_event fix_loop_opened)" == 0 ]]`
+- `[[ "$detail" == *'invalid Loop allowance'* ]]`
+- `[[ "$(escalations)" == 1 && "$(failures)" == 1 && "$(yq -o=json '.stages[0].fix_loop_admission' "$yaml")" == "$record" ]]`
+- `[[ "$(verifier_starts 03-tail)" == 0 && "$(st 03-tail .status)" == in_progress ]]`
+- `[[ "$(st 03-tail .dispatch_base_tip)" == "$(dev_tip)" ]]`
+
+The conditions and expected values are unchanged.
+
+Digest before `sha256:419ff5a1885c623d9f7938e7481d767ec30d5acee190b31eaa7da68907fcc007`. Digest after `sha256:e882dcfd3c386418fdabc9f5d9479e863ef18f5a7bccb3fb724d012b70b41ac5`.

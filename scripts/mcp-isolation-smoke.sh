@@ -29,7 +29,9 @@
 #      all), the flag assertion fails — proving this is not a vacuous check.
 #
 # Exit 0 on all-pass, 1 on any assertion failure.
-set -euo pipefail
+# A short-reading grep can close the pipe before printf finishes. The
+# captured-text pipelines take their answers from the final grep or tail.
+set -eu
 IFS=$'\n\t'
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,8 +79,9 @@ cat >"$stub_dir/op-fetch" <<'STUB'
 #!/usr/bin/env bash
 # Capture the argv the dispatch built instead of running it. One element per
 # line, so `claude`'s own flags can be inspected without ever invoking it.
-: >"$AUTOMETTA_SMOKE_CAPTURE"
-for a in "$@"; do printf '%s\n' "$a" >>"$AUTOMETTA_SMOKE_CAPTURE"; done
+# The reader waits for the capture to be non-empty, so it appears whole or not at all.
+for a in "$@"; do printf '%s\n' "$a"; done >"$AUTOMETTA_SMOKE_CAPTURE.part"
+mv "$AUTOMETTA_SMOKE_CAPTURE.part" "$AUTOMETTA_SMOKE_CAPTURE"
 STUB
 chmod +x "$stub_dir/op-fetch"
 

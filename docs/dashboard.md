@@ -313,10 +313,11 @@ identity that render whole and a trailing detail column that carries the
 ellipsis budget. A repo with nothing outstanding earns no ESCALATIONS row.
 The itemised failures list and the per-role spend breakdown moved to
 `scripts/failures-history.sh --fleet` (`autometta failures --fleet`), the
-fleet-wide sibling of the per-repo command card 63 shipped -- it is reachable
-on demand and reads the same aggregated JSON, so it never disagrees with the
-live pane. An active drain is named in the header with its effective cap and
-expiry.
+fleet-wide sibling of the per-repo command card 63 shipped. It reads the same
+aggregated JSON for terminal stages and dispatch losses, plus each enabled
+repo's cost log and attempt ledgers for recovered failures, their causes and
+extra tokens from those checkouts' records. Recovered spend has its own total.
+An active drain is named in the header with its effective cap and expiry.
 
 The renderer is `scripts/lib/fleet-ticker-render.py`, the sibling of
 `scripts/lib/repo-ticker-render.py` (card 63) one level up: it reuses the same
@@ -588,9 +589,10 @@ Below the existing **Total tokens** figure, `stage_totals` supplies the
 cache-inclusive tokens, estimated cost in USD and worker attempts covered.
 Expanding a stage shows `stage_totals.by_role`, including the fixer when
 present. The run line adds tokens, estimated cost, attempts and any fixer
-rounds from `current_run.run_totals`. In both totals, `+` marks a lower bound
-on tokens if `unread_rows` is positive or on cost if `unpriced_rows` is
-positive. A null cost is omitted.
+rounds from `current_run.run_totals`. These totals are left out while none of
+the run's stages has a recorded cost row (`run_totals.stages` is 0). In both
+totals, `+` marks a lower bound on tokens if `unread_rows` is positive or on
+cost if `unpriced_rows` is positive. A null cost is omitted.
 
 A stage's `estimate` predicts each role in uncached tokens (input plus output,
 cache writes included) per dispatch: the median for that model in that role

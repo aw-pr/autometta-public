@@ -68,7 +68,7 @@ Both cost-log and limit-refusal preservation regressions passed on the preparati
 ## Contract test
 
 - **Test file:** `scripts/interrupted-spend-smoke.sh`
-- **Assertions digest:** `sha256:c670af3a3e62440f508a83bce424473b1aaeb2bae4207eeed1d5349a2f76ceec`
+- **Assertions digest:** `sha256:539bc78a518a2e13da6f76df95347d5f65a5823cf2b4e563384d101a17aaa404`
 - **Oracle proof:** Base `d93e651` is red. The real rewind leaves prior spend at 10. The aborted verifier charges 120,712 instead of 176,459. Each case runs independently and all model launches are held. Both role-specific base failures were observed independently: the refused worker left window spend at 10, and the aborted verifier left 120,722 including 10 previous tokens. Its cost row correctly showed the earlier legacy sample and the aborted classification. Those observations exercise the real reactor and the transcript-control path. Recovery after a partially applied update is also frozen. A complete positive accounting reference would duplicate the durable bookkeeping being commissioned.
 
 ## Out of scope
@@ -88,3 +88,13 @@ Write the worker evidence to `state/envelopes/176-interrupted-dispatch-spend.jso
 ## Family-specific notes
 
 Run offline fixtures locally. A missing or skipped required result prevents acceptance.
+
+## Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). In `scripts/interrupted-spend-smoke.sh`, the following assertions now print a distinct FAIL line and exit 1 when false. Bash 3.2 ignores the failure of bare tests under `set -e` in these positions.
+
+- `[[ "$(yq -r '.stages[0].status' state/state.yaml)" == pending ]]`
+
+The conditions and expected values are unchanged.
+
+Digest before `sha256:c670af3a3e62440f508a83bce424473b1aaeb2bae4207eeed1d5349a2f76ceec`. Digest after `sha256:539bc78a518a2e13da6f76df95347d5f65a5823cf2b4e563384d101a17aaa404`.

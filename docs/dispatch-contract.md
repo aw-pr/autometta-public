@@ -8,7 +8,7 @@ The contract is family-agnostic. The same shape works for a Claude Code worker, 
 
 ## Contract version
 
-**Contract version: 6** (2026-12-01).
+**Contract version: 7** (2026-12-08).
 
 A change to the shape of the contract is a versioned decision, so the shape carries a number and a reason. Anything that alters what the roles owe each other, what a stage card must carry, or the set of states a stage can be in, bumps it. Wording, examples and typo fixes do not.
 
@@ -20,11 +20,14 @@ A change to the shape of the contract is a versioned decision, so the shape carr
 | 4 | 2026-11-30 | Adds the fixer role and a separately counted round of repair on a preserved commit. |
 | 5 | 2026-11-30 | The tick can dispatch and collect fixers in a bounded fix loop and send each accepted candidate to a fresh verifier. |
 | 6 | 2026-12-01 | A cross-family referee rules on unresolved failures. Changes to the contract require an operator flag and independent verification. |
+| 7 | 2026-12-08 | A criterion's verdict may also be `NOT JUDGED`, which blocks an overall PASS in a single verifier report, or `OPERATOR`, for a criterion the card assigns to the operator with the new `Operator criteria` line. Recorded here by card 401. See [Verdict values](verification.md#verdict-values). |
 
 Version 2 is additive. A `state.yaml` written against version 1 validates and ticks identically under version 2; there is no migration step.
 
 Version 3 tightens queue-time validation for new cards. Historic queued cards
 without claims remain serial, and existing state needs no migration.
+
+Version 7 is additive. A card without an `Operator criteria` line, and a report with only `PASS` and `FAIL` verdicts, mean what they did under version 6. There is no migration step.
 
 ## Why a contract, and not a framework
 
@@ -89,6 +92,8 @@ them; the template itself writes `Recovery attempts`, `Recovery attempt`,
 | `Proposal` | None | The `P-YYYYMMDD-xxxx` id from `memory/proposals.jsonl` when the card lands an approved harness proposal. |
 | `Capabilities` | None | Exact comma-separated tags for live lesson matching. |
 | `Requires GUI` | Sandboxed | `true` when a role must reach the window server. Grants that agent full machine access. |
+| `Requires host access` | Sandboxed | `verifier` grants full host access to the single Codex CLI verifier of this stage, subject to the operator's sandbox settings. Use when the acceptance command needs the process table. |
+| `Host access reason` | None | A nonblank reason in Metadata, required when declaring `Requires host access`. |
 | `Requires network` | Sandboxed | `true` when a role must reach the network from a shell command. Opens only the socket and keeps the filesystem sandbox. |
 | `Requires agent home` | Sandboxed | `true` when a role spawns an agent session that writes under the Claude home directory. Grants write access to its `session-env` directory only. |
 | `Worktree dependencies` | The usual worktree setup | `local-copy` gives worker and verifier a private copy of the subscriber's `node_modules`. |
@@ -121,11 +126,41 @@ A worker cannot lift its own sandbox. This is the property the rest of the proto
 
 A claude dispatch also does not inherit the operator's MCP servers. Left unconfigured, `claude` loads whatever user-level or project-level servers are configured on the dispatching machine: tool definitions swell every prompt's context, a child process starts per server per dispatch, and the worker gains access no card asked for. Card 120's surfacing incident was a worker whose only child process was an unrelated Obsidian vault MCP server. Every worker and verifier dispatch through `spawn-worker.sh` / `spawn-verifier.sh` therefore passes `--strict-mcp-config --mcp-config <file>`, where `<file>` defaults to an empty server list (`{"mcpServers":{}}`) written to the repo's `state/` scratch area, or to the path a repo names under `dispatch.claude.mcp_config` in `.autometta.local.yaml` when a stage genuinely needs a server. `--strict-mcp-config` makes that file authoritative rather than additive, so the operator's own configuration never merges in underneath it.
 
+Every dispatched Claude CLI role, including the verifier's failure-class question, sets `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` so the model named on the card works without an advisor. It also sets `CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=1` so the tool calls in a single reply run one at a time on Claude Code 2.1.348 or later. Both values override the operator's shell and pass through `op-fetch`. The dispatch reports the two pins on stderr. Other user settings are still inherited subject to the existing dispatch rules.
+
 ### Step 4: Acceptance command
 
 The verifier runs an acceptance command outside the worker's sandbox. The command is stated or directly implied by the card's acceptance criteria. For a docs-only stage this might be a set of structural checks (file exists, no forbidden string, round-trip fidelity); for a code stage it is the project's test command, the build command, or both.
 
 The acceptance command runs in the verifier's environment, not the worker's. A verifier inside the worker's sandbox is a verifier that cannot see what the sandbox prevented.
+
+A sandboxed Codex role cannot read the process table through `ps` or `pgrep`.
+`Requires host access: verifier`, with a `Host access reason`, is the only way
+for one stage's verifier alone to gain full host access. `Requires GUI` also
+lifts the sandbox but applies to other roles too. The host access line leaves
+the sandbox as the role boundary for workers, including fixers and referees.
+It has no effect on a verifier panel, a failure classifier, a Claude verifier,
+the Codex SDK verifier or the next stage. The Codex SDK selects its own
+read-only sandbox. Pin `verifier.codex.transport: cli` in the subscriber's
+manifest when this grant is required.
+
+The single Codex verifier on any `codex exec` route uses the first applicable
+setting below.
+
+1. `Requires GUI` enabled grants `danger-full-access`.
+2. A nonempty `AUTOMETTA_CODEX_SANDBOX` selects the mode.
+3. A nonempty `codex.sandbox` in `.autometta.local.yaml` selects the mode.
+4. An existing manifest whose sandbox setting cannot be read, including
+   invalid YAML, denied read permission or missing `yq`, selects `workspace-write`.
+5. `Requires host access: verifier` grants `danger-full-access`.
+6. The default is `workspace-write`.
+
+Invalid mode values fall back to `workspace-write` with a warning. The host
+access value is taken untrimmed from the first line starting with its label.
+Strict lint requires exactly one such line anywhere in the card, exactly as
+specified, in Metadata with a nonblank reason there. Full host access lets the
+verifier read and write everything accessible to the operator's account,
+including the candidate tree, and reach the network.
 
 ### Step 5: Verifier handoff
 
@@ -143,6 +178,9 @@ The autonomous loop may overlap one adjacent tail worker behind a live head
 verifier. Both cards must declare non-empty, disjoint path claims, their worker
 dispatch targets must satisfy the repo's `pipeline.pair_on` rule, and budget
 headroom must cover two p95 dispatches. It never widens the pipeline to three.
+An independent claims-only tail whose order link is gone and whose verifier
+is live may head the next pair with the next adjacent independent card.
+Every new pair passes the same admission checks.
 
 Claims under `scripts/lib` keep a head serial. A `scripts/tick.sh` head may pair
 with a disjoint tail, including a docs-only or smoke-only card, but a tail
@@ -230,7 +268,7 @@ stage attempt ledger.
 
 **The orchestrator commits, not the worker.** The worker leaves a dirty working tree as its deliverable; the verifier evaluates that dirty tree and writes its artefact; the orchestrator reads the artefact's `overall` field and acts:
 
-- `overall: PASS`: orchestrator stages the non-state working-tree changes and commits with `--author=<worker-identity>`, plain `Co-Authored-By` trailers for the orchestrator and verifier, and the `Autometta-Orchestrator` / `Autometta-Worker` / `Autometta-Verifier` role trailers (see the attribution note above). The commit subject is `<stage-id>: <headline>`. The tick reads the headline from a `headline` field on the verifier artefact if one is present, otherwise from the stage card's title line, otherwise it writes `worker output accepted`. `schemas/verifier.json` does not define `headline` and refuses unknown fields, and neither `templates/verifier-prompt.md` nor the SDK rubric asks for one, so in practice the card title supplies it. The stage moves to `completed`; the commit SHA is recorded in `state/state.yaml`.
+- `overall: PASS`: orchestrator stages the non-state working-tree changes and commits with `--author=<worker-identity>`, plain `Co-Authored-By` trailers for the orchestrator and verifier, and the `Autometta-Orchestrator` / `Autometta-Worker` / `Autometta-Verifier` role trailers (see the attribution note above). The commit subject is `<stage-id>: <summary>`. The tick takes the summary from the stage card's title line, or uses `worker output accepted` when the card has none. The stage moves to `completed`; the commit SHA is recorded in `state/state.yaml`.
 - In a single verifier report, `overall` is FAIL exactly when at least one criteria entry is FAIL or NOT JUDGED. In an individual panellist artefact it is FAIL exactly when at least one criteria entry is FAIL. Panel synthesis uses the panel vote. On `overall: FAIL`, including a PASS corrected on intake, or if `overall` is missing or malformed, the orchestrator withholds the delivery commit. The tick pins the attempt on a `wip/<stage>-attempt-<n>` branch when it can and records `wip_branch` and `wip_commit` on the stage. A FAIL the bounded [fix loop](tick-loop.md#fix-loop) can take goes to a fixer or the referee first. Otherwise the stage moves to `verifier_failed`, `current_stage` is cleared, and the run worktree is kept for review.
 - Backward-compat: if a worker on an older prompt self-committed before the verifier ran, the working tree on a PASS artefact will be clean. The tick logs a deprecated-path warning and marks the stage `completed` without erroring. New stages should rely on the orchestrator commit path so the `Co-Authored-By: <verifier>` trailer appears in `git log`.
 
@@ -245,17 +283,21 @@ This concentrates the commit decision at the one point where the verifier verdic
 
 ### Fixer after a verifier FAIL
 
-The chat or tick holding the current repair claim in phase `fixing` can dispatch a fixer on the preserved commit. The fixer uses the worker's family, sandbox and auth route. It may edit the implementation within the card's deliverables. Git metadata, the card and frozen assertion blocks are outside its write authority.
+The chat or tick holding the current repair claim in phase `fixing` can dispatch a fixer on the preserved commit. The fixer uses the worker's family, sandbox and auth route. It may edit the implementation within the card's deliverables. Git metadata, the card and its own frozen assertion block are outside its write authority. The fixer may edit an earlier card's frozen block that this card amends by name, and only the assertions the amendment lists.
 
 Each dispatch increments the stage's cumulative `fixer_round`, which survives a requeue. The ceiling defaults to `Recovery attempts` (default 10) minus `Recovery attempt` (default 1), with a minimum of 0. An explicit `Fix rounds` from 0 to 100 can lower that ceiling. At 0 the FAIL goes straight to escalation. The card's implementation attempt stays at its previous value. The fixer records a reproduction, defect class, sweep and passing result for each repaired criterion. A `dispute` requires at least one disputed criterion with its claim and evidence. It may also carry a non-empty `criteria` list for successful repairs, with the same entry schema and limits as `fixed`. A `blocked` result carries the reason the fixer could not proceed.
 
 The fixer checks overall scope with `git diff <dispatch base> --` and the repair-only delta with `git diff <starting commit> --`, using the supplied revisions. Both compare with the current working tree and include uncommitted tracked changes. If a frozen command uses `HEAD` and reports a scope failure that disagrees with the dispatch-base comparison, the fixer runs it as written and retains the failure. The dispute records the command and result, both comparisons and their revisions, and why they differ. The fixer leaves the oracle and `HEAD` untouched.
 
-The same claim holder runs `fix-collect`. On acceptance it creates one child of the preserved commit, with the fixer as author, and commits the Recovery log on the primary card. The stage stays at `verifier_failed` until the claim holder arms reassessment for independent verification. The tick calls the same repair operations when it owns a round of the [fix loop](tick-loop.md#fix-loop). Reassessment accepts a fixer decision once, for the stage's latest round and on the fixer's own commit. Collection reports a fixer that exits without a valid envelope as failed whatever the run worktree holds. A landed fixer commit retains the fixer's authorship.
+The same claim holder runs `fix-collect`. The collector refuses a moved `HEAD`. If the tree changed, it creates one child of the preserved commit with the fixer as author. An accepted tree repair commits the Recovery log on the primary card. Reassessment accepts that repair decision once, for the stage's latest round and on the fixer's own commit. A landed fixer commit retains the fixer's authorship. Evidence cannot rescue a refused tree change.
+
+With the tree unchanged, a fixer can supply missing records in the worker envelope's `notes` or in a new or changed non-empty regular file under `state/uat/<stage>/`. Keep every other worker field unchanged and leave `notes` a non-empty string. Use `evidence/` or the path the card names. The [fix loop](tick-loop.md#fix-loop) excludes harness records, symlinks below the stage directory and ignored worktree output. The collector compares content with the dispatch snapshot. Deleting or emptying a file does not count.
+
+An accepted evidence round offers the preserved commit to a fresh verifier without a new commit or Recovery log. Like a tree repair, it clears the first refusal towards `repeated-refusals`. Two consecutive refusals close the loop without a referee. The stage stays at `verifier_failed` until the claim holder arms reassessment. Chat `fix-collect` prints the `reassess` command on acceptance. The tick uses the same operations under the loop bounds. Collection reports a fixer that exits without a valid envelope as failed whatever the run worktree holds.
 
 To preserve historical evidence, a `dispute` receipt may include `notes`, `validation`, or both. Each field, when present, contains 1 to 20 entries. Each note is a string of 1 to 4000 characters. Each validation record has exactly two fields, `command` and `observed`, each a string of 1 to 4000 characters. These fields are permitted only on disputes.
 
-The collector routes a valid receipt by its declared status and leaves the original receipt intact. For `dispute`, it holds any candidate under the round's held ref and reports the dispute claim and evidence. Supporting `criteria`, `notes` and `validation` remain in the receipt for diagnosis. Only an accepted `fixed` receipt produces the repair decision used to arm reassessment.
+The collector routes a valid receipt by its declared status and leaves the original receipt intact. For `dispute`, it holds any candidate under the round's held ref and reports the dispute claim and evidence. Supporting `criteria`, `notes` and `validation` remain in the receipt for diagnosis. An accepted `fixed` receipt produces either a `repair` or an `evidence` decision to arm reassessment.
 
 ## Contract tests: freezing acceptance as executable assertions
 
@@ -268,7 +310,7 @@ This closes the gap a requirements document leaves open. A prose doc and the cod
 Three roles touch the contract test, and no role both writes the assertions and satisfies them:
 
 - **Orchestrator authors and records the assertions (step 1).** Freeze one case per criterion and testable constraint. Record the first failing assertion on the base and its cause under `Oracle proof`, and record the digest. `scripts/add-stage.sh` refuses a card that names a test file without a `sha256:` assertions digest. A larger test, reference implementation, code map or conventions survey needs a named risk on the card first.
-- **Worker satisfies the assertions (step 3), without editing them.** The worker may add fixtures, imports, and scaffolding around the frozen block, but the assertion lines between the markers are read-only to it. A worker that believes an assertion is wrong surfaces a blocker (worker prompt step 6) rather than editing the assertion to suit its implementation.
+- **Worker satisfies the assertions (step 3), without editing them.** The worker may add fixtures, imports and scaffolding around its own card's frozen block. The assertion lines between those markers are read-only. The only frozen block the worker may edit is an earlier card's block that this card amends by name. A worker that believes an assertion on the current card is wrong surfaces a blocker (worker prompt step 6).
 - **Verifier runs the assertions and guards the freeze (steps 4-5).** The acceptance command is the contract test. The verifier also checks that the frozen block was not weakened: it recomputes the block digest and compares it to the digest the card declares. A changed assertion whose new digest is not recorded in the card is an automatic FAIL, independent of whether the other criteria pass. Under the tick the verifier never sees that case: the required contract check refuses the candidate before the verifier starts, and the tick records the FAIL verdict with the checker's output (see The gate).
 
 This three-way split is stronger than worker-writes-and-verifier-checks, because the party that authors the spec (orchestrator), the party that satisfies it (worker), and the party that polices it (verifier) are three different sessions, in at least two different model families.
@@ -315,6 +357,35 @@ Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` 
   ```
 
   The card may live in the subscriber's main checkout; the named test is always read from the run worktree. When the stage records a dispatch base, the tick includes `--base <dispatch_base_tip>` in the command, including on reassessment. This checks committed and uncommitted changes against the same base. Single and panel CLI prompts preserve subscriber prose and append this command with an executed receipt that explicitly supersedes stale repo-relative instructions. CLI verifiers repeat the command independently. All SDK transports use the shared per-stage context builder, which supplies the command, exit code and observed digest evidence to verifiers without a shell. These paths and results stay outside the cacheable rubric. A failed required check stops dispatch or SDK context construction before a PASS can be accepted. Outside reassessment, a check that refuses the candidate tree three times and passes a detached copy of the stage's recorded `dispatch_base_tip` fails the attempt rather than the repo: the spawn exits 65, and the tick writes a FAIL verdict naming the check, with its command, exit status, the checked test path and its output as evidence, and takes the ordinary FAIL path (work preserved on its `wip/` ref, `verifier_failed`, no halt). A check that cannot run, a checker line on stderr that is not its own, a base tree that fails it as well, a refusal at a stage with no recorded base tip and a refusal at a reassessed stage remain a dispatch configuration fault (`docs/tick-loop.md`). Record the command, exit code, test path, declared and actual digests, and routed result in the verifier artefact; missing evidence prevents PASS.
+
+  Before each verifier start, the tick also runs the subscriber's leak guard
+  when the operator's `pre-commit` hook is executable and the subscriber has
+  a `.publish-guard.local` or `.publish-guard-strict.local` pattern file.
+  It stages the candidate against the recorded dispatch base in a temporary
+  detached checkout, including committed and uncommitted changes and new
+  files outside `state/`. It uses the subscriber's pattern files and the
+  dispatch base's chained guard scripts, including the worker's edited
+  scripts in the scan. It removes the temporary checkouts after the check.
+  An unconfigured guard or a clean candidate lets the verifier start.
+  On refusal, it judges the base versions of the candidate's changed paths,
+  including the whole base tree for the strict scanner. If the base also
+  fails, the tick logs that it refused the base and starts the verifier.
+  This permits an additional finding in a candidate whose base already
+  fails. If the base passes, the tick writes one implementation FAIL
+  criterion numbered after the card's last criterion, preserves the
+  candidate and opens the ordinary fix loop. For a reassessed candidate
+  the open fix loop closes as `fix-refused`. Neither refusal spends a
+  verifier attempt. If the guard cannot judge either tree, for example
+  because a pattern file is unreadable, an expression is invalid, the
+  dispatch base is unresolved, the checkout cannot be built or the hook
+  exits unexpectedly, the tick holds the repo as
+  `dispatch-configuration-fault` with the cause in `halt_reason`.
+  It writes no verdict and spends no verifier attempt. The stage is
+  stalled with `dispatch_configuration_fault:verifier`, or retains its
+  status in an open fix loop. Hook output is kept only in
+  `state/logs/<stage-id>-leak-guard.log`; the FAIL evidence points to that
+  log without quoting its contents.
+
 - **At commit (backstop).** The orchestrator can chain the staged gate into pre-commit alongside the publish-guard scan. Because the orchestrator is the only party that commits (step 7), this covers every stage that lands.
 
 Scaffolding changes that preserve the frozen block keep its digest unchanged and pass. The freeze check does not execute assertions: run the card's acceptance commands separately.
@@ -397,12 +468,60 @@ validation. An implicit copy that cannot be prepared safely earns a WARN on
 each affected Check. An explicit copy failure or invalid declaration earns a
 FAIL. A frozen test with no replay runner earns a WARN, and its red proof rests
 on the card's red Checks. Checks run as trusted host shell commands. When either
-seat is Codex, the command also runs under the workspace sandbox. An
-unavailable sandbox earns a WARN. Each check has a 600-second timeout,
-adjustable with `--timeout SECS`.
+seat is Codex, the command also runs under the workspace sandbox. When the
+worker is Claude and the host access line takes effect for the single Codex
+CLI verifier, that additional run uses `:danger-full-access` instead. Checks
+for a Codex worker still use `:workspace`. An unavailable sandbox earns a WARN.
+Each check has a 600-second timeout, adjustable with `--timeout SECS`.
+
+For a Codex verifier, card-test also replays commands named in the numbered
+acceptance criteria, after the Checks rows and before checking input symbols.
+It reads inline code spans, including wrapped spans and nested bullets, and
+skips the preamble, fenced blocks, HTML comments and declared Operator criteria.
+Assign operator criteria using a single Metadata line with comma-separated
+positive integers without leading zeroes.
+A command starts with a recognised runner (`bash`, `sh`, `zsh`, `python`,
+`python3`, `node`, `npm`, `npx`, `pnpm`, `yarn`, `pytest`, `make`, `swift`,
+`cargo`, `go`, `uv`, `deno`, `bun`, `ruby` or `perl`) followed by another word,
+or a relative path containing `/` to an executable inside the repository, with
+an additional word unless the path starts with `./`. Leading environment
+assignments are allowed. Commands already named in Checks or picked from
+another span are skipped after trimming and normalising wrapped spans.
+
+Each picked command runs once in its own disposable clone under `:workspace`,
+with the same dependency preparation and timeout as the sandbox Checks. When
+the host access line takes effect for the single Codex CLI verifier, criterion
+commands use `:danger-full-access`. The line and its reason authorise these
+host runs, with a Checks row already authorising its own host run. Card-test
+resolves the grant using the author's environment and the dispatch decisions
+for sandbox, panel and transport. An outer sandbox can still deny access to the
+process table. The receipt names the extra rows `criterion-N-command-M`, with
+N the criterion number and M the command's position among the picked commands
+of that criterion. Exit zero is
+PASS. Placeholders (angle-bracket words, `…` or `...` without a preceding `/`)
+and shell expansions of named variables other than `HOME`, `PWD`,
+`TMPDIR` and `PATH` earn WARN and are skipped. Single-quoted or escaped literal
+variables and command substitutions such as `$(mktemp -d)` are allowed.
+An unavailable implicit dependency copy earns WARN. A declared dependency
+copy failure, a command failure or a timeout earns FAIL. Criterion commands
+have no declared colour and cannot earn GAP. Answer a command FAIL by adding
+the command to Checks with its expected colour, including red for a command
+expected to fail on the base.
+
+A non-Codex verifier has no criterion rows. If the card requires GUI access,
+the unsandboxed verifier seat earns a single `criterion-commands` WARN listing
+the commands that were skipped. Requires network and Requires agent home still
+use the workspace replay sandbox and any FAIL names the requested grants that
+the replay does not provide, except when the host access line takes effect.
+Full-access replay rows name `danger-full-access` in their reason. These three
+fields use the dispatch truth values `true`, `True`, `TRUE`, `yes` and `1`
+exactly, taking the untrimmed value from the first line matching each field's
+label. An unavailable launcher earns the existing `sandbox` WARN and skips the
+criterion rows.
 
 Read the results in order. A FAIL gives exit 1. The receipt at
 `state/card-tests/<stage-id>.json` records the card hash and base commit.
+Under `outputs` it keeps the end of what each command printed, when captured.
 Queue insertion warns when the receipt is missing, unreadable, stale or
 contains a FAIL. A fresh receipt containing only PASS and WARN is quiet.
 
@@ -480,7 +599,7 @@ A stage in `state/state.yaml` carries one of seven statuses. The enum lives in `
 
 `failed` and `stalled` are usually infrastructure casualties, which is why `tick.sh --repair` puts eligible ones back in the queue and `verifier_failed` and `superseded` are left alone: one is a verdict that needs the card re-briefing, the other is a decision that needs no further work at all. Any other status is outside bulk repair.
 
-A `failed` or `stalled` stage whose stall marker is terminal is not a casualty, because another attempt would reach the same fault. Bulk repair skips a stage whose stored `stall_marker` is exactly `verifier_content_refusal`, `run_worktree_failed`, `dispatch_base_tip_unresolved` or `card_missing`, or begins with `dispatch_configuration_fault:`. The comparison uses the stored value as it is, without trimming or substring matching, so `card_missing_x` or a bare `dispatch_configuration_fault` is not terminal. Automatic retry applies the same rule. Repair decides this from its locked snapshot before the repair cap, the claim and worktree checks, the card lookup or any requeue. A skipped stage keeps its status, marker and counters, and repair logs one line for it naming the stage, its marker and the skip. A `failed` or `stalled` stage with any other marker, or none, goes through the existing guards: the repair claim, the repair cap, the card check and the spend caps. When requeued, it gains one repair attempt. The summary line keeps its existing counts.
+A `failed` or `stalled` stage whose stall marker is terminal is not a casualty, because another attempt would reach the same fault. Bulk repair skips a stage whose stored `stall_marker` is exactly `verifier_content_refusal`, `run_worktree_failed`, `dispatch_base_tip_unresolved`, `card_missing` or `verifier_changed_tree`, or begins with `dispatch_configuration_fault:`. The comparison uses the stored value as it is, without trimming or substring matching, so `card_missing_x` or a bare `dispatch_configuration_fault` is not terminal. Automatic retry applies the same rule. Repair decides this from its locked snapshot before the repair cap, the claim and worktree checks, the card lookup or any requeue. A skipped stage keeps its status, marker and counters, and repair logs one line for it naming the stage, its marker and the skip. A `failed` or `stalled` stage with any other marker, or none, goes through the existing guards: the repair claim, the repair cap, the card check and the spend caps. When requeued, it gains one repair attempt. The summary line keeps its existing counts.
 
 #### `superseded`: a card that should not run, and that is not a failure
 
@@ -523,12 +642,98 @@ The procedure below is what an operator runs in a subscriber repo whose loop is 
 
 If the ledger and the card disagree about why a stage is terminal, as emergence-lab 05 does, settle that here. A status change made before the reason is written loses the reason.
 
-**2. Stop anything still running for that stage.** If the stage is in flight, its agent and run worktree go first, otherwise the next tick supervises work nobody wants:
+**2. Stop anything still running for that stage.** If an agent is live, substitute its registered PID and the stage ID in this block. The last command removes the run worktree once the agent has stopped.
 
 ```sh
-pkill -F state/active-agents/<pid>.json 2>/dev/null || true   # only if one is live
-scripts/requeue-stage.sh --worktree-only . <stage-id>
+python3 - 'state/active-agents/<pid>.json' '<stage-id>' <<'PY' &&
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+
+def refuse(reason):
+    sys.exit(f"not stopped: {reason}")
+
+
+def live_processes(timeout, *, final_poll=False):
+    try:
+        table = subprocess.run(
+            ["ps", "-ax", "-o", "pid=", "-o", "pgid=", "-o", "stat=", "-o", "lstart="],
+            env=dict(os.environ, LC_ALL="C", TZ="UTC0"),
+            capture_output=True, text=True, check=True, timeout=timeout,
+        )
+        processes = {}
+        for row in table.stdout.splitlines():
+            pid, group, state, started = row.split(maxsplit=3)
+            if not state.startswith("Z"):
+                processes[int(pid)] = (int(group), started.strip())
+        return processes
+    except subprocess.TimeoutExpired as error:
+        if final_poll:
+            return None
+        refuse(f"cannot read the process table: {error}")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        refuse(f"cannot read the process table: {error}")
+
+
+record_path, stage = sys.argv[1:]
+try:
+    record = json.loads(Path(record_path).read_text(encoding="utf-8"))
+    pid = record["pid"]
+    if type(pid) is not int or pid <= 1 or Path(record_path).stem != str(pid):
+        raise ValueError("invalid pid for this record")
+    card = Path(record["card_path"]).name
+    registered = datetime.strptime(record["started_at"], "%Y-%m-%dT%H:%M:%SZ")
+except (OSError, KeyError, TypeError, ValueError) as error:
+    refuse(f"cannot read {record_path}: {error}")
+
+if card != f"{stage}.md":
+    refuse(f"record names {card}, expected {stage}.md")
+
+processes = live_processes(5)
+if pid not in processes:
+    refuse(f"pid {pid} is not running")
+group, started = processes[pid]
+try:
+    began = datetime.strptime(started, "%a %b %d %H:%M:%S %Y")
+except ValueError as error:
+    refuse(f"cannot read the start time from the process table: {error}")
+if not 0 <= (registered - began).total_seconds() <= 300:
+    refuse(f"pid {pid} did not start within 300 seconds before registration")
+
+stop_group = group == pid
+try:
+    os.kill(-pid if stop_group else pid, signal.SIGTERM)
+except ProcessLookupError:
+    # The leader may have exited on its own while its group is still live.
+    pass
+except OSError as error:
+    refuse(f"could not signal pid {pid}: {error}")
+
+deadline = time.monotonic() + 30
+while (remaining := deadline - time.monotonic()) > 0:
+    # A deadline-limited read may time out while the last snapshot still showed a survivor.
+    processes = live_processes(min(5, remaining), final_poll=remaining <= 5)
+    if processes is None:
+        break
+    still_running = (
+        any(group == pid for group, _ in processes.values())
+        if stop_group else pid in processes
+    )
+    if not still_running:
+        sys.exit(0)
+    time.sleep(max(0, min(0.2, deadline - time.monotonic())))
+refuse(f"{'process group' if stop_group else 'pid'} {pid} is still running")
+PY
+scripts/requeue-stage.sh --worktree-only . '<stage-id>'
 ```
+
+If the command reports `not stopped`, the worktree stays in place. Find out why, end any surviving agent process yourself by its exact PID, and use `ps` to confirm that no process of the agent remains. Only then run `scripts/requeue-stage.sh --worktree-only . '<stage-id>'` on its own. Run the same removal command on its own if no agent was live.
 
 **3. Set the status.** One field, via the same yq to jq round-trip the tick uses, so the rest of the file is untouched:
 
@@ -540,7 +745,7 @@ yq -o=json '.' state/state.yaml | jq --arg id "<stage-id>" '
 mv "$tmp" state/state.yaml
 ```
 
-**4. Clear the failure it recorded, if it recorded one.** Retiring a stage that had been counted as a failure is the operator saying that failure is dealt with, exactly as a re-queue is. It does not clear a halt whose spend caps are still blown; that is `autometta tick --reset-halt`'s job and a separate decision:
+**4. Clear the failure it recorded, if it recorded one.** The commands below reset the consecutive failure count and leave any halt in place. Clearing a halt is a separate decision. Use `autometta tick --reset-halt <repo-path>` for one subscriber. An exhausted token cap keeps the halt latched.
 
 ```sh
 jq '.consecutive_failures = 0' state/budget.json > state/budget.json.tmp
@@ -572,8 +777,9 @@ and nothing else overwrites a pre-existing reason on subsequent ticks:
 - `idle-tick-cap`: `idle_ticks_used >= idle_tick_cap`. Only reachable
   where an operator has set `idle_tick_cap`; it is absent by default.
 - `failure-cap`: `consecutive_failures >= consecutive_failure_cap`.
-- `yq-missing`: the `yq` binary required to read `state/state.yaml`
-  was not on PATH.
+- `yq-missing`: two consecutive tick fires found no `yq` binary on PATH
+  to read `state/state.yaml`. The first misses a tick and the next fire
+  clears the miss if `yq` is present.
 - `invalid-stage-id`: `current_stage` (or a referenced stage id) failed
   the id-format validator.
 - `controller-escalation` - `phat-controller.sh escalate --blocking` (or a
@@ -586,8 +792,8 @@ and nothing else overwrites a pre-existing reason on subsequent ticks:
 - `dispatch-configuration-fault`: a spawn failed before the agent ran for a
   reason no retry can fix (a missing credential, an unknown flag); the stage
   is marked `stalled` with `stall_marker: dispatch_configuration_fault:<role>`,
-  and `halt_reason` carries the offending log line after the category when one
-  is known.
+  and `halt_reason` carries a fixed label after the category when the instant
+  fault check matches the worker or verifier log.
 
 `dirty-working-tree` is retired as of the worktree-per-run backport (see
 below): dispatch happens in an ephemeral sibling worktree, never
@@ -601,8 +807,8 @@ clears it at the start of the next run window regardless of reason (see
 `halt_reasons` (`schemas/budget.json`) is the array beside it that lists
 every cap that was over at the same check, so a tick breach is not hidden
 behind a token breach. For a halt that is not a cap, it holds the bare
-category alone, for example `dispatch-configuration-fault` without the log
-line `halt_reason` carries. Both fields are cleared together.
+category alone, for example `dispatch-configuration-fault` when `halt_reason`
+also carries a fault label. Both fields are cleared together.
 
 `budget_check_caps` distinguishes "real cap hit this tick" (return code
 1; one of the first four strings is selected via the
@@ -611,14 +817,15 @@ tick" (return code 2; caller must preserve the recorded reason rather
 than overwrite it).
 
 **`budget_ensure_window` is the only thing in the tick that clears a
-halt.** Nothing else in the loop unlatches one, by design: two clearing
-paths in one file is how a halt stops meaning anything, and the budget file
-is the only safety the design has. An operator clears a halt with
-`autometta tick --reset-halt` (add `--reset-tokens` for a token breach), and
-`scripts/requeue-stage.sh` clears one as part of re-queueing. It refuses
-with exit 3, leaving the halt latched, while a spend cap is still exhausted.
-Do not edit `state/budget.json` by hand. A halt whose cause is no longer
-true is not re-tested mid-window; it holds until the window rolls.
+halt during ordinary processing.** The automatic check leaves a halt whose
+cause has gone away latched until the window rolls. An operator can clear a
+halt for one subscriber with `autometta tick --reset-halt <repo-path>`. An
+exhausted token cap keeps the halt latched. With no path, `autometta tick --reset-halt`
+covers every enabled subscriber. Only the form with no path accepts `--reset-tokens`.
+A requeue with `scripts/requeue-stage.sh` clears the halt unless `--keep-budget`
+is passed. If asked to clear the halt while a spend cap is exhausted, the script
+resets the stage to pending and exits 3 with the halt still latched.
+Do not edit `state/budget.json` by hand.
 
 The rc-2 log line is rate-limited rather than emitted every tick.
 `budget_should_log_halt` (`scripts/budget.sh`) allows one line per
@@ -657,16 +864,29 @@ the commit at `wip/<stage>-attempt-<n>`, and records that ref and SHA as
 run branch carries commits ahead of the dispatch base, none of them yet on
 a `wip/` ref of the stage, has its run tip pinned the same way, so requeue
 cannot delete the only ref that holds them. A clean worktree with nothing
-ahead of the base has nothing to preserve. A preservation error is loud but non-fatal: the tick
-leaves the worktree standing and completes the FAIL transition.
+ahead of the base has nothing to preserve. The tick offers a preservation
+commit to the operator's hooks. If a hook refuses, the tick logs the refusal,
+commits the candidate without hooks and pins it on the same per-attempt
+`wip/` ref. The commit remains on the run branch with the worker's
+authorship and the run tip at the time of preservation as its parent.
+Landing and fixer-round commits still obey the hooks. Both output streams
+of commits offered to the hooks append to
+`state/logs/<stage-id>-leak-guard.log`. A Git failure is loud but
+non-fatal: the tick leaves the worktree standing and completes the FAIL
+transition.
 
-A preserve stays inside its run worktree. The tick keeps an ignored file when
-the card names it or names an ignored directory containing it, such as
-`build/`. Naming an ordinary directory such as `scripts/` leaves its ignored
-`__pycache__` files out. The tick resolves each named path to a physical
-path and logs any it skips outside the worktree: a card quoting an absolute path
-or a bare slash in that section no longer sends the preserve walking the
-disk (`docs/lessons.md` gotcha 21).
+A preserve stays inside its run worktree. To preserve ignored output, open a
+numbered item in Deliverables with its backticked path containing a slash,
+outside any code fence. Use one path per item. The tick force-adds that file
+or the contents of that ignored directory, such as `build/`, within the size
+limit. Naming an ordinary directory such as `scripts/` leaves its ignored
+`__pycache__` files out. An ignored path only mentioned elsewhere in the
+section is left in the worktree, logged once with the stage id and lost at
+requeue. Files already tracked or staged by the worker are committed as
+usual. The tick resolves each named path to a physical path and logs any it
+skips outside the worktree. A card quoting an absolute path or a bare slash
+in that section no longer sends the preserve walking the disk
+(`docs/lessons.md` gotcha 21).
 
 Before re-dispatch, amend the card with the prior FAIL evidence and cite the
 stage record's `wip_commit` in the re-brief. `scripts/requeue-stage.sh` removes
@@ -690,7 +910,7 @@ A stricter existing operator limit wins.
 
 Before the chat is involved, the tick runs a bounded fix loop
 (`docs/tick-loop.md`, Fix loop). When every failed criterion is an
-implementation defect, a fixer repairs the preserved candidate and a fresh
+implementation defect, a fixer repairs the candidate or its evidence and a fresh
 verifier judges it inside a `Loop allowance` of spend. The `Fix rounds` ceiling
 defaults to the attempts left after counting the current worker attempt.
 Cases the loop cannot settle go to a referee, whose
@@ -801,8 +1021,8 @@ autometta drain end
 - **Non-destructive.** No repo's `budget.json` is edited, so there is nothing
   to remember to put back.
 - **Not a halt clearer.** A halt already latched survives the drain with its
-  original `halt_reason`. Raising a cap is not a licence to unlatch a halt that
-  was correctly taken; that stays `tick.sh --reset-halt`.
+  original `halt_reason`. Use `autometta tick --reset-halt <repo-path>` for a
+  separate operator decision to clear it.
 - **One drain at a time.** A second `start` while a drain is in force joins
   it when the cap and `--ignore-reserve` setting match and the new expiry is
   no earlier: the repo scopes are merged, and the original cap and expiry are

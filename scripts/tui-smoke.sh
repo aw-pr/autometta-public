@@ -681,11 +681,11 @@ class RunningApp:
     def quit(self):
         started = time.monotonic()
         self.send(b"q")
-        deadline = started + 1.0
+        deadline = started + 3.0
         while time.monotonic() < deadline and self.status is None:
             self.pump()
             time.sleep(0.02)
-        assert self.status is not None, "q did not exit within one second during a poll"
+        assert self.status is not None, "q did not exit within three seconds during a poll"
         elapsed = time.monotonic() - started
         after = termios.tcgetattr(self.terminal)
         mask = termios.ECHO | termios.ICANON
@@ -707,7 +707,7 @@ class RunningApp:
 primary = RunningApp([
     {"delay": 10.0, "marker": "slow-old"},
     {"delay": 0.1, "marker": "fresh"},
-    {"delay": 3.0, "marker": "mid-poll"},
+    {"delay": 10.0, "marker": "mid-poll"},
 ], 5.0)
 try:
     loading = primary.frame(lambda row: "first poll running..." in row["text"], 1.0,

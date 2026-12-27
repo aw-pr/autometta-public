@@ -479,7 +479,7 @@ check "and is recorded as awaiting integration, not silently done" \
 check "the record names the branch to merge and where to" \
   "$(eq "autometta/20-pass dev" "$(yq -r '.stages[] | select(.id == "20-pass") | .integration.run_branch + " " + .integration.base_branch' "$moved/state/state.yaml")")"
 check "the worker's commit is on the run branch" \
-  "$(eq "20-pass: the thing works" "$(git -C "$moved" log -1 --format=%s autometta/20-pass)")"
+  "$(eq "20-pass: worker output accepted" "$(git -C "$moved" log -1 --format=%s autometta/20-pass)")"
 check "the run worktree is left standing for the merge" \
   "$([[ -d "$moved_wt" ]] && printf 'ok\n' || printf 'removed\n')"
 check "repo_root is still on the operator's branch" \
@@ -496,7 +496,7 @@ _process_verifier_artefact "$still" "$still/state/state.yaml" 20-pass state/veri
 check "an unmoved base merges and records merged" \
   "$(eq merged "$(yq -r '.stages[] | select(.id == "20-pass") | .integration.state' "$still/state/state.yaml")")"
 check "dev carries the worker's commit" \
-  "$(eq "20-pass: the thing works" "$(git -C "$still" log -1 --format=%s dev)")"
+  "$(eq "20-pass: worker output accepted" "$(git -C "$still" log -1 --format=%s dev)")"
 check "and the worktree is gone" \
   "$([[ -d "$still_wt" ]] && printf 'still there\n' || printf 'ok\n')"
 

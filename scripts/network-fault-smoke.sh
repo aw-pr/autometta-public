@@ -357,7 +357,7 @@ check "the preflight costs under two seconds" "$( (( preflight_elapsed < 2 )) &&
 check "a tick behind an answering resolver dispatches" "$(eq yes "$c_dispatched")"
 check "the dispatched stage moves to in_progress" "$(eq in_progress "$c_status")"
 check "the op-fetch resolution failure halts the repo" "$(eq true "$b_halted")"
-check "the halt reason carries the op-fetch line" "$(yes_no "$( [[ "$b_halt_reason" == *"$OP_FETCH_LINE"* ]] && echo yes || echo no )" "halt_reason was ${b_halt_reason}")"
+check "the halt reason carries the op-fetch label" "$(eq "dispatch-configuration-fault: credential lookup failed for CLAUDE_CODE_OAUTH_TOKEN (op exit 1)" "$b_halt_reason")"
 check "the halt reason keeps its category" "$(yes_no "$( [[ "$b_halt_reason" == dispatch-configuration-fault:* ]] && echo yes || echo no )" "halt_reason was ${b_halt_reason}")"
 check "the halt ledger stays a single category token" "$(eq dispatch-configuration-fault "$b_halt_reasons")"
 check "the stage is marked a worker dispatch fault" "$(eq dispatch_configuration_fault:worker "$b_stall_marker")"

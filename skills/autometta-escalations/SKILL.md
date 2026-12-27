@@ -37,15 +37,26 @@ fix round is in flight, the tick refuses the round's reassessment because the
 card changed and closes the loop as `fix-refused`. What reaches the chat is
 what the loop leaves, in four forms:
 
-- **A stage that left the loop** (stop reasons such as `allowance`,
+- **A stage that left the loop** (stop reasons such as `allowance`, `forecast`,
   `rounds-spent`, `no-progress`, `class`, `dispute`, `blocked`, `no-envelope`,
-  `fixer-timeout` or `fix-refused`): read the stage's attempt record,
+  `fixer-timeout`, `fix-refused` or `repeated-refusals`): read the stage's attempt record,
   `state/uat/<stage>/attempts.jsonl`, diagnose from it and work it under the
   recovery policy below, counting every fixer round the loop used.
+  For `repeated-refusals`, the tick refused two consecutive rounds in one
+  loop. A different collection outcome or a new loop resets the sequence.
+  Before retrying, compare both `fix_collected` reasons and candidates.
+  For each round, check `fixer.log` and any `rejected-envelope.json` under
+  `state/uat/<stage>/fix/<round>/`. If the round produced a commit, inspect
+  `refs/autometta/fixes/<stage>/refused-<round>` against the preserved work.
 - **A referee park**: the referee returned a `park` ruling, or an `amend`
   ruling met an effective `Amendment authority` of `park`. Read its ruling under
   `state/uat/<stage>/referee/`, give the operator one recommendation, and act
-  only after their yes where a criterion or frozen test would change.
+  only after the operator's explicit yes where a criterion or frozen test would
+  change. For an approved parked amendment, run
+  `autometta phat-controller approve-amendment REPO STAGE ROUND --note TEXT`
+  with their words and the time in `--note`, then run `reassess` using the
+  returned decision. A chat attending a run under `yolo` never runs the
+  approval verb.
 - **A flagged ruling**: the controller applied a correction or tightening
   under either authority, or an amendment under `decide-and-flag`, and recorded it in
   `state/referee-flags.jsonl` (`phat-controller referee-flags REPO`). Check it
@@ -56,9 +67,12 @@ what the loop leaves, in four forms:
   records the rule and the IDs of any unclassified criteria. `unclassified`
   and `malformed-verdict` are about the verdict, `card-missing` and
   `settings-invalid` about the card, `ceiling-zero` means no round was
-  permitted, and `referee-declined` means a class hand-off did not open
-  (`docs/tick-loop.md`, Fix loop). Diagnose from the rule and work the stage
-  under the recovery policy below.
+  permitted, and `referee-declined` means a class hand-off did not open.
+  `card-conflict` means the required contract check found only conflicts
+  already present at the dispatch base. Take the named smoke and declaring
+  card to the author for an amendment to that card or to the card under
+  review. Diagnose the other rules under the recovery policy below
+  (`docs/tick-loop.md`, Fix loop).
 
 Before each requeue, reconcile live state, set `Recovery attempt` to the next
 actual worker attempt (initial value 1), and append a `Recovery log` entry to
@@ -97,6 +111,12 @@ models, chats or run IDs does not reset the same stage allowance.
 When the operator leaves the chat to attend a run alone, the `yolo` skill
 governs: it keeps this policy, says which of the decisions below may be taken
 without them, and parks the rest.
+
+When a fleet watcher is attending your run, keep the chat free to take wakes.
+Do not open a question dialog, because it stops your wakes. Append the question
+and your recommendation to the pending escalation file. Take any action already
+inside the brief's ceilings without asking. An action outside those ceilings
+still waits for the operator's explicit yes.
 
 Whatever the harness cost you along the way (a halt, a failure it caused, a
 workaround, a signal that never came) is recorded as it happens with
@@ -142,6 +162,22 @@ and a successful full requeue end the claim automatically. A claim records
 activity only. The escalation stays open until its usual acknowledgement.
 If the plan is stale, read the new episode before acting on it.
 
+For an `environment-reverify` stop, check the reason in `ruling.json` and the
+observations in `evidence.md` under `state/uat/<stage>/referee/<round>/` named
+in the notice. Record proof separately that the prerequisite now holds, such
+as a successful interpreter check or a fresh load reading showing quieter
+conditions. Leave the case parked if you cannot confirm it. Follow the
+ownership procedure above and run
+`autometta phat-controller reassess REPO STAGE DECISION.json` with that
+round's unchanged `decision.json` to request independent verification of
+the same candidate. Keep the original ruling and evidence intact.
+
+When another stage may still be running, use
+`autometta phat-controller reassess REPO STAGE DECISION --when-idle`. Hold the
+current repair claim and set `dispatch_before` in the decision to a future
+time with a time zone, at most 24 hours ahead. A busy repo saves the request
+and starts no pending card while it waits, up to that deadline.
+
 | Diagnosis | Action within authority |
 | --- | --- |
 | Evidence handoff, verifier environment or verifier exit without a report | Fix the handoff or reproduce the environment fault. Choose `evidence` with the identical preserved commit. A timeout alone does not establish a transient fault. Keep both observations. |
@@ -150,6 +186,7 @@ If the plan is stale, read the new episode before acting on it.
 | Frozen test rejects a valid case | Use the disputed-test procedure in `autometta-oracle`. Choose `oracle` for an orchestrator-owned correction to the named test and its digest. |
 | Several defects, an uncertain repair scope, or missing implementation | Give a worker a diagnosed re-brief starting from the preserved work, using `autometta-requeue` and the existing attempt allowance. |
 | Requirement, threshold, permitted skips or required coverage must change, or the evidence is inconclusive | Park the disputed criterion with the smallest decision the operator must make. Record separately any genuine defects found alongside it. |
+| The operator explicitly accepts a candidate despite its FAIL | After the operator's explicit yes, run `autometta phat-controller accept REPO STAGE --waive IDS --note TEXT` with every FAIL and NOT JUDGED criterion id and their words and the time in `--note`. A standing authority is not enough. A chat attending under `yolo` never runs the verb. |
 | Quota, budget, deadline, attempt allowance or another owner prevents recovery | Wait or park under the run's standing authority. |
 
 For a repair from attempt 1 to 2, set `- **Recovery attempt:** 2` in the
@@ -177,7 +214,7 @@ named test. Beyond those fields and the Recovery log appendix, leave the card
 as dispatched, or as archived at the previous reassessment. Changes to
 `Budget`, acceptance criteria or other unrelated text cause refusal.
 
-For one of the three verifier-only routes, save the plan JSON and fill in
+When preparing a new decision for a verifier-only route, save the plan JSON and fill in
 `route`, `candidate` (full commit SHA), `diagnosis` and `evidence`. The last
 field names a UTF-8 file under `state/uat/STAGE/` in the subscriber. Give the
 independent verifier the failed criterion, reproduction commands and observed
@@ -213,10 +250,12 @@ closing the episode. A refusal is a reason to inspect the reported condition.
    chat may already have acted, so re-check current state before a mutation.
 2. **Read each one, with its evidence.** `scripts/escalations.sh show <id>`
    names the worker envelope, the verifier artefact, the UAT folder and the
-   logs. Open them; the summary line is only the headline. Read `Attempt:`,
+   logs. Open them alongside the summary. Read `Attempt:`,
    `Pinned:`, `Spent:` and `Failed criteria:` under the stage escalation's
-   summary and check current state before acting. Work one escalation at a
-   time, oldest first.
+   summary. `Worker starts:` appears when there are recorded starts and their
+   count differs from the attempt number on the card. `Fixer rounds used:`
+   appears when at least one fixer round has been used. Check current state
+   before acting. Work one escalation at a time, oldest first.
 3. **Classify.** Exactly one of:
    - **Frozen-contract conflict:** the contract test's assertions contradict
      a criterion, or cannot be met as written.

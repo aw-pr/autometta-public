@@ -90,8 +90,8 @@ provision_worktree_dependencies() (
     fi
   fi
 
-  # Check the copied links themselves, without reading their targets outside
-  # the tree. A link must stay inside at every hop to survive the final rename.
+  # Resolve links as they will be after the final rename, using the staged
+  # dependencies and the run worktree's packages.
   python3 -B - "$staged" "$destination" <<'PY'
 import os
 import stat
@@ -100,28 +100,71 @@ from collections import deque
 from pathlib import Path
 
 root, destination = map(Path, sys.argv[1:])
+checkout = destination.parent.resolve()
+modules = checkout / destination.name
+
+
+def copied_path(path):
+    if path.is_relative_to(modules):
+        return root / path.relative_to(modules)
+    return path
+
+
+def workspace_target(entry, target):
+    if not entry.is_relative_to(modules):
+        return None
+    parts = entry.relative_to(modules).parts
+    if not (len(parts) == 1 or (len(parts) == 2 and parts[0].startswith('@'))):
+        return None
+
+    # A workspace entry must reach a package directly, without using another
+    # symlink or stepping outside the checkout on the way.
+    current = entry.parent
+    for part in target.split('/'):
+        if part == '..':
+            if current == checkout:
+                return None
+            current = current.parent
+        elif part not in ('', '.'):
+            current = current / part
+            path = copied_path(current)
+            if path.is_symlink() or not path.is_dir():
+                return None
+    if current == checkout or current.is_relative_to(modules):
+        return None
+    manifest = current / 'package.json'
+    if not manifest.is_symlink() and manifest.is_file():
+        return current
+    return None
 
 
 def check_link(link):
-    current = link.parent
+    current = modules / link.parent.relative_to(root)
     pending = deque([link.name])
     followed = 0
+    through_workspace = False
     while pending:
         part = pending.popleft()
         if part == '..':
-            if current == root:
+            if current == checkout or (current == modules and not through_workspace):
                 raise ValueError('target leaves the private copy')
             current = current.parent
         elif part not in ('', '.'):
             path = current / part
-            if path.is_symlink():
-                target = os.readlink(path)
+            physical = copied_path(path)
+            if physical.is_symlink():
+                target = os.readlink(physical)
                 if os.path.isabs(target):
                     raise ValueError('absolute target')
                 followed += 1
                 if followed > 40:
                     raise ValueError('target has a symlink loop or too many hops')
-                pending.extendleft(reversed(target.split('/')))
+                package = workspace_target(path, target)
+                if package is not None:
+                    through_workspace = True
+                    current = package
+                else:
+                    pending.extendleft(reversed(target.split('/')))
             else:
                 current = path
 
@@ -145,7 +188,7 @@ try:
                     check_link(entry)
                 except ValueError as error:
                     sys.exit(f'Unsafe node_modules symlink {entry.relative_to(root)} ({error}). '
-                             'Restore it as a relative link inside node_modules or as a local file.')
+                             'Restore it as a relative link inside node_modules, a workspace link or a local file.')
             elif not (entry.is_file() or entry.is_dir()):
                 sys.exit(f'Unsupported dependency entry {entry.relative_to(root)}. '
                          'Restore node_modules with regular files and directories.')

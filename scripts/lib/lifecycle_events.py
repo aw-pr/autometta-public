@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 
 RETENTION_SECONDS = 7 * 86400
@@ -246,6 +247,8 @@ def _agent_event(repo, doc, finished):
     summary = f'{role.capitalize()} {"finished" if finished else "started"}: {result}'
     if finished and result == "unknown":
         summary += "; process exited without a fresh verdict; success is unconfirmed"
+    elif finished and role == "fixer":
+        summary = f"Fixer finished: claimed {result}; collection pending"
     emit(repo, f'{role}_{"finished" if finished else "started"}', episode, stage,
          summary=summary, result=result, evidence=evidence,
          card=doc.get("card_path"), agent_id=episode, outcome=doc.get("outcome"),
@@ -294,6 +297,37 @@ def stage_wake_episode(kind, stage):
 
 def halt_episode(budget):
     return [budget.get("halted_at"), budget.get("halt_reason")]
+
+
+def publish_operator_hold_change(repo, before, released_detail):
+    evidence = Path(repo).resolve() / "state/budget.json"
+    after = json.loads(evidence.read_text()).get("operator_hold") or {}
+    before = before or {}
+    state, at = after.get("state"), after.get("at")
+    if (state, at) == (before.get("state"), before.get("at")):
+        return
+    if state == "held":
+        summary = f'Operator hold: held since {after["held_at"]}'
+    elif state == "scheduled":
+        summary = f"Operator hold: cutoff at {at}"
+    elif state == "armed":
+        summary = "Operator hold: armed for the next pause"
+    else:
+        state, at = "released", before.get("at")
+        summary = f"Released operator hold: {released_detail}"
+    details = {"at": at} if at else {}
+    emit(repo, "operator_hold_changed", uuid.uuid4().hex, state=state, summary=summary,
+         evidence=str(evidence), wake_action=False, **details)
+
+
+def publish_operator_hold_refusal(repo, stage, held_at):
+    evidence = Path(repo).resolve() / "state/budget.json"
+    queue = read_queue_state(repo) or {}
+    run_id = next((row.get("run_id") for row in queue.get("stages", []) if row.get("id") == stage), None)
+    if emit(repo, "operator_hold_refused", uuid.uuid4().hex, stage, run_id=run_id,
+            held_at=held_at, summary=f"Operator hold since {held_at} refused a start for {stage}",
+            evidence=str(evidence), wake_action=False):
+        print("true")
 
 
 def publish_dispatch_pause(repo, pause):
@@ -383,11 +417,31 @@ def live_wake_episode(record, state):
     return None
 
 
+def fix_loop_changes(repo, previous, stage):
+    loop = stage.get("fix_loop") or {}
+    opened = loop.get("opened_at")
+    if not opened:
+        return
+    prior = previous.get("fix_loop") or {}
+    run_id = stage.get("run_id")
+    episode = [run_id, opened]
+    was_open = prior.get("state") == "open" and [previous.get("run_id"), prior.get("opened_at")] == episode
+    evidence = str(Path(repo) / "state/state.yaml")
+    if loop.get("state") == "open" and not was_open:
+        emit(repo, "fix_loop_opened", episode, stage["id"], run_id=run_id,
+             summary="Fix loop opened", evidence=evidence, wake_action=False)
+    elif loop.get("state") == "closed" and was_open:
+        reason = loop.get("reason")
+        emit(repo, "fix_loop_closed", episode, stage["id"], run_id=run_id, reason=reason,
+             summary=f"Fix loop closed ({reason})", evidence=evidence, wake_action=False)
+
+
 def stage_changes(repo, before, after):
     old = {s["id"]: s for s in before.get("stages", [])}
     stages = after.get("stages", [])
     for stage in stages:
         previous = old.get(stage["id"], {})
+        fix_loop_changes(repo, previous, stage)
         integration = stage.get("integration") or {}
         previous_integration = previous.get("integration") or {}
         status = stage.get("status")
@@ -448,6 +502,34 @@ def main():
                  evidence=str(Path(repo) / "state/budget.json"))
         elif mode == "dispatch-pause":
             publish_dispatch_pause(repo, json.load(sys.stdin))
+        elif mode == "operator-hold-changed":
+            publish_operator_hold_change(repo, json.load(sys.stdin), args[0])
+        elif mode == "operator-hold-refused":
+            publish_operator_hold_refusal(repo, *args)
+        elif mode == "fleet-tick-unloaded":
+            stamp, = args
+            waiting = json.load(sys.stdin)
+            pending, in_progress = waiting["pending"], waiting["in_progress"]
+            parts = [f"Fleet tick was unloaded at {stamp}."]
+            if pending:
+                parts.append(f"Pending: {', '.join(pending)}.")
+            if in_progress:
+                parts.append(f"In progress: {', '.join(in_progress)}.")
+            parts.append("Run autometta status to see whether the tick is loaded now.")
+            emit(repo, "fleet_tick_unloaded", uuid.uuid4().hex,
+                 pending=pending, in_progress=in_progress, wake_action=False,
+                 summary=" ".join(parts))
+        elif mode == "fixer-collected":
+            stage, round_number, started, claimed, collected, reason, evidence = args
+            round_number = int(round_number)
+            claimed = claimed if claimed in ("fixed", "dispute", "blocked") else None
+            summary = f"Fixer round {round_number} collected: {collected}; the fixer claimed {claimed or 'nothing'}"
+            if reason:
+                summary += f"; reason: {reason}"
+            emit(repo, "fixer_collected", [round_number, started], stage,
+                 round=round_number, claimed=claimed, collected=collected, reason=reason or None,
+                 evidence=evidence, summary=summary, wake_action=False,
+                 run_id=agent_run_id(repo, {}, stage))
     except Exception:
         pass
 

@@ -5,12 +5,12 @@
 #
 # Sourced by spawn-worker.sh, spawn-verifier.sh, and spawn-verifier-panel.sh.
 
-AUTOMETTA_MODEL_OPUS="claude-opus-5-5"
-AUTOMETTA_MODEL_SONNET="claude-sonnet-5-5"
+AUTOMETTA_MODEL_OPUS="claude-opus-5-6"
+AUTOMETTA_MODEL_SONNET="claude-sonnet-5-6"
 AUTOMETTA_MODEL_HAIKU="claude-haiku-4-5-20251001"
-# Frontier tier a step above Opus. Opt-in per card only: no existing identity
-# resolves here, so a stage uses it only when its card names a *Fable* role.
-AUTOMETTA_MODEL_FABLE="claude-fable-5-1"
+# Frontier tier a step above Opus. Opt-in per card only: this default serves
+# a Fable identity without a model slug.
+AUTOMETTA_MODEL_FABLE="claude-fable-5-2"
 # The fallback codex cloud model: what a codex identity dispatches to when it
 # names no model of its own. Cards that name Astra, Sol, Terra or Luna resolve
 # through codex_cloud_model_for_identity below and reach those weights directly,
@@ -61,8 +61,8 @@ agent_family_for_identity() {
 
 fixer_step_up_identity() {
   case "$1" in
-    Claude*Haiku*) printf '%s\n' 'Claude Sonnet 5.5 <claude-sonnet-5-5@local>' ;;
-    Claude*Sonnet*) printf '%s\n' 'Claude Opus 5.5 <claude-opus-5-5@local>' ;;
+    Claude*Haiku*) printf '%s\n' 'Claude Sonnet 5.6 <claude-sonnet-5-6@local>' ;;
+    Claude*Sonnet*) printf '%s\n' 'Claude Opus 5.6 <claude-opus-5-6@local>' ;;
     Claude*Opus*) printf '%s\n' 'Claude Fable 5.2 <claude-fable-5-2@local>' ;;
     GPT*Luna*|GPT*Terra*) printf '%s\n' 'GPT-6.2 Sol <gpt-6-2-sol@local>' ;;
     GPT*Sol*) printf '%s\n' "$AUTOMETTA_ASTRA_IDENTITY" ;;
@@ -329,6 +329,16 @@ claude_mcp_config_argv_for_repo() {
   return 0
 }
 
+claude_role_settings() {
+  export CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
+  export CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=1
+  AUTOMETTA_CLAUDE_SETTINGS_ARGV=(
+    --pass CLAUDE_CODE_DISABLE_ADVISOR_TOOL
+    --pass CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY
+  )
+  printf '%s\n' 'claude-role settings: advisor=off tool-calls=one-at-a-time' >&2
+}
+
 # Claude in Chrome needs the claude.ai login, and a setup-token session
 # silently has none: with CLAUDE_CODE_OAUTH_TOKEN set, `claude -p --chrome`
 # exposes zero browser tools (probed 2026-09-27; 22 on the keychain login,
@@ -383,7 +393,7 @@ claude_dispatch_auth_pairs() {
 # operator's. This is the Codex twin of the `claude -p
 # --dangerously-skip-permissions` requirement in lessons.md gotcha 7.
 #
-# `never` is the whole fix, and the sandbox is deliberately untouched.
+# The sandbox is deliberately untouched.
 # `--dangerously-bypass-approvals-and-sandbox` would also stop the prompt and
 # must never be used here: the sandbox is the role boundary that makes worker
 # self-verification structurally impossible, and dropping it to silence a
@@ -392,13 +402,15 @@ claude_dispatch_auth_pairs() {
 # sandbox, which is the correct outcome for a role that was never meant to
 # have it.
 #
+# Ignore personal and project rules so commands face the same sandbox
+# restrictions as card-test's replay, regardless of the host's rules files.
 # AUTOMETTA_CODEX_APPROVAL_POLICY overrides the value for an operator who
-# needs a different one; unset it to nothing to emit no override at all.
+# needs a different one; set it to empty to omit the approval override.
 codex_approval_argv() {
-  AUTOMETTA_CODEX_APPROVAL_ARGV=()
+  AUTOMETTA_CODEX_APPROVAL_ARGV=(--ignore-rules)
   local policy="${AUTOMETTA_CODEX_APPROVAL_POLICY-never}"
   [[ -n "$policy" ]] || return 0
-  AUTOMETTA_CODEX_APPROVAL_ARGV=(-c "approval_policy=\"$policy\"")
+  AUTOMETTA_CODEX_APPROVAL_ARGV+=(-c "approval_policy=\"$policy\"")
 }
 
 codex_network_argv_for_card() {
@@ -457,49 +469,67 @@ codex_agent_home_argv_for_card() {
 }
 
 resolve_codex_sandbox_for_card() {
-  local repo_root="$1"
-  local requires_gui="$2"
-  case "$requires_gui" in
-    true|True|TRUE|yes|1)
-      printf 'danger-full-access\n'
-      return 0
-      ;;
-  esac
-  resolve_codex_sandbox "$repo_root"
+  local decision
+  decision="$(resolve_codex_sandbox_decision "$1" "$2")"
+  printf '%s\n' "${decision%% *}"
 }
 
 # Resolve the codex CLI sandbox mode for dispatches into a repo. The default
 # (workspace-write) exposes no Metal/GPU device on macOS, so repos whose
 # acceptance criteria require GPU work (Metal renderers, CUDA, etc.) can widen
-# it. Resolution order (most specific wins):
-#   1. AUTOMETTA_CODEX_SANDBOX env var override
-#   2. codex.sandbox in <repo>/.autometta.local.yaml
-#   3. default: workspace-write
-# Prints the mode; invalid values fall back to workspace-write with a warning
-# on stderr (fail-closed to the narrower sandbox, never the wider one).
+# it.
 resolve_codex_sandbox() {
+  resolve_codex_sandbox_for_card "$1" ""
+}
+
+# Print the mode and its source. Only the single Codex verifier CLI path
+# supplies the third argument. A manifest we cannot read may restrict it.
+resolve_codex_sandbox_decision() {
   local repo_root="$1"
+  local requires_gui="$2" requires_host_access="${3:-}"
   local manifest="$repo_root/.autometta.local.yaml"
-  local mode=""
+  local mode="" source=default
+
+  case "$requires_gui" in
+    true|True|TRUE|yes|1)
+      printf 'danger-full-access gui\n'
+      return 0
+      ;;
+  esac
 
   if [[ -n "${AUTOMETTA_CODEX_SANDBOX:-}" ]]; then
     mode="${AUTOMETTA_CODEX_SANDBOX}"
-  elif [[ -f "$manifest" ]] && command -v yq >/dev/null 2>&1; then
-    mode="$(yq -r '.codex.sandbox // ""' "$manifest" 2>/dev/null || true)"
+    source=env
+  elif [[ -f "$manifest" ]]; then
+    # Preserve the existing manifest resolution for dispatches without a
+    # host access request. The grant must distinguish absent from unreadable.
+    if [[ "$requires_host_access" != verifier ]]; then
+      if command -v yq >/dev/null 2>&1; then
+        mode="$(yq -r '.codex.sandbox // ""' "$manifest" 2>/dev/null || true)"
+      fi
+    elif [[ ! -r "$manifest" ]] || ! command -v yq >/dev/null 2>&1 \
+      || ! mode="$(yq -r '.codex.sandbox | select(. != null)' "$manifest" 2>/dev/null)"; then
+      mode=workspace-write
+    fi
+    [[ -z "$mode" ]] || source=manifest
+  fi
+
+  if [[ -z "$mode" && "$requires_host_access" == verifier ]]; then
+    printf 'danger-full-access host-access\n'
+    return 0
   fi
 
   case "$mode" in
-    read-only|workspace-write|danger-full-access)
-      printf '%s\n' "$mode"
-      ;;
+    read-only|workspace-write|danger-full-access) ;;
     "")
-      printf 'workspace-write\n'
+      mode=workspace-write
       ;;
     *)
       printf 'codex-sandbox: invalid mode %s; using workspace-write\n' "$mode" >&2
-      printf 'workspace-write\n'
+      mode=workspace-write
       ;;
   esac
+  printf '%s %s\n' "$mode" "$source"
 }
 
 # codex_local_preflight: fail closed, before spawning anything, when the

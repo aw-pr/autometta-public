@@ -11,7 +11,7 @@ Required commands:
 - `claude`
 - `python3`
 - `yq` (required: `scripts/tick.sh` uses it for atomic YAML writes)
-- `agent-whoami` (an external helper from `mcp-hub/scripts`, the operator's tooling repo, which is not published; `tick.sh` attributes state-branch commits with it, so a public clone needs its own `agent-whoami` on `PATH` that prints a `Name <slug@local>` identity, including for `--model <id>`)
+- `agent-whoami` (an external helper from `mcp-hub/scripts`, the operator's tooling repo, which is not published). `scripts/spawn-verifier-panel.sh` and `scripts/facts-backfill.sh` use it to resolve agent identities, and `scripts/check-deps.sh` requires it. A public clone needs its own `agent-whoami` on `PATH` that prints a `Name <slug@local>` identity, including for `--model <id>`.
 - `op-fetch` (an external credential/environment wrapper) and `op` (the 1Password CLI; every dispatch is wrapped by `op-fetch`, see section 7)
 
 Optional: `tmux`, for the `autometta attach` viewer, and `brew`, which only the Homebrew-local installer needs (running from the checkout is the alternative). `autometta check-deps` fails closed on any required command, warns when `tmux` is missing and does not probe `brew`.
@@ -268,8 +268,10 @@ before queueing.
 
 The tick rechecks readiness before starting either an ordinary or pipelined
 worker. It clones the dependency files where supported or copies them and
-checks that relative symlinks stay inside the copy. For an unsafe link, restore
-the source with files or relative links that stay inside `node_modules`. For a
+checks the relative symlinks. A relative link may stay inside the copy or be a
+workspace link to a directory of the checkout that holds `package.json`. A
+workspace link reaches the run worktree's own package. For an unsafe link,
+restore the source with a relative link in one of those forms or a file. For a
 copy error, check source permissions and free space. The tick logs the cause
 and leaves the stage pending without consuming a worker attempt. A complete
 copy is moved into place in one step and excluded through Git's local
@@ -452,6 +454,25 @@ Edit `.publish-guard.local` with the machine-specific values (home path, usernam
 The hooks block (a) any commit that contains a personal-pattern string from `.publish-guard.local`, (b) any push to the public remote (matched by `publishguard.publicmatch`) of a branch other than the PR source (`publishguard.prsource`, default `publish`), (c) under the default `publishguard.boundary=pr`, any push of the default branch to the public remote at all, since it advances only by a merge on the forge, and (d) any push whose tree contains a `publishguard.privatefile` path. The `git publish` alias (`PUBLISH_GUARD_OK=1` sentinel, ff-only push of `publish:main`) is the publish path only for repos that opt into `publishguard.boundary=direct`; for this repo the path is the "Normal publish" recipe in `docs/PUBLISH-WORKFLOW.md`. Override any of these with `--no-verify` only if you intend the action.
 
 For a deeper introduction or to retrofit a repo that pre-dates this pattern, use the `repo-publish-workflow` skill directly.
+
+### Backing up preparation branches
+
+Leave the build clone's push guard in place. From the main checkout, run the
+following once for each lane branch and repeat after each round of preparation,
+with `CLONE` set to the build clone's path and `BRANCH` to the lane branch
+name.
+
+```bash
+(
+    git fetch --no-tags "$CLONE" "refs/heads/$BRANCH" || exit 1
+    refspec="FETCH_HEAD:refs/heads/$BRANCH"
+    if verdict=$(git-push-check origin "$refspec") && [ "${verdict%%$'\t'*}" = PUSH ]; then
+        git push origin "$refspec"
+    else
+        printf '%s\n' "${verdict:-No verdict from git-push-check}"
+    fi
+)
+```
 
 ## 7. Auth routes: subscription, API key and free
 
@@ -641,7 +662,8 @@ CODEX_HOME="${AUTOMETTA_CODEX_HOME:-$HOME/.codex-api-only}" \
   codex exec -C "$repo" --sandbox workspace-write "$prompt" </dev/null >log 2>&1 &
 
 # Claude has no equivalent: claude -p honours ANTHROPIC_API_KEY directly.
-op-fetch $auth_pairs -- claude -p "$prompt" </dev/null >log 2>&1 &
+auth_pairs="$(REPO_ROOT=$repo scripts/auth-route.sh claude)"
+op-fetch $auth_pairs -- claude -p --dangerously-skip-permissions "$prompt" </dev/null >log 2>&1 &
 ```
 
 ### Verifier transport

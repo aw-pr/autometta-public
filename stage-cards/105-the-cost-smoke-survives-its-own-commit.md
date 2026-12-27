@@ -150,3 +150,7 @@ include this card so that you can.
 
 Then run `scripts/check-contract-test-gate.sh gate` with both files staged and
 paste its output in the envelope. Nothing else changes; criteria 1 to 6 stand.
+
+## Note, 22 December 2026
+
+Card 357 (P-20261220-a725). The operator agreed on 22 December 2026 to judge this smoke against the same tick, timed in the same run, with build-check sharing off. The frozen block and its digest are unchanged. The lines above it now time that reference in place of the pre-change model and set the limit to 0.80 of it, where it was a fixed 6.0 seconds. "Pre-change" in the block's messages means the tick with sharing off. The build-check stub sleeps five seconds, not one. `scripts/smoke-timing-is-a-same-run-ratio-contract-smoke.sh` holds the controls: a tick that has grown still passes, and one that shares nothing or saves nothing fails.

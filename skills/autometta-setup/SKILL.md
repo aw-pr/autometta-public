@@ -119,8 +119,9 @@ A human orchestrator (Claude Code session opened in the target repo) reads the o
 2. Picks a worker tier and family. For shell-script or template work, cross-family is the default (Codex worker if orchestrator is Claude). For prose-heavy content, same-family is fine but cross-family verification still applies.
 3. Renders the worker prompt by filling placeholders in `templates/worker-prompt.md`.
 4. Dispatches the worker. With Autometta's `spawn-worker.sh` available (pass 2 vendored), this is one command. Without it, the orchestrator constructs the dispatch directly:
-   - Codex: `codex exec --sandbox workspace-write "<prompt>" </dev/null > /tmp/<stage-id>-worker.log 2>&1 &`
-   - Claude: `claude -p --dangerously-skip-permissions "<prompt>" </dev/null > /tmp/<stage-id>-worker.log 2>&1 &`
+   - Codex: `op-fetch -- codex exec --sandbox workspace-write "<prompt>" </dev/null > /tmp/<stage-id>-worker.log 2>&1 &`
+   - Claude: `op-fetch -- claude -p --dangerously-skip-permissions "<prompt>" </dev/null > /tmp/<stage-id>-worker.log 2>&1 &`
+   These commands use the subscription form. For API mode, see "Manual orchestrator dispatch pattern" in Autometta's `CLAUDE.md`.
 5. Waits for the worker to exit (monitor the log; track PID).
 6. Runs the pre-verifier gate: `bash -n` on any modified shell scripts, em-dash and AI-tell scan, idempotency-pattern grep where relevant.
 7. Dispatches the verifier with `templates/verifier-prompt.md`. Cross-family by default (banked in `memory/project-cross-family-verification-validated.md`).
@@ -145,7 +146,7 @@ That is pass 1, end to end. The first cycle takes longer than steady-state becau
 
 ## Pass 2 adoption (optional, after one clean pass-1 cycle)
 
-Pass 2 adds the autonomous tick loop. Install the `autometta` CLI from the canonical checkout, register the repo as a subscriber, install a cron entry, and keep the adopter's `.autometta.local.yaml` manifest gitignored. The full operator guide lives at `docs/setup.md` in Autometta; reference it directly rather than duplicating here.
+Pass 2 adds the autonomous tick loop. Install the `autometta` CLI from the canonical checkout, register the repo as a subscriber, and keep the adopter's `.autometta.local.yaml` manifest gitignored. The full operator guide lives at `docs/setup.md` in Autometta; reference it directly rather than duplicating here.
 
 Headline checklist (refer to `docs/setup.md` in Autometta for details):
 
@@ -153,11 +154,11 @@ Headline checklist (refer to `docs/setup.md` in Autometta for details):
 2. Run `scripts/install-homebrew-local.sh` from the Autometta checkout.
 3. Run `autometta init <target-repo-root>` to create host state if needed and register the repo.
 4. Confirm the target repo has a gitignored `.autometta.local.yaml` manifest.
-5. Review and commit `.gitignore`, `state/state.yaml`, and `state/budget.json` before the first tick. Leave `token_cap_total` out of `budget.json` unless this repo genuinely differs from the host default; see "Budget policy" below.
-6. Install a cron or launchd entry per `docs/setup.md` section 4.
-7. Confirm the loop ticks cleanly by firing `autometta tick` once manually before handing it to cron.
+5. Add `state/` to `.gitignore`, then review and commit `.gitignore` before the first tick. `autometta init` creates `state/state.yaml` and `state/budget.json` if needed; leave them untracked. Leave `token_cap_total` out of `budget.json` unless this repo genuinely differs from the host default; see "Budget policy" below.
+6. On macOS, `autometta init` has already installed the fleet LaunchAgent, so no cron entry is needed. On other hosts, add the cron entry in `docs/setup.md` section 4.
+7. Confirm the loop ticks cleanly by firing `autometta tick` once manually.
 
-If `state/budget.json` halts mid-run, `autometta tick --reset-halt` clears it. To add a new stage to the loop, `autometta add-stage <repo-root> <stage-card-path>` is the idempotent helper.
+If `state/budget.json` halts mid-run, `autometta tick --reset-halt <repo-path>` clears the halt unless the token cap is still exhausted, in which case the halt stays. To add a new stage to the loop, `autometta add-stage <repo-root> <stage-card-path>` is the idempotent helper.
 
 ### Verification tier choice
 
@@ -223,7 +224,7 @@ autometta drain status
 autometta drain end
 ```
 
-It is host-level and per run, it says so in the tick log for every tick it is in force, it edits no repo's `budget.json`, and it expires by itself (8 hours by default, 12 maximum). A drain that outlives the night it was opened for would just be an unlimited cap with extra steps. It does not unlatch a halt already taken; that stays `autometta tick --reset-halt`.
+It is host-level and per run, it says so in the tick log for every tick it is in force, it edits no repo's `budget.json`, and it expires by itself (8 hours by default, 12 maximum). A drain that outlives the night it was opened for would just be an unlimited cap with extra steps. It does not unlatch a halt already taken; that stays `autometta tick --reset-halt <repo-path>`.
 
 Full resolution order and the incident behind it: `docs/dispatch-contract.md`, section "Which token cap binds".
 

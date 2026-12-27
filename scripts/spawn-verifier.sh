@@ -42,6 +42,15 @@ extract_requires_gui() {
   sed -n 's/^- \*\*Requires GUI:\*\* //p' "$card_path" | head -n1
 }
 
+verifier_host_access_request() {
+  local card_path="$1" family="$2" transport="$3"
+  case "$family:$transport" in
+    codex:cli|codex:agent-sdk)
+      sed -n '/^- \*\*Requires host access:\*\*/{s/^- \*\*Requires host access:\*\* //;p;q;}' "$card_path"
+      ;;
+  esac
+}
+
 extract_requires_network() {
   local card_path="$1"
   sed -n 's/^- \*\*Requires network:\*\* //p' "$card_path" | head -n1
@@ -102,12 +111,12 @@ reserve_refusal_status() {
   fi
 }
 
-# Read the tip and its classification policy from the same state snapshot.
+# Read the tip, its classification policy and rebase state from the same snapshot.
 dispatch_base_tip_for_stage() {
   local state_yaml="$1" stage_id="$2"
   [[ -f "$state_yaml" ]] && command -v yq >/dev/null 2>&1 || return 0
   STAGE_ID="$stage_id" yq -r \
-    '[.stages[] | select(.id == strenv(STAGE_ID))][0] | [.dispatch_base_tip // "", (.reassessment != null)] | @tsv' \
+    '[.stages[] | select(.id == strenv(STAGE_ID))][0] | [.dispatch_base_tip // "", (.reassessment != null), .pair_rebased_onto // "", .base_branch // ""] | @tsv' \
     "$state_yaml" 2>/dev/null || return 0
 }
 
@@ -486,20 +495,25 @@ print_transport() {
       ;;
   esac
 
-  local autometta_root_local
+  local result transport provenance reason
+  result="$(probe_verifier_transport "$family" "$repo_root")"
+  IFS=' ' read -r transport provenance reason <<<"$result"
+  format_transport_resolution "$transport" "$provenance" "$reason"
+  printf '\n'
+  [[ "$transport" != "refused" ]]
+}
+
+probe_verifier_transport() {
+  local family="$1" repo_root="$2" autometta_root_local
   autometta_root_local="$(autometta_self_root "$script_dir")"
   if [[ -f "$autometta_root_local/op-refs.sh" ]]; then
     # shellcheck source=/dev/null
     source "$autometta_root_local/op-refs.sh"
   fi
 
-  local auth_pairs result transport provenance reason
+  local auth_pairs
   auth_pairs="$(REPO_ROOT="$repo_root" "$script_dir/auth-route.sh" "$family" --role verifier 2>/dev/null || true)"
-  result="$(resolve_verifier_transport "$family" "$repo_root" "$auth_pairs")"
-  IFS=' ' read -r transport provenance reason <<<"$result"
-  format_transport_resolution "$transport" "$provenance" "$reason"
-  printf '\n'
-  [[ "$transport" != "refused" ]]
+  resolve_verifier_transport "$family" "$repo_root" "$auth_pairs"
 }
 
 validate_codex_sdk_auth_home() {
@@ -609,6 +623,24 @@ is_panel_mode() {
     return 0
   fi
   return 1
+}
+
+# Card-test needs to distinguish a card grant from a machine-wide sandbox
+# setting. Inspect the subscriber's current settings without launching a role.
+print_verifier_host_access() {
+  local card_path="$1" repo_root="$2" family transport_result transport request decision
+  if is_panel_mode "$card_path"; then
+    return 0
+  fi
+  family="$(verifier_family "$(extract_verifier_identity "$card_path")")"
+  [[ "$family" == codex ]] || return 0
+  transport_result="$(probe_verifier_transport "$family" "$repo_root")"
+  transport="${transport_result%% *}"
+  request="$(verifier_host_access_request "$card_path" "$family" "$transport")"
+  decision="$(resolve_codex_sandbox_decision "$repo_root" "$(extract_requires_gui "$card_path")" "$request")"
+  if [[ "$decision" == 'danger-full-access host-access' ]]; then
+    printf 'danger-full-access\n'
+  fi
 }
 
 # Populate the caller's auth and transport variables for a single verifier.
@@ -831,9 +863,10 @@ classify_verifier_failure() {
 
   local -a command=(op-fetch) model_args
   if [[ "$family" == claude ]]; then
+    claude_role_settings
     # shellcheck disable=SC2207
     command+=($(claude_dispatch_auth_pairs "$auth_pairs"))
-    command+=(-- claude --model "$(claude_model_for_identity "$verifier_identity")"
+    command+=("${AUTOMETTA_CLAUDE_SETTINGS_ARGV[@]}" -- claude --model "$(claude_model_for_identity "$verifier_identity")"
       ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"}
       --dangerously-skip-permissions --no-session-persistence --output-format stream-json --verbose -p "$prompt")
   else
@@ -916,6 +949,30 @@ sys.exit(status if status >= 0 else 128 - status)
 ' "$@"
 }
 
+archive_verifier_evidence() {
+  local repo_root="$1" stage_id="$2" error
+  if ! error="$(python3 -B - "$repo_root/state/uat/$stage_id" 2>&1 <<'PY'
+import sys
+from pathlib import Path
+
+uat = Path(sys.argv[1])
+evidence = uat / "verifier"
+archive = uat / "verifier-archive"
+try:
+    if not evidence.exists() or next(evidence.iterdir(), None) is None:
+        sys.exit(0)
+    archive.mkdir(exist_ok=True)
+    highest = max((int(p.name) for p in archive.iterdir()
+                   if p.name.isascii() and p.name.isdecimal()), default=0)
+    evidence.rename(archive / str(highest + 1))
+except OSError as exc:
+    sys.exit(str(exc))
+PY
+)"; then
+    log_msg "stage $stage_id: could not move verifier evidence to verifier-archive: $error" || true
+  fi
+}
+
 main() {
   if [[ "${1:-}" == "--render-established-facts" ]]; then
     [[ $# -eq 4 ]] || exit 2
@@ -934,10 +991,17 @@ main() {
     exit 0
   fi
 
+  if [[ "${1:-}" == "--print-host-access" ]]; then
+    [[ $# -eq 3 ]] || exit 2
+    print_verifier_host_access "$2" "$3"
+    exit 0
+  fi
+
   if [[ $# -lt 2 || $# -gt 3 ]]; then
     log_msg "usage: $0 <stage-card-path> <repo-root> [work-dir]"
     log_msg "       $0 --classify <stage-card-path> <repo-root> <work-dir> <verdict-path> <criteria-json>"
     log_msg "       $0 --print-transport <claude|codex> [repo-root]"
+    log_msg "       $0 --print-host-access <stage-card-path> <repo-root>"
     log_msg "       $0 --render-established-facts <work-dir> <stage-card-path> <stage-id>"
     log_msg "       $0 --check-template=<template-path>"
     exit 1
@@ -954,9 +1018,12 @@ main() {
   local logs_dir="$repo_root/state/logs"
   local verifiers_dir="$repo_root/state/verifiers"
 
-  local base_tip reassessed base_option=""
+  local stage_id base_tip reassessed pair_rebased_onto base_branch dispatch_fields base_option=""
   local -a base_argv=()
-  IFS=$'\t' read -r base_tip reassessed <<<"$(dispatch_base_tip_for_stage "$state_path" "$(extract_stage_id "$card_path")")"
+  stage_id="$(extract_stage_id "$card_path")"
+  dispatch_fields="$(dispatch_base_tip_for_stage "$state_path" "$stage_id")"
+  # A non-whitespace delimiter preserves empty fields, including an absent tip.
+  IFS=$'\x1f' read -r base_tip reassessed pair_rebased_onto base_branch <<<"${dispatch_fields//$'\t'/$'\x1f'}"
   if [[ "$base_tip" =~ ^[0-9a-f]{40}$ ]]; then
     base_option=--base-tip
     [[ "$reassessed" != true ]] || base_option=--reassessment-base-tip
@@ -972,40 +1039,58 @@ main() {
       exit 1
     fi
     log_msg "verifier: panel mode enabled — delegating to spawn-verifier-panel.sh"
+    if [[ "${AUTOMETTA_DRY_RUN:-}" != "1" ]]; then
+      archive_verifier_evidence "$repo_root" "$stage_id"
+    fi
     exec "$panel_script" "$card_path" "$repo_root" --work-dir "$work_dir" ${base_argv[@]+"${base_argv[@]}"}
   fi
 
-  local template_path="$work_dir/templates/verifier-prompt.md" template
-  if [[ ! -f "$template_path" ]]; then
-    template_path="$script_dir/../templates/verifier-prompt.md"
+  local template_relpath="templates/verifier-prompt.md"
+  local template_path="$work_dir/$template_relpath" template prompt_base="" template_changed=0
+  if [[ -n "$base_tip" ]]; then
+    if ! prompt_base="$(git -C "$work_dir" rev-parse --verify --end-of-options "${base_tip}^{commit}" 2>/dev/null)"; then
+      log_msg "verifier prompt refused for $stage_id: cannot read dispatch base $base_tip for $template_relpath"
+      exit 1
+    fi
+    if [[ -n "$pair_rebased_onto" ]]; then
+      if ! prompt_base="$(git -C "$work_dir" merge-base -- HEAD "$base_branch" 2>/dev/null)"; then
+        log_msg "verifier prompt refused for $stage_id: no merge base with $base_branch for $template_relpath"
+        exit 1
+      fi
+    fi
+  fi
+
+  if [[ -n "$prompt_base" ]] && [[ "$(git -C "$work_dir" cat-file -t "$prompt_base:$template_relpath" 2>/dev/null)" == blob ]]; then
+    template="$(git -C "$work_dir" cat-file blob "$prompt_base:$template_relpath")" || exit 1
+    if [[ ! -f "$template_path" ]] || ! cmp -s "$template_path" <(git -C "$work_dir" cat-file blob "$prompt_base:$template_relpath"); then
+      template_changed=1
+    fi
+    template_path="$prompt_base:$template_relpath"
+  else
+    if [[ -n "$prompt_base" || ! -f "$template_path" ]]; then
+      if [[ -n "$prompt_base" && -f "$template_path" ]]; then
+        template_changed=1
+      fi
+      template_path="$script_dir/../$template_relpath"
+    fi
+    template="$(<"$template_path")" || exit 1
+  fi
+  if (( template_changed )); then
+    log_msg "verifier prompt rendered from the dispatch base $prompt_base for $stage_id ($template_relpath)"
   fi
   # Render the same source text that was checked, before inserting dispatch data.
-  template="$(<"$template_path")" || exit 1
   check_verifier_template "$template_path" "$template" || exit 1
 
-  local verifier_identity stage_id family log_path artefact_path pid prompt
+  local verifier_identity family log_path artefact_path pid prompt
   local claude_transport="cli"
   local codex_transport="cli"
   local effort
   verifier_identity="$(extract_verifier_identity "$card_path")"
-  stage_id="$(extract_stage_id "$card_path")"
   family="$(verifier_family "$verifier_identity")"
   effort="$(extract_verifier_effort "$card_path")"
   effort_argv_for_family "$family" "$effort"
   if [[ ${#AUTOMETTA_EFFORT_ARGV[@]} -gt 0 ]]; then
     log_msg "verifier effort: ${effort} (${stage_id})"
-  fi
-  local requires_gui codex_sandbox requires_network
-  requires_gui="$(extract_requires_gui "$card_path")"
-  codex_sandbox="$(resolve_codex_sandbox_for_card "$repo_root" "$requires_gui")"
-  if [[ "$codex_sandbox" == "danger-full-access" ]]; then
-    log_msg "verifier runs codex unsandboxed: card declares Requires GUI (${stage_id})"
-  fi
-  requires_network="$(extract_requires_network "$card_path")"
-  codex_network_argv_for_card "$requires_network" "$codex_sandbox"
-  codex_approval_argv
-  if [[ ${#AUTOMETTA_CODEX_NETWORK_ARGV[@]} -gt 0 ]]; then
-    log_msg "verifier keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
   fi
   log_path="$logs_dir/${stage_id}-verifier.log"
   artefact_path="state/verifiers/${stage_id}.json"
@@ -1027,14 +1112,36 @@ main() {
   lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role verifier 2>/dev/null)" || lessons=""
   prompt+="$lessons"
 
+  local auth_pairs="" codex_mode="" codex_home_override="" claude_mode=""
+  local sdk_script agent_sdk_script
+  if [[ "${AUTOMETTA_DRY_RUN:-}" != "1" ]]; then
+    prepare_verifier_route "$family" "$repo_root" || exit "$?"
+  fi
+
+  local requires_gui codex_sandbox requires_network host_access sandbox_decision
+  requires_gui="$(extract_requires_gui "$card_path")"
+  host_access="$(verifier_host_access_request "$card_path" "$family" "$codex_transport")"
+  sandbox_decision="$(resolve_codex_sandbox_decision "$repo_root" "$requires_gui" "$host_access")"
+  codex_sandbox="${sandbox_decision%% *}"
+  if [[ "$sandbox_decision" == 'danger-full-access host-access' ]]; then
+    log_msg "verifier runs codex unsandboxed: card declares Requires host access (${stage_id})"
+  elif [[ "$codex_sandbox" == "danger-full-access" ]]; then
+    log_msg "verifier runs codex unsandboxed: card declares Requires GUI (${stage_id})"
+  elif [[ "$host_access" == verifier ]]; then
+    log_msg "Requires host access has no effect (${stage_id}): sandbox resolves to ${codex_sandbox}"
+  fi
+  requires_network="$(extract_requires_network "$card_path")"
+  codex_network_argv_for_card "$requires_network" "$codex_sandbox"
+  codex_approval_argv
+  if [[ ${#AUTOMETTA_CODEX_NETWORK_ARGV[@]} -gt 0 ]]; then
+    log_msg "verifier keeps workspace-write but opens the network: card declares Requires network (${stage_id})"
+  fi
   if [[ "${AUTOMETTA_DRY_RUN:-}" == "1" ]]; then
     printf '%s\n' "$prompt"
     exit 0
   fi
 
-  local auth_pairs="" codex_mode="" codex_home_override="" claude_mode=""
-  local sdk_script agent_sdk_script
-  prepare_verifier_route "$family" "$repo_root" || exit "$?"
+  archive_verifier_evidence "$repo_root" "$stage_id"
   mkdir -p "$logs_dir" "$verifiers_dir"
 
   local requires_agent_home
@@ -1053,6 +1160,8 @@ main() {
   receipt_launch_dir="$(mktemp -d 2>/dev/null || true)"
   receipt_handover=("$script_dir/lesson-receipts.sh" handover "$repo_root" "$stage_id" verifier --)
   export AUTOMETTA_DISPATCH_LESSONS="$lessons" AUTOMETTA_RECEIPT_LAUNCH_DIR="$receipt_launch_dir"
+  # A dispatched verifier outlives the tick and must leave its process group.
+  set -m
   # Redirect each background wrapper so it cannot hold open the caller's PID pipe.
   case "$family" in
     codex)
@@ -1171,10 +1280,11 @@ main() {
               ${notes_arg[@]+"${notes_arg[@]}"} ) </dev/null >"$log_path" 2>&1 &
       else
         claude_mcp_config_argv_for_repo "$repo_root" "$requires_gui"
+        claude_role_settings
         # Stream JSON + claude-token-log.sh forward progress and restore the
         # "Total tokens:" line; see spawn-worker.sh claude branch.
         # shellcheck disable=SC2086
-        ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" claude --model "$(claude_model_for_identity "$verifier_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" | "$script_dir/claude-token-log.sh" ) </dev/null >"$log_path" 2>&1 &
+        ( cd "$work_dir" && op-fetch $(claude_dispatch_auth_pairs "$auth_pairs") "${AUTOMETTA_CLAUDE_SETTINGS_ARGV[@]}" --pass AUTOMETTA_DISPATCH_LESSONS --pass AUTOMETTA_RECEIPT_LAUNCH_DIR -- "${receipt_handover[@]}" claude --model "$(claude_model_for_identity "$verifier_identity")" ${AUTOMETTA_EFFORT_ARGV[@]+"${AUTOMETTA_EFFORT_ARGV[@]}"} ${AUTOMETTA_CLAUDE_MCP_ARGV[@]+"${AUTOMETTA_CLAUDE_MCP_ARGV[@]}"} --dangerously-skip-permissions --output-format stream-json --verbose -p "$prompt" | "$script_dir/claude-token-log.sh" ) </dev/null >"$log_path" 2>&1 &
       fi
       ;;
     *)

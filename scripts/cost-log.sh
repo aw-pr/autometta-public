@@ -36,9 +36,9 @@ costlog_family_for_identity() {
 
 # Resolve the billing route (subscription | api | local) for one role of a
 # family in a repo. Delegates to auth-route.sh --print-mode --role, so the
-# cost-log records exactly the route the dispatch resolved (per-role env,
-# family env, per-role manifest key, family manifest key, subscription).
-# Any resolution failure records subscription.
+# cost-log uses the dispatch resolver at reap time (per-role env, family env,
+# per-role manifest key, family manifest key, subscription). Configuration
+# may have changed since dispatch. A resolution failure records unknown.
 costlog_auth_route() {
   local repo_root="$1"
   local family="$2"
@@ -49,9 +49,8 @@ costlog_auth_route() {
   mode="$(REPO_ROOT="$repo_root" "$_costlog_script_dir/auth-route.sh" "$family" \
     --print-mode ${role_argv[@]+"${role_argv[@]}"} 2>/dev/null)" || mode=""
   case "$mode" in
-    api)   printf 'api\n' ;;
-    local) printf 'local\n' ;;
-    *)     printf 'subscription\n' ;;
+    subscription|api|local) printf '%s\n' "$mode" ;;
+    *) printf 'unknown\n' ;;
   esac
 }
 
@@ -73,7 +72,9 @@ costlog_auth_route() {
 # Total-only stdout is deliberately not converted into a false breakdown.
 # costlog_append records that separately with usage_status=total_only.
 #
-# Prints the triple on success, an empty line when nothing could be parsed.
+# The transcript opt-ins append aggregate writes, then short and long writes.
+# Log fallbacks can recover aggregate writes. Unknown durations default to
+# zero in the row builder. Prints an empty line when no breakdown is found.
 costlog_parse_breakdown() {
   local log_path="$1"
   local work_dir="${2:-}"
@@ -96,8 +97,8 @@ costlog_parse_breakdown() {
 
   local structured
   structured="$(python3 - "$log_path" <<'PY'
-import re
 import os
+import re
 import sys
 
 path = sys.argv[1]
@@ -124,7 +125,10 @@ def last_int(key):
 inp = last_int("input_tokens")
 out = last_int("output_tokens")
 if inp is not None or out is not None:
-    create = last_int("cache_creation_input_tokens") or 0
+    writes = re.findall(r'"cache_creation_input_tokens"\s*:\s*([^,}\s]+)', text)
+    if writes and not re.fullmatch(r"[0-9]+", writes[-1]):
+        sys.exit(0)
+    create = int(writes[-1]) if writes else 0
     read = last_int("cache_read_input_tokens") or 0
     print(f"{(inp or 0) + create} {read} {out or 0}" + (f" {create}" if os.environ.get("AUTOMETTA_TOKEN_CACHE_WRITES") == "1" else ""))
     sys.exit(0)
@@ -144,12 +148,8 @@ PY
 
 # Parse the advisor line verify-sdk.py emits when --advisor is used:
 #   "advisor: model=<m> input=<I> output=<O>"
-# Prints "MODEL INPUT OUTPUT" when present, nothing otherwise. The advisor is
-# a distinct (stronger) tier from the request model — historically its tokens
-# were dropped on the floor because costlog_parse_breakdown returns on the
-# request model's `cache:` line and never reads this one, so the most
-# expensive tier's spend was invisible to FinOps. costlog_append costs it
-# separately at its own tier rate.
+# Prints "MODEL INPUT OUTPUT" when present, nothing otherwise. This is the
+# fallback when the token source does not expose advisor iterations.
 costlog_parse_advisor() {
   local log_path="$1"
   [[ -f "$log_path" ]] || return 0
@@ -286,12 +286,28 @@ costlog_append() {
   out_file="$repo_root/state/cost-log.jsonl"
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-  breakdown="$(AUTOMETTA_TOKEN_CACHE_WRITES=1 costlog_parse_breakdown "$log_path" "$work_dir" "$since_epoch" "$family")"
-  local input_tokens cached_tokens output_tokens total_tokens usage_status cache_writes=null
+  local transcript_dir="" advisor_raw=""
+  breakdown=""
+  if [[ -n "$work_dir" ]]; then
+    breakdown="$(AUTOMETTA_TOKEN_CACHE_WRITES=1 AUTOMETTA_TOKEN_CACHE_DURATIONS=1 \
+      budget_parse_dispatch_tokens_from_transcript "$work_dir" "$since_epoch" "$family")"
+  fi
   if [[ -n "$breakdown" ]]; then
-    # Explicit space IFS: callers (budget.sh) set IFS=$'\n\t', which would
-    # otherwise leave the whole triple in the first variable.
-    IFS=' ' read -r input_tokens cached_tokens output_tokens cache_writes <<<"$breakdown"
+    if [[ "$family" == claude ]]; then
+      transcript_dir="$(budget_transcript_dir "$work_dir")"
+      advisor_raw="$(costlog_parse_advisor "$log_path")"
+    fi
+  else
+    breakdown="$(AUTOMETTA_TOKEN_CACHE_WRITES=1 AUTOMETTA_TOKEN_CACHE_DURATIONS=1 \
+      costlog_parse_breakdown "$log_path")"
+    advisor_raw="$(costlog_parse_advisor "$log_path")"
+  fi
+  local input_tokens cached_tokens output_tokens total_tokens usage_status
+  local cache_writes=null short_writes=null long_writes=null
+  if [[ -n "$breakdown" ]]; then
+    IFS=' ' read -r input_tokens cached_tokens output_tokens cache_writes short_writes long_writes <<<"$breakdown"
+    short_writes="${short_writes:-0}"
+    long_writes="${long_writes:-0}"
     total_tokens=$(( input_tokens + cached_tokens + output_tokens ))
     usage_status="recorded"
   else
@@ -313,38 +329,16 @@ costlog_append() {
     wall_clock_s=0
   fi
 
-  # A local run is free by tier, and a codex identity that names no cloud
-  # model would otherwise be priced as the default cloud model it never ran.
-  local model="" rates rin rcached rout
-  if [[ "$tier" != "T5" ]]; then
+  local model="" fallback_rates=""
+  if [[ "$tier" != T5 && "$auth_route" != local ]]; then
     case "$family" in
       claude) model="$(claude_model_for_identity "$identity")" ;;
       codex)  model="$(codex_cloud_model_for_identity "$identity")" ;;
     esac
+    if [[ -z "$(rate_for_model "$model")" ]]; then
+      fallback_rates="$(rate_for_tier "$tier")"
+    fi
   fi
-  rates="$(rate_for_model "$model")"
-  [[ -n "$rates" ]] || rates="$(rate_for_tier "$tier")"
-  IFS=' ' read -r rin rcached rout <<<"$rates"
-
-  # Advisor (Fable et al.) is a separate, stronger tier consulted at the
-  # decision point. Cost it at its own tier rate so the priciest tokens in
-  # the run are not invisible. No cache breakdown is emitted for the advisor,
-  # so its input is billed at the plain input rate (cached rate unused).
-  local advisor_raw adv_model adv_in adv_out adv_tier adv_rates arin arout
-  advisor_raw="$(costlog_parse_advisor "$log_path")"
-  if [[ -n "$advisor_raw" ]]; then
-    IFS=' ' read -r adv_model adv_in adv_out <<<"$advisor_raw"
-    adv_tier="$(tier_for_identity "$adv_model")"
-    adv_rates="$(rate_for_model "$adv_model")"
-    [[ -n "$adv_rates" ]] || adv_rates="$(rate_for_tier "$adv_tier")"
-    IFS=' ' read -r arin _ arout <<<"$adv_rates"
-  fi
-  adv_model="${adv_model:-}"
-  adv_in="${adv_in:-0}"
-  adv_out="${adv_out:-0}"
-  adv_tier="${adv_tier:-}"
-  arin="${arin:-0}"
-  arout="${arout:-0}"
 
   local subscription_usage='null'
   if [[ "$auth_route" == subscription ]]; then
@@ -353,38 +347,67 @@ costlog_append() {
   mkdir -p "$repo_root/state"
   if ! row_json="$(python3 -B - "$_costlog_script_dir/lib" "$out_file" "$ts" "$repo_name" "$stage_id" "$role" "$identity" \
       "$tier" "$auth_route" "$input_tokens" "$cached_tokens" "$output_tokens" \
-      "$total_tokens" "$usage_status" "$wall_clock_s" "$result" "$rin" "$rcached" "$rout" \
-      "$adv_model" "$adv_tier" "$adv_in" "$adv_out" "$arin" "$arout" "${cache_writes:-null}" "$subscription_usage" "$model" "$dispatch_id" <<'PY'
+      "$total_tokens" "$usage_status" "$wall_clock_s" "$result" "$fallback_rates" \
+      "$transcript_dir" "$since_epoch" "$advisor_raw" \
+      "${cache_writes:-0}" "$short_writes" "$long_writes" "$subscription_usage" "$model" "$dispatch_id" <<'PY'
 import json
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from cost_estimate import estimate_usd
+from cost_estimate import estimate_usd, price_usage
+from advisor_usage import dispatch_advisor
 
 (out_file, ts, repo, stage_id, role, identity, tier, auth_route,
  input_tokens, cached_tokens, output_tokens, total_tokens, usage_status,
- wall_clock_s, result,
- rin, rcached, rout,
- adv_model, adv_tier, adv_in, adv_out, arin, arout, cache_writes, subscription_usage, model, dispatch_id) = sys.argv[2:]
+ wall_clock_s, result, fallback_rates,
+ transcript_dir, since_epoch, advisor_raw,
+ cache_writes, short_writes, long_writes, subscription_usage, model, dispatch_id) = sys.argv[2:]
 
 def optional_int(value):
     return None if value == "null" else int(value)
+
+def round_usd(amount):
+    return None if amount is None else round(amount, 6)
 
 input_tokens = optional_int(input_tokens)
 cached_tokens = optional_int(cached_tokens)
 output_tokens = optional_int(output_tokens)
 total_tokens = optional_int(total_tokens)
 wall_clock_s = int(wall_clock_s)
-rin, rcached, rout = float(rin), float(rcached), float(rout)
+cache_writes = optional_int(cache_writes)
+short_writes = optional_int(short_writes)
+long_writes = optional_int(long_writes)
 
-cost = None
+service_tier = "standard"
+pricing = price_usage(
+    model,
+    input_tokens=input_tokens,
+    cached_input_tokens=cached_tokens,
+    output_tokens=output_tokens,
+    cache_creation_input_tokens=cache_writes,
+    cache_write_short_tokens=short_writes,
+    cache_write_long_tokens=long_writes,
+    service_tier=service_tier,
+)
+cost = pricing["equivalent_usd"]
 if usage_status == "recorded":
-    cost = estimate_usd((input_tokens, cached_tokens, output_tokens), (rin, rcached, rout))
+    if tier == "T5" or auth_route == "local":
+        cost = 0.0
+    elif (
+        cost is None
+        and fallback_rates
+        and min(cached_tokens, output_tokens, short_writes, long_writes) >= 0
+        and short_writes + long_writes <= cache_writes <= input_tokens
+    ):
+        cost = estimate_usd(
+            (input_tokens, cached_tokens, output_tokens), tuple(map(float, fallback_rates.split()))
+        )
 
-adv_in = int(adv_in)
-adv_out = int(adv_out)
-arin, arout = float(arin), float(arout)
-advisor_cost = (adv_in * arin + adv_out * arout) / 1_000_000.0
+advisor, adv_model, adv_tier = dispatch_advisor(transcript_dir, since_epoch, advisor_raw, f"{stage_id}/{role}")
+service_cost = pricing["service_usd"]
+metered_cost = None
+if auth_route == "api" and service_cost is not None:
+    metered_cost = service_cost + advisor.cost
 
 cache_hit_rate = None
 if usage_status == "recorded":
@@ -400,7 +423,10 @@ line = {
     "tier": tier,
     "auth_route": auth_route,
     "model": model or None,
-    "cache_creation_input_tokens": optional_int(cache_writes),
+    "service_tier": service_tier,
+    "cache_creation_input_tokens": cache_writes,
+    "cache_write_short_tokens": short_writes,
+    "cache_write_long_tokens": long_writes,
     "subscription_usage": json.loads(subscription_usage),
     "input_tokens": input_tokens,
     "cached_input_tokens": cached_tokens,
@@ -408,13 +434,15 @@ line = {
     "total_tokens": total_tokens,
     "usage_status": usage_status,
     "wall_clock_s": wall_clock_s,
-    "cost_usd_est": round(cost, 6) if cost is not None else None,
-    "advisor_model": adv_model or None,
-    "advisor_tier": adv_tier or None,
-    "advisor_input_tokens": adv_in,
-    "advisor_output_tokens": adv_out,
-    "advisor_cost_usd_est": round(advisor_cost, 6),
-    "total_cost_usd_est": round(cost + advisor_cost, 6) if cost is not None else None,
+    "pricing": {
+        key: amount if key == "pricing_status" else round_usd(amount)
+        for key, amount in pricing.items()
+    },
+    "cost_usd_est": round_usd(cost),
+    "advisor_model": adv_model,
+    "advisor_tier": adv_tier,
+    **advisor.report(cost),
+    "metered_api_usd_est": round_usd(metered_cost),
     "cache_hit_rate": round(cache_hit_rate, 4) if cache_hit_rate is not None else None,
     "result": result,
 }
@@ -424,6 +452,9 @@ if dispatch_id:
 else:
     with open(out_file, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(line) + "\n")
+if adv_model is not None:
+    print(f"costlog_append:   advisor={adv_model} tier={adv_tier} in={advisor.input_tokens} out={advisor.output_tokens}",
+          file=sys.stderr)
 PY
   )"; then
     printf 'costlog_append: failed to write cost-log line for %s/%s (%s); skipping\n' \
@@ -439,8 +470,4 @@ PY
   printf 'costlog_append: %s %s tier=%s route=%s usage=%s in=%s cached=%s out=%s total=%s result=%s\n' \
     "$stage_id" "$role" "$tier" "$auth_route" "$usage_status" "$input_tokens" "$cached_tokens" \
     "$output_tokens" "$total_tokens" "$result" >&2
-  if [[ -n "$adv_model" ]]; then
-    printf 'costlog_append:   advisor=%s tier=%s in=%s out=%s\n' \
-      "$adv_model" "$adv_tier" "$adv_in" "$adv_out" >&2
-  fi
 }

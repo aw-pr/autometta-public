@@ -5,6 +5,20 @@
 # Offline; every ledger it writes lives in a temporary directory.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
+
+# Copy the working files without the live ledger or runtime state. Keep the
+# cleanup trap outside the subshell whose frozen block sets its own trap.
+fixture_tree="$(mktemp -d)"
+trap 'rm -rf "$fixture_tree"' EXIT
+(
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+cp -R "$root/bin" "$root/docs" "$root/schemas" "$root/scripts" "$root/skills" \
+  "$root/templates" "$root/CLAUDE.md" "$root/MANUAL.md" "$root/README.md" "$fixture_tree/"
+root="$(cd "$fixture_tree" && pwd -P)"
+mkdir "$root/memory"
+: >"$root/memory/proposals.jsonl"
+git init -q "$root"
+cd "$root" || exit 1
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/268-lesson-lookup-and-ledger-guard.md
 fail() { echo "FAIL: 268-lesson-lookup-and-ledger-guard: $1: $2" >&2; exit 1; }
 
@@ -246,3 +260,4 @@ fi
 for c in "${cases[@]}"; do "case_$c"; done
 # AUTOMETTA-CONTRACT-END
 echo "PASS: 268-lesson-lookup-and-ledger-guard"
+)

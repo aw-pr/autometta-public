@@ -35,6 +35,7 @@ env = {k: v for k, v in os.environ.items()
 env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
 codex = os.environ.get("AUTOMETTA_CODEX_BIN", "codex")
 OUTPUT_TAIL_BYTES = 1000
+TMUX_SOCKET_CAUSE = "no tmux socket in the Codex sandbox"
 
 
 def git(directory, *argv, git_env=env):
@@ -70,6 +71,7 @@ except OSError as exc:
 
 base = git(repo, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
 results = []
+outputs = {}
 
 
 def record(status, check, reason):
@@ -91,39 +93,65 @@ class SandboxUnavailable(Exception):
 
 
 @contextmanager
+def replay_phase(phase, executable):
+    try:
+        yield
+    except (ReplayError, OSError) as exc:
+        # Keep the exception type and text intact for the existing WARN paths.
+        if not hasattr(exc, "replay_phase"):
+            exc.replay_phase = (phase, executable)
+        raise
+
+
+@contextmanager
 def short_tmpdir(protected):
     error = "no short temporary directory outside the repository and controller homes"
-    if any(Path("/tmp").resolve().is_relative_to(path) for path in protected):
-        raise ReplayError(error)
-    try:
-        directory = tempfile.mkdtemp(prefix="ac-", dir="/tmp")
-    except OSError as exc:
-        raise ReplayError(error) from exc
-    try:
-        if any(Path(directory).resolve().is_relative_to(path) for path in protected):
+    with replay_phase("clone", "card-test"):
+        if any(Path("/tmp").resolve().is_relative_to(path) for path in protected):
             raise ReplayError(error)
+        try:
+            directory = tempfile.mkdtemp(prefix="ac-", dir="/tmp")
+        except OSError as exc:
+            raise ReplayError(error) from exc
+    try:
+        with replay_phase("clone", "card-test"):
+            if any(Path(directory).resolve().is_relative_to(path) for path in protected):
+                raise ReplayError(error)
         yield directory
     finally:
-        shutil.rmtree(directory)
+        with replay_phase("teardown", "card-test"):
+            shutil.rmtree(directory)
+
+
+@contextmanager
+def checkout_tmpdir(tmp_root):
+    with replay_phase("clone", "card-test"):
+        temporary = tempfile.TemporaryDirectory(prefix="autometta-card-test-", dir=tmp_root)
+    try:
+        yield temporary.name
+    finally:
+        with replay_phase("teardown", "card-test"):
+            temporary.cleanup()
 
 
 @contextmanager
 def checkout():
     # A caller may keep TMPDIR inside the subscriber or its controller home.
-    protected = [repo] + [Path(os.environ[k]).resolve() for k in ("AUTOMETTA_HOME", "PHAT_CONTROLLER_HOME")
-                         if os.environ.get(k)]
-    tmp_root = Path(tempfile.gettempdir()).resolve()
-    if any(tmp_root.is_relative_to(path) for path in protected):
-        tmp_root = Path("/tmp").resolve()
-    with short_tmpdir(protected) as tmpdir, \
-            tempfile.TemporaryDirectory(prefix="autometta-card-test-", dir=tmp_root) as tmp:
-        work = Path(tmp).resolve()
-        clone = work / "repo"
-        home = work / "home"
-        controller = home / "controller"
-        controller.mkdir(parents=True)
-        quota = home / "quota"
-        quota.mkdir()
+    with replay_phase("clone", "card-test"):
+        protected = [repo] + [Path(os.environ[k]).resolve() for k in ("AUTOMETTA_HOME", "PHAT_CONTROLLER_HOME")
+                             if os.environ.get(k)]
+        tmp_root = Path(tempfile.gettempdir()).resolve()
+        if any(tmp_root.is_relative_to(path) for path in protected):
+            tmp_root = Path("/tmp").resolve()
+    with short_tmpdir(protected) as tmpdir, checkout_tmpdir(tmp_root) as tmp:
+        with replay_phase("clone", "card-test"):
+            work = Path(tmp).resolve()
+            clone = work / "repo"
+            home = work / "home"
+            controller = home / "controller"
+            controller.mkdir(parents=True)
+            quota = home / "quota"
+            quota.mkdir()
         local_env = dict(env, HOME=str(home), AUTOMETTA_HOME=str(controller),
                          AI_QUOTA_DIR=str(quota), AUTOMETTA_CODEX_LIVE_READ="0",
                          AUTOMETTA_CLAUDE_LIVE_READ="0",
@@ -137,18 +165,19 @@ def checkout():
             (clone, ["checkout", "--quiet", "--detach", base]),
             (clone, ["remote", "remove", "origin"]),
         ):
-            proc = git(where, *argv, git_env=local_env)
-            if proc.returncode:
-                raise ReplayError(proc.stderr.decode(errors="replace").strip() or "clone setup failed")
+            with replay_phase("clone", "git"):
+                proc = git(where, *argv, git_env=local_env)
+                if proc.returncode:
+                    raise ReplayError(proc.stderr.decode(errors="replace").strip() or "clone setup failed")
         yield clone, local_env
 
 
 def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
     helper = scripts / "worktree-readiness.sh"
-    rc, mode, _ = run(
+    rc, mode, _, _ = run(
         ["bash", "-c", 'source "$1" && worktree_dependency_mode "$2"',
          "card-test", str(helper), relative],
-        clone, local_env, capture=True, deadline=deadline)
+        clone, local_env, capture=True, deadline=deadline, phase="dependencies")
     if rc:
         raise ReplayError(mode or "could not read worktree dependency mode")
     destination = clone / "node_modules"
@@ -159,13 +188,13 @@ def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
             return
 
     try:
-        rc, detail, _ = run(
+        rc, detail, _, _ = run(
             ["bash", "-c", '''
 source "$1" || exit $?
 source_dir=$(worktree_dependency_source "$2") || exit $?
 provision_worktree_dependencies "$source_dir" "$3"
 ''', "card-test", str(helper), str(repo), str(clone)],
-            clone, local_env, capture=True, deadline=deadline)
+            clone, local_env, capture=True, deadline=deadline, phase="dependencies")
         if rc:
             raise ReplayError(detail or "could not provision worktree dependencies")
     except (ReplayError, OSError) as exc:
@@ -174,43 +203,75 @@ provision_worktree_dependencies "$source_dir" "$3"
         raise ImplicitDependenciesUnavailable(f"could not copy implicit worktree dependencies: {exc}") from exc
 
 
-def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None):
-    with tempfile.TemporaryFile() as log:
-        timeout = args.timeout if deadline is None else deadline - time.monotonic()
-        if timeout <= 0:
-            raise ReplayError(f"timed out after {args.timeout} seconds")
-        proc = subprocess.Popen(argv, cwd=clone, env=local_env, stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None, phase=None,
+        absence_marker=None):
+    executable = argv[0]
+    with replay_phase(phase or "launch", executable):
+        log = tempfile.TemporaryFile()
+    with replay_phase(phase or "teardown", executable), log:
+        with replay_phase(phase or "wait", executable):
+            timeout = args.timeout if deadline is None else deadline - time.monotonic()
+            if timeout <= 0:
+                raise ReplayError(f"timed out after {args.timeout} seconds")
+        with replay_phase(phase or "launch", executable):
+            proc = subprocess.Popen(argv, cwd=clone, env=local_env, stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            rc = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            raise ReplayError(f"timed out after {args.timeout} seconds")
+            with replay_phase(phase or "wait", executable):
+                try:
+                    rc = proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    raise ReplayError(f"timed out after {args.timeout} seconds")
         finally:
             # The foreground process may leave a sleeping descendant behind.
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
-        if start_marker:
-            log.seek(0)
-            if not any(line == start_marker for line in iter(lambda: log.readline(65536), b"")):
+            with replay_phase(phase or "teardown", executable):
+                teardown_deadline = None
+                while True:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        break
+                    except ProcessLookupError:
+                        break
+                    except PermissionError:
+                        # macOS can refuse a signal to a group of unreaped zombies.
+                        if teardown_deadline is None:
+                            teardown_deadline = time.monotonic() + 5
+                        proc.poll()
+                        time.sleep(0.05)
+                        if time.monotonic() >= teardown_deadline:
+                            raise
+                proc.wait()
+        with replay_phase(phase or "wait", executable):
+            if start_marker:
                 log.seek(0)
-                raise SandboxUnavailable(log.read(OUTPUT_TAIL_BYTES).decode(errors="replace").strip()
-                                         or f"sandbox exited {rc} before command start")
-        end = log.seek(0, os.SEEK_END)
-        log.seek(0 if capture else max(0, end - OUTPUT_TAIL_BYTES))
-        output = log.read()
-        witness = None
-        if start_marker and end <= OUTPUT_TAIL_BYTES and output.startswith(start_marker):
-            witness = output.removeprefix(start_marker)
-        return rc, output.decode(errors="replace").strip(), witness
+                if not any(line == start_marker for line in iter(lambda: log.readline(65536), b"")):
+                    log.seek(0)
+                    raise SandboxUnavailable(log.read(OUTPUT_TAIL_BYTES).decode(errors="replace").strip()
+                                             or f"sandbox exited {rc} before command start")
+            end = log.seek(0, os.SEEK_END)
+            log.seek(0 if capture else max(0, end - OUTPUT_TAIL_BYTES))
+            output = log.read()
+            witness = None
+            if start_marker and end <= OUTPUT_TAIL_BYTES and output.startswith(start_marker):
+                witness = output.removeprefix(start_marker)
+            markers = [marker for marker in (start_marker, absence_marker) if marker]
+            tail = output
+            if markers:
+                # Leave enough room to remove entire marker lines before taking the byte tail.
+                log.seek(max(0, end - OUTPUT_TAIL_BYTES - sum(map(len, markers))))
+                tail = log.read()
+                for marker in markers:
+                    tail = tail.replace(marker, b"", 1)
+            receipt_output = tail[-OUTPUT_TAIL_BYTES:].decode(errors="replace").strip()
+            return rc, output.decode(errors="replace").strip(), witness, receipt_output
 
 
-def tool_result(check, argv, *, lint=False):
+def tool_result(check, argv, *, lint=False, quiet_success=False):
     try:
         with checkout() as (clone, local_env):
-            rc, output, _ = run(argv, clone, local_env, capture=True)
+            rc, output, _, _ = run(argv, clone, local_env, capture=True)
+        if not rc and quiet_success:
+            return None
         if lint:
             plan = json.loads(output)
             reasons = [f"{key}: {message}" for key, message in plan["findings"]]
@@ -266,11 +327,23 @@ exec bash -c "$4"
     return argv, (executable, marker)
 
 
+def matches_tmux_refusal(witness):
+    if witness is None:
+        return False
+    try:
+        line = witness.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return re.fullmatch(r"error (?:creating|connecting to) /[^\x00\r\n]* \(Operation not permitted\)\n?", line) is not None
+
+
 def matches_gap(cause, command, witness):
     if not cause or witness is None:
         return False
+    if cause == TMUX_SOCKET_CAUSE and matches_tmux_refusal(witness):
+        return True
     if command.strip() == 'test -z "$SEAT"':
-        return witness == b"" and cause in ("no tmux socket in the Codex sandbox", "no PyPI access")
+        return witness == b"" and cause in (TMUX_SOCKET_CAUSE, "no PyPI access")
 
     ps_denial = "/bin/ps: Operation not permitted"
     ps_cause = (ps_denial in cause or ("/bin/ps" in cause and "denies" in cause)
@@ -297,83 +370,136 @@ def matches_gap(cause, command, witness):
     return not separator or re.fullmatch(panel_failure, followup) is not None
 
 
-def replay(check, colour, command=None, *, test_file=None, sandbox=False, gap_cause=None, host_pass=False):
+def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cause=None, host_pass=False,
+           grants=(), record_result=record):
+    criterion = colour is None
+
+    def report(status, reason, *, dependency_failure=False):
+        if sandbox == "danger-full-access":
+            reason = f"{reason} (danger-full-access)"
+        if criterion:
+            reason = f"{command}: {reason}"
+            if status == "FAIL":
+                if not dependency_failure:
+                    reason += "; add this command to Checks"
+                if sandbox != "danger-full-access":
+                    for field in grants:
+                        reason += f"; replay sandbox does not grant {field}"
+        record_result(status, check, reason)
+
     try:
         with checkout() as (clone, local_env):
             deadline = time.monotonic() + args.timeout
-            prepare_dependencies(clone, local_env, deadline, allow_implicit=test_file is None)
+            with replay_phase("dependencies", "bash"):
+                prepare_dependencies(clone, local_env, deadline, allow_implicit=test_file is None)
             absence = None
             if test_file is not None:
-                path = (clone / test_file).resolve()
-                if Path(test_file).is_absolute() or not path.is_relative_to(clone) or not path.is_file():
+                with replay_phase("clone", "card-test"):
+                    path = (clone / test_file).resolve()
+                    invalid_path = Path(test_file).is_absolute() or not path.is_relative_to(clone) or not path.is_file()
+                if invalid_path:
                     raise ReplayError(f"invalid frozen test path: {test_file}")
                 if path.suffix == ".sh":
-                    syntax, detail, _ = run(["bash", "-n", str(path)], clone, local_env, deadline=deadline)
-                    if syntax:
-                        raise ReplayError(f"invalid frozen shell test: {detail}")
+                    with replay_phase("syntax check", "bash"):
+                        syntax, detail, _, _ = run(["bash", "-n", str(path)], clone, local_env,
+                                                   deadline=deadline, phase="syntax check")
+                        if syntax:
+                            raise ReplayError(f"invalid frozen shell test: {detail}")
                     argv = ["bash", str(path)]
                 elif path.suffix == ".py":
                     try:
-                        compile(path.read_bytes(), str(path), "exec")
+                        with replay_phase("launch", "python3"):
+                            source = path.read_bytes()
+                        compile(source, str(path), "exec")
                     except (SyntaxError, ValueError) as exc:
                         raise ReplayError(f"invalid frozen Python test: {exc}") from exc
                     argv = ["python3", str(path)]
                 elif os.access(path, os.X_OK):
                     argv = [str(path)]
                 else:
-                    record("WARN", check,
-                           f"{test_file} has no replay runner (only .sh, .py or an executable file are run); "
+                    report("WARN", f"{test_file} has no replay runner (only .sh, .py or an executable file are run); "
                            "its red proof rests on the card's red Checks")
                     return
             else:
-                syntax, detail, _ = run(["bash", "-n", "-c", command], clone, local_env, deadline=deadline)
-                if syntax:
-                    raise ReplayError(f"invalid shell command: {detail}")
-                argv, absence = check_command(command, gap_cause)
+                with replay_phase("syntax check", "bash"):
+                    syntax, detail, _, _ = run(["bash", "-n", "-c", command], clone, local_env,
+                                               deadline=deadline, phase="syntax check")
+                    if syntax:
+                        raise ReplayError(f"invalid shell command: {detail}")
+                with replay_phase("launch", codex if sandbox else "bash"):
+                    argv, absence = check_command(command, gap_cause)
+            absence_marker = (absence[1] + "\n").encode() if absence else None
             if sandbox:
                 # A launcher refusal and a failing assertion can have the same
                 # exit code. Only the child inside the seat can attest it ran.
-                marker = "card-test-started-" + os.urandom(16).hex()
+                with replay_phase("launch", codex):
+                    marker = "card-test-started-" + os.urandom(16).hex()
                 wrapper = 'echo "$1"; shift; exec "$@"'
-                seat = [codex, "sandbox", "-P", ":workspace", "-C", str(clone), "--",
+                seat = [codex, "sandbox", "-P", f":{sandbox}", "-C", str(clone), "--",
                         "bash", "-c", wrapper, "card-test", marker, *argv]
                 try:
-                    rc, detail, witness = run(seat, clone, local_env, start_marker=(marker + "\n").encode(),
-                                              deadline=deadline)
+                    rc, detail, witness, receipt_output = run(
+                        seat, clone, local_env, start_marker=(marker + "\n").encode(),
+                        deadline=deadline, absence_marker=absence_marker)
                 except (FileNotFoundError, PermissionError) as exc:
                     raise SandboxUnavailable(str(exc))
             else:
-                rc, detail, witness = run(argv, clone, local_env, deadline=deadline)
+                rc, detail, witness, receipt_output = run(
+                    argv, clone, local_env, deadline=deadline, absence_marker=absence_marker)
+            if rc >= 0 and receipt_output:
+                outputs[check] = receipt_output
+        runner = codex if sandbox else argv[0]
         if rc == 127 and absence:
             executable, marker = absence
             if marker in detail.splitlines():
-                record("GAP", check, f"top-level executable {executable} absent "
+                report("GAP", f"top-level executable {executable} absent "
                        f"(exit 127, declared seat gap: {gap_cause})")
                 return
         if rc in (126, 127) or rc < 0:
-            raise ReplayError(f"could not complete command (exit {rc}): {detail}")
-        matched = (rc == 0) == (colour == "green")
-        reason = f"expected {colour}, exit {rc}"
+            with replay_phase("wait", runner):
+                raise ReplayError(f"could not complete command (exit {rc}): {detail}")
+        matched = (rc == 0) == (colour in ("green", None))
+        reason = f"exit {rc}" if criterion else f"expected {colour}, exit {rc}"
         if not matched and detail:
             reason += f": {detail}"
+        if sandbox and not matched and rc == 1 and matches_tmux_refusal(witness):
+            reason += " (sandbox red is the tmux socket refusal, not the assertion)"
         if matched:
-            record("PASS", check, reason)
+            report("PASS", reason)
         elif sandbox and colour == "green" and host_pass and rc == 1 and matches_gap(gap_cause, command, witness):
-            record("GAP", check, f"{reason} (declared seat gap: {gap_cause})")
+            report("GAP", f"{reason} (declared seat gap: {gap_cause})")
         else:
-            record("FAIL", check, reason)
+            report("FAIL", reason)
     except ImplicitDependenciesUnavailable as exc:
-        record("WARN", check, str(exc))
+        report("WARN", str(exc))
     except (ReplayError, OSError) as exc:
-        record("FAIL", check, str(exc))
+        reason = str(exc)
+        phase = None
+        if hasattr(exc, "replay_phase"):
+            phase, executable = exc.replay_phase
+            reason = f"{phase} phase, executable {executable}: {reason}"
+        report("FAIL", reason, dependency_failure=phase == "dependencies")
 
 
-def codex_seat(plan):
+def seat_families(plan):
     families = subprocess.run(
         ["bash", "-c", 'source "$1"; agent_family_for_identity "$2"; agent_family_for_identity "$3"',
          "card-test", str(scripts / "models.sh"), plan["worker"] or "", plan["verifier"] or ""],
         check=True, capture_output=True, text=True, env=env)
-    return "codex" in families.stdout.splitlines()
+    return families.stdout.splitlines()
+
+
+def verifier_replay_profile(plan, verifier_family):
+    if not plan["host_access"] or verifier_family != "codex":
+        return "workspace"
+    # Resolve the grant in the author's environment, before the replay strips
+    # dispatch settings and replaces HOME with a disposable directory.
+    probe_env = {k: v for k, v in os.environ.items()
+                 if not k.startswith(("GIT_", "BASH_FUNC_"))
+                 and k not in ("BASH_ENV", "ENV", "CDPATH")}
+    result = subprocess.run([scripts / "spawn-verifier.sh", "--print-host-access", card, repo],
+                            cwd=repo, env=probe_env, check=True, capture_output=True, text=True)
+    return "danger-full-access" if result.stdout.strip() == "danger-full-access" else "workspace"
 
 
 def check_inputs(rows):
@@ -485,7 +611,7 @@ def replay_checks(checks):
             yield after if landed else before, command, None
 
 
-def run_checks(checks, *, sandbox=False, seat_gaps=(), host_passes=()):
+def run_checks(checks, *, sandbox=None, seat_gaps=(), host_passes=()):
     prefix = "sandbox-check-" if sandbox else "check-"
     gap_causes = {gap["check"]: gap["cause"] for gap in seat_gaps}
     for number, (colour, command, warning) in enumerate(checks, 1):
@@ -497,6 +623,29 @@ def run_checks(checks, *, sandbox=False, seat_gaps=(), host_passes=()):
                    host_pass=f"check-{number}" in host_passes)
 
 
+def run_criterion_commands(commands, grants, sandbox):
+    if "Requires GUI" in grants:
+        record("WARN", "criterion-commands", "Requires GUI: verifier seat is unsandboxed; not replayed: "
+               + " | ".join(row["command"] for row in commands))
+        return
+
+    # Keep the criterion rows together so a launcher refusal leaves only the
+    # existing sandbox WARN, even if earlier spans were nonliteral.
+    rows = []
+
+    def collect(status, check, reason):
+        rows.append((status, check, reason))
+
+    for row in commands:
+        check, command = row["check"], row["command"]
+        if not row["literal"]:
+            collect("WARN", check, f"{command}: not replayed (nonliteral command)")
+        else:
+            replay(check, None, command, sandbox=sandbox, grants=grants, record_result=collect)
+    for status, check, reason in rows:
+        record(status, check, reason)
+
+
 def check_card():
     blob = git(repo, "cat-file", "blob", f"{base}:{relative}") if base else None
     if not blob or blob.returncode or blob.stdout != card_bytes:
@@ -505,6 +654,8 @@ def check_card():
     record("PASS", "card", f"{relative} matches {base}")
     plan = tool_result("lint", [scripts / "card-lint.sh", "--strict", "--json", relative], lint=True)
     tool_result("contract-gate", [scripts / "check-contract-test-gate.sh", "--verify-card", relative, "--base", base])
+    tool_result("contract-claims", [scripts / "check-contract-test-gate.sh", "--check-claims", relative],
+                quiet_success=True)
     if plan is None:
         return
     checks = list(replay_checks(plan["checks"]))
@@ -514,10 +665,17 @@ def check_card():
     else:
         record("WARN", "frozen-test", "no frozen test named")
     run_checks(checks, seat_gaps=plan["seat_gaps"])
-    if checks and codex_seat(plan):
-        host_passes = {row["check"] for row in results if row["status"] == "PASS"}
+    commands = plan["criterion_commands"]
+    if checks or commands:
+        worker_family, verifier_family = seat_families(plan)
+        verifier_profile = verifier_replay_profile(plan, verifier_family)
         try:
-            run_checks(checks, sandbox=True, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
+            if checks and "codex" in (worker_family, verifier_family):
+                host_passes = {row["check"] for row in results if row["status"] == "PASS"}
+                check_profile = verifier_profile if worker_family == "claude" else "workspace"
+                run_checks(checks, sandbox=check_profile, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
+            if commands and verifier_family == "codex":
+                run_criterion_commands(commands, plan["requires_fields"], verifier_profile)
         except SandboxUnavailable as exc:
             record("WARN", "sandbox", str(exc))
     check_inputs(plan["inputs"])
@@ -530,7 +688,8 @@ except (OSError, ReplayError, subprocess.CalledProcessError) as exc:
 
 receipt = dict(stage_id=stage, card=relative, card_sha256=hashlib.sha256(card_bytes).hexdigest(),
                base_commit=base, checked_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-               results=results)
+               results=results, outputs={row["check"]: outputs[row["check"]] for row in results
+                                         if row["check"] in outputs})
 directory = repo / "state" / "card-tests"
 directory.mkdir(parents=True, exist_ok=True)
 with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as stream:

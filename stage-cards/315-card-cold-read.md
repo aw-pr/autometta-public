@@ -44,7 +44,7 @@ Run `bash scripts/card-cold-read.sh REPO AUTHOR REPLY CARD...`. AUTHOR declares 
 
 Send one prompt argument with the ordered card texts as literal data. Use the literal phrases `unanswered questions`, `evidence gaps` and `contradictions` (case insensitive). Ask what needs answering before starting, which evidence the reviewer cannot obtain from their seat and where the cards, tests and repository disagree. No other supplied conversation, unrequested files, session resume, execution of card instructions or edits. Request inspection only. Start one fresh process with stdin from /dev/null, using the physical review tree. Freshness covers the helper's prompt and invocation. Leave native CLI settings and hooks alone. Do not add context, hook configuration or MCP servers. Document in usage that native instructions, hooks and configured integrations may still load. Use only with trusted review trees and CLI profiles.
 
-- Codex author gets `claude -p` with `--model claude-opus-5-5 --tools Read,Glob,Grep --strict-mcp-config`, no added MCP servers or permissions bypass. Run from REPO.
+- Codex author gets `claude -p` with `--model claude-opus-5-6 --tools Read,Glob,Grep --strict-mcp-config`, no added MCP servers or permissions bypass. Run from REPO.
 - Claude author gets `codex exec -C REPO --sandbox read-only -m gpt-6.1-sol` with medium reasoning effort as two separate arguments `-c` and `model_reasoning_effort=medium`. No approval or sandbox bypass. Read-only shell inspection is allowed. Do not run Checks.
 
 Use the harness's own op-refs and auth-route with REPO_ROOT set to the target and family-level resolution (no dispatch role). Check --print-mode and resolve pairs. Require subscription. Refuse unreadable or invalid manifests, missing yq with a manifest, route errors, local, API and unexpected pairs. Validate the target manifest separately before resolution since the resolver can default on parse failure. An absent manifest is allowed. A present one must be a readable regular file containing a valid YAML mapping. Only an optional single Claude OAuth reference is allowed, intact even with spaces. Invoke `op-fetch [pair] -- FAMILY ...` via PATH, with no extra env passes, direct fallback or retries. Do not log references or credentials. No queue, controller writes or state transitions.
@@ -73,7 +73,7 @@ Capture stdout separately from diagnostics. Only a zero exit and non-whitespace 
 ## Contract test
 
 - **Test file:** `scripts/card-cold-read-contract-smoke.sh`
-- **Assertions digest:** `sha256:b3cd5513dc55e9a96c9002db71cd1a18468d9fcee231207ed8130fc10a2c36eb`
+- **Assertions digest:** `sha256:00a0359094aa3fded50337aa6470645801e17b8806117f8c765c4c4254d773d1`
 - **Oracle proof:** On `0bdfa09f` with the revised linked-worktree smoke all six reds exited 1 at missing scripts/card-cold-read.sh. The isolated control exited 0 with a spaced fixture reference, fake Claude reply and fake Codex normal, blank and partial-error responses. A separate control without yq exited 1 with the named missing-tool diagnostic.
 - **Residual risk:** Fake commands prove invocation shape only. Criterion 3 covers the remaining paths by inspection. Live tool permissions, headless operation, native hooks, provider stdout semantics and subscription availability remain untested.
 - **Preparation receipt:** Harness class. Claims checked and focused regressions rehearsed. Shared baseline at `71d7ea3b` (181/200 green) with named exclusions in `docs/reviews/2026-12-14-batch-309-318-baseline.md`. Admission records the exact replay commit, both seats and separate preparation usage.
@@ -94,3 +94,15 @@ If paired, follow head-first landing while the order link stands. Verify against
 ## Family-specific notes
 
 Both seats use only the offline Checks with isolated HOME, local fixture refs and fake op-fetch, claude and codex executables. The disposable harness copies the helper, op-refs, auth-route and models only. Use PATH for commands. The fixture provides Bash, Git, Python 3, jq, yq except in the missing-tool case, and standard macOS utilities. Use Python or shasum for hashes. Never run the new command against real providers or credential stores during implementation or verification.
+
+## Amendment, 21 December 2026
+
+The operator approved Claude Opus 5.6 and Sonnet 5.6 as the default models. Only the reviewer model in the `claude` case, and the matching Deliverables line, moved from 5.5 to 5.6. Previous digest `sha256:b3cd5513dc55e9a96c9002db71cd1a18468d9fcee231207ed8130fc10a2c36eb`; new digest `sha256:95cf8ac394c3fad91983abb248d03f138d77e5d44871f8c65717915c1e521ec0`.
+
+## Amendment for card 384, 22 December 2026
+
+The operator approved P-20261219-e3f6 on 22 December 2026 with "Approve non-policy, report after"; card 384 also closes P-20261222-5153.
+
+The fixtures now commit their cards, expect the reader to run in a temporary checkout that is removed afterwards, and expect the pinned commit in the receipt. This keeps the review tied to one revision even when the author's worktree changes during the read.
+
+Previous digest `sha256:95cf8ac394c3fad91983abb248d03f138d77e5d44871f8c65717915c1e521ec0`, new digest `sha256:00a0359094aa3fded50337aa6470645801e17b8806117f8c765c4c4254d773d1`.

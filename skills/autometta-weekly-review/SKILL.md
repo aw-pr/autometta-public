@@ -49,15 +49,12 @@ one-line report and ends.
    recorded still reaches the review:
 
    ```sh
-   cutoff="$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(days=7)).strftime("%Y%m%dT%H%M%SZ"))')"
-   for f in "${AUTOMETTA_HOME:-$HOME/.autometta}"/escalations/processed/*.md; do
-     id="$(basename "$f" .md)"; [[ "$id" > "$cutoff" ]] || continue
-     awk -v id="$id" '/^---$/ { n++; next } n == 1 && /^repo:/ { r = $2 } n == 1 && /^kind:/ { k = $2 }
-       n == 2 && NF { gsub(/"/, "", r); gsub(/"/, "", k); sub(/.*\//, "", r); printf "%s\t%s\t%s\t%s\n", k, r, $0, id; exit }' "$f"
-   done | sort
+   scripts/escalations.sh census --days 7
    ```
 
-   Each line is kind, repo, headline and escalation id. Open every halt,
+   Each line has five tab-separated columns (kind, repo basename, headline,
+   escalation id and proposal ids from the ack note), with malformed files
+   reported by id and reason to stderr and exit status 1. Open every halt,
    and every kind that repeats on one repo, and read its ack note. Where
    neither the note nor `scripts/proposals.sh list --status all` shows a
    proposal for the cause, record one with `autometta-learning-log`, citing
@@ -65,7 +62,7 @@ one-line report and ends.
    stopped the run exactly where they agreed). A cause recurring across
    repos is one proposal with every id as evidence.
    Then `scripts/proposals.sh list` prints proposed, approved and carded items
-   oldest first, one per line: id, status, kind, stage and title. Items
+   oldest first, one per line: id, status, kind, stage, title and recurrence count. Items
    already `approved` or `carded` from an earlier week are followed up in
    step 6 before any new decision is made.
 2. **Read each proposed item with its evidence.** `scripts/proposals.sh show
@@ -117,8 +114,10 @@ one-line report and ends.
    '<stage-id>'`). A carded stage that failed its third attempt goes back to
    the operator as a decision: reject the proposal, or re-card it.
 7. **Card the approved items.** Hand the approved set to
-   `autometta-run-design` as one batch so it can set pairings, gates and the
-   parallelism plan, then take each card through `autometta-card-review` and
+   `autometta-run-design` as one batch in a fresh chat from a written handover
+   of the decisions, the approved proposal ids and the clone to use, so it
+   can set pairings, gates and the parallelism plan, then take each card
+   through `autometta-card-review` and
    `autometta-oracle` as usual. Every card carries a `- **Proposal:** <id>`
    metadata line, and once `add-stage.sh` has queued it, record
    `scripts/proposals.sh card <id> --stage <stage-id>`. Harness cards edit

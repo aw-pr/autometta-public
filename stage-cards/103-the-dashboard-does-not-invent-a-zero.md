@@ -111,9 +111,7 @@ Do not read anything else unless you need to; keep your context lean.
 ## Contract test
 
 - **Test file:** scripts/dashboard-fail-closed-smoke.sh
-- **Assertions digest:** a broken query and a malformed row each surface an
-  error marker; an absent cost log surfaces zeros with no marker; the TUI
-  renders the marker.
+- **Assertions digest:** `sha256:60dc9a77f45d3c02d8b0916c07fb4b12296a1860fc184617aff897cbfddbe36b`
 
 ## Out of scope
 
@@ -147,3 +145,13 @@ confident zeros, so you know the smoke has something to catch. Second, that
 the "absent is fine" cases were not swept into the error path along with the
 broken ones; a fresh subscriber with no cost log must show no alarm, and the
 easy over-correction here is to mark everything.
+
+## Amendment, 22 December 2026
+
+Card 355 (P-20261222-1771, approved by the operator on 22 December) corrects assertions that could not fail. The two closing lines of this smoke were bare `! grep` lines, which `set -e` ignores, so the smoke passed with `0 cards` on the screen. The orchestrator corrected them on the cards branch. No expectation changed.
+
+- Each line is now `if grep ...; then` print a FAIL line and exit 1.
+- The BEGIN marker names this card and the digest line above carries a real digest. Before, the marker named no card and the line was prose ("a broken query and a malformed row each surface an error marker; an absent cost log surfaces zeros with no marker; the TUI renders the marker."), so the gate refused any edit to the smoke.
+- Outside the block, the ShellCheck directive no longer hides SC2251, the warning for this mistake.
+
+The corrected smoke exits 0 at `c03c05d`. Red controls on scratch copies of the renderer: a frame that adds `0 cards` fails on the first line and one that adds `$0.00 actual` fails on the second. `scripts/negated-assertions-contract-smoke.sh dashboard` repeats them. Digest of the old block, never recorded: `sha256:a7955e5130d2d07e617e2b72a5586e6a34175c7b0391594768826ce884e63ee9`. Digest after: `sha256:60dc9a77f45d3c02d8b0916c07fb4b12296a1860fc184617aff897cbfddbe36b`.

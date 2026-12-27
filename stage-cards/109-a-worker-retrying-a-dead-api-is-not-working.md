@@ -103,7 +103,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** scripts/stall-kill-smoke.sh
-- **Assertions digest:** `sha256:c275eaafa8e6bc2c97aa35e7c944495b55375b2c73723fbf83c3cd7a85068ce6`
+- **Assertions digest:** `sha256:cbe1ab4b19e7269ceeaacc179af4eae81d38f402b660e3f568ba9345594b3e54`
 
 ## Out of scope
 
@@ -145,3 +145,24 @@ was sized for, the verifying seat moved to the free local route
 (`gpt-oss:120b` via `codex exec --oss`). The Codex window reopened the same
 afternoon and the card is back on the seats it was authored with. Nothing
 about the work changed across either move.
+
+## Amendment, 22 December 2026
+
+Card 355 (P-20261222-1771, approved by the operator on 22 December) corrects assertions that could not fail. The three closing lines of this smoke were bare `! cmd` lines, which `set -e` ignores, so the smoke printed PASS with the child still running. The orchestrator corrected them on the cards branch. No expectation changed: the wrapper, its child and every process carrying the marker must be gone.
+
+- Each line is now `if cmd; then` print a FAIL line and exit 1.
+- The `wait` on the wrapper moved below the three checks. It returns only when the wrapper has ended by itself, so with it first a kill that did nothing still passed, one minute later.
+
+The corrected smoke exits 0 at `c03c05d`. Red controls on scratch copies of `scripts/tick.sh`: a kill that signals nothing fails on the wrapper, a kill that signals only the wrapper fails on the child, and a surviving process with the marker fails on the marker. `scripts/negated-assertions-contract-smoke.sh stall` repeats them. The smoke needs the process table. In a Codex `workspace-write` seat, where `pgrep` is denied, it now fails, and it used to pass there with the child alive. Digest before: `sha256:c275eaafa8e6bc2c97aa35e7c944495b55375b2c73723fbf83c3cd7a85068ce6`. Digest after: `sha256:de40674491978f7a5882e41b90ef374193d89d3f2277fb6191299f67411a4123`.
+
+## Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). In `scripts/stall-kill-smoke.sh`, the following assertions now print a distinct FAIL line and exit 1 when false. Bash 3.2 ignores the failure of bare tests under `set -e` in these positions.
+
+- `[[ "$(claude_api_error_stall_count "$errors_only" 10 "$now_epoch")" == "6" ]]`
+- `[[ "$(claude_api_error_stall_count "$errors_and_tool" 10 "$now_epoch")" == "0" ]]`
+- `[[ "$(claude_api_error_stall_count "$missing" 10 "$now_epoch")" == "0" ]]`
+
+The conditions and expected values are unchanged.
+
+Digest before `sha256:de40674491978f7a5882e41b90ef374193d89d3f2277fb6191299f67411a4123`. Digest after `sha256:cbe1ab4b19e7269ceeaacc179af4eae81d38f402b660e3f568ba9345594b3e54`.

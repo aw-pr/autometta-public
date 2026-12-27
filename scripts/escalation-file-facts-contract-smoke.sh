@@ -152,7 +152,7 @@ case_attempt() {
 case_attempt_unavailable() {
   build_fixture
   has_line "$(esc_file 33-bare stalled)" "Attempt: unavailable" "attempt_unavailable (no card)"
-  has_line "$(esc_file 34-garbled verifier_failed)" "Attempt: unavailable" "attempt_unavailable (no Recovery attempts line)"
+  has_line "$(esc_file 34-garbled verifier_failed)" "Attempt: 2 of 10, 8 left (default limit)" "attempt default limit (no Recovery attempts line)"
 }
 
 case_pinned() {
@@ -207,6 +207,7 @@ case_layout() {
 Stage 31-verdict entered verifier_failed
 
 Attempt: 3 of 10, 7 left
+Worker starts: 2 recorded, card says attempt 3
 Pinned: wip/31-verdict-attempt-1 at $sha
 Spent: at least 1500000 tokens
 Failed criteria:

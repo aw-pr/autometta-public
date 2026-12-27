@@ -142,7 +142,8 @@ Do not read anything else unless you need to; keep your context lean.
 ## Contract test
 
 - **Test file:** scripts/verifier-route-matrix-smoke.sh
-- **Assertions digest:** agent-sdk permitted on both credentials; api-sdk
+- **Assertions digest:** None (the smoke was never frozen; it carries the opt-out marker)
+- **What the smoke asserts:** agent-sdk permitted on both credentials; api-sdk
   still refused on a subscription token; the guard still covers env and
   manifest provenance; the codex family still passes through unguarded.
 

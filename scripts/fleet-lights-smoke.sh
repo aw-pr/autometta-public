@@ -73,11 +73,11 @@ assert_jq() {
 
 aggregate
 assert_jq '.repos | length == 5' 'corrupt subscriber stopped fleet aggregation'
-[[ "$(jq -r '.repos[] | select(.name=="halted") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'red\tbudget halted' ]]
-[[ "$(jq -r '.repos[] | select(.name=="cap") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'amber\t85% of token cap' ]]
-[[ "$(jq -r '.repos[] | select(.name=="historic") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'amber\thistoric terminal failure' ]]
-[[ "$(jq -r '.repos[] | select(.name=="clean") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'green\tno dashboard rule fired' ]]
-[[ "$(jq -r '.repos[] | select(.name=="broken") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'red\tstate unreadable' ]]
+[[ "$(jq -r '.repos[] | select(.name=="halted") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'red\tbudget halted' ]] || { printf 'FAIL halted repo should be red with reason budget halted\n' >&2; exit 1; }
+[[ "$(jq -r '.repos[] | select(.name=="cap") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'amber\t85% of token cap' ]] || { printf 'FAIL cap repo should be amber with reason 85%% of token cap\n' >&2; exit 1; }
+[[ "$(jq -r '.repos[] | select(.name=="historic") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'amber\thistoric terminal failure' ]] || { printf 'FAIL historic repo should be amber with reason historic terminal failure\n' >&2; exit 1; }
+[[ "$(jq -r '.repos[] | select(.name=="clean") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'green\tno dashboard rule fired' ]] || { printf 'FAIL clean repo should be green with reason no dashboard rule fired\n' >&2; exit 1; }
+[[ "$(jq -r '.repos[] | select(.name=="broken") | [.light,.light_reason] | @tsv' "$controller/dashboard/data.json")" == $'red\tstate unreadable' ]] || { printf 'FAIL broken repo should be red with reason state unreadable\n' >&2; exit 1; }
 assert_jq '.repos[] | select(.name=="cap") |
   (.agents[0].stage_id == "active-42" and .agents[0].elapsed_seconds == 90 and .agents[0].elapsed == 90 and
    [.queue[].stage_id] == ["queue-one","queue-two"])' 'agent or queue join is wrong'
@@ -95,7 +95,7 @@ for pair in "$ascii80:80" "$ascii120:120"; do
   file="${pair%:*}"; limit="${pair##*:}"
   awk -v max="$limit" 'length($0)>max {exit 1}' "$file" || { printf 'FAIL line exceeds %s columns\n' "$limit" >&2; exit 1; }
 done
-[[ "$(grep -c '^TOTALS$' "$ascii120")" -eq 1 ]]
+[[ "$(grep -c '^TOTALS$' "$ascii120")" -eq 1 ]] || { printf 'FAIL 120-column fleet page should have exactly one TOTALS heading\n' >&2; exit 1; }
 grep -q 'halted.*HALTED: operator stop' "$ascii120"
 grep -q 'state unreadable' "$ascii120"
 grep -q 'ESCALATIONS' "$ascii120"
@@ -133,7 +133,7 @@ grep -q 'window.AUTOMETTA_DATA = ' "$controller/dashboard/data.js"
 grep -q '<script src="data.js"></script>' "$repo_root/dashboard/index.html"
 grep -q 'window.location.protocol === "file:"' "$repo_root/dashboard/dashboard.js"
 json_compact="$(jq -c '.' "$controller/dashboard/data.json")"
-js_compact="$(sed -e 's/^window.AUTOMETTA_DATA = //' -e 's/;$//' "$controller/dashboard/data.js")"
-[[ "$json_compact" == "$js_compact" ]]
+js_compact="$(sed -e 's/^window.AUTOMETTA_DATA = //' -e 's/;$//' "$controller/dashboard/data.js" | jq -c '.')"
+[[ "$json_compact" == "$js_compact" ]] || { printf 'FAIL data.json and data.js should contain the same dashboard object\n' >&2; exit 1; }
 
 printf 'PASS fleet lights, agent/queue joins, fleet failures command, spend, drain, widths and file fallback\n'

@@ -86,7 +86,8 @@ Do not read anything else unless you need to; keep your context lean.
 ## Contract test
 
 - **Test file:** scripts/budget-cap-smoke.sh
-- **Assertions digest:** a returned worker is never stalled on the worker
+- **Assertions digest:** None (the smoke was never frozen; it carries the opt-out marker)
+- **What the smoke asserts:** a returned worker is never stalled on the worker
   clock; paused time is excluded from stall arithmetic; a genuinely
   overrunning worker still stalls.
 

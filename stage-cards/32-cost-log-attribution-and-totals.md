@@ -111,7 +111,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/cost-log-smoke.sh` (extended)
-- **Assertions digest:** <<fill at dispatch>>
+- **Assertions digest:** None (the smoke was never frozen; it carries the opt-out marker)
 
 ## Out of scope
 

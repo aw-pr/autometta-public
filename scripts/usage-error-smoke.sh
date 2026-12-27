@@ -63,12 +63,12 @@ fi
 
 halt_dispatch_configuration_fault "$tmp_dir" "$stage_id" verifier
 
-[[ "$(yq -r '.stages[0].verifier_attempts' "$tmp_dir/state/state.yaml")" == "0" ]]
-[[ "$(yq -r '.stages[0].status' "$tmp_dir/state/state.yaml")" == "stalled" ]]
-[[ "$(yq -r '.stages[0].stall_marker' "$tmp_dir/state/state.yaml")" == "dispatch_configuration_fault:verifier" ]]
-[[ "$(yq -r '.current_stage' "$tmp_dir/state/state.yaml")" == "null" ]]
-[[ "$(jq -r '.halted' "$tmp_dir/state/budget.json")" == "true" ]]
-[[ "$(jq -r '.halt_reason' "$tmp_dir/state/budget.json")" == "dispatch-configuration-fault" ]]
+[[ "$(yq -r '.stages[0].verifier_attempts' "$tmp_dir/state/state.yaml")" == "0" ]] || { printf 'FAIL verifier configuration fault should refund the reserved attempt\n' >&2; exit 1; }
+[[ "$(yq -r '.stages[0].status' "$tmp_dir/state/state.yaml")" == "stalled" ]] || { printf 'FAIL verifier configuration fault should stall the stage\n' >&2; exit 1; }
+[[ "$(yq -r '.stages[0].stall_marker' "$tmp_dir/state/state.yaml")" == "dispatch_configuration_fault:verifier" ]] || { printf 'FAIL verifier configuration fault should set the verifier stall marker\n' >&2; exit 1; }
+[[ "$(yq -r '.current_stage' "$tmp_dir/state/state.yaml")" == "null" ]] || { printf 'FAIL verifier configuration fault should clear the current stage\n' >&2; exit 1; }
+[[ "$(jq -r '.halted' "$tmp_dir/state/budget.json")" == "true" ]] || { printf 'FAIL verifier configuration fault should halt the budget\n' >&2; exit 1; }
+[[ "$(jq -r '.halt_reason' "$tmp_dir/state/budget.json")" == "dispatch-configuration-fault" ]] || { printf 'FAIL budget halt reason should be dispatch-configuration-fault\n' >&2; exit 1; }
 
 printf 'verifier completed normally but reported FAIL\n' > "$log_path"
 if is_instant_dispatch_configuration_fault \
@@ -80,7 +80,7 @@ fi
 # A genuine failure keeps the attempt reserved at dispatch time. The existing
 # retry path therefore advances towards, and remains bounded by, the cap of 3.
 yq -i '.stages[0].verifier_attempts = 1' "$tmp_dir/state/state.yaml"
-[[ "$(yq -r '.stages[0].verifier_attempts' "$tmp_dir/state/state.yaml")" == "1" ]]
+[[ "$(yq -r '.stages[0].verifier_attempts' "$tmp_dir/state/state.yaml")" == "1" ]] || { printf 'FAIL genuine verifier failure fixture should retain one reserved attempt\n' >&2; exit 1; }
 grep -q 'verifier_attempt_cap=3' "$script_dir/tick.sh"
 
 # Workers have no retry counter, but the same dispatch fault must halt with a
@@ -89,8 +89,8 @@ STAGE_ID="$stage_id" yq -i \
   '.current_stage = strenv(STAGE_ID) | .stages[0].status = "in_progress" | .stages[0].worker_pid = 999999' \
   "$tmp_dir/state/state.yaml"
 halt_dispatch_configuration_fault "$tmp_dir" "$stage_id" worker
-[[ "$(yq -r '.stages[0].stall_marker' "$tmp_dir/state/state.yaml")" == "dispatch_configuration_fault:worker" ]]
-[[ "$(yq -r '.stages[0].verifier_attempts' "$tmp_dir/state/state.yaml")" == "1" ]]
+[[ "$(yq -r '.stages[0].stall_marker' "$tmp_dir/state/state.yaml")" == "dispatch_configuration_fault:worker" ]] || { printf 'FAIL worker configuration fault should set the worker stall marker\n' >&2; exit 1; }
+[[ "$(yq -r '.stages[0].verifier_attempts' "$tmp_dir/state/state.yaml")" == "1" ]] || { printf 'FAIL worker configuration fault should preserve the verifier attempt count of one\n' >&2; exit 1; }
 
 fixture_epoch() {
   python3 - "$1" <<'PY'
@@ -111,33 +111,33 @@ fixture_reset_epoch() {
 past_now="$(fixture_epoch '2026-08-24T12:12:00+01:00')"
 past_reset="$(fixture_reset_epoch \
   "You've hit your session limit · resets 12:10pm (Europe/London)" "$past_now")"
-[[ "$past_reset" == "$past_now" ]]
+[[ "$past_reset" == "$past_now" ]] || { printf 'FAIL reset two minutes past should resolve to the current epoch\n' >&2; exit 1; }
 
 # A reset still ahead keeps today's date and its short wait.
 ahead_now="$(fixture_epoch '2026-08-24T12:08:00+01:00')"
 ahead_expected="$(fixture_epoch '2026-08-24T12:10:00+01:00')"
 ahead_reset="$(fixture_reset_epoch \
   "You've hit your session limit · resets 12:10pm (Europe/London)" "$ahead_now")"
-[[ "$ahead_reset" == "$ahead_expected" ]]
+[[ "$ahead_reset" == "$ahead_expected" ]] || { printf 'FAIL reset two minutes ahead should resolve to the expected epoch today\n' >&2; exit 1; }
 
 # At 00:01, 23:59 is two minutes past on the previous date, not tomorrow.
 midnight_now="$(fixture_epoch '2026-08-25T00:01:00+01:00')"
 midnight_reset="$(fixture_reset_epoch \
   "You've hit your session limit · resets 11:59pm (Europe/London)" "$midnight_now")"
-[[ "$midnight_reset" == "$midnight_now" ]]
+[[ "$midnight_reset" == "$midnight_now" ]] || { printf 'FAIL reset just before midnight should resolve to the current epoch after midnight\n' >&2; exit 1; }
 
 # Replay the incident clock exactly: 11:10:02Z was 12:10:02 BST.
 incident_now="$(fixture_epoch '2026-08-24T12:10:02+01:00')"
 incident_reset="$(fixture_reset_epoch \
   "You've hit your session limit · resets 12:10pm (Europe/London)" "$incident_now")"
-[[ "$incident_reset" == "$incident_now" ]]
+[[ "$incident_reset" == "$incident_now" ]] || { printf 'FAIL incident reset two seconds past should resolve to the current epoch\n' >&2; exit 1; }
 
 # A valid but implausibly old clock retains next-day inference only up to the
 # hard limit of one provider window plus margin.
 capped_now="$(fixture_epoch '2026-08-24T20:00:00+01:00')"
 capped_reset="$(fixture_reset_epoch \
   "You've hit your session limit · resets 1:00pm (Europe/London)" "$capped_now")"
-[[ "$(( capped_reset - capped_now ))" == "$USAGE_LIMIT_MAX_PAUSE_SECONDS" ]]
+[[ "$(( capped_reset - capped_now ))" == "$USAGE_LIMIT_MAX_PAUSE_SECONDS" ]] || { printf 'FAIL implausibly old reset should pause for exactly the hard limit\n' >&2; exit 1; }
 
 # Exercise the caller with a real current-time refusal. An elapsed pause is
 # cleared immediately, so the next tick can dispatch the untouched stage.
@@ -153,7 +153,7 @@ if budget_pause_active "$tmp_dir"; then
   printf 'FAIL: a reset two minutes past left dispatch paused\n' >&2
   exit 1
 fi
-[[ "$(jq -r '.paused_until // empty' "$tmp_dir/state/budget.json")" == "" ]]
+[[ "$(jq -r '.paused_until // empty' "$tmp_dir/state/budget.json")" == "" ]] || { printf 'FAIL elapsed reset should clear paused_until from the budget\n' >&2; exit 1; }
 
 # An invalid clock falls back to the caller's one-hour default. It must still
 # remain below the six-hour hard cap rather than rolling to tomorrow.

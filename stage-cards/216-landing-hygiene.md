@@ -83,7 +83,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/landing-hygiene-contract-smoke.sh`
-- **Assertions digest:** `sha256:65accd84d0c2fa9e105c136176b2bbd831691a4ab9d31ccf86351b0adcd36692`
+- **Assertions digest:** `sha256:af2b3d0111535979bfe56822754a80b0f61a0513be2d5c5166281485edbdc72f`
 - **Oracle proof:** Eight independent temporary subscribers on 9e5166a. Six cases were red and two green (suite exit 1, 89 seconds). Reassessment lands two commits, preservation stages ignored bytecode, the wip message, fact ledger and landing subject each leak a home path, and missing state/logs prevents verifier dispatch. The first-attempt landing and explicit ignored deliverables are the two green controls. The earlier draft reports a six-case green reference on d1a8545. No reference regression results for 216 were retained. That reference did not exercise the final assertions. No new reference was built. Both seats must prove the full frozen contract and regressions on the candidate.
 
 ## Out of scope
@@ -108,3 +108,9 @@ Worker writes `state/envelopes/216-landing-hygiene.json`. Verifier writes `state
 ## Family-specific notes
 
 The Astra worker and Sol verifier use Codex workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`). The frozen test and the regressions use only temporary directories and fixture Git repositories, start no agent (the launcher's `op-fetch` is a stand-in that sleeps until stopped) and need no network or GUI. The test exports its own `HOME`, `AUTOMETTA_HOME` and `PHAT_CONTROLLER_HOME` inside its temporary directory and makes no assumption about `claude -p` or `codex exec` ancestry. It uses `git`, `jq`, `yq` and `python3`, and starts and stops background `sleep` processes, which it cleans up on exit.
+
+## Amendment, 23 December 2026
+
+Card 388 (P-20261211-6c30, approved on 22 December 2026 in the operator's words "Approve non-policy, report after (Recommended)"). This note supersedes the subject in this card's definition of the landing commit: a landing takes its subject from the card's title line, or `worker output accepted` when the card has none, and a `headline` in the verifier report is not read. Three cases took their expected subject from a fixture headline and now take it from the fixture card's title. `reassessed_landing` still proves that a reassessed candidate lands as one commit with the stage's subject, author and role trailers. `first_attempt_landing` still proves the same of a first-attempt PASS. `paths_subject` still proves that an absolute path in the subject is written repo-relative; the path now stands in the card's title. The `card` helper takes that title, and one comment is reworded. Nothing else in the block changes.
+
+Digest before: `sha256:65accd84d0c2fa9e105c136176b2bbd831691a4ab9d31ccf86351b0adcd36692`. Digest after: `sha256:af2b3d0111535979bfe56822754a80b0f61a0513be2d5c5166281485edbdc72f`.

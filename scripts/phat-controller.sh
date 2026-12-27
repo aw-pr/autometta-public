@@ -756,6 +756,7 @@ pc_requeue() {
     pc_journal_outcome "$repo_root" "$decision_id" acted "requeue-stage.sh returned clean"
     log "requeue: ${repo_root} ${stage_id} requeued"
     release_repo_lock "$repo_root"
+    warn_if_fleet_tick_unloaded "$repo_root" "$stage_id"
     return 0
   fi
   pc_journal_outcome "$repo_root" "$decision_id" failed "requeue-stage.sh returned non-zero"
@@ -816,30 +817,90 @@ pc_watch_repair_exit() {
   python3 -B "$script_dir/lib/verifier_exit_wake.py" --registered-repair "$@" >/dev/null 2>&1 || true
 }
 
+# One resolver for dispatch and the operator's route preview.
+pc_card_role_identity() {
+  sed -n "s/^- \\*\\*$2:\\*\\* //p" "$1" | head -1
+}
+
+pc_referee_route() {
+  local card="$1" fixer identity family expected source=card
+  fixer="$(pc_card_role_identity "$card" Fixer)"
+  fixer="${fixer:-$(pc_card_role_identity "$card" Worker)}"
+  identity="$(pc_card_role_identity "$card" Referee)"
+  if [[ "$identity" == none ]]; then
+    printf 'none\tnone\tcard\n'
+    return 0
+  fi
+  [[ -n "$identity" ]] || source=default
+  case "$(agent_family_for_identity "$fixer")" in
+    codex) identity="${identity:-Claude Fable 5.2 <claude-fable-5-2@local>}"; expected=claude ;;
+    claude) identity="${identity:-$AUTOMETTA_ASTRA_IDENTITY}"; expected=codex ;;
+    *)
+      identity="${identity:-unknown}"
+      family="$(agent_family_for_identity "$identity")"
+      printf '%s\t%s\t%s\n' "$identity" "${family:-unknown}" "$source"
+      echo "unknown fixer family" >&2
+      return 3
+      ;;
+  esac
+  family="$(agent_family_for_identity "$identity")"
+  printf '%s\t%s\t%s\n' "$identity" "${family:-unknown}" "$source"
+  [[ "$family" == "$expected" ]] || { echo "referee must be in the other family" >&2; return 3; }
+}
+
+pc_role_routes() {
+  local card="$1" only="${2:-}" role identity family source route worker rc=0
+  [[ -f "$card" && -r "$card" ]] || { echo "role-routes: no readable card" >&2; return 2; }
+  worker="$(pc_card_role_identity "$card" Worker)"
+  for role in worker verifier fixer referee; do
+    source=card
+    case "$role" in
+      worker) identity="$worker" ;;
+      verifier) identity="$(pc_card_role_identity "$card" Verifier)" ;;
+      fixer)
+        identity="$(pc_card_role_identity "$card" Fixer)"
+        if [[ -z "$identity" ]]; then identity="$worker"; source=default; fi
+        ;;
+      referee)
+        route="$(pc_referee_route "$card")" || rc=3
+        printf 'referee\t%s\n' "$route"
+        IFS=$'\t' read -r identity family source <<<"$route"
+        ;;
+    esac
+    if [[ "$role" != referee ]]; then
+      family="$(agent_family_for_identity "$identity")"
+      printf '%s\t%s\t%s\t%s\n' "$role" "$identity" "${family:-unknown}" "$source"
+    fi
+    [[ "$role" != referee || "$identity" != none ]] || continue
+    if [[ "$family" != codex && "$family" != claude ]]; then
+      echo "role-routes: unknown $role family" >&2
+      rc=3
+    elif [[ -n "$only" && "$family" != "$only" ]]; then
+      echo "role-routes: $role uses $family, outside $only" >&2
+      rc=3
+    fi
+  done
+  return "$rc"
+}
+
 pc_referee_dispatch() (
   local repo="$1" stage="$2" trigger="$3" verdict="$4" card="$5" work="$6"
-  local yaml="$repo/state/state.yaml" record prepared candidate round identity fixer family pid started dest
+  local yaml="$repo/state/state.yaml" record prepared candidate round identity family pid started dest route source
+  route="$(pc_referee_route "$card")" || return 3
+  IFS=$'\t' read -r identity family source <<<"$route"
+  [[ "$identity" != none ]] || { echo "Referee: none" >&2; return 3; }
   record="$(python3 -B "$script_dir/lib/referee.py" prepare "$repo" "$stage" "$work" "$card" "$verdict")" || return 3
   prepared="$(jq -ec .stage <<<"$record")" || return 1
   candidate="$(jq -er .referee_candidate <<<"$prepared")"
   round="$(jq -er .referee_round <<<"$prepared")"
   reassessment_tree_matches "$repo" "$stage" "$candidate" || { echo "run tree differs from preserved commit" >&2; return 3; }
   python3 -B "$script_dir/lib/repair_activity.py" check-owner "$repo" "$stage" || return 3
-  fixer="$(sed -n 's/^- \*\*Fixer:\*\* //p' "$card" | head -1)"
-  fixer="${fixer:-$(sed -n 's/^- \*\*Worker:\*\* //p' "$card" | head -1)}"
-  identity="$(sed -n 's/^- \*\*Referee:\*\* //p' "$card" | head -1)"
-  case "$(agent_family_for_identity "$fixer")" in
-    codex) identity="${identity:-Claude Fable 5.2 <claude-fable-5-2@local>}"; family=claude ;;
-    claude) identity="${identity:-$AUTOMETTA_ASTRA_IDENTITY}"; family=codex ;;
-    *) echo "unknown fixer family" >&2; return 3 ;;
-  esac
-  [[ "$(agent_family_for_identity "$identity")" == "$family" ]] || { echo "referee must be in the other family" >&2; return 3; }
   if budget_pause_active "$repo"; then echo "repo budget is paused" >&2; return 3; fi
   # The worker admission gate reads the proposed identity from the stage.
   # This is one new dispatch on the verifier billing route. Both seats in
   # the temporary view represent it so the schedule, pace and reserve gates
   # measure the actual subscription, including role-specific auth overrides.
-  local route worker_mode_var
+  local worker_mode_var
   route="$(REPO_ROOT="$repo" "$script_dir/auth-route.sh" "$family" --role verifier --print-mode)" || return 3
   case "$family" in
     claude) worker_mode_var=AUTOMETTA_CLAUDE_MODE_WORKER ;;
@@ -885,6 +946,14 @@ pc_referee_dispatch() (
     '{status:"dispatched",stage_id:$id,round:$round,pid:$pid,log:("state/logs/" + $id + "-referee.log"),ruling:$ruling}'
 )
 
+# Call inside the controller action's subshell so the override ends with it.
+pc_use_operator_hooks() {
+  local hooks config_index="${GIT_CONFIG_COUNT:-0}"
+  hooks="$(operator_hooks_path "$1")" || return 1
+  export GIT_CONFIG_COUNT=$((config_index + 1))
+  export "GIT_CONFIG_KEY_${config_index}=core.hooksPath" "GIT_CONFIG_VALUE_${config_index}=$hooks"
+}
+
 pc_referee_collect() (
   local repo="$1" stage="$2" row="$3" card="$4" work="$5" yaml="$1/state/state.yaml"
   local round started identity trigger candidate dest ruling log_path epoch wall family tokens dispatch
@@ -902,12 +971,22 @@ pc_referee_collect() (
   wall=$(( $(date +%s) - epoch ))
   family="$(agent_family_for_identity "$identity")"
 
-  local result="" reason="" status=refused plan fixer step hooks config_index diagnostics
+  local result="" reason="" status=refused plan fixer step diagnostics referee_exit=null
   diagnostics="$(mktemp -d)" || return 1
   trap 'rm -rf "$diagnostics"' EXIT
   if [[ ! -e "$repo/$ruling" && ! -L "$repo/$ruling" ]]; then
     status=failed
     reason="referee exited without $ruling"
+    local log_size matched label
+    # Inspect the whole bounded line so truncation cannot shorten an exit code.
+    if [[ -f "$log_path" ]] &&
+       log_size="$(wc -c < "$log_path" 2>/dev/null | tr -d '[:space:]')" &&
+       [[ "$log_size" =~ ^[0-9]+$ ]] && (( log_size > 0 && log_size <= 512 )) &&
+       matched="$(LC_ALL=C dispatch_configuration_fault_line "$log_path" 512)" &&
+       label="$(printf '%s' "$matched" | dispatch_configuration_fault_label)"; then
+      reason="$reason: $label"
+    fi
+    referee_exit="$(jq -nc --argjson round "$round" --arg reason "$reason" '{round:$round,reason:$reason}')" || return 1
   elif ! reassessment_tree_matches "$repo" "$stage" "$candidate"; then
     reason="run worktree differs from the referee's preserved commit"
   else
@@ -915,10 +994,7 @@ pc_referee_collect() (
     [[ -n "$fixer" ]] || fixer="$(sed -n 's/^- \*\*Fixer:\*\* //p' "$card" | head -1)"
     [[ -n "$fixer" ]] || fixer="$(sed -n 's/^- \*\*Worker:\*\* //p' "$card" | head -1)"
     step="$(fixer_step_up_identity "$fixer")"
-    hooks="$(operator_hooks_path "$repo")" || return 1
-    config_index="${GIT_CONFIG_COUNT:-0}"
-    local -x GIT_CONFIG_COUNT=$((config_index + 1))
-    local -x "GIT_CONFIG_KEY_${config_index}=core.hooksPath" "GIT_CONFIG_VALUE_${config_index}=$hooks"
+    pc_use_operator_hooks "$repo" || return 1
     if ! plan="$(pc_reassessment_locked recovery-plan "$repo" "$stage" 2>"$diagnostics/error")"; then
       reason="$(cat "$diagnostics/error")"
     elif ! result="$(python3 -B "$script_dir/lib/referee.py" apply "$repo" "$stage" "$work" "$card" "$step" <<<"$plan" 2>"$diagnostics/error")"; then
@@ -949,13 +1025,38 @@ pc_referee_collect() (
   tokens="$(tail -n 1 "$repo/state/cost-log.jsonl" | jq -er '.total_tokens // 0')" || return 1
   pc_referee_event "$repo" "$stage" referee_ruling "$(jq -c --arg trigger "$trigger" 'del(.proposal,.step_up) + {trigger:$trigger}' <<<"$result")" >&2 || return 1
   state_apply_json "$yaml" '(.stages[]|select(.id == $id)) |= (
-    .referee_pid = null | .referee_tokens = $tokens | if $step != null then .fixer_step_up = $step else . end)' \
-    --arg id "$stage" --argjson tokens "$tokens" --argjson step "$(jq -c '.step_up // null' <<<"$result")" || return 1
+    .referee_pid = null | .referee_tokens = $tokens | if $step != null then .fixer_step_up = $step else . end |
+    if $referee_exit != null then .referee_exit = $referee_exit else del(.referee_exit) end)' \
+    --arg id "$stage" --argjson tokens "$tokens" --argjson step "$(jq -c '.step_up // null' <<<"$result")" \
+    --argjson referee_exit "$referee_exit" || return 1
   jq -c 'del(.proposal,.step_up)' <<<"$result"
   case "$(jq -r '.status + "/" + .next' <<<"$result")" in
     failed/*) return 1 ;;
     */park) return 3 ;;
   esac
+)
+
+pc_approve_amendment_locked() (
+  local repo="$1" stage="$2" round="$3" note="$4" journal card work plan candidate decision
+  journal="$(pc_journal_decision "$repo" approve-amendment "$stage" "$note" "referee round $round" \
+    "record approval and prepare an evidence decision for reassessment")" || return 1
+  trap 'pc_journal_outcome "$repo" "$journal" refused "could not approve referee round $round"' EXIT
+  candidate="$(python3 -B "$script_dir/lib/referee.py" parked-candidate "$repo" "$stage" "$round")" || return 3
+  python3 -B "$script_dir/lib/repair_activity.py" check-owner "$repo" "$stage" || return 3
+  plan="$(pc_reassessment_locked recovery-plan "$repo" "$stage")" || return 3
+  card="$(stage_card_for_id "$repo" "$stage")" || return 3
+  work="$(worktree_path_for_stage "$repo" "$stage")" || return 3
+  if [[ -e "$work" || -L "$work" ]]; then
+    reassessment_tree_matches "$repo" "$stage" "$candidate" || {
+      echo "run worktree differs from the preserved commit" >&2; return 3;
+    }
+  fi
+  pc_use_operator_hooks "$repo" || return 1
+  decision="$(python3 -B "$script_dir/lib/referee.py" approve-amendment "$repo" "$stage" "$card" "$round" \
+    "$note" "$PC_AGENT_IDENTITY" "$(pc_controller_trailers)" <<<"$plan")" || return 3
+  trap - EXIT
+  pc_journal_outcome "$repo" "$journal" acted "approved referee round $round; decision at $decision" || return 1
+  printf '%s\n' "$decision"
 )
 
 pc_referee_locked() (
@@ -1020,7 +1121,9 @@ pc_fix_locked() (
   card="$(stage_card_for_id "$repo" "$stage")" || return 3
   cap="$(verifier_attempt_cap_for_stage "$yaml" "$stage")" || return 3
   envelope="$(worker_envelope_path "$repo" "$stage")" || return 3
-  record="$(python3 "$script_dir/lib/reassessment.py" fixable "$repo" "$stage" "$card" "$envelope" "$cap")" || return 3
+  local mode=manual-fixable
+  [[ "${pc_tick_repair:-false}" != true ]] || mode=fixable
+  record="$(python3 "$script_dir/lib/reassessment.py" "$mode" "$repo" "$stage" "$card" "$envelope" "$cap")" || return 3
   local claim_helper="$script_dir/lib/repair_activity.py"
   python3 "$claim_helper" require-owner "$repo" "$stage" || return 3
   round="$(jq -er .round <<<"$record")"
@@ -1053,7 +1156,7 @@ pc_fix_locked() (
       fi
       if [[ "$moved_envelope" == true ]]; then mv "$repo/$dest/stale-envelope.json" "$repo/$result"; fi
       if [[ "$made_round" == true ]]; then
-        rm -f "$repo/$dest/brief.md"
+        rm -f "$repo/$dest/brief.md" "$repo/$dest/evidence-before.json"
         rmdir "$repo/$dest"
       fi
       if [[ -n "$previous_round" && -d "$previous_round/round" ]]; then
@@ -1081,6 +1184,8 @@ pc_fix_locked() (
     mv "$repo/$result" "$repo/$dest/stale-envelope.json" || return 1
     moved_envelope=true
   fi
+  python3 "$script_dir/lib/reassessment.py" fix-evidence-before "$repo" "$stage" "$envelope" \
+    >"$repo/$dest/evidence-before.json" || return 1
   python3 "$claim_helper" extend-fixer "$repo" "$stage" "$seconds" || return 3
   extended=true
   started_at="$(date -u +%FT%TZ)"
@@ -1098,21 +1203,31 @@ pc_fix_locked() (
   printf '%s\n' "$pid" "$repo/state/logs/$stage-fixer.log" "$repo/$result"
 )
 
-# Read the recovery plan on stdin. Validate the decision against the appended
-# card before committing it. A refusal restores the exact previous card.
+# Read the recovery plan on stdin. Only a tree repair needs a Recovery log.
 pc_record_fixed_round() {
   local scratch="$1" dest="$2" candidate="$3" started="$4" wip_ref="$5"
   shift 5
-  local repo="$1" stage="$2" card="$3" decision="$1/$dest/decision.json"
+  local repo="$1" stage="$2" card="$3" envelope="$4" decision="$1/$dest/decision.json"
   local evidence="$scratch/evidence.md" appendix round
+  if [[ -z "$candidate" ]]; then
+    python3 "$script_dir/lib/reassessment.py" fix-evidence-index "$repo" "$stage" "$envelope" \
+      "$repo/$dest/evidence-before.json" >"$evidence" || return 3
+    [[ -s "$evidence" ]] || { echo "fixer returned fixed with no change"; return 3; }
+    printf '\n' >>"$evidence" || return 1
+  fi
   jq -r '.criteria[] | "## Criterion " + .criterion, "", "Red", .red.command, .red.observed,
     "", "Defect class", .defect_class, "", "Sweep", (.swept[] | .member, .command, .observed),
-    (.sweep_note // empty), "", "Green", .green.command, .green.observed, ""' "$scratch/envelope" >"$evidence" || return 1
+    (.sweep_note // empty), "", "Green", .green.command, .green.observed, ""' "$scratch/envelope" >>"$evidence" || return 1
   jq --arg c "$candidate" --arg e "$dest/evidence.md" --slurpfile fix "$scratch/envelope" '
-    . + {route:"repair", candidate:$c, evidence:$e, fixer_round:$fix[0].round,
-         diagnosis: ([$fix[0].criteria[].defect_class] | unique | join(", ") | gsub("[[:space:]]+"; " "))}' \
+    . + {evidence:$e, diagnosis: ([$fix[0].criteria[].defect_class] | unique | join(", ") | gsub("[[:space:]]+"; " "))}
+    | if $c == "" then . + {route:"evidence", candidate:.episode.preserved}
+      else . + {route:"repair", candidate:$c, fixer_round:$fix[0].round} end' \
     >"$scratch/decision.json" || return 1
   mv -f "$evidence" "$scratch/decision.json" "$repo/$dest/" || return 1
+  if [[ -z "$candidate" ]]; then
+    python3 "$script_dir/lib/reassessment.py" check "$@" "$decision" >/dev/null || return 3
+    return 0
+  fi
   round="$(jq -er .fixer_round "$decision")" || return 1
   appendix="$(jq -r --arg started "$started" --arg ref "$wip_ref" '
     "## Recovery log\n\n- Fixer round \(.fixer_round), dispatched \($started) on base \(.episode.dispatch_base). " +
@@ -1130,14 +1245,17 @@ pc_record_fixed_round() {
 pc_record_fixer_collection() {
   local code="$1" repo="$2" stage="$3" round="$4" started="$5" identity="$6"
   local status="$7" result="$8" candidate="$9" accepted=false payload
+  local reason="${10}" envelope="${11}"
   case "$status" in dispute|blocked|missing) candidate="" ;; esac
   case "$status" in fixed|dispute|blocked) ;; *) status=none ;; esac
   [[ "$code" != 0 ]] || accepted=true
   payload="$(jq -nc --argjson round "$round" --arg fixer "$identity" --arg started "$started" \
-    --arg outcome "$status" --arg result "$result" --arg candidate "$candidate" --argjson accepted "$accepted" '
+    --arg outcome "$status" --arg result "$result" --arg candidate "$candidate" --argjson accepted "$accepted" \
+    --arg reason "$reason" --arg envelope "$envelope" '
     {event:"fixer_round", key:"fixer_round:\($round):\($started)", round:$round, fixer:$fixer,
      started_at:$started, outcome:$outcome, result:$result, accepted:$accepted,
-     candidate:(if $candidate == "" then null else $candidate end)}')" &&
+     candidate:(if $candidate == "" then null else $candidate end),
+     reason:($reason | select(length > 0) // null), envelope:($envelope | select(length > 0) // null)}')" &&
     python3 -B "$script_dir/lib/attempt_ledger.py" append "$repo" "$stage" "$payload"
 }
 
@@ -1171,14 +1289,27 @@ pc_fix_collect_locked() (
   trap 'rm -rf "$scratch"' EXIT
 
   local start_epoch status result journal log_path wall tokens
+  local fix_envelope="$repo/state/fixers/$stage.json" claimed="" reason="" rejected=""
   start_epoch="$(stage_started_epoch "$started")" || return 3
   if [[ "$timed_out" == true ]]; then
     printf '%s\n' '{"status":"missing","reason":"fixer wall-clock expired"}' >"$scratch/envelope" || return 1
   else
-    python3 "$helper" fix-envelope "$repo/state/fixers/$stage.json" "$round" "$start_epoch" \
+    python3 "$helper" fix-envelope "$fix_envelope" "$round" "$start_epoch" \
       <<<"$plan" >"$scratch/envelope" || return 1
   fi
   status="$(jq -er .status "$scratch/envelope")" || return 1
+  if [[ -f "$fix_envelope" ]]; then
+    claimed="$(jq -rs 'if length == 1 then .[0] | objects | .status | select(IN("fixed","dispute","blocked")) else empty end' \
+      "$fix_envelope" 2>/dev/null || true)"
+  fi
+  if [[ "$status" == refused || "$status" == missing ]]; then
+    reason="$(jq -r .reason "$scratch/envelope")" || return 1
+    if [[ -f "$fix_envelope" && ! -L "$fix_envelope" ]]; then
+      cp "$fix_envelope" "$scratch/rejected-envelope.json" &&
+        mv -f "$scratch/rejected-envelope.json" "$repo/$dest/rejected-envelope.json" || return 1
+      rejected="$dest/rejected-envelope.json"
+    fi
+  fi
   case "$status" in
     fixed) result=pass ;;
     dispute) result=partial ;;
@@ -1196,7 +1327,7 @@ pc_fix_collect_locked() (
   budget_account_tokens_from_dispatch "$repo" "$log_path" fixer "$work" "$start_epoch" "$family" || return 1
   costlog_append "$repo" "$stage" fixer "$identity" "$log_path" "$wall" "$result" "$work" "$start_epoch" || return 1
   local candidate="" collection_code=""
-  trap 'rc=$?; pc_record_fixer_collection "${collection_code:-$rc}" "$repo" "$stage" "$round" "$started" "$identity" "$status" "$result" "$candidate" ||
+  trap 'rc=$?; pc_record_fixer_collection "${collection_code:-$rc}" "$repo" "$stage" "$round" "$started" "$identity" "$status" "$result" "$candidate" "$reason" "$rejected" ||
     log "attempt ledger: could not record fixer round $round for $stage" || true
     rm -rf "$scratch"; exit "$rc"' EXIT
   tokens="$(tail -n 1 "$repo/state/cost-log.jsonl" | jq -r '.total_tokens // 0')" || return 1
@@ -1227,46 +1358,59 @@ pc_fix_collect_locked() (
     esac
     case "$status" in
       fixed)
-        note="fixer returned fixed with no change"
-        if [[ -n "$candidate" ]]; then
-          local wip_ref
-          wip_ref="$(jq -r .wip_branch <<<"$row")"
-          if note="$(pc_record_fixed_round "$scratch" "$dest" "$candidate" "$started" "$wip_ref" \
-              "${inputs[@]}" <<<"$plan" 2>&1)"; then
-            reference=""
-            outcome=acted
-            collected=fixed
-            code=0
-            printf -v note 'autometta phat-controller reassess %q %q %q' "$repo" "$stage" "$repo/$dest/decision.json"
-          fi
+        local wip_ref
+        wip_ref="$(jq -r .wip_branch <<<"$row")"
+        if note="$(pc_record_fixed_round "$scratch" "$dest" "$candidate" "$started" "$wip_ref" \
+            "${inputs[@]}" <<<"$plan" 2>&1)"; then
+          candidate="${candidate:-$preserved}"
+          reference=""
+          outcome=acted
+          collected=fixed
+          code=0
+          printf -v note 'autometta phat-controller reassess %q %q %q' "$repo" "$stage" "$repo/$dest/decision.json"
         fi ;;
-      refused) note="$(jq -r .reason "$scratch/envelope")" ;;
+      refused) note="$reason" ;;
       dispute|blocked)
         outcome=held; reference=held; collected="$status"
         note="$(jq -r '.blocked_reason // (.disputes[] | "Criterion " + .criterion + ": " + .claim + " (" + .evidence + ")")' "$scratch/envelope")" ;;
       missing) reference=held ;;
     esac
     if [[ -n "$reference" && -n "$candidate" ]]; then
-      git -C "$repo" update-ref "refs/autometta/fixes/$stage/$reference-$round" "$candidate" "" || return 1
+      local pin="refs/autometta/fixes/$stage/$reference-$round"
+      git -C "$repo" update-ref "$pin" "$candidate" "" || return 1
       git -C "$work" reset --hard "$preserved" >/dev/null || return 1
+      if [[ "$outcome" == held && "${pc_tick_repair:-false}" != true ]]; then
+        note+=$'\n'"Partial work preserved at $pin"
+      fi
     fi
   fi
   if [[ "$status" == missing ]]; then
     outcome=failed; code=1; collected=none
-    note="no valid fixer envelope ($(jq -r .reason "$scratch/envelope")); inspect $log_path"
+    note="no valid fixer envelope ($reason); inspect $log_path"
+  elif [[ "$status" == refused ]]; then
+    note="$reason"
+  elif [[ "$collected" == refused ]]; then
+    reason="$(printf '%s' "$note" | redact_stage_paths "$repo" "$stage" |
+      jq -Rrs 'gsub("\\s+"; " ") | gsub("^ | $"; "") | .[:240]')" || return 1
+    reason="${reason:-fixer candidate was refused}"
+    note="$reason"
   fi
   if [[ "${pc_tick_repair:-false}" == true ]]; then
     [[ "$timed_out" != true ]] || collected=none
     state_apply_json "$yaml" '(.stages[] | select(.id == $id)) |= (
       .fixer_pid = null
       | .fix_loop.collection = {outcome:$outcome, candidate:($candidate | select(length > 0) // null),
-          timed_out:(.fix_loop.fixer_timed_out // false)}
+          timed_out:(.fix_loop.fixer_timed_out // false), reason:($reason | select(length > 0) // null),
+          envelope:($envelope | select(length > 0) // null)}
       | del(.fix_loop.fixer_timed_out))' \
-      --arg id "$stage" --arg outcome "$collected" --arg candidate "$candidate" || return 1
+      --arg id "$stage" --arg outcome "$collected" --arg candidate "$candidate" \
+      --arg reason "$reason" --arg envelope "$rejected" || return 1
     collection_code="$code"
+    python3 "$script_dir/lib/lifecycle_events.py" fixer-collected "$repo" "$stage" "$round" "$started" "$claimed" "$collected" "$reason" "$repo/$dest" || true
     return 0
   fi
   state_apply_json "$yaml" '(.stages[] | select(.id == $id)).fixer_pid = null' --arg id "$stage" || return 1
+  python3 "$script_dir/lib/lifecycle_events.py" fixer-collected "$repo" "$stage" "$round" "$started" "$claimed" "$collected" "$reason" "$repo/$dest" || true
   pc_journal_outcome "$repo" "$journal" "$outcome" "$note" || return 1
   printf '%s\n' "$note"
   return "$code"
@@ -1291,8 +1435,38 @@ pc_reassessment() (
   return "$rc"
 )
 
+pc_reassessment_gate() (
+  local work="$1" card="$2" decision="$3" base
+  base="$(jq -er '.episode.dispatch_base' "$decision")" || return 3
+  cd "$work" || return 3
+  "$script_dir/check-contract-test-gate.sh" --verify-card "$card" --base "$base" >&2
+)
+
+pc_waiting_tree_check() (
+  local repo="$1" stage="$2" card="$3" decision="$4" original="$5" candidate="$6"
+  local work branch tip scratch
+  work="$(worktree_path_for_stage "$repo" "$stage")"
+  branch="$(run_branch_for_stage "$stage")"
+  if [[ -e "$work" || -L "$work" ]]; then
+    if reassessment_tree_matches "$repo" "$stage" "$candidate"; then
+      pc_reassessment_gate "$work" "$card" "$decision"
+      return
+    fi
+    reassessment_tree_matches "$repo" "$stage" "$original" || { log "run worktree has diverged"; return 3; }
+  elif git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+    tip="$(git -C "$repo" rev-parse "refs/heads/$branch")" || return 3
+    [[ "$tip" == "$candidate" || "$tip" == "$original" ]] || { log "run branch has diverged"; return 3; }
+  fi
+  # Check the candidate without restoring or advancing a waiting stage's checkout.
+  scratch="$(mktemp -d)" || return 3
+  trap 'rm -rf "$scratch"' EXIT
+  git clone --quiet --shared --no-checkout "$repo" "$scratch" &&
+    git -C "$scratch" checkout --quiet --detach "$candidate" &&
+    pc_reassessment_gate "$scratch" "$card" "$decision"
+)
+
 pc_reassessment_locked() (
-  local mode="$1" repo="$2" stage="$3" decision="${4:-}"
+  local mode="$1" repo="$2" stage="$3" decision="${4:-}" option="${5:-}"
   local yaml="$repo/state/state.yaml" work card envelope cap record candidate original head branch report journal
   validate_stage_id "$stage" || { log "invalid stage id"; return 2; }
   if [[ "$mode" == reassess ]]; then
@@ -1308,20 +1482,40 @@ pc_reassessment_locked() (
     python3 "$helper" plan "${inputs[@]}"
     return
   fi
-  python3 "$script_dir/lib/repair_activity.py" check-owner "$repo" "$stage" || return 3
-  local snapshot
+  local activity="$script_dir/lib/repair_activity.py" check=check snapshot
+  local pending="$repo/state/pending-reassessment.json"
   snapshot="$(mktemp)" || return 1
   trap 'rm -f "$snapshot"' EXIT
-  cp "$decision" "$snapshot" || return 1
+  if [[ "$option" == pending ]]; then
+    python3 "$activity" read-pending "$repo" "$stage" "$card" "$envelope" "$pending" >"$snapshot" || return 3
+  else
+    if [[ "$option" != --when-idle ]]; then
+      python3 "$activity" check-owner "$repo" "$stage" || return 3
+    fi
+    if ! cp "$decision" "$snapshot"; then
+      [[ "$option" == --when-idle ]] && return 3
+      return 1
+    fi
+    if [[ "$option" == --when-idle ]]; then
+      check=when-idle
+      python3 "$activity" check-wait "$repo" "$stage" "$card" "$envelope" "$snapshot" || return 3
+    fi
+  fi
   decision="$snapshot"
-  record="$(python3 "$helper" check "${inputs[@]}" "$decision")" || return 3
+  record="$(python3 "$helper" "$check" "${inputs[@]}" "$decision")" || return 3
+  candidate="$(jq -er '.candidate' <<<"$record")"
+  original="$(jq -er '.episode.preserved' "$decision")"
+  if [[ "$check" == when-idle ]] && jq -e '.waiting' <<<"$record" >/dev/null; then
+    pc_waiting_tree_check "$repo" "$stage" "$card" "$decision" "$original" "$candidate" || return 3
+    python3 "$activity" wait "$repo" "$stage" "$card" "$envelope" "$decision" || return 3
+    log "reassessment for $stage waiting until the repo is idle"
+    return 0
+  fi
   if budget_pause_active "$repo" || ! budget_check_caps "$repo"; then
     log "reassessment held by repo budget or pause"
     [[ "${pc_tick_repair:-false}" != true ]] || return 75
     return 3
   fi
-  candidate="$(jq -er '.candidate' <<<"$record")"
-  original="$(jq -er '.episode.preserved' "$decision")"
   work="$(worktree_path_for_stage "$repo" "$stage")"
   branch="$(run_branch_for_stage "$stage")"
   journal="$(pc_journal_decision "$repo" reassess "$stage" "$(jq -r '.diagnosis' "$decision")" \
@@ -1342,7 +1536,10 @@ pc_reassessment_locked() (
     git -C "$work" merge --ff-only "$candidate" >/dev/null || return 3
   fi
   reassessment_tree_matches "$repo" "$stage" "$candidate" || return 3
-  (cd "$work" && "$script_dir/check-contract-test-gate.sh" --verify-card "$card" --base "$(jq -er '.episode.dispatch_base' "$decision")") >&2 || return 3
+  pc_reassessment_gate "$work" "$card" "$decision" || return 3
+  if [[ "$option" == pending ]]; then
+    python3 "$activity" read-pending "$repo" "$stage" "$card" "$envelope" "$pending" >/dev/null || return 3
+  fi
   record="$(python3 "$helper" archive "${inputs[@]}" "$decision")" || return 3
   local archive pin
   archive="$(jq -r '.archive' <<<"$record")"
@@ -1369,6 +1566,9 @@ pc_reassessment_locked() (
   python3 -B "$script_dir/lib/attempt_ledger.py" reassessed "$repo" "$stage" "$decision" "${AUTOMETTA_ACTOR:-unknown}" ||
     log "attempt ledger: could not record reassessment for $stage" || true
   rm -f "$repo/state/repair-claims/$stage.json" || log "reassessment armed; obsolete claim file could not be removed"
+  if [[ -f "$pending" ]] && jq -e --arg id "$stage" '.stage == $id' "$pending" >/dev/null; then
+    rm -f "$pending" || log "reassessment armed; obsolete request could not be removed"
+  fi
   pc_journal_outcome "$repo" "$journal" acted "queued verifier reassessment at $candidate; $archive"
   log "reassessment armed at $candidate; the next eligible tick dispatches the verifier"
   return 0
@@ -2049,6 +2249,245 @@ pc_merge_awaiting() {
   return "$worst_rc"
 }
 
+# --- Verb: accept ------------------------------------------------------------
+
+pc_accept_criteria() {
+  local report="$1" stage="$2" waiver="$3" card="$4" declared='[]'
+  if jq -e 'any(.criteria[]?; .verdict == "OPERATOR")' "$report" >/dev/null 2>&1; then
+    declared="$(python3 -B "$script_dir/lib/reassessment.py" operator-criteria "$card")" || return 1
+  fi
+  jq -ce --arg stage "$stage" --arg waive "$waiver" --argjson declared "$declared" '
+    def declared_operator: .verdict == "OPERATOR" and (.id as $id | any($declared[]; . == $id or tonumber == $id));
+    select(.stage_id == $stage and .overall == "FAIL" and (.criteria | type) == "array")
+    | select(all(.criteria[]; (.id | type | IN("string", "number"))
+        and (.id | tostring | test("\\S")) and (.verdict | IN("PASS", "FAIL", "NOT JUDGED", "OPERATOR"))))
+    | ([.criteria[] | select(.verdict != "PASS" and (declared_operator | not)) | .id | tostring] | unique) as $open
+    | ($waive | split(",") | map(gsub("^\\s+|\\s+$"; ""))) as $named
+    | select(($open | length) > 0 and ($open | sort) == ($named | sort))
+    | $named' "$report"
+}
+
+pc_accept_card_entry() {
+  python3 - "$@" <<'PY'
+import pathlib, re, sys
+
+card, accepted_at, criteria, candidate, note = sys.argv[1:]
+path = pathlib.Path(card)
+before = path.read_bytes()
+newline = b"\r\n" if b"\r\n" in before else b"\n"
+entry = f"- {accepted_at}: operator waived criteria {criteria} and accepted candidate `{candidate}`. Note: {note}"
+entry = (newline + b"  ").join(line.encode() for line in entry.splitlines())
+logs = list(re.finditer(rb"^## Recovery log[ \t]*\r?$", before, re.M))
+if not logs:
+    after = before + newline + b"## Recovery log" + newline + newline + entry + newline
+else:
+    following = re.search(rb"^#{1,2}[ \t]+", before[logs[-1].end():], re.M)
+    end = logs[-1].end() + following.start() if following else len(before)
+    after = before[:end] + newline + entry + newline + newline + before[end:]
+path.write_bytes(after)
+PY
+}
+
+pc_accept() (
+  local repo="$1" stage="$2" waiver="$3" note="$4"
+  local yaml="$repo/state/state.yaml" journal reason="acceptance refused" landed=false
+  local scratch="" merge_started=false tip="" orig_head="" merge=""
+  if ! acquire_repo_lock "$repo"; then
+    echo "accept: repo locked; retry after the tick" >&2
+    return 3
+  fi
+  if ! journal="$(pc_journal_decision "$repo" accept "$stage" "$note" "waived criteria: $waiver" \
+      "merge the preserved FAIL candidate under operator waiver")"; then
+    release_repo_lock "$repo"
+    return 3
+  fi
+  finish_accept() {
+    local rc=$?
+    if [[ "$landed" == true ]]; then
+      pc_journal_outcome "$repo" "$journal" acted "$reason" || rc=1
+    else
+      if [[ "$merge_started" == true ]]; then
+        if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null; then
+          git -C "$repo" merge --abort >&2 || rc=1
+        elif [[ "$(git -C "$repo" rev-parse HEAD)" != "$tip" ]]; then
+          git -C "$repo" reset --merge "$tip" >&2 || rc=1
+        fi
+        if [[ -n "$orig_head" ]]; then
+          git -C "$repo" update-ref ORIG_HEAD "$orig_head" || rc=1
+        else
+          git -C "$repo" update-ref -d ORIG_HEAD || rc=1
+        fi
+        if ! cmp -s "$scratch/state.yaml" "$yaml"; then
+          cp -p "$scratch/state.yaml" "$yaml" || rc=1
+        fi
+        if [[ -f "$scratch/state.yaml.bak" ]]; then
+          if ! cmp -s "$scratch/state.yaml.bak" "$yaml.bak"; then
+            cp -p "$scratch/state.yaml.bak" "$yaml.bak" || rc=1
+          fi
+        else
+          rm -f "$yaml.bak" || rc=1
+        fi
+      fi
+      echo "accept: $reason" >&2
+      pc_journal_outcome "$repo" "$journal" refused "$reason" || rc=1
+    fi
+    [[ -z "$scratch" ]] || rm -rf "$scratch"
+    release_repo_lock "$repo" || rc=1
+    if [[ "$landed" == true ]]; then
+      request_fleet_tick "$repo" || rc=1
+    fi
+    exit "$rc"
+  }
+  trap finish_accept EXIT
+
+  local row pid report_rel report digest ids candidate base branch work card rel hold order_branch
+  row="$(fix_loop_row "$yaml" "$stage")" || { reason="stage absent from state"; return 3; }
+  if [[ "$(jq -r .status <<<"$row")" != verifier_failed ]]; then
+    reason="stage must be verifier_failed"; return 3
+  fi
+  if jq -e '.fix_loop.state == "open"' <<<"$row" >/dev/null; then
+    reason="fix loop is open"; return 3
+  fi
+  while IFS= read -r pid; do
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+      reason="stage has a live role (pid $pid)"; return 3
+    fi
+  done < <(jq -r '.worker_pid, .verifier_pid, .fixer_pid, .referee_pid' <<<"$row")
+  python3 -B "$script_dir/lib/repair_activity.py" check-owner "$repo" "$stage" || {
+    reason="repair claim belongs to another chat"; return 3;
+  }
+  stacked_refuse_snapshot "$yaml" "$stage" accept || { reason="stage is on a stacked snapshot"; return 3; }
+
+  report_rel="$(jq -r '.verifier_artefact // ("state/verifiers/" + .id + ".json")' <<<"$row")"
+  report="$repo/$report_rel"
+  [[ -f "$report" ]] || { reason="no FAIL report"; return 3; }
+  if jq -e '.verifier_completed_receipt != null' <<<"$row" >/dev/null; then
+    digest="$(shasum -a 256 <"$report" | awk '{print $1}')" || { reason="cannot read FAIL report"; return 3; }
+    if ! jq -e --arg report "$report_rel" --arg digest "$digest" --arg reported "$(jq -r '.ran_at // empty' "$report")" '
+      .verifier_completed_receipt as $receipt
+      | $receipt.artefact == $report and $receipt.sha256 == $digest
+        and $receipt.dispatch == ((.verifier_attempts // 0 | tostring) + ":" + (.verifier_started_at // ""))
+        and ($receipt.reported_at // "") == $reported' <<<"$row" >/dev/null; then
+      reason="FAIL report does not match the completion receipt"; return 3
+    fi
+  fi
+  card="$(stage_card_for_id "$repo" "$stage")"
+  [[ -f "$card" && ! -L "$card" && "$card" == "$repo/"* ]] || { reason="no tracked stage card"; return 3; }
+  rel="${card#"$repo"/}"
+  git -C "$repo" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 || { reason="no tracked stage card"; return 3; }
+  ids="$(pc_accept_criteria "$report" "$stage" "$waiver" "$card")" || {
+    reason="waived ids must match exactly the FAIL and NOT JUDGED criteria in the bound FAIL report"; return 3;
+  }
+  waiver="$(jq -r 'join(",")' <<<"$ids")"
+
+  candidate="$(jq -r '.wip_commit // empty' <<<"$row")"
+  if [[ ! "$candidate" =~ ^[0-9a-f]{7,40}$ ]] ||
+     ! candidate="$(git -C "$repo" rev-parse -q --verify "$candidate^{commit}")"; then
+    reason="no preserved commit"; return 3
+  fi
+  base="$(jq -r '.base_branch // empty' <<<"$row")"
+  if [[ -z "$base" || "$(git -C "$repo" symbolic-ref -q --short HEAD)" != "$base" ]] ||
+     ! tip="$(git -C "$repo" rev-parse --verify "refs/heads/$base")"; then
+    reason="checkout is not on the stage's base branch"; return 3
+  fi
+  local dirty
+  if ! dirty="$(git -C "$repo" status --porcelain --untracked-files=all -- . ':(exclude)state')" || [[ -n "$dirty" ]]; then
+    reason="base checkout is dirty"; return 3
+  fi
+  if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    reason="base checkout already has a merge in progress"; return 3
+  fi
+  if git -C "$repo" merge-base --is-ancestor "$candidate" "$tip"; then
+    reason="preserved commit is already in the base"; return 3
+  fi
+
+  branch="$(run_branch_for_stage "$stage")"
+  work="$(worktree_path_for_stage "$repo" "$stage")"
+  if [[ -e "$work" || -L "$work" ]]; then
+    reassessment_tree_matches "$repo" "$stage" "$candidate" || {
+      reason="run worktree differs from the preserved commit or is dirty"; return 3;
+    }
+  fi
+  local branch_tip
+  branch_tip="$(git -C "$repo" rev-parse -q --verify "refs/heads/$branch" || true)"
+  order_branch="$branch"
+  if [[ "$branch_tip" != "$candidate" ]]; then
+    order_branch="$(jq -r '.wip_branch // empty' <<<"$row")"
+    if [[ "$(git -C "$repo" rev-parse -q --verify "refs/heads/$order_branch" || true)" != "$candidate" ]]; then
+      order_branch="$(git -C "$repo" for-each-ref --points-at "$candidate" --count=1 \
+        --format='%(refname:short)' "refs/heads/wip/$stage-attempt-*")"
+    fi
+  fi
+  hold="$(pipeline_tail_landing_hold_reason "$repo" "$yaml" "$stage" "$base" "$order_branch" || true)"
+  [[ -z "$hold" ]] || { reason="$hold"; return 3; }
+
+  local merge_tree record accepted_at
+  if ! merge_tree="$(git -C "$repo" merge-tree --write-tree "$tip" "$candidate" 2>/dev/null)"; then
+    reason="merge conflict or unreadable merge tree"; return 3
+  fi
+  # Keep the primary card as written by the operator. Only the recovery entry
+  # may differ from its pre-merge bytes.
+  if [[ "$(git -C "$repo" rev-parse "$merge_tree:$rel" 2>/dev/null)" != "$(git -C "$repo" rev-parse "$tip:$rel")" ]]; then
+    reason="candidate would change the primary card"; return 3
+  fi
+  accepted_at="$(date -u +%FT%TZ)"
+  record="$(integration_record merged "$base" "$branch" "$candidate" "" | jq -c \
+    --argjson ids "$ids" --arg note "$note" --arg at "$accepted_at" \
+    '.operator_accepted = {waived_criteria:$ids,note:$note,accepted_at:$at}')" || { reason="cannot construct integration record"; return 3; }
+
+  scratch="$(mktemp -d)" || { reason="cannot snapshot state"; return 3; }
+  cp -p "$yaml" "$scratch/state.yaml" || { reason="cannot snapshot state"; return 3; }
+  if [[ -f "$yaml.bak" ]]; then
+    cp -p "$yaml.bak" "$scratch/state.yaml.bak" || { reason="cannot snapshot state backup"; return 3; }
+  fi
+  orig_head="$(git -C "$repo" rev-parse -q --verify ORIG_HEAD || true)"
+  pc_use_operator_hooks "$repo" || { reason="cannot resolve operator hooks"; return 3; }
+  merge_started=true
+  if ! git -C "$repo" merge --no-ff --no-commit --no-overwrite-ignore "$candidate" >&2; then
+    reason="could not stage the conflict-free merge"; return 3
+  fi
+  if ! pc_accept_card_entry "$card" "$accepted_at" "$waiver" "$candidate" "$note" ||
+     ! git -C "$repo" add -- "$rel" ||
+     ! git -C "$repo" commit --author="$PC_AGENT_IDENTITY" -m "$stage: operator accepts failed candidate" \
+       -m "$(pc_controller_trailers)"$'\n'"Autometta-Operator-Waived: $waiver" >&2; then
+    reason="could not commit the operator acceptance"; return 3
+  fi
+  merge="$(git -C "$repo" rev-parse HEAD)" || { reason="cannot resolve accepted merge"; return 3; }
+  if [[ "$(git -C "$repo" show -s --format=%P "$merge")" != "$tip $candidate" ]] ||
+     [[ "$(git -C "$repo" diff --name-only "$merge_tree" "$merge")" != "$rel" ]]; then
+    reason="committed merge differs from the candidate and recovery entry"; return 3
+  fi
+  if ! state_apply_json "$yaml" '
+    (.stages[] | select(.id == $id)) |= (.status = "completed" | .completed_at = $at
+      | .commit = $merge | .integration = $record)
+      | if .current_stage == $id then .current_stage = null else . end' \
+      --arg id "$stage" --arg at "$accepted_at" --arg merge "$merge" --argjson record "$record"; then
+    reason="could not persist operator acceptance"; return 3
+  fi
+  landed=true
+
+  # A surviving branch may contain unpreserved work even when the expected
+  # run worktree is absent. Leave it as an explicit cleanup failure.
+  if [[ -z "$branch_tip" ]] || git -C "$repo" merge-base --is-ancestor "$branch_tip" "$merge"; then
+    teardown_run_worktree "$repo" "$stage"
+  fi
+  local claim="$repo/state/repair-claims/$stage.json" leftover rc=0
+  rm -f "$claim" 2>/dev/null || true
+  reason="accepted $candidate as $merge"
+  for leftover in "$work" "$branch" "$claim"; do
+    if [[ "$leftover" == "$branch" ]]; then
+      git -C "$repo" show-ref --verify --quiet "refs/heads/$branch" || continue
+    elif [[ ! -e "$leftover" && ! -L "$leftover" ]]; then
+      continue
+    fi
+    echo "accept: could not remove $leftover" >&2
+    reason="$reason; could not remove $leftover"
+    rc=1
+  done
+  printf '%s\n' "$merge"
+  return "$rc"
+)
+
 # --- Verb: queue-card --------------------------------------------------------
 
 pc_queue_card() {
@@ -2076,6 +2515,7 @@ pc_queue_card() {
   release_repo_lock "$repo_root"
   if (( add_rc == 0 )); then
     request_fleet_tick "$repo_root"
+    warn_if_fleet_tick_unloaded "$repo_root" "$stage_id"
     pc_journal_outcome "$repo_root" "$decision_id" acted "queued ${stage_id}"
     log "queue-card: ${repo_root} queued ${stage_id}"
     return 0
@@ -2088,6 +2528,157 @@ pc_queue_card() {
   pc_journal_outcome "$repo_root" "$decision_id" failed "add-stage.sh returned non-zero"
   log "queue-card: ${repo_root} add-stage.sh failed for ${stage_id}"
   return 1
+}
+
+# --- Verb: repoint -----------------------------------------------------------
+
+# Return the new prerequisites and digest only if the committed card differs
+# from its queued version solely in the value of its Depends on line. Compare
+# blobs as bytes so even changes to whitespace elsewhere are refused.
+pc_repoint_card() {
+  python3 -I - "$@" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+repo, card, queued_digest = sys.argv[1:]
+
+
+def refuse(reason):
+    print(f"repoint: {reason}", file=sys.stderr)
+    sys.exit(3)
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", repo, "--literal-pathspecs", *args],
+                          capture_output=True)
+
+
+def digest(blob):
+    return hashlib.sha256(blob).hexdigest()
+
+
+try:
+    relative = Path(card).absolute().relative_to(repo).as_posix()
+    current = Path(card).read_bytes()
+except (OSError, ValueError):
+    refuse("card is not committed")
+
+head = git("show", f"HEAD:{relative}")
+if (head.returncode or head.stdout != current
+        or git("diff", "--cached", "--quiet", "HEAD", "--", relative).returncode):
+    refuse("card is not committed")
+
+current_digest = digest(current)
+queued = current if current_digest == queued_digest else None
+if queued is None:
+    history = git("log", "--full-history", "--format=%H", "HEAD", "--", relative)
+    if history.returncode == 0:
+        for commit in history.stdout.decode("ascii").splitlines():
+            blob = git("show", f"{commit}:{relative}")
+            if blob.returncode == 0 and digest(blob.stdout) == queued_digest:
+                queued = blob.stdout
+                break
+if queued is None:
+    refuse("queued card digest is not in its history")
+
+prefix = b"- **Depends on:** "
+
+
+def dependency_line(blob):
+    lines = list(re.finditer(rb"^- \*\*Depends on:[^\r\n]*", blob, re.M))
+    if len(lines) != 1 or not lines[0].group().startswith(prefix):
+        refuse("expected exactly one Depends on line")
+    line = lines[0]
+    value_start = line.start() + len(prefix)
+    return blob[value_start:line.end()], blob[:value_start] + blob[line.end():]
+
+
+value, current_rest = dependency_line(current)
+_, queued_rest = dependency_line(queued)
+if current_rest != queued_rest:
+    refuse("card differs from the queued version")
+
+depends = [entry.strip(b" \t") for entry in value.split(b",")]
+if any(not re.fullmatch(rb"[0-9]{2,}[a-z]*-[a-z0-9-]+", entry) for entry in depends):
+    refuse("invalid Depends on line")
+
+print(json.dumps({"depends_on": [entry.decode("ascii") for entry in depends],
+                  "sha256": current_digest}))
+PY
+}
+
+pc_repoint_locked() {
+  local repo="$1" stage="$2" yaml="$1/state/state.yaml"
+  local state row card queued_digest base metadata depends digest prospective report change decision_id
+  export GIT_OPTIONAL_LOCKS=0
+
+  if ! budget_readable "$repo" || ! budget_hold_in_force "$repo"; then
+    echo "repoint: $repo is not held" >&2
+    return 3
+  fi
+  state="$(state_json "$yaml")" || return 3
+  if ! row="$(jq -ec --arg id "$stage" '[.stages[] | select(.id == $id)][0]' <<<"$state")"; then
+    echo "repoint: $stage is not in the queue" >&2
+    return 3
+  fi
+  if ! jq -e '.status == "pending" and .started_at == null and .worker_pid == null' <<<"$row" >/dev/null; then
+    echo "repoint: $stage is not waiting in the queue" >&2
+    return 3
+  fi
+  if ! jq -e '(.depends_on // []) | length > 0' <<<"$row" >/dev/null; then
+    echo "repoint: $stage was queued without Depends on" >&2
+    return 3
+  fi
+  card="$(stage_card_for_id "$repo" "$stage")"
+  if [[ -z "$card" ]]; then
+    echo "repoint: card is not committed" >&2
+    return 3
+  fi
+  queued_digest="$(jq -r '.queued_card_sha256 // empty' <<<"$row")"
+  if [[ -z "$queued_digest" ]]; then
+    echo "repoint: $stage has no queued card digest" >&2
+    return 3
+  fi
+  metadata="$(pc_repoint_card "$repo" "$card" "$queued_digest")" || return 3
+  depends="$(jq -c '.depends_on' <<<"$metadata")"
+  digest="$(jq -r '.sha256' <<<"$metadata")"
+  if ! base="$(git -C "$repo" symbolic-ref --quiet --short HEAD)"; then
+    echo "repoint: cannot resolve the base branch" >&2
+    return 3
+  fi
+
+  local update='(.stages[] | select(.id == $id)) |= (.depends_on = $depends | .queued_card_sha256 = $digest)'
+  prospective="$(mktemp)" || return 1
+  if ! jq --arg id "$stage" --argjson depends "$depends" --arg digest "$digest" "$update" <<<"$state" >"$prospective"; then
+    rm -f "$prospective"
+    echo "repoint: cannot build prospective dependency graph" >&2
+    return 3
+  fi
+  if ! report="$(dependency_graph_report "$repo" "$prospective" "$base")"; then
+    rm -f "$prospective"
+    echo "repoint: prospective dependency graph is invalid" >&2
+    if [[ -n "$report" ]]; then jq -r '.errors[]' <<<"$report" >&2; fi
+    return 3
+  fi
+  rm -f "$prospective"
+
+  if jq -e --argjson depends "$depends" --arg digest "$digest" \
+      '.depends_on == $depends and .queued_card_sha256 == $digest' <<<"$row" >/dev/null; then
+    return 0
+  fi
+  change="$(jq -r --argjson depends "$depends" '(.depends_on | join(", ")) + " -> " + ($depends | join(", "))' <<<"$row")"
+  decision_id="$(pc_journal_decision "$repo" repoint "$stage" \
+    "the committed card changes its prerequisites" "$change" "update queued prerequisites and card digest")" || return 1
+  if ! state_apply_json "$yaml" "$update" --arg id "$stage" --argjson depends "$depends" --arg digest "$digest"; then
+    pc_journal_outcome "$repo" "$decision_id" failed "could not write the updated queue"
+    return 1
+  fi
+  pc_journal_outcome "$repo" "$decision_id" acted "$change"
+  printf 'repointed: %s: %s\n' "$stage" "$change"
 }
 
 # --- CLI ---------------------------------------------------------------------
@@ -2117,9 +2708,16 @@ exactly what it is asked for.
   recovery-plan <repo> <stage-id>       print an episode-bound JSON decision form
   fix <repo> <stage-id> [brief-file]    dispatch a fixer on the preserved commit
   referee <repo> <stage-id> [trigger [verdict]] dispatch or collect a referee ruling
+  role-routes <card> [--only codex|claude] show the provider and identity of every role
+  accept <repo> <stage-id> --waive IDS --note TEXT
+                                        land a failed candidate under an operator waiver
+  approve-amendment <repo> <stage-id> <round> --note TEXT
+                                        record operator approval of a parked amendment
   referee-flags <repo> [--since TIME]   list flagged rulings as JSON lines
   fix-collect <repo> <stage-id>         collect the finished fixer round
   reassess <repo> <stage-id> <json>     verify a preserved or repaired candidate
+  reassess <repo> <stage-id> <json> --when-idle
+                                        wait if busy (claim and dispatch_before within 24 hours required)
   resume-to-verifier <repo> <stage-id> [--accept-partial | --dispatch-fault HALTED_AT]
                                         resume a passing (or, with the flag,
                                         partial) envelope to its verifier
@@ -2129,6 +2727,7 @@ exactly what it is asked for.
   smokes <repo> [<log-path>]            run the repo's offline smokes
   push <repo> <remote> <refspec>        push per git-push-check's verdict
   queue-card <repo> <card-path>         add a stage to the queue
+  repoint <repo> <stage-id>             update a held queued stage's prerequisites
   escalate <repo> <reason> [--blocking] record an escalation
   journal <repo>                        print the decision journal
   --print-mandate                       print the resolved mandate
@@ -2174,6 +2773,24 @@ pc_main() {
       shift
       pc_with_repair_lock pc_referee_locked "$referee_repo" "$@"
       ;;
+    role-routes)
+      [[ $# == 1 || ( $# == 3 && "$2" == --only && ( "$3" == codex || "$3" == claude ) ) ]] || { usage >&2; return 2; }
+      pc_role_routes "$1" "${3:-}"
+      ;;
+    accept)
+      [[ $# == 6 && "$3" == --waive && "$5" == --note && "$6" =~ [^[:space:]] ]] || { usage >&2; return 2; }
+      validate_stage_id "$2" || return 2
+      local accept_repo
+      accept_repo="$(cd "$1" && pwd -P)" || return 2
+      pc_accept "$accept_repo" "$2" "$4" "$6"
+      ;;
+    approve-amendment)
+      [[ $# == 5 && "$4" == --note && "$5" =~ [^[:space:]] ]] || { usage >&2; return 2; }
+      validate_stage_id "$2" || return 2
+      local approval_repo
+      approval_repo="$(cd "$1" && pwd -P)" || return 2
+      pc_with_repair_lock pc_approve_amendment_locked "$approval_repo" "$2" "$3" "$5"
+      ;;
     referee-flags)
       [[ $# == 1 || ( $# == 3 && "$2" == --since ) ]] || return 2
       python3 -B "$script_dir/lib/referee.py" flags "$1" "${@:3}"
@@ -2181,7 +2798,10 @@ pc_main() {
     fix-collect) [[ $# -eq 2 ]] || return 2; pc_fix_collect "$(cd "$1" && pwd -P)" "$2" ;;
     attempts) "$script_dir/attempts.sh" "$@" ;;
     recovery-plan) [[ $# -eq 2 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" ;;
-    reassess) [[ $# -eq 3 ]] || return 2; pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" "$3" ;;
+    reassess)
+      [[ $# -eq 3 || ( $# -eq 4 && "$4" == --when-idle ) ]] || return 2
+      pc_reassessment "$verb" "$(cd "$1" && pwd -P)" "$2" "$3" "${4:-}"
+      ;;
     resume-to-verifier)
       [[ $# -ge 2 ]] || { usage >&2; exit 2; }
       local rtv_repo="$1" rtv_stage="$2" rtv_accept_partial=false
@@ -2204,6 +2824,13 @@ pc_main() {
     smokes)         [[ $# -ge 1 ]] || { usage >&2; exit 2; }; pc_smokes "$(cd "$1" && pwd)" "${2:-}" ;;
     push)           [[ $# -eq 3 ]] || { usage >&2; exit 2; }; pc_push "$(cd "$1" && pwd)" "$2" "$3" ;;
     queue-card)     [[ $# -eq 2 ]] || { usage >&2; exit 2; }; pc_queue_card "$(cd "$1" && pwd)" "$2" ;;
+    repoint)
+      [[ $# -eq 2 ]] || { usage >&2; return 2; }
+      validate_stage_id "$2" || return 2
+      local repoint_repo
+      repoint_repo="$(cd "$1" && pwd -P)" || return 2
+      pc_with_repair_lock pc_repoint_locked "$repoint_repo" "$2"
+      ;;
     escalate)
       [[ $# -ge 2 ]] || { usage >&2; exit 2; }
       local repo="$(cd "$1" && pwd)" reason="$2"

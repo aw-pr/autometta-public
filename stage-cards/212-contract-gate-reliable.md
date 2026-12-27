@@ -81,7 +81,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/contract-gate-reliable-contract-smoke.sh`
-- **Assertions digest:** `sha256:f605c39d00387a15b168b7e31847e8b742c86beacce00cbab19d126404f547e1`
+- **Assertions digest:** `sha256:2628916e52d605c6284ef9b06daaf3e5ac17ff724faae19c2c7508d8264262db`
 - **Oracle proof:** Seven cases, each runnable alone with `bash scripts/contract-gate-reliable-contract-smoke.sh <case>`. Red on 1 December 2026 at d1a8545 for the card's reasons: the four gate cases fail because the marker tests read a megabyte file through `grep -q` and the writer dies of SIGPIPE every time (the file is far larger than any pipe buffer and its marker sits near the top, so the failure is deterministic and the test needs no load); `refusal-repeats` fails because one failing candidate run plus one passing base run is classed as a refusal; `base-tip-in-command` fails for the reassessed shape only (the plain shape is green on the base, which proves the fixture reaches the render). `small-files-hold` is green on the base and holds the verdicts that must not move. No reference implementation of the classifier or the plumbing was built. The one risk that only a reference could retire was that the gate fixtures might stay red after a correct fix because they trip another rule; a throwaway copy of the gate with the four pipelines rewritten to read the content into a variable passed the five gate cases, and was deleted.
 
 ## Out of scope
@@ -104,3 +104,11 @@ Worker writes `state/envelopes/212-contract-gate-reliable.json`. Verifier writes
 ## Family-specific notes
 
 The Codex worker needs no network and no GUI. The frozen test builds its repositories under a temporary directory with `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` pointed at `/dev/null`, so it runs the same in either seat. The Codex verifier runs under workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`); nothing here needs the network, and the test starts no `claude` or `codex` process.
+
+## Amendment, 25 December 2026
+
+Card 463 records the approval. The operator, 2026-12-25T01:34:58Z, in the carding chat: "yep go with the recomendatons theh lets call it a day". This answered a list that named this card as waiting, with a recommended yes.
+
+In `scripts/contract-gate-reliable-contract-smoke.sh`, the `base-tip-in-command` case now reads the prompt with a here-string. When `grep -m1` exited at its first match, the pipe writer could die of SIGPIPE, so under `pipefail` the smoke missed a command line that was present. The case still proves that both the plain and reassessed prompts carry a command line with `--base <dispatch base tip>` and that a refusal of a reassessed stage never runs the base checker.
+
+The digest changed from `sha256:f605c39d00387a15b168b7e31847e8b742c86beacce00cbab19d126404f547e1` to `sha256:2628916e52d605c6284ef9b06daaf3e5ac17ff724faae19c2c7508d8264262db`.

@@ -87,6 +87,28 @@ autometta add-stage <repo-path> stage-cards/23-wire-up.md
 autometta graph --repo <repo-path>
 ```
 
+### Change what a queued card waits for
+
+Hold the repository first. Without a hold, a tick can start the card between
+your commit and the update of the queue, on the old prerequisites. Then edit
+only the `Depends on` line of the card, commit it and update the queue:
+
+```sh
+autometta hold <repo-path>
+git -C <repo-path> commit -m "card(23): wait for 21" -- stage-cards/23-wire-up.md
+autometta phat-controller repoint <repo-path> 23-wire-up
+autometta release <repo-path>
+```
+
+`repoint` updates the queued stage from the committed card. It refuses a
+repository that is not held, a stage whose current attempt has started, a card
+with any other change since it was queued, and an invalid graph. After a
+refusal, correct or revert the card before the release.
+
+If `hold` answers that a hold is already in force, leave out the release: that
+hold was there before you. A cutoff or an armed hold is replaced by yours, so
+set it again after the release.
+
 ### How the tick executes it
 
 The graph is executed by the existing tick, nothing else. Each fire the tick
@@ -174,7 +196,7 @@ Two very different causes look alike from a distance:
 | --- | --- | --- | --- |
 | Child pending, independent work still running | A parent failed (`failed`, `verifier_failed`, `stalled`) | `waiting: <parent> not-completed` | Re-queue the parent through `autometta-requeue` after fixing its card. Never cleared automatically. |
 | Child pending after a parent PASS | The parent is `awaiting-integration` or `commit-not-on-base` | `waiting: <parent> awaiting-integration` | Integrate the parent (`autometta phat-controller merge-awaiting`). |
-| Nothing dispatches at all | A budget halt, quota hold, network failure, pause or drain | Readiness may read `dependencies landed` | The stated cause; a halt needs `autometta tick --reset-halt` by a person once it is safe. Never cleared automatically. |
+| Nothing dispatches at all | A budget halt, quota hold, network failure, pause or drain | Readiness may read `dependencies landed` | The stated cause; a halt needs `autometta tick --reset-halt <repo-path>` by a person once it is safe. Never cleared automatically. |
 
 A failed parent blocks only its descendants and does not halt the repo. A
 budget or quota stop holds everything, including stages whose dependencies
@@ -250,7 +272,7 @@ turn:
   alternate, budget headroom covers two p95 dispatches, and the provider
   window, budget and network gates admit the tail.
 
-The pair is exactly two cards. A tail does not head the next pair.
+A claims-only tail whose order link is gone and whose verifier is live may head the next pair. Ready siblings never chain.
 
 Admission (`add-stage.sh`) reads a Dispatch line as any line beginning
 `- **Dispatch`, anywhere in the card, fenced blocks included. It checks the
@@ -307,7 +329,10 @@ A base moves in three places, and each honours the link:
 
 A tail whose link stands never lands with a file its head's landed diff
 changed, at any hunk. The head's landed diff runs from the head's own
-`dispatch_base_tip` to the run tip it landed. The tick's tail rebase runs
+`dispatch_base_tip` to the run tip it landed. If the head was itself rebased as
+a pipeline tail, the comparison starts at the common base of its landed run
+tip and the next tail's recorded dispatch base tip, excluding the inherited
+predecessor changes. The tick's tail rebase runs
 before the tail's verifier, so the verifier sees the head's change; a shared
 file there stalls the tail with `pipeline-actual-diff-overlap:<file>` and goes
 to an escalation. Whether the tail is rebased is read from the head's live

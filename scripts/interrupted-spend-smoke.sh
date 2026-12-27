@@ -84,7 +84,7 @@ for pass in initial replay budget-only cost-only; do
     echo "FAIL: $role pass $pass expected a single charge of $expected, observed $(jq .tokens_spent state/budget.json)" >&2; exit 1; }
   jq -se --arg role "$role" --argjson n "$expected" '[.[]|select(.role==$role)]|length==1 and .[0].total_tokens==$n' state/cost-log.jsonl >/dev/null
   if [[ "$role" == worker ]]; then
-    [[ "$(yq -r '.stages[0].status' state/state.yaml)" == pending ]]
+    [[ "$(yq -r '.stages[0].status' state/state.yaml)" == pending ]] || { echo "FAIL: 176: an interrupted worker's stage did not go back to pending" >&2; exit 1; }
     jq -e '.paused_until > 0 and .consecutive_failures == 0' state/budget.json >/dev/null
   else
     jq -se 'any(.[]; .role=="verifier" and .result=="aborted" and .cached_input_tokens==133120)' state/cost-log.jsonl >/dev/null

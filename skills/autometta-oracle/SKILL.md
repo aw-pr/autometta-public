@@ -7,8 +7,8 @@ description: >-
   assertion on the card. Use whenever a card's Contract test section is about to be filled,
   or the operator says "write the contract test", "freeze the oracle",
   "digest for card NN", "assertions for this card", or asks why a card has
-  no digest. Orchestrator seat only: the worker never authors or edits the
-  frozen block. Not for interviewing or reviewing the whole card
+  no digest. Orchestrator seat only: the worker never authors or edits its
+  own card's frozen block. Not for interviewing or reviewing the whole card
   (autometta-card-review) or planning a batch (autometta-run-design).
 ---
 
@@ -75,6 +75,9 @@ exemption for a card with executable acceptance.
    `AUTOMETTA-CONTRACT-NONE` line, remove it in the same commit: the gate
    rejects a file carrying both markers.
 
+   If approved behaviour contradicts an assertion frozen by an earlier
+   card, follow [Superseding frozen assertions](#superseding-frozen-assertions).
+
 4. **Write the frozen block.** The BEGIN marker names the card
    (`card=stage-cards/NN-slug.md`, or `docs/stages/...` in repos that use
    that layout). Rules:
@@ -95,6 +98,11 @@ exemption for a card with executable acceptance.
    - For each “never” or “does not” constraint, list every level or state
      it covers and freeze a case that measures each one. Record any
      uncovered level or state as a gap on the card.
+   - For each input a criterion reads, list every kind of value from the
+     schema and a real record, including each enum value, absence, and each
+     class and its boundaries for an open range. Treat a new position or a
+     repeated value as a kind in its own right. Give each kind a frozen case
+     or a verifier probe named on the card.
    - For each negative assertion such as “does not contain X” or “never X”,
      check whether a later positive case requires X on any of the same rows.
      Prove the later case reachable in the base red's environment or record
@@ -110,10 +118,46 @@ exemption for a card with executable acceptance.
    - For a checker (a lint, a gate), assert precision as well as recall:
      each bad fixture trips exactly one check, and a good fixture trips
      none.
+   - When a report supplies the wording that triggered a fault, freeze it
+     verbatim as the negative case alongside a real accepted example.
+   - For a constraint that one path never affects another, name the paths
+     allowed to carry out the work and inject a delay and then a failure
+     into each command on those paths. Assert that the protected outputs
+     equal those of an uninjected control.
+   - Before freezing a banned-word pattern, grep the card's own enums,
+     names and literals against it. Resolve any hit by narrowing the pattern
+     or specifying where the literal may live.
+   - Validate representative fixture records against the production schema
+     or with the existing writer before freezing. An early base red can
+     conceal a fixture that no implementation could accept.
+   - If a frozen TypeScript test probes a future export, type-check it before
+     freezing with the export absent and again with a small, directly callable
+     stand-in. Keep the uncertainty in the test's lookup so production code
+     needs no workaround.
+   - Calibrate a numeric band on the reference at the precision, seeds and
+     units received by the tested interface before freezing it.
+   - For a retention window or age limit, date the fixture relative to the
+     run or control the clock the code reads. A fixed date ages out.
+   - A frozen case depends on no file outside the repository. A sibling
+     checkout is absent from the card-test replay copy.
+   - A fake process opener covers every production launch form (script,
+     module, installed command) and fails closed on anything else. For each
+     form, show that the matching launch passes and a wrong one fails.
+   - For a snapshot that compares file identity (such as inode and mtime),
+     first prove a fixture-only round trip that restores the originals by
+     rename, with a same-byte replacement as the control that must fail.
+   - For a case asserting that a directory is untouched, first run an empty
+     program through the same loader in the same child environment, because
+     the loader may write a cache. Show that a deliberate extra write fails.
    - Output is terse: one `FAIL: <<card>>: <<reason>>` line, non-zero exit.
    - Portable to this machine: BSD `sed` does not expand `\n` in a
      replacement; on macOS `mktemp -d` lives under `/var`, which git
      reports as `/private/var`.
+
+   For cases that drive a browser, see [Browser cases](#browser-cases).
+   For cases that measure time, see [Timed cases](#timed-cases).
+   For cases that take values from a reference build, see
+   [Reference builds](#reference-builds).
 
 5. **Prove red on the base.** Run the literal test command on the pinned
    base revision before any implementation. Record the command and base SHA,
@@ -130,20 +174,38 @@ exemption for a card with executable acceptance.
    result. When an earlier red prevents later cases from running, collect those
    witnesses separately. Keep the witnesses with the oracle proof evidence.
 
-6. **Scale positive proof to the recorded risk.** Base red and assertion review
-   are the default proof. When the card names a risk that needs a positive
-   control, use the smallest passing fixture that addresses it and record its
-   result. If the operator accepts a bounded attempt before
-   complete proof, record the exact coverage exception and remaining evidence
+   Run each control or negative case against a stub that skips the gate it
+   guards, and confirm that the case goes red there. The base red alone
+   cannot establish this.
+
+6. **Prove each case can pass.** Every frozen case must have passed once
+   against a positive control before recording its digest. Use the smallest
+   passing fixture and record its result, whether a stub, a throwaway
+   conforming build or a stub of a missing prerequisite. A red on the base
+   does not show that a case can pass. If the operator accepts a bounded attempt
+   before complete proof, record the exact coverage exception and remaining evidence
    gate. Preserve useful scratch results; never discard the only evidence or
    imply that a reference passed when it did not. Keep reference behaviour out
    of the dispatch baseline unless it is deliberately delivered as a separate
    implementation change.
 
+   For a case that sends a signal or depends on the order of concurrent work,
+   use two conforming stand-ins that do the work in different orders and
+   prove ten passing runs on each. The fixture writes its witness before
+   sending the signal. If the cold read adds or changes such a case, repeat
+   the ten runs on each stand-in.
+
+   The existing operator-authorised coverage exception applies to the twenty
+   runs and the other coverage rules in steps 4, 6 and 7 and the cold read.
+
    Before freezing a case that loops through many settled page loads or
    otherwise takes a long time, time a green-path run against a passing
    build or a stub, or require an explicit timeout sized to the loop.
    A red-only run can exit before exercising the green path's duration.
+
+   Where [Regression rehearsal](../autometta-card-review/SKILL.md#regression-rehearsal)
+   applies, a stand-in that passes only this card's test is not enough.
+   Run the existing tests against the stand-in as well.
 
 7. **Digest and record.** `scripts/check-contract-test-gate.sh print
    <<test-file>>` prints the digest. The card's Contract test section
@@ -151,13 +213,23 @@ exemption for a card with executable acceptance.
    which assertion fails today and why. Fill in `## Checks` with the literal
    commands and their expected base outcomes. Commit the test and card together.
 
+   Use `git log` to find the last five cards that landed on each file this
+   card changes. Include their Checks wherever they exercise that file.
+
+   If the card changes how a command is called, include every smoke that
+   stubs that command in its Checks.
+
+   Omit any smoke found by these two searches from Checks only after it has
+   run in the regression rehearsal, or under an authorised coverage exception.
+   Record the reason on the card in either case.
+
 8. **Lint and queue.** `scripts/card-lint.sh --strict <<card>>` must exit 0;
    it checks that the block names this card, carries no NONE marker and
    matches the recorded digest. Run `autometta card-test REPO CARD` on the
    committed base and review its receipt. Obtain one independent cross-family
    cold read by default, respecting any authorised pairing exception recorded
-   on the card. On an ordinary card, the cold read is optional during the
-   [preparation trial](../autometta-card-review/SKILL.md#preparation-trial).
+   on the card. On an ordinary card, the cold read is optional under
+   [Preparation by card tier](../autometta-card-review/SKILL.md#preparation-by-card-tier).
    The receipt is advisory when the card is queued.
 
 An oracle or harness defect found while freezing or re-freezing (a gate that
@@ -167,6 +239,102 @@ misreads the test, a fixture the seat cannot reach) is recorded with
 For a setting declared tunable after landing, follow “Tuning after landing” in
 `docs/dispatch-contract.md`. Exercise the agreed run value explicitly, check
 the production range, and retain the behavioural assertions across later tuning.
+
+## Browser cases
+
+- For a test that intercepts a route, call
+  `page.unrouteAll({ behavior: 'ignoreErrors' })` before the case ends, because
+  a late prefetch can reach a closed page.
+- Register listeners and response waits before the navigation, reload or
+  click that triggers the event. A listener registered afterwards can miss
+  hydration.
+- Playwright's `goto` to the current URL with only a fragment change does not
+  load a new document. Navigate through `about:blank` or call `page.reload()`,
+  and check that every load of a multi-load case started afresh.
+- New UI can capture a first-match selector such as `querySelector`. Grep
+  the frozen specs for these selectors on every class the card reuses and
+  pin the new element's document order on the card.
+- Playwright CSS locators cross open shadow roots. Read the count after the
+  component mounts and use `:visible` when a hidden duplicate is intended.
+- Computed style does not prove rendered output, since WebKit can report a
+  CSS filter on an SVG element without drawing it. Judge colour and
+  visibility from screenshot pixels in WebKit as well as Chromium, counting
+  only lit, coloured pixels. To isolate an element, hide its siblings one
+  by one and keep its ancestors.
+- For clipped or cropped imagery, including fallback images, automate a
+  screenshot probe of edge pixels at several angles in both engines. Compare
+  the pixels with a known-good renderer in each engine and include a control
+  whose unsupported crop fails the probe.
+- When the card requires steady layout, sample the main figure's document
+  position across every changing state at each tested width.
+- For responsive hydration, compare horizontal position and width before and
+  after hydration at each breakpoint and its neighbouring widths, with and
+  without a space-taking scrollbar. Remove Chromium's default
+  `--hide-scrollbars` argument and record `innerWidth` and `clientWidth` in
+  each engine for both conditions.
+- Before requiring trace capture from specs with custom browser contexts or
+  fixtures, rehearse them in trace mode on the runtime the seat uses. Open the
+  trace artefact and record the working runtime version on the card. If
+  command-line tracing fails while assertions pass, check that a library
+  context trace captures the same actions.
+- Round the value passed to `fill()` on a range input to the input's step.
+  Playwright refuses a value the browser would change.
+- Start the keyboard case from its own fresh starting point before any
+  trial click, because a click moves the sequential focus position. Use real
+  Tab and Enter presses and add controls that reject skipped and invisible
+  focus.
+- Run a no-JavaScript pointer case in a fresh page with fixed banners still
+  present. Scroll the target to a reachable position and fail if it cannot
+  be clicked. Never force the click or hide the banner.
+- Before freezing an exact hash of a GPU-rendered frame, read it over at
+  least ten cold loads with other GPU work running. If any load misses,
+  freeze a pass on any of three loads or a tolerance. Record the loads read.
+
+## Timed cases
+
+- Judge speed as a ratio to the base build timed in the same run. The base
+  run serves only as the performance baseline, and the permitted ratio is
+  a literal on the card, never derived from the run. An absolute wall-clock
+  literal holds only on the host state where it was measured, so when one
+  is unavoidable, measure it at seat priority (`taskpolicy -c utility` for
+  a utility-priority seat).
+- A fixed wait before reading changing state is a timing literal too, so
+  wait for the state itself.
+- When a passing reference exists, run the whole browser contract on it
+  once at seat priority before freezing.
+- Before every timed suite, including the first, the seat that will run it
+  starts nothing for five minutes and then takes the GPU reading below, as
+  the wait alone cannot establish that the host is idle. Do not leave a
+  timed case until the end of a long GPU suite.
+- The independent verifier's run decides a timed criterion. The worker
+  records its readings as evidence. Never require both seats to pass it.
+- Before each timed suite, record `uptime`, then run
+  `ioreg -r -c AGXDeviceUserClient -d 1` (Apple silicon) twice, ten seconds
+  apart. Subtract each process's earlier `accumulatedGPUTime` (in nanoseconds)
+  from its later reading. The host is idle when no process except the window
+  server gained one second or more. Name any process that did, including a
+  local training run, and ask for it to be paused or record the reading as
+  taken on a busy host. See [the shared-host lesson](../../docs/lessons.md#shared-host-gpu-contention).
+- The seat that runs the timed suite takes the reading itself. A Codex
+  workspace-write seat can run `uptime` and `ioreg` but cannot run `ps`.
+  Assign a check needing the process table to a host seat, the orchestrator
+  or a Claude verifier.
+
+## Reference builds
+
+- Keep a worktree read-only while it is served for literals. Run mutation
+  and bite checks in a scratch copy.
+- Before drafting, compare every counter the test pins with the base at
+  every tier it covers. Explain each counter that moves. An unexplained
+  move is a defect.
+- Get one cross-family read of a non-trivial reference diff before freezing.
+  Measure whether each finding is reachable in the shipped configurations,
+  fix those that are and record the rest on the card as accepted limits with
+  their measured incidence. Scope any second read to the named fixes.
+- Agreement with a reference alone cannot establish correctness. Check a
+  region measure against the underlying maths and match a solution against
+  an independently continued one, since any exact solution can be on the
+  wrong branch.
 
 ## When a verifier disputes the test
 
@@ -191,11 +359,44 @@ criteria. A new tolerance, narrower coverage, changed reference behaviour or
 a decision between two plausible meanings goes to the operator. If the card
 also has implementation defects, account for each before independent acceptance.
 
+## Superseding frozen assertions
+
+- For a batch that re-freezes earlier contracts, write a moved-case map
+  before dispatching the oracle authors. For each case, name the test it is
+  removed from and the test where it is re-frozen. Give the map to both the
+  amending and receiving authors.
+- The orchestrator decides which assertions are superseded before queueing
+  the new card. A worker never edits its own card's frozen block. The worker
+  may edit an earlier card's frozen block only under an amendment the new card
+  names, identifying the earlier card, its test and the old digest, with every
+  assertion that moves listed with its old and new expectation and no others
+  permitted to move. The new card freezes an `owners` case that checks the new
+  digest, and the verifier compares the diff with the amendment's list.
+- Quote the operator's written words naming the new behaviour on the new
+  card. Those words constitute approval and cover only the assertions that
+  the new behaviour contradicts.
+- Superseding is an authorised change of requirements. Loosening, narrowing
+  or dropping an assertion because a candidate fails it, without those
+  words, would weaken a historical frozen test and remains forbidden.
+- Grep every frozen test for the old literals. For the cold reader, list each
+  assertion in each affected block as `moves` or `carried forward`, with
+  its old and new expectation.
+- Search the tests and cards for the old digest too. Another card's test can
+  pin it. Amend that test by name on the new card and repeat the search for
+  its own old digest.
+- Change only the assertions that move in the earlier test. Record the date,
+  reason, new card and old and new digests in an amendment on the earlier card.
+- If the orchestrator amends the test before queueing, the amended test stays
+  red until the new card lands. Declare it as a red
+  Check on that card and do not include it as a green Check on any other card.
+
 ## Done when
 
 - Every criterion and constraint maps to a frozen assertion or an explicitly
   authorised supplemental evidence gate with a seat and command.
 - The test fails on the base at a named assertion for the card's reason.
+- Every frozen case has passed once against a positive control, or an
+  authorised coverage exception names the cases that have not.
 - Each real-script fixture case has a recorded reachability witness.
 - Test, digest and Oracle proof are on the card, in one commit with the
   test.

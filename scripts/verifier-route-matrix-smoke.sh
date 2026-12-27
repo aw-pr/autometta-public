@@ -69,6 +69,9 @@ check "agent-sdk stands on an API key too"       "$(eq no "$(refused agent-sdk "
 printf '== 4. the guard applies to every provenance ==\n' >&2
 repo="$(mktemp -d)"
 trap 'rm -rf "$repo"' EXIT
+export AUTOMETTA_LOCAL_REFS="$repo/op-refs.local.sh"
+printf 'OP_REF_CLAUDE_CODE_OAUTH_TOKEN=op://%s/%s/credential\n' \
+  smoke-vault claude-setup-token >"$AUTOMETTA_LOCAL_REFS"
 printf 'version: 1\nauth:\n  claude:\n    mode: subscription\nverifier:\n  claude:\n    transport: sdk\n' \
   > "$repo/.autometta.local.yaml"
 manifest_out="$(bash "$spawn" --print-transport claude "$repo" 2>/dev/null || true)"

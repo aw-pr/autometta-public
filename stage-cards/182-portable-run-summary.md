@@ -53,7 +53,7 @@ A missing verdict or missing dispatch receipts for a known stage produce null fi
 ## Contract test
 
 - **Test file:** `scripts/portable-run-summary-contract-smoke.sh`
-- **Assertions digest:** `sha256:01d187b1d1193c8ab6eecdefee1d6741baca6a37da77d72560060a34f2989a74`
+- **Assertions digest:** `sha256:c0446cfe3fa48f03c512e829e03bfc8ca8a23fa657b638a95dda9ffb5a69f311`
 - **Oracle proof:** On 4fbfe08 the fixture exits 1 because the renderer is absent. A disposable fixture renderer exercised the JSON shape, repeatability, unknown usage, invalid input and read-only checks.
 
 ## Budget
@@ -69,3 +69,15 @@ No writer, automatic Git commit, historical migration or dashboard changes.
 ## Dispatch envelope
 
 Worker evidence goes in `state/envelopes/182-portable-run-summary.json`. The independent verifier writes `state/verifiers/182-portable-run-summary.json`.
+
+## Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). In `scripts/portable-run-summary-contract-smoke.sh`, the following assertions now print a distinct FAIL line and exit 1 when false. Bash 3.2 ignores the failure of bare tests under `set -e` in these positions.
+
+- `[[ ! -s "$tmp/missing" && ! -e "$repo/runs" ]]`
+- `[[ ! -s "$tmp/invalid" ]]`
+- `[[ "$(cksum "$repo"/state/{state.yaml,budget.json,cost-log.jsonl} "$repo"/state/verifiers/01-good.json)" == "$before" ]]`
+
+The conditions and expected values are unchanged.
+
+Digest before `sha256:01d187b1d1193c8ab6eecdefee1d6741baca6a37da77d72560060a34f2989a74`. Digest after `sha256:c0446cfe3fa48f03c512e829e03bfc8ca8a23fa657b638a95dda9ffb5a69f311`.

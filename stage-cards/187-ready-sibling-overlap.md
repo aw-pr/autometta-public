@@ -61,7 +61,7 @@ Keep the frozen block intact. Preserve historical cards, role boundaries, subscr
 ## Contract test
 
 - **Test file:** `scripts/ready-siblings-contract-smoke.sh`
-- **Assertions digest:** `sha256:a88347abeccbbf50b5d76c56789369a1f2a996821e733b0d3e83826a23c5196c`
+- **Assertions digest:** `sha256:33e3548a9b0286dae1088307d007fe03be3397d26ac2eab26fe2433962aa7410`
 - **Oracle proof:** On 32df27e queue insertion refuses the explicitly opted-in head with dependency and claims. The pre-existing serial rejection remains covered by its original frozen test. No full scheduler reference was built.
 
 ## Budget
@@ -106,3 +106,16 @@ Worker writes `state/envelopes/187-ready-sibling-overlap.json`. Verifier writes 
 Attempt 3 started at 19:18:26 UTC on 26 November 2026. The worker reported PASS. Independent verification failed C2 at 19:35:17; C1 and C3 passed. Attempt 2's four defects are fixed: the post-cut tip check, merge-awaiting holding a tail behind a conflicted head, legacy claims-only pairs and the schema enum. Three cases remain. A tail fast-forwards to `dev` when its head ends `verifier_failed` with no integration record. Bulk merge-awaiting lands sibling edits to distinct hunks of one file, bypassing the file-overlap escalation. A missing head `dispatch_base_tip` skips both tip guards. The tick preserved `wip/187-ready-sibling-overlap-attempt-3` at `a87e0a39073eb6d564153e98c1e6bd6da42822dd`. All three attempt archives are under `state/uat/187-ready-sibling-overlap/`. The three pairs used 4,463,408, 8,255,286 and 5,450,546 cache-inclusive tokens. The verdict's `HARNESS:` line is `P-20261126-94ff`. The stage is parked at its three-attempt cap. Recommended next step: a redesign card whose rule is that a tail lands only after its head has landed, and otherwise drops to serial, with an oracle built on real worktrees.
 
 Superseded on 26 November 2026 by `194-ready-siblings-land-in-order`, which the operator approved as one card: pairs only, a failed head releases its tail, and head-first landing for every pipeline pair. It states the admission, formation and landing rules as tables, and its frozen oracle asserts every row with real worktrees. This card's frozen `scripts/ready-siblings-contract-smoke.sh` is left untouched and stays red by design.
+
+## Amendment, 23 December 2026
+
+Card 436 (P-20261222-782d, approved on 23 December 2026 under the operator's words, "yes to the ten frozen blocks and 391 and approced all you list"). In `scripts/ready-siblings-contract-smoke.sh`, the following assertions now print a distinct FAIL line and exit 1 when false. Bash 3.2 ignores the failure of bare tests under `set -e` in these positions.
+
+- `[[ "$paired" == yes && -e "$repo/spawned" ]]`
+- `[[ "$paired" == no && ! -e "$repo/spawned" ]]`
+
+The fixture now records the head's dispatch base tip, as card 195 requires. With this fixture correction the ready pair starts, the three refusals still hold, and the smoke is no longer red by design as stated in the earlier disposition.
+
+The conditions and expected values are unchanged.
+
+Digest before `sha256:a88347abeccbbf50b5d76c56789369a1f2a996821e733b0d3e83826a23c5196c`. Digest after `sha256:33e3548a9b0286dae1088307d007fe03be3397d26ac2eab26fe2433962aa7410`.

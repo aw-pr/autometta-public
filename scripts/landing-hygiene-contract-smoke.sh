@@ -138,7 +138,7 @@ card() {
   local id="$1" line
   shift
   {
-    printf '# Stage card %s: fixture\n\n## Metadata\n\n' "$id"
+    printf '# Stage card %s: %s\n\n## Metadata\n\n' "$id" "${title:-fixture}"
     printf -- '- **Orchestrator:** %s\n- **Worker:** %s\n- **Verifier:** %s\n' "$orchestrator_id" "$worker_id" "$verifier_id"
     printf -- '- **Recovery attempts:** 3\n- **Recovery attempt:** 1\n- **Path claims:** work.txt\n'
     printf '\n## Deliverables\n\n'
@@ -279,7 +279,7 @@ case_reassessed_landing() {
     || die "the reassessed landing added $(printf '%s\n' "$range" | sed '/^$/d' | wc -l | tr -d ' ') commits to dev, not one: $(git -C "$repo" log --format=%s "$base..dev" | tr '\n' '|')"
   ! git -C "$repo" log --format=%s "$base..dev" | grep -q '^wip(' || die "a wip(...) subject reached dev"
   subject="$(git -C "$repo" log -1 --format=%s "$landed")"
-  [[ "$subject" == "$id: the repair holds" ]] || die "the reassessed landing subject is '$subject', not '$id: the repair holds'"
+  [[ "$subject" == "$id: fixture" ]] || die "the reassessed landing subject is '$subject', not '$id: fixture'"
   [[ "$(git -C "$repo" log -1 --format='%an <%ae>' "$landed")" == "$worker_id" ]] || die "the reassessed landing is not authored by the stage's worker"
   [[ "$(trailer "$landed" Autometta-Worker)" == "$worker_id" ]] || die "the reassessed landing has no Autometta-Worker trailer"
   [[ "$(trailer "$landed" Autometta-Verifier)" == "$verifier_id" ]] || die "the reassessed landing has no Autometta-Verifier trailer"
@@ -357,7 +357,7 @@ case_first_attempt_landing() {
   [[ "$(st "$id" .integration.state)" == merged ]] || die "a first-attempt PASS did not land ($(st "$id" .integration.state))"
   landed="$(git -C "$repo" rev-parse dev)"
   [[ "$(git -C "$repo" rev-list --count "$base..dev")" == 1 ]] || die "a first-attempt PASS added more than one commit"
-  [[ "$(git -C "$repo" log -1 --format=%s dev)" == "$id: the work holds" ]] || die "a first-attempt PASS lost its landing subject"
+  [[ "$(git -C "$repo" log -1 --format=%s dev)" == "$id: fixture" ]] || die "a first-attempt PASS lost its landing subject"
   [[ "$(git -C "$repo" log -1 --format='%an <%ae>' dev)" == "$worker_id" ]] || die "a first-attempt PASS is not authored by the worker"
   [[ "$(trailer "$landed" Autometta-Worker)" == "$worker_id" && "$(trailer "$landed" Autometta-Verifier)" == "$verifier_id" \
      && "$(trailer "$landed" Autometta-Orchestrator)" == "$orchestrator_id" ]] || die "a first-attempt PASS lost a role trailer"
@@ -367,7 +367,7 @@ case_first_attempt_landing() {
 
 # A FAIL whose evidence names the checkout, the run worktree and another
 # home path, an older spooled fact that does the same, then another stage's
-# PASS whose headline names the checkout.
+# PASS whose card title names the checkout.
 case_paths_redacted() { check_paths wip; }
 case_paths_ledger() { check_paths ledger; }
 case_paths_subject() { check_paths subject; }
@@ -375,7 +375,7 @@ check_paths() {
   local first=01-failing second=02-landing work evidence wip_msg ledger subject legacy
   new_repo "paths-$1"
   card "$first"
-  card "$second"
+  title="checked $repo/scripts/check.sh" card "$second"
   seed
   queue "$first" "$second"
   work="$(work_dir_of "$first")"
@@ -394,7 +394,7 @@ check_paths() {
   printf '%s\n' "$legacy" >>"$repo/state/facts-pending.jsonl"
   state_apply_json "$yaml" '.current_stage = null'
   dispatch_and_work "$second"
-  verdict "$second" PASS "checked $repo/scripts/check.sh"
+  verdict "$second" PASS
   tick_until "the PASS of $second was not consumed" "$(status_is "$second" completed)"
   [[ "$(st "$second" .integration.state)" == merged ]] || die "setup: $second did not land"
   if [[ "$1" == ledger ]]; then

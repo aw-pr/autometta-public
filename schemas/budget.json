@@ -36,6 +36,16 @@
       "minimum": 0,
       "description": "Tokens consumed so far. Updated by tick.sh after each dispatched process returns and reports usage."
     },
+    "dispatch_charges": {
+      "type": "object",
+      "description": "Recorded charges keyed by dispatch ID.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "total_tokens": { "type": ["integer", "null"], "minimum": 0 }
+        }
+      }
+    },
     "clock_tick_cap": {
       "type": "integer",
       "minimum": 1,
@@ -147,17 +157,54 @@
         "at": {"description": "Cutoff supplied with --at.", "anyOf": [{"$ref": "#/$defs/utcSecond"}, {"type": "null"}]},
         "held_at": {"description": "When the hold took effect.", "anyOf": [{"$ref": "#/$defs/utcSecond"}, {"type": "null"}]},
         "cause": {"enum": ["operator", "cutoff", "pause", null]},
-        "pause_reason": {"description": "Provider refusal or reserve reason for a hold applied at a pause.", "type": ["string", "null"]}
+        "pause_reason": {"description": "Provider refusal or reserve reason for a hold applied at a pause.", "type": ["string", "null"]},
+        "refusal_notified": {"description": "Whether the first refused start under this hold has been announced.", "type": "boolean"}
       }
     },
     "paused_until": {
       "type": ["integer", "null"],
       "minimum": 0,
-      "description": "Epoch seconds until which dispatch is suspended because the provider refused for a limit reason (subscription window exhausted, 429, overload). A pause is not a halt: no cap was breached, no stage failed, and the loop resumes by itself once the clock passes this value. Ticks still fire and still perform bookkeeping while paused; they simply do not dispatch. Null when not paused."
+      "description": "Epoch seconds until which dispatch is suspended because of a provider refusal (subscription window exhausted, 429, overload), a quota pause or a scheduled start set by autometta schedule. A pause is not a halt: no cap was breached, no stage failed, and the loop resumes by itself once the clock passes this value. Ticks still fire and still perform bookkeeping while paused; they simply do not dispatch. Null when not paused."
     },
     "paused_reason": {
       "type": ["string", "null"],
-      "description": "The provider refusal line that caused the pause, recorded verbatim for the dashboard and the operator. Null when not paused."
+      "description": "The provider refusal line, quota reserve reason or scheduled start reason. The latter is 'scheduled start' with an optional operator reason prefixed by 'scheduled start: '. Null when not paused."
+    },
+    "dispatch_pause": {
+      "type": "object",
+      "description": "Lifecycle notice episode for a dispatch pause, retained until the first successful dispatch after it clears.",
+      "additionalProperties": false,
+      "required": ["id", "until_epoch", "window", "reason"],
+      "properties": {
+        "id": { "type": "string" },
+        "until_epoch": { "type": "integer", "minimum": 0 },
+        "window": { "type": "string" },
+        "reason": { "type": "string" },
+        "notified": { "type": "boolean", "description": "Whether the pause notice has been published." },
+        "started": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stage", "role"],
+          "properties": {
+            "stage": { "type": "string" },
+            "role": { "type": "string" }
+          }
+        },
+        "limit_until": { "type": "integer", "minimum": 0, "description": "End of a still-active provider or quota limit covered by a scheduled start, in epoch seconds." }
+      }
+    },
+    "pause_windows": {
+      "type": "array",
+      "description": "Recorded provider pause intervals, in epoch seconds.",
+      "items": {
+        "type": "object",
+        "required": ["started_at", "until", "reason"],
+        "properties": {
+          "started_at": { "type": "integer", "minimum": 0 },
+          "until": { "type": "integer", "minimum": 0 },
+          "reason": { "type": "string" }
+        }
+      }
     },
     "window_started_at": {
       "type": ["string", "null"],

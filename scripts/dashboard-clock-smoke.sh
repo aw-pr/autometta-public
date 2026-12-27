@@ -15,7 +15,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_source="$(cd "$script_dir/.." && pwd)"
 dashboard_js="$repo_source/dashboard/dashboard.js"
 
-command -v node >/dev/null 2>&1 || { echo "SKIP: node is not on PATH" >&2; exit 0; }
+command -v node >/dev/null 2>&1 || { echo "SKIP: node is not on PATH" >&2; exit 77; }
 node --check "$dashboard_js" || { echo "FAIL: dashboard.js does not parse" >&2; exit 1; }
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/133-the-dashboard-states-its-times-in-one-zone.md

@@ -9,9 +9,9 @@ trap 'rm -rf "$test_dir"' EXIT
 state_file="$test_dir/state.yaml"
 printf '%s\n' '{"stages":[{"id":"ordinary","verifier_attempts":3},{"id":"approved","verifier_attempts":3,"verifier_attempt_cap":4,"verifier_attempt_cap_reason":"owner approved one additional dispatch"}]}' > "$state_file"
 before="$(shasum -a 256 "$state_file")"
-[[ "$(verifier_attempt_cap_for_stage "$state_file" ordinary)" == 3 ]]
-[[ "$(verifier_attempt_cap_for_stage "$state_file" approved)" == 4 ]]
-[[ "$(shasum -a 256 "$state_file")" == "$before" ]]
+[[ "$(verifier_attempt_cap_for_stage "$state_file" ordinary)" == 3 ]] || { printf 'FAIL ordinary stage should have a verifier attempt cap of three\n' >&2; exit 1; }
+[[ "$(verifier_attempt_cap_for_stage "$state_file" approved)" == 4 ]] || { printf 'FAIL approved stage should have a verifier attempt cap of four\n' >&2; exit 1; }
+[[ "$(shasum -a 256 "$state_file")" == "$before" ]] || { printf 'FAIL cap lookups should preserve the state file checksum\n' >&2; exit 1; }
 # Existing counters decide admission; the exception grants exactly one dispatch.
 (( 3 >= $(verifier_attempt_cap_for_stage "$state_file" ordinary) ))
 (( 3 < $(verifier_attempt_cap_for_stage "$state_file" approved) ))

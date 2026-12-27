@@ -27,11 +27,15 @@ Every panellist verifies the stage's run worktree, the tree that carries the wor
 The tick dispatches a panel like any verifier, and the panel runs in the background:
 
 1. In the foreground, inside the tick's call and under its repo lock, `spawn-verifier-panel.sh` runs every preflight: both auth routes, the API key the Claude panellists need, `op-fetch`, `verify-sdk.py` and, on a Codex API route, the sibling `CODEX_HOME`. A genuine configuration fault exits non-zero here, before anything starts, and the tick treats it as a dispatch-configuration fault. The required contract check is not one when the candidate caused it: a check that refuses the run worktree but passes a detached copy of the stage's `dispatch_base_tip` (passed as `--base-tip`) exits 65, and the tick fails the attempt with its own FAIL verdict instead of halting the repo.
-2. It then starts the panel as a background process in its own process group, disowned, records that process as the stage's `verifier_pid` with `verifier_artefact: state/verifiers/<stage-id>.json`, registers it in `state/active-agents/` with the run worktree as its working directory, and exits 0. The tick fire returns within seconds rather than waiting out the panellists.
+2. It then starts the panel as a background process in its own process group, disowned, records that process as the stage's `verifier_pid` with `verifier_artefact: state/verifiers/<stage-id>.json`, registers it in `state/active-agents/` with the run worktree as its working directory, and exits 0. The panellists start only once the stage record has been written. If the record write fails, the launcher exits 1 and stops the waiting panel. If the launcher dies before recording it, the waiting panel ends by itself. The tick fire returns within seconds rather than waiting out the panellists.
 3. The background panel dispatches the three panellists, waits for them up to the deadline, and writes the synthesis to `state/verifiers/<stage-id>.json`. It writes only its own files: the panellist artefacts and logs, the synthesis artefact and the synthesis log. It never writes `state.yaml` or `budget.json`; both belong to the tick.
 4. A later tick fire finds the synthesis with the panel process gone and consumes it exactly as it consumes a single verifier's artefact. A PASS lands the run worktree. A FAIL takes the same path as a single verifier's FAIL: the work is pinned on its `wip/` ref and the synthesis is offered to the bounded [fix loop](tick-loop.md#fix-loop) (see [After a panel FAIL](#after-a-panel-fail)); where no loop opens, the stage is left at `verifier_failed` for the orchestration chat. A panel verdict never halts the repo as a dispatch-configuration fault, though a FAIL still counts towards the repo's consecutive-failure cap, as a single verifier's FAIL does.
 
 The background panel polls for its panellists every `AUTOMETTA_PANEL_POLL_INTERVAL` seconds (whole seconds, default 10; any other value falls back to 10).
+
+Each panellist leads its own process group, while a read-only panel stays in its caller's group. When the panel first sees a panellist exit, it checks and stops anything left in that group. At the deadline it stops every remaining group and synthesises the votes on disk. On TERM, INT or HUP it stops all remaining groups before the tick's two-second KILL, removes the temporary directory in read-only mode, writes no verdict and exits 143, 130 or 129 respectively. It sends TERM followed by KILL to groups that still answer, and forgets a group as soon as a probe finds it empty.
+
+For each group that still answers after KILL, the panel writes one `panel: incomplete cleanup: <opus, sonnet or codex> process group <id> is still running` line to standard error (the verifier log under the tick). A survivor neither delays the panel further nor changes its verdict. After signal cleanup it writes one `panel: stopped by <TERM, INT or HUP>` line. The panel uses its recorded group IDs without reading the process table. It cannot see or stop processes that leave those groups, and a refused probe reads as an empty group. A panel killed outright with KILL cannot clean up. A group ID could be reused between a panellist's exit and the next poll. The tick's own stop and heartbeat still use the host's process table.
 
 If the card declares `Verifier effort`, the panel applies it to every member. The two Claude SDK calls receive `--effort <level>`, and the Codex CLI call receives `-c model_reasoning_effort=<level>`, using the same argv helper as single-verifier dispatch. If the field is omitted, every member keeps its transport default.
 
@@ -39,8 +43,8 @@ If the card declares `Verifier effort`, the panel applies it to every member. Th
 
 | Panellist | Route | Identity recorded |
 |---|---|---|
-| 0 | Claude Opus via SDK, `--model $AUTOMETTA_MODEL_OPUS` (currently `claude-opus-5-5`) | `agent-whoami --model` for that model, currently `Claude Opus 5.5 <claude-opus-5-5@local>` |
-| 1 | Claude Sonnet via SDK, `--model $AUTOMETTA_MODEL_SONNET` (currently `claude-sonnet-5-5`) | `agent-whoami --model` for that model, currently `Claude Sonnet 5.5 <claude-sonnet-5-5@local>` |
+| 0 | Claude Opus via SDK, `--model $AUTOMETTA_MODEL_OPUS` (currently `claude-opus-5-6`) | `agent-whoami --model` for that model, currently `Claude Opus 5.6 <claude-opus-5-6@local>` |
+| 1 | Claude Sonnet via SDK, `--model $AUTOMETTA_MODEL_SONNET` (currently `claude-sonnet-5-6`) | `agent-whoami --model` for that model, currently `Claude Sonnet 5.6 <claude-sonnet-5-6@local>` |
 | 2 | Codex via `codex exec --model $AUTOMETTA_MODEL_CODEX` (currently `gpt-6.1-sol`) | `agent-whoami --model` for that model, currently `GPT-6.1 Sol <gpt-6-1-sol@local>` |
 
 The model ids come from `scripts/models.sh`, so a model bump there moves the panel with it.
@@ -49,7 +53,7 @@ Both families resolve on their per-role verifier routes (`auth-route.sh <family>
 
 ## Quorum rule
 
-Quorum is 2 of 3. A panellist that crashes, misses the deadline or writes an unreadable artefact counts as no-vote (not a FAIL vote). PASS needs quorum and a strict PASS majority. Anything else is written as a FAIL synthesis with the real `quorum` counts, and its `additional_findings` opens with the reason: `[Panel synthesis — majority PASS]`, `[Panel synthesis — majority FAIL]`, `[Panel synthesis — no quorum]` or `[Panel synthesis — tie]`. The panel always writes a synthesis, so under the tick no quorum and a tie are handled like any other panel FAIL.
+Quorum is 2 of 3. A panellist that crashes, misses the deadline or writes an unreadable artefact counts as no-vote (not a FAIL vote). PASS needs quorum and a strict PASS majority. Anything else is written as a FAIL synthesis with the real `quorum` counts, and its `additional_findings` opens with the reason: `[Panel synthesis — majority PASS]`, `[Panel synthesis — majority FAIL]`, `[Panel synthesis — no quorum]` or `[Panel synthesis — tie]`. Under the tick no quorum and a tie are handled like any other panel FAIL. A panel stopped by a signal, or whose stage record was never written, produces no synthesis.
 
 | Votes | Result |
 |---|---|

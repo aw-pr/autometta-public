@@ -45,13 +45,13 @@ for scenario in ready awaiting intersect serial; do
   done
   stage_landing=merged
   if [[ "$scenario" == awaiting ]]; then stage_landing=awaiting; fi
-  TIP="$tip" LANDING="$stage_landing" yq -i '.stages[0].status="completed" | .stages[0].commit=strenv(TIP) | .stages[0].integration={"state":strenv(LANDING),"head":strenv(TIP)} | .current_stage="02-head" | .stages[1].status="in_progress"' "$state"
+  TIP="$tip" LANDING="$stage_landing" yq -i '.stages[0].status="completed" | .stages[0].commit=strenv(TIP) | .stages[0].integration={"state":strenv(LANDING),"head":strenv(TIP)} | .current_stage="02-head" | .stages[1].status="in_progress" | .stages[1].dispatch_base_tip=strenv(TIP)' "$state"
   if pipeline_try_dispatch_tail "$repo" "$state" 02-head ""; then paired=yes; else paired=no; fi
   if [[ "$scenario" == ready ]]; then
-    [[ "$paired" == yes && -e "$repo/spawned" ]]
+    [[ "$paired" == yes && -e "$repo/spawned" ]] || { echo "FAIL: 187: the ready sibling was not paired and started" >&2; exit 1; }
     state_json "$state" | jq -e '.current_stage=="02-head" and .pipeline_pair.head=="02-head" and .pipeline_pair.tail=="03-tail"' >/dev/null
   else
-    [[ "$paired" == no && ! -e "$repo/spawned" ]]
+    [[ "$paired" == no && ! -e "$repo/spawned" ]] || { echo "FAIL: 187: a pair was formed or a tail started in the $scenario case" >&2; exit 1; }
     state_json "$state" | jq -e '.stages[2].status=="pending" and .pipeline_pair==null' >/dev/null
   fi
 done

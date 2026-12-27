@@ -64,6 +64,20 @@ export AUTOMETTA_HOME="$tmp/controller"
 export PHAT_CONTROLLER_HOME="$AUTOMETTA_HOME"
 mkdir -p "$AUTOMETTA_HOME"
 
+export AI_QUOTA_DIR="$tmp/quota"
+export AUTOMETTA_CODEX_LIVE_READ=0 AUTOMETTA_CLAUDE_LIVE_READ=0
+mkdir -p "$AI_QUOTA_DIR"
+for quota_family in claude codex; do
+  jq -nc 'now as $fetched_at | {
+    source: "fixture",
+    fetched_at: ($fetched_at | todate),
+    windows: [
+      {key: "five_hour", label: "5-hour", utilization: 1, resets_at: (($fetched_at + 18000) | todate)},
+      {key: "seven_day", label: "Weekly", utilization: 1, resets_at: (($fetched_at + 604800) | todate)}
+    ]
+  }' >"$AI_QUOTA_DIR/$quota_family.json"
+done
+
 printf '== state argv construction (card 29) ==\n' >&2
 
 if ! declare -f codex_state_argv_for_repo >/dev/null 2>&1; then
@@ -110,9 +124,10 @@ stub_dir="$tmp/bin"
 mkdir -p "$stub_dir"
 cat >"$stub_dir/op-fetch" <<'STUB'
 #!/usr/bin/env bash
+set -e
 # Capture the argv of the dispatch instead of running it. One element per line.
-: >"$AUTOMETTA_SMOKE_CAPTURE"
-for a in "$@"; do printf '%s\n' "$a" >>"$AUTOMETTA_SMOKE_CAPTURE"; done
+for a in "$@"; do printf '%s\n' "$a"; done >"$AUTOMETTA_SMOKE_CAPTURE.part"
+mv "$AUTOMETTA_SMOKE_CAPTURE.part" "$AUTOMETTA_SMOKE_CAPTURE"
 STUB
 chmod +x "$stub_dir/op-fetch"
 
@@ -135,7 +150,7 @@ write_card() {
 capture_dispatch() {
   # capture_dispatch <spawn-script> <card> <stage-id> — prints captured argv.
   local spawn="$1" card="$2" stage_id="$3"
-  local capture="$tmp/capture.txt"
+  local capture="$tmp/$stage_id-$spawn.argv"
   rm -f "$capture"
   printf 'stages:\n  - id: %s\n    status: running\n' "$stage_id" >"$repo/state/state.yaml"
   (
@@ -155,17 +170,20 @@ capture_dispatch() {
   cat "$capture" 2>/dev/null || true
 }
 
+# A short-reading grep can kill a pipe writer with SIGPIPE under pipefail.
 argv_has_adjacent() {
   # argv_has_adjacent <first> <second> <argv-text> — true when the two appear
   # as consecutive lines, i.e. as two separate arguments.
-  local first="$1" second="$2" argv="$3"
-  printf '%s' "$argv" | grep -A1 -x -F -e "$first" | grep -q -x -F -e "$second" \
+  local first="$1" second="$2" argv="$3" matches
+  matches="$(grep -A1 -x -F -e "$first" <<<"$argv")" || matches=""
+  grep -q -x -F -e "$second" <<<"$matches" \
     && printf 'ok\n' || printf 'no\n'
 }
 
 argv_lacks() {
   local needle="$1" argv="$2"
-  printf '%s' "$argv" | grep -q -F -e "$needle" && printf 'no\n' || printf 'ok\n'
+  [[ -n "$argv" ]] && ! grep -q -F -e "$needle" <<<"$argv" \
+    && printf 'ok\n' || printf 'no\n'
 }
 
 printf '\n== dispatched argv (stub op-fetch) ==\n' >&2

@@ -32,7 +32,7 @@ assert value.utcoffset() is not None and int(sys.argv[2]) <= int(value.timestamp
 PY
 sleep 2
 consume
-[[ "$(stamp)" == "$first" ]]
+[[ "$(stamp)" == "$first" ]] || { echo "FAIL: 180: a second consume moved the recorded completion time" >&2; exit 1; }
 jq -e '.overall=="FAIL" and .ran_at=="2099-01-01T00:00:00Z"' "$repo/$rel" >/dev/null
 "$root/scripts/proposals.sh" unlifted | grep -F 'HARNESS: test clock' >/dev/null
 export AUTOMETTA_AGENT='Fixture <fixture@local>'

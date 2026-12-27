@@ -9,7 +9,8 @@ import subprocess
 import sys
 import tempfile
 
-from reassessment import contents, episode, field, git, receipt_path, require, sha, stage_state
+from reassessment import (check_preserved, contents, episode, field, git, receipt_path,
+                          require, sha, stage_state)
 
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -193,7 +194,19 @@ def digest(path):
     return subprocess.check_output([SCRIPTS / "check-contract-test-gate.sh", "print", path], text=True).strip()
 
 
-def ruling_section(data, old, new, path):
+def proposal_text(data, ruling):
+    amendment = data["amendment"]
+    proposal = ["PROPOSED-AMENDMENT", "", "Criterion: " + amendment["criterion"],
+                "Reads now: " + amendment["reads_now"], "Proposed reading: " + amendment["reads_after"],
+                "Reason: " + data["reason"], "Ruling: " + ruling]
+    return "\n".join(" ".join(line.splitlines()) for line in proposal)
+
+
+APPROVAL_LINES = {"at": "Approved by the operator: ", "by": "Recorded by: ",
+                  "note": "Operator's words: ", "ruling_sha256": "Ruling SHA-256: "}
+
+
+def ruling_section(data, old, new, path, approval=None):
     def line(value):
         return " ".join(value.splitlines())
     lines = ["## Referee ruling", "", f"Round {data['round']} ({data['kind']}).",
@@ -202,8 +215,37 @@ def ruling_section(data, old, new, path):
     if data["kind"] == "amend":
         amendment = data["amendment"]
         lines += ["Criterion: " + line(amendment["criterion"]), "Reads now: " + line(amendment["reads_now"]),
-                  "Reads after: " + line(amendment["reads_after"]), "The referee decided this reading and flagged it for the operator."]
+                  "Reads after: " + line(amendment["reads_after"])]
+        if approval is None:
+            lines.append("The referee decided this reading and flagged it for the operator.")
+        else:
+            lines.extend(label + approval[key] for key, label in APPROVAL_LINES.items())
     return "\n".join(lines)
+
+
+def parked_card(repo, card, dispatch, data, ruling, ruling_sha):
+    rel = str(card.relative_to(repo))
+    raw = card.read_bytes()
+    require(not git(repo, "--literal-pathspecs", "status", "--porcelain", "--", rel)
+            and git(repo, "show", "HEAD:" + rel) == raw, "primary card is dirty")
+    proposal = ("\n" + proposal_text(data, ruling) + "\n").encode()
+    approval = None
+    if not raw.endswith(proposal):
+        # Only a complete, committed approval can resume an interrupted write.
+        tail = raw.decode().splitlines()[-len(APPROVAL_LINES):]
+        approval = {key: line.removeprefix(label) for (key, label), line in zip(APPROVAL_LINES.items(), tail)}
+        require(approval.keys() == APPROVAL_LINES.keys() and all(v.strip() for v in approval.values())
+                and approval["ruling_sha256"] == ruling_sha
+                and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", approval["at"]),
+                "missing or invalid approval on the card")
+        dt.datetime.strptime(approval["at"], "%Y-%m-%dT%H:%M:%SZ")
+        old = field(raw.decode(), "Assertions digest")
+        section = ("\n" + ruling_section(data, old, old, ruling, approval) + "\n").encode()
+        require(raw.endswith(section), "card differs from the approved referee ruling")
+        raw = raw[:-len(section)]
+    require(raw.endswith(proposal) and sha(raw[:-len(proposal)]) == dispatch["referee_snapshot"]["primary_card"],
+            "card differs from the referee snapshot and proposal")
+    return raw[:-len(proposal)].decode(), approval
 
 
 def replace_bytes(path, data):
@@ -267,6 +309,108 @@ def changed_card(card, data, old, new, ruling):
     return (original + separator + section + newline).encode()
 
 
+def check_ruling(stage, row, plan, data):
+    validate_ruling(data)
+    for key, expected in dict(stage_id=stage, round=row["referee_round"], referee_identity=row["referee_identity"],
+                              candidate=row["referee_candidate"], verdict_sha256=row["referee_verdict_sha256"]).items():
+        require(data[key] == expected, "ruling differs from dispatch: " + key)
+    require(row["status"] == "verifier_failed" and plan["episode"]["preserved"] == data["candidate"] and
+            plan["episode"]["report_sha256"] == data["verdict_sha256"], "failure episode changed")
+
+
+def publish_decision(undo, repo, folder, plan, data, candidate, old, new, *, approval=None, resume=False):
+    relative = folder.relative_to(repo)
+    ruling = str(relative / "ruling.json")
+    kind = data["kind"]
+    reference = dict(round=data["round"], kind=kind, ruling=ruling, old_digest=old, new_digest=new)
+    if kind == "amend":
+        reference["reads_after"] = data["amendment"]["reads_after"]
+    if approval:
+        reference["approval"] = approval
+    plan.update(route="oracle" if "test_file" in data else "evidence", candidate=candidate, diagnosis=data["reason"],
+                evidence=str(relative / "evidence.md"), referee=reference, **data.get("proofs", {}))
+    for name, material in (("evidence.md", data["evidence"]), ("decision.json", json.dumps(plan, indent=2))):
+        output = plain_path(folder, name)
+        raw = (material + "\n").encode()
+        if os.path.lexists(output):
+            require(resume and output.is_file(), "controller output already exists: " + name)
+            if name == "decision.json":
+                # Informational plan fields such as attempts left can change between calls.
+                prior = contents(output)
+                keys = ("episode", "route", "candidate", "diagnosis", "evidence", "referee", *data.get("proofs", {}))
+                require(all(prior[key] == plan[key] for key in keys), "interrupted decision differs")
+            else:
+                require(output.read_bytes() == raw, "interrupted evidence differs")
+            continue
+        replace_bytes(output, raw)
+        undo.callback(output.unlink, missing_ok=True)
+    if kind != "reverify":
+        flags = plain_path(repo, "state/referee-flags.jsonl")
+        flag = dict(at=dt.datetime.now(dt.timezone.utc).isoformat(), stage_id=data["stage_id"], round=data["round"],
+                    kind=kind, criteria=data["criteria"], old_digest=old, new_digest=new, meaning_changed=kind == "amend",
+                    candidate=candidate, ruling=ruling)
+        if approval:
+            flag["approval"] = approval
+        previous = flags.read_bytes() if flags.exists() else b""
+        require(not previous or previous.endswith(b"\n"), "hand-back list ends with an incomplete record")
+        replace_bytes(flags, previous + (json.dumps(flag) + "\n").encode())
+    return relative / "decision.json"
+
+
+def parked_ruling(repo, stage, row, number):
+    require(number == row.get("referee_round") and row.get("referee_pid") is None,
+            "expected the current collected referee round")
+    require(row.get("referee_authority") == "park", "no parked amendment")
+    folder = round_path(repo, stage, number)
+    path = plain_path(folder, "ruling.json")
+    require(path.is_file(), "no parked amendment")
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    require(isinstance(data, dict) and data.get("kind") == "amend", "no parked amendment")
+    require("test_file" not in data, "replacement tests require the oracle procedure")
+    return path, data, sha(raw)
+
+
+def approve_amendment(repo, stage, card, state, row, plan, number, note, author, trailers):
+    path, data, ruling_sha = parked_ruling(repo, stage, row, number)
+    folder = path.parent
+    card = plain_path(repo, card.relative_to(repo))
+    record, flags = checked_dispatch(repo, stage, card, state, row, collected=True)
+    require(not flags, "referee round already flagged")
+    require((row.get("fix_loop") or {}).get("state") != "open", "fix loop is open")
+    check_idle(repo, stage, row)
+    check_ruling(stage, row, plan, data)
+    check_preserved(repo, stage, row, plan["episode"], data["candidate"])
+    if row.get("reassessment"):
+        pin = "refs/autometta/reassessments/" + stage + "/" + Path(row["reassessment"]["archive"]).name
+        require(git(repo, "rev-parse", pin).decode().strip() == data["candidate"], "reassessment ref changed")
+    require(git(repo, "symbolic-ref", "--short", "HEAD").decode().strip() == row["base_branch"],
+            "primary checkout left the base branch")
+    ruling = str(path.relative_to(repo))
+    original, approval = parked_card(repo, card, record["stage"], data, ruling, ruling_sha)
+    old = field(original, "Assertions digest")
+    resume = approval is not None
+    note = " ".join(note.splitlines())
+    require(note.strip() and len(author.splitlines()) == 1, "invalid approval note or author")
+    if resume:
+        require(approval["note"] == note, "a different approval is already on the card")
+    else:
+        for name in ("decision.json", "evidence.md"):
+            require(not os.path.lexists(folder / name), "controller output already exists: " + name)
+        approval = dict(at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        by=author, note=note, ruling_sha256=ruling_sha)
+    with ExitStack() as undo:
+        if not resume:
+            section = ruling_section(data, old, old, ruling, approval)
+            updated = card.read_bytes() + ("\n" + section + "\n").encode()
+            commit_files(undo, repo, {card: updated}, f"{stage}: approve amendment for referee round {number}",
+                         trailers, author)
+        decision = publish_decision(undo, repo, folder, plan, data, data["candidate"], old, old,
+                                    approval=approval, resume=resume)
+        undo.pop_all()
+    return repo / decision
+
+
 def apply(repo, stage, work, card, state, row, plan, stepped_identity):
     number = row["referee_round"]
     folder = round_path(repo, stage, number)
@@ -281,13 +425,8 @@ def apply(repo, stage, work, card, state, row, plan, stepped_identity):
     dispatch = record["stage"]
     require(path.is_file(), "ruling must be a regular file")
     data = contents(path)
-    validate_ruling(data)
+    check_ruling(stage, row, plan, data)
     kind = data["kind"]
-    for key, expected in dict(stage_id=stage, round=number, referee_identity=row["referee_identity"],
-                              candidate=row["referee_candidate"], verdict_sha256=row["referee_verdict_sha256"]).items():
-        require(data[key] == expected, "ruling differs from dispatch: " + key)
-    require(row["status"] == "verifier_failed" and plan["episode"]["preserved"] == data["candidate"] and
-            plan["episode"]["report_sha256"] == data["verdict_sha256"], "failure episode changed")
     rel = card.relative_to(repo)
     card, run_card, test = inputs(repo, work, rel)
     require(snapshot(card, run_card, test) == row["referee_snapshot"], "card or test changed during dispatch")
@@ -311,16 +450,11 @@ def apply(repo, stage, work, card, state, row, plan, stepped_identity):
         (folder / "brief.md").write_text(data["brief"] + "\n")
         return dict(result, next="fix", brief=str(rel_folder / "brief.md"))
 
-    flags = plain_path(repo, "state/referee-flags.jsonl")
     if kind != "reverify":
         require(git(repo, "symbolic-ref", "--short", "HEAD").decode().strip() == row["base_branch"],
                 "primary checkout left the base branch")
     if kind == "amend" and dispatch["referee_authority"] == "park":
-        amendment = data["amendment"]
-        proposal = ["PROPOSED-AMENDMENT", "", "Criterion: " + amendment["criterion"],
-                    "Reads now: " + amendment["reads_now"], "Proposed reading: " + amendment["reads_after"],
-                    "Reason: " + data["reason"], "Ruling: " + ruling]
-        return dict(result, proposal="\n".join(" ".join(line.splitlines()) for line in proposal))
+        return dict(result, proposal=proposal_text(data, ruling))
     require(kind != "amend" or dispatch["referee_authority"] == "decide-and-flag", "amendment authority missing")
     candidate = data["candidate"]
     change = "test_file" in data
@@ -331,11 +465,6 @@ def apply(repo, stage, work, card, state, row, plan, stepped_identity):
         require(new != old, "replacement leaves assertions digest unchanged")
         if kind == "tighten":
             require(tightened(test.read_bytes(), replacement.read_bytes()), "tightening removed a frozen line")
-    reference = dict(round=number, kind=kind, ruling=ruling, old_digest=old, new_digest=new)
-    if kind == "amend":
-        reference["reads_after"] = data["amendment"]["reads_after"]
-    decision = rel_folder / "decision.json"
-    evidence = rel_folder / "evidence.md"
     with ExitStack() as undo:
         if kind != "reverify":
             updated = changed_card(card, data, old, new, ruling)
@@ -346,19 +475,8 @@ def apply(repo, stage, work, card, state, row, plan, stepped_identity):
                 candidate = commit_files(undo, work, {test: replacement.read_bytes(), run_card: updated},
                                          message, trailers, data["referee_identity"])
             commit_files(undo, repo, {card: updated}, message, trailers, data["referee_identity"])
-        plan.update(route="oracle" if change else "evidence", candidate=candidate, diagnosis=data["reason"],
-                    evidence=str(evidence), referee=reference, **data.get("proofs", {}))
-        for relative, material in ((evidence, data["evidence"]), (decision, json.dumps(plan, indent=2))):
-            output = repo / relative
-            replace_bytes(output, (material + "\n").encode())
-            undo.callback(output.unlink, missing_ok=True)
+        decision = publish_decision(undo, repo, folder, plan, data, candidate, old, new)
         if kind != "reverify":
-            flag = dict(at=dt.datetime.now(dt.timezone.utc).isoformat(), stage_id=stage, round=number, kind=kind,
-                        criteria=data["criteria"], old_digest=old, new_digest=new, meaning_changed=kind == "amend",
-                        candidate=candidate, ruling=ruling)
-            previous = flags.read_bytes() if flags.exists() else b""
-            require(not previous or previous.endswith(b"\n"), "hand-back list ends with an incomplete record")
-            replace_bytes(flags, previous + (json.dumps(flag) + "\n").encode())
             result.update(flagged=True, new_digest=new)
         undo.pop_all()
     return dict(result, next="reassess", decision=str(decision))
@@ -400,6 +518,18 @@ def main():
                 for line in stream:
                     if since is None or parse_time(json.loads(line)["at"]) >= since:
                         print(line, end="")
+        return
+    if command == "parked-candidate":
+        stage, number = args
+        _, row = stage_state(repo, stage)
+        parked_ruling(repo, stage, row, int(number))
+        print(row["referee_candidate"])
+        return
+    if command == "approve-amendment":
+        stage, card, number, note, author, trailers = args
+        state, row = stage_state(repo, stage)
+        print(approve_amendment(repo, stage, Path(card), state, row, json.load(sys.stdin),
+                                int(number), note, author, trailers))
         return
     stage, work, card, extra = args
     state, row = stage_state(repo, stage)

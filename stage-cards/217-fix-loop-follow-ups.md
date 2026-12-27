@@ -43,7 +43,7 @@ Definitions this card fixes, so no seat has to infer them:
 - **Loop triggers.** `class`, `dispute`, `no-progress` and `rounds-spent`, the triggers of card 201's hand-off. `chat` is not one.
 - **Chat referee on an open loop.** `referee REPO STAGE chat` on a stage whose `fix_loop.state` is `open` refuses at dispatch: exit 3, status `refused`, no referee started, no stage property, file or round directory written. The loop's own hand-off is the only referee an open loop has; a chat waits for the loop to stop. A chat referee on a stage with no loop, or a closed one, is dispatched as today. No fire writes a `fix_loop.reason` outside card 201's closed set.
 - **Verifier-side stop.** Inside an open loop, a verifier ended for silence or for its wall clock, or the raised verifier attempt cap reached with no artefact, stops the loop as `no-envelope`, as the code does today. No new stop reason.
-- **Opening class FAIL.** A FAIL the tick reads on a stage with no `fix_loop` property, whose failed criteria all carry a `failure_class` and at least one of them is `oracle`, `card` or `environment`, on a card whose loop settings parse (card 201, decision 5). In the fire that reads it, the stage becomes `verifier_failed`, the loop opens with the card's settings (`fix_loop_opened`, the raised verifier attempt cap) and the referee is dispatched with trigger `class`, its spend counting against the loop's allowance. Nothing is counted and nothing is escalated while it runs, and the queue is held as for any open loop. From there the loop follows the referee's result exactly as card 202's Deliverable 14 says, and a `park`, a refusal or a missing ruling stops the loop as `class`, counting once and escalating once. If the referee does not start (any refusal at dispatch, a gate included), the FAIL takes today's path and the stage keeps no `fix_loop` property and gains no loop event. A FAIL with a failed criterion that carries no class, and one on a card whose loop settings do not parse, take today's path, as card 201's frozen case `e-unclassified` holds.
+- **Opening class FAIL.** A FAIL the tick reads on a stage with no `fix_loop` property, whose failed criteria all carry a `failure_class` and at least one of them is `oracle`, `card` or `environment`, on a card whose loop settings parse (card 201, decision 5). In the fire that reads it, the stage becomes `verifier_failed`, the loop opens with the card's settings (`fix_loop_opened`, the raised verifier attempt cap) and the referee is dispatched with trigger `class`, its spend counting against the loop's allowance. Nothing is counted and nothing is escalated while it runs, and the queue is held as for any open loop. Except for the environment-only case in the 20 December amendment, the loop follows card 202's Deliverable 14. A `park`, a refusal or a missing ruling stops the loop as `class`, counting once and escalating once. If the referee does not start (any refusal at dispatch, a gate included), the FAIL takes today's path and the stage keeps no `fix_loop` property and gains no loop event. A FAIL with a failed criterion that carries no class, and one on a card whose loop settings do not parse, take today's path, as card 201's frozen case `e-unclassified` holds.
 - **Dependant supervision.** On a fire that drives an open loop (the head `verifier_failed`), a stacked dependant of the head that is `in_progress` on its snapshot with a live worker gets the two checks a current stage's live worker gets: the wall clock (`Worker wall-clock` plus half again, as active time) and, when `AUTOMETTA_SILENCE_KILL_SECONDS` is above 0, the silence limit. Past either, its process tree is ended and it is handled as the current-stage path handles that stall: `stalled`, its work preserved, one failure counted. A dependant whose worker has already exited is left as today and handled once the head leaves the loop, because nothing waits on it while the loop holds the queue. The fire still drives the loop as before, and the head's row is not changed by the dependant's handling.
 - **Tighten.** A `tighten` ruling is refused unless, as well as today's rule, the lines of the replacement test outside its frozen blocks equal the old test's lines outside its frozen blocks, in order. Marker lines count as inside a block.
 - **Missing ruling.** At collect, when the round directory holds no ruling file, the result is status `failed`, exit 1, whatever else differs (run worktree, stage row, dispatch record). The spend is accounted and `referee_pid` cleared as today. A ruling that exists is checked as today.
@@ -102,7 +102,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/fix-loop-follow-ups-contract-smoke.sh`
-- **Assertions digest:** `sha256:54cc2aa71c9fb37aa0bee5b566c84452ef14d3f51d153432f0fda450286c2847`
+- **Assertions digest:** `sha256:b72c7e2f8d251bb127bc9b8f7fabd1d4a01e277583d6abb03f5275486824a49c`
 - **Oracle proof:** The additional sibling-declaration case passed on the base in an offline workspace-write seat. Offline on scratch base `9e5166a`, exit 1. First failure: `r-chat-open: (r-chat-open) a chat referee on a stage whose loop is open exited 0, not 3`. Green controls: `r-chat-closed`, `q-referee-quota`, `f-test-guarded`, `t-opening-unclassified` and `t-dependant-within`. The other fifteen cases are red (twenty total). Each case runs by name or group. No implementation or green reference was built. The new opening-dispatch cases require a post-change green run.
 - **Regression baselines:** Prior baseline receipts record exit 0 for original fix-loop (14 cases), referee, fixer-role, reassessment, stacked-start, contract-check-fails-attempt and attempt-ledger. Their production scripts and regressions are unchanged from drafting base `d1a8545`. Fix-collect, codex-card-quota and quota-unknown-hold also exited 0 in this scratch seat. The original 201 receipt predates the proposed amendment.
 
@@ -134,3 +134,22 @@ Astra works at medium effort. Sol verifies independently at high effort. Both Co
 Attempt 1 is pinned at `df254452adebdfe7344ed088f83d8b502d1b843b`. Its independent verifier passed the 217 suite and implementation review. The sole failing regression was the parser expression in card 201's amended referee PID check. The orchestrator corrected that expression and refreshed the digest on the batch base. The acceptance criteria and model pairing still apply.
 
 For attempt 2, start from the implementation delta of the preserved attempt. The worker can apply `state/uat/217-fix-loop-follow-ups/attempt-1/preserved-work.patch` from the worktree root after `git apply --check` on that patch. If context has moved, reconcile its individual hunks with the current dispatch base. Preserve later stages' edits and the corrected 201 test. Run the prescribed acceptance commands on the combined tree and report their results for a fresh independent verdict.
+
+## Amendment, 20 December 2026
+
+The operator approved the change for card 346. Previous assertion digest
+`sha256:54cc2aa71c9fb37aa0bee5b566c84452ef14d3f51d153432f0fda450286c2847`. The current digest is recorded
+under Contract test. The pre-amendment case passed on `b82c367f`.
+
+The opening class FAIL still calls the referee. For a `reverify` ruling,
+inspect the full verdict. The amended `t-opening-reverify` has an
+environment failure on criterion 1 and an implementation failure on
+criterion 2. The ruling cites only criterion 1. Require one fresh verifier
+on the same candidate, a landing on PASS and no failure or escalation.
+
+Card [346](346-environment-reverify.md) covers the original environment-only
+input with its frozen `environment` case. Once 346 lands, that input
+requires one attendance stop, the preserved decision and no automatic
+second verifier. An explicit reassessment must still be able to arm that
+candidate. This exception supersedes the automatic retry for that input
+only. All other 217 cases retain their original assertions.

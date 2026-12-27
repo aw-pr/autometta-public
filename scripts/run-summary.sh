@@ -134,10 +134,13 @@ def token_total(row):
     return sum(counts) if all(type(count) is int and count >= 0 for count in counts) else None
 
 
-def stage_usage(rows, stage, memberships, halt):
+def stage_usage(rows, stage, memberships, halt, verifier_finished):
     workers = 0
     totals = []
     ambiguous_worker = False
+    verifier_started = stage.get("verifier_started_at")
+    verifier_start = timestamp(verifier_started)
+    current_verifier_receipt = False
     for row in rows:
         belongs = attribution(row, stage, memberships, halt)
         if belongs is False:
@@ -148,8 +151,16 @@ def stage_usage(rows, stage, memberships, halt):
             continue
         workers += row["role"] == "worker"
         totals.append(token_total(row))
+        if row["role"] == "verifier":
+            stamp = timestamp(row.get("ts"))
+            if verifier_started is None or (
+                verifier_start is not None and stamp is not None and stamp >= verifier_start
+            ):
+                current_verifier_receipt = True
     attempts = workers if workers and not ambiguous_worker else None
     total = sum(totals) if totals and None not in totals else None
+    if verifier_finished and not current_verifier_receipt:
+        total = None
     return attempts, total
 
 
@@ -230,11 +241,13 @@ def render(repo, run_id, outcome):
         if status not in STATUSES:
             raise SystemExit("run-summary: invalid stage status")
         members = memberships[stage_id]
-        attempts, tokens = stage_usage(rows[stage_id], stage, members, halt)
+        stage_verdict = verdict(state_dir, stage, members, halt)
+        verifier_finished = stage.get("verifier_completed_at") is not None or stage_verdict is not None
+        attempts, tokens = stage_usage(rows[stage_id], stage, members, halt, verifier_finished)
         report.append({
             "id": stage_id,
             "status": status,
-            "verdict": verdict(state_dir, stage, members, halt),
+            "verdict": stage_verdict,
             "worker_attempts": attempts,
             "retries": attempts - 1 if attempts is not None else None,
             "total_tokens": tokens,

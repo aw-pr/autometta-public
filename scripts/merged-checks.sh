@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+exec python3 -I - "$script_dir/run-checks.sh" "$@" <<'PY'
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+
+
+class Refusal(Exception):
+    pass
+
+
+class Interrupted(Exception):
+    pass
+
+
+interrupted = None
+runner = sys.argv[1]
+
+
+def interrupt(number, _frame):
+    global interrupted
+    if interrupted is None:
+        interrupted = number
+
+
+def check_running():
+    if interrupted is not None:
+        raise Interrupted
+
+
+def positive_integer(value):
+    if not re.fullmatch(r"[0-9]+", value) or int(value) <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return int(value)
+
+
+def run_child(argv, cwd, env, *, is_runner=False):
+    check_running()
+    process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, errors="replace", start_new_session=True)
+    while True:
+        if interrupted is not None:
+            # The runner owns the Check's separate process group. Let its
+            # interrupt handler end that group before removing the checkout.
+            try:
+                os.killpg(process.pid, interrupted if is_runner else signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+            raise Interrupted
+        try:
+            stdout, stderr = process.communicate(timeout=0.1)
+            check_running()
+            return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def reason(result):
+    return "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip()) or str(result.returncode)
+
+
+def git(directory, env, *args):
+    result = run_child(["git", *args], directory, env)
+    if result.returncode:
+        raise RuntimeError(f"Git {args[0]} failed: {reason(result)}")
+    return result.stdout
+
+
+def git_environment():
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_TRACE")}
+    for name in git(None, env, "rev-parse", "--local-env-vars").splitlines():
+        env.pop(name, None)
+    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+               GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
+    return env
+
+
+def source_snapshots(arguments, out, env):
+    snapshots = []
+    for argument in arguments:
+        try:
+            path = Path(argument).resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise Refusal(f"not a checkout: {argument}") from None
+        if not path.is_dir():
+            raise Refusal(f"not a checkout: {argument}")
+        top = run_child(["git", "rev-parse", "--show-toplevel"], path, env)
+        if top.returncode or Path(top.stdout.removesuffix("\n")).resolve() != path:
+            raise Refusal(f"must be the root of a checkout: {argument}")
+        protected = [path]
+        for option in ("--absolute-git-dir", "--git-common-dir"):
+            protected.append(Path(git(path, env, "rev-parse", "--path-format=absolute", option).removesuffix("\n")).resolve())
+        if any(out.is_relative_to(directory) for directory in protected):
+            raise Refusal(f"output directory is inside the source checkout or its Git directory: {argument}")
+        if any(Path("/tmp").resolve().is_relative_to(directory) for directory in protected):
+            raise Refusal(f"no short temporary directory outside the source checkout: {argument}")
+        revision = git(path, env, "rev-parse", "--verify", "HEAD^{commit}").strip()
+        snapshots.append((path, revision))
+    return snapshots
+
+
+def isolated_environment(scratch, checkout, env):
+    child_env = env.copy()
+    for name in ("HOME", "AUTOMETTA_HOME", "PHAT_CONTROLLER_HOME", "AI_QUOTA_DIR",
+                 "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "TMPDIR"):
+        path = scratch / name.lower()
+        path.mkdir()
+        child_env[name] = str(path)
+    child_env.pop("GIT_CONFIG_GLOBAL", None)
+    child_env.pop("GIT_OPTIONAL_LOCKS", None)
+    child_env.update(AUTOMETTA_CODEX_LIVE_READ="0", AUTOMETTA_CLAUDE_LIVE_READ="0",
+                     AUTOMETTA_ROOT=str(checkout), PWD=str(checkout))
+    return child_env
+
+
+def merge_sources(scratch, checkout, snapshots, env):
+    object_format = git(snapshots[0][0], env, "rev-parse", "--show-object-format").strip()
+    git(scratch, env, "init", "--quiet", "--template=", f"--object-format={object_format}", str(checkout))
+    for index, (path, revision) in enumerate(snapshots):
+        # Local transport fetches the pinned commit into our own object store.
+        # There are no shared objects, worktrees or remotes.
+        git(checkout, env, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", str(path), revision)
+        if index == 0:
+            git(checkout, env, "checkout", "--quiet", "--detach", revision)
+        else:
+            result = run_child(["git", "-c", "user.name=Autometta merged Checks",
+                                "-c", "user.email=merged-checks@local", "merge", "--no-edit", revision],
+                               checkout, env)
+            if result.returncode:
+                raise RuntimeError(f"merge of {path.name} failed: {reason(result)}")
+    return git(checkout, env, "rev-parse", "HEAD").strip()
+
+
+def landed_cards(checkout, live, merged, env):
+    history = git(checkout, env, "log", "--reverse", "--topo-order", "-z",
+                  "--format=%s%x00%(trailers:key=Autometta-Worker,valueonly)", f"{live}..{merged}")
+    fields = history.split("\0")
+    seen = set()
+    cards = []
+    for subject, worker in zip(fields[::2], fields[1::2]):
+        match = re.match(r"^([0-9]{2,}[a-z]*-[a-z0-9-]+)(?=[:\s]|$)", subject)
+        if match and worker.strip() and match[1] not in seen:
+            seen.add(match[1])
+            cards.append(f"stage-cards/{match[1]}.md")
+    return cards
+
+
+def collect_plan(checkout, cards, out, env):
+    result = run_child(["bash", runner, "--out", str(out), "--collect", "--checkout", str(checkout), *cards],
+                       checkout, env, is_runner=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"run-checks could not collect the plan: {reason(result)}")
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+def measure(master, revision, plan, env, limit):
+    with tempfile.TemporaryDirectory(prefix="amc-", dir="/tmp") as directory:
+        scratch = Path(directory)
+        checkout = scratch / "checkout"
+        child_env = isolated_environment(scratch, checkout, env)
+        git(scratch, child_env, "clone", "--quiet", "--no-local", "--no-checkout", "--template=", "--",
+            str(master), str(checkout))
+        git(checkout, child_env, "checkout", "--quiet", "--detach", revision)
+        git(checkout, child_env, "remote", "remove", "origin")
+        planned = scratch / "plan.json"
+        planned.write_text(json.dumps(plan), encoding="utf-8")
+        results = scratch / "results.jsonl"
+        result = run_child(["bash", runner, "--out", str(results), "--timeout", str(limit),
+                            "--plan", str(planned), "--checkout", str(checkout)],
+                           checkout, child_env, is_runner=True)
+        if result.returncode not in (0, 1):
+            raise RuntimeError(f"run-checks failed (exit {result.returncode}): {reason(result)}")
+        rows = [json.loads(line) for line in results.read_text(encoding="utf-8").splitlines()[1:]]
+        expected = len({command for card in plan["cards"] for command in card["commands"]})
+        if len(rows) != expected or int(any(row["exit"] != 0 for row in rows)) != result.returncode:
+            raise RuntimeError("run-checks returned incomplete or inconsistent results")
+        return rows
+
+
+def cell(value):
+    return str(value).replace("|", "\\|").replace("\n", "<br>")
+
+
+def table_row(values):
+    return "| " + " | ".join(map(cell, values)) + " |"
+
+
+def report_pass(snapshots, merged, plan, rows, red_rows):
+    lines = ["# Merged Checks", ""]
+    lines.extend(f"- {path.name}: `{revision}`" for path, revision in snapshots)
+    lines.extend([f"- merged: `{merged}`", "", f"{len(rows)} Checks, {len(red_rows)} red.", ""])
+    if plan["skipped"]:
+        lines.append("Landed cards without readable Checks: " + ", ".join(Path(path).stem for path in plan["skipped"]) + ".")
+        lines.append("")
+    if red_rows:
+        headings = ["Check", "Card", "merged", "merged again", *(path.name for path, _ in snapshots)]
+        lines.append(table_row(headings))
+        lines.append(table_row(["---"] * len(headings)))
+        lines.extend(table_row(row) for row in red_rows)
+        lines.append("")
+    lines.append("The operator decides what the reported reds mean for the cutover.")
+    return "\n".join(lines) + "\n"
+
+
+def merged_pass(snapshots, out, env, limit):
+    with tempfile.TemporaryDirectory(prefix="amc-", dir="/tmp") as directory:
+        scratch = Path(directory)
+        master = scratch / "merged"
+        merge_env = isolated_environment(scratch, master, env)
+        merged = merge_sources(scratch, master, snapshots, merge_env)
+        cards = landed_cards(master, snapshots[0][1], merged, merge_env)
+        plan = collect_plan(master, cards, scratch / "landed.json", merge_env)
+        rows = measure(master, merged, plan, env, limit) if plan["cards"] else []
+        red_rows = []
+        for row in rows:
+            if row["exit"] == 0:
+                continue
+            check = dict(cards=[dict(path=f"stage-cards/{row['card']}.md", commands=[row["command"]])])
+            exits = [measure(master, revision, check, env, limit)[0]["exit"]
+                     for revision in [merged, *(revision for _, revision in snapshots)]]
+            red_rows.append([row["command"], row["card"], row["exit"], *exits])
+        check_running()
+        return report_pass(snapshots, merged, plan, rows, red_rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="merged-checks.sh", allow_abbrev=False,
+                                     usage="%(prog)s --out DIR [--timeout SECS] LIVE CLONE...")
+    parser.add_argument("--out", required=True, metavar="DIR")
+    parser.add_argument("--timeout", type=positive_integer, default=900)
+    parser.add_argument("sources", nargs="+", metavar="CHECKOUT")
+    args = parser.parse_args(sys.argv[2:])
+    if len(args.sources) < 2:
+        parser.error("LIVE and at least one CLONE are required")
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, interrupt)
+    try:
+        if os.path.lexists(Path(args.out)):
+            raise Refusal(f"output directory already exists: {args.out}")
+        out = Path(args.out).resolve()
+        env = git_environment()
+        snapshots = source_snapshots(args.sources, out, env)
+        check_running()
+        try:
+            out.mkdir()
+        except FileExistsError:
+            raise Refusal(f"output directory already exists: {args.out}") from None
+        report = merged_pass(snapshots, out, env, args.timeout)
+        check_running()
+        (out / "report.md").write_text(report, encoding="utf-8")
+        check_running()
+        print(report, end="")
+        return 0
+    except Interrupted:
+        return 128 + interrupted
+    except Refusal as error:
+        print(f"merged-checks: {error}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, RuntimeError, KeyError, IndexError) as error:
+        if interrupted is not None:
+            return 128 + interrupted
+        print(f"merged-checks: {error}", file=sys.stderr)
+        return 1
+
+
+sys.exit(main())
+PY

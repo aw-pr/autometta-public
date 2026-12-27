@@ -643,8 +643,35 @@ check would call every codex refusal mid-run, including the 2026-09-06
 the two, and because a misjudged exit is still preserved, getting the bound
 slightly wrong costs a wip ref rather than an attempt.
 
+A Claude worker rewound after a mid-run limit can now resume its session
+when dispatched alone after the pause and admission gates. The tick rebuilds
+the same worktree path from the preserved tip, including a tip where there
+was nothing new to pin, then resets the branch and index to the original
+base so all the worker's changes remain uncommitted. The session transcript,
+commit ancestry, card digest and launch flags (including MCP file contents)
+must still match. The new worker clock starts in a later second than previously
+recorded usage, with at most ten seconds of waiting, so each start has its
+own token charge. The attempt and the mid-run rewind ceiling are unchanged.
+If the CLI rejects the recorded session within the first minute, the stage
+returns to pending without a failure and starts afresh. An instant provider
+limit on a resume retains the previous tip. A full requeue discards the
+session record, whereas worktree-only housekeeping retains it. Codex workers
+and other roles always start afresh.
+
 `limit_rewinds` survives a requeue: `requeue-stage.sh` does not reset it, so a
 re-briefed stage that has already spent its allowance takes the
 missing-envelope path on its next mid-run limit match. Clear the field by hand
 if a fresh allowance is wanted. `scripts/limit-refusal-keeps-work-smoke.sh`
 covers it.
+
+## Shared-host GPU contention
+
+On 2026-12-20, while preparing emergence-lab card 215, every frame-time
+reading from 15:22Z to 17:31Z was about 1.9 times slow. The quiet check read
+the load and checked for other headless browsers, and a local training run on
+the same GPU showed in neither. The operator found the cause by pausing that
+run.
+
+Before each timed suite, the seat running it must check the GPU for active
+processes and name any that exceed the idle threshold, following the procedure
+in [Timed cases](../skills/autometta-oracle/SKILL.md#timed-cases).

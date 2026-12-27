@@ -86,12 +86,22 @@ HOOK
     chmod +x "$hooks/reference-transaction"
   fi
   git() {
-    if [[ "$1 ${2:-}" == 'update-ref HEAD' ]]; then
+    local -a args=("$@")
+    local index=0
+    while (( index < $# )); do
+      case "${args[$index]}" in
+        -C|-c) index=$((index + 2)) ;;
+        -*) index=$((index + 1)) ;;
+        *) break ;;
+      esac
+    done
+    local subcommand="${args[$index]:-}" ref="${args[$((index + 1))]:-}"
+    if [[ "$subcommand" == update-ref && "$ref" == HEAD ]]; then
       case "$LANDING_FAULT" in checkout|chmod|conflict|unrelated) crash_tick ;; esac
     fi
     command git "$@" || return $?
-    if [[ "$1 ${2:-}" == 'update-ref HEAD' && "$LANDING_FAULT" == published ]] ||
-       [[ "${3:-}" == rebase && "$LANDING_FAULT" == rebase ]]; then
+    if [[ "$subcommand" == update-ref && "$ref" == HEAD && "$LANDING_FAULT" == published ]] ||
+       [[ "$subcommand" == rebase && "$LANDING_FAULT" == rebase ]]; then
       crash_tick
     fi
   }
@@ -117,24 +127,27 @@ HOOK
   result=0
   wait "$child" || result=$?
   if [[ "$fault" != charge ]]; then
-    [[ "$(wc -l < "$repo/state/cost-log.jsonl" | tr -d ' ')" == 1 ]]
+    [[ "$(wc -l < "$repo/state/cost-log.jsonl" | tr -d ' ')" == 1 ]] || { echo "FAIL: $fault: the first landing did not log exactly one cost line" >&2; exit 1; }
   fi
   spent="$(jq -r '.tokens_spent' "$repo/state/budget.json")"
-  [[ "$spent" == 17 ]]
+  [[ "$spent" == 17 ]] || { echo "FAIL: $fault: the first landing did not charge 17 tokens once" >&2; exit 1; }
   if [[ "$fault" == interrupt || "$fault" == reject || "$fault" == ref-refusal ]]; then
     reassessment_tree_matches "$repo" "$stage" "$candidate"
-    [[ "$(yq -r '.stages[0].status' "$yaml")" == verifier_failed ]]
-    [[ "$(git hash-object "$repo/$artefact")" == "$digest" && -s "$(facts_pending_path "$repo")" ]]
+    [[ "$(yq -r '.stages[0].status' "$yaml")" == verifier_failed ]] || { echo "FAIL: $fault: a landing that failed did not end at verifier_failed" >&2; exit 1; }
+    [[ "$(git hash-object "$repo/$artefact")" == "$digest" && -s "$(facts_pending_path "$repo")" ]] || { echo "FAIL: $fault: a landing that failed lost its verdict or its pending facts" >&2; exit 1; }
     rm -f "$hooks/reference-transaction"
     "$dir/requeue-stage.sh" --keep-budget "$repo" "$stage" >/dev/null
-    [[ "$(yq -r '.stages[0].status' "$yaml")" == pending ]]
-    [[ "$(git hash-object "$repo/$archive/landing-pass.json")" == "$digest" ]]
-    [[ "$(jq -r '.consecutive_failures' "$repo/state/budget.json")" == 1 ]]
-    [[ "$(git -C "$repo" rev-parse "wip/$stage")" == "$candidate" ]]
+    [[ "$(yq -r '.stages[0].status' "$yaml")" == pending ]] || { echo "FAIL: $fault: an authorised requeue did not return the stage to pending" >&2; exit 1; }
+    [[ "$(git hash-object "$repo/$archive/landing-pass.json")" == "$digest" ]] || { echo "FAIL: $fault: the requeue did not archive the verdict that passed" >&2; exit 1; }
+    [[ "$(jq -r '.consecutive_failures' "$repo/state/budget.json")" == 1 ]] || { echo "FAIL: $fault: the requeue changed the failure count" >&2; exit 1; }
+    [[ "$(git -C "$repo" rev-parse "wip/$stage")" == "$candidate" ]] || { echo "FAIL: $fault: the requeue moved the preserved candidate" >&2; exit 1; }
     echo "PASS $fault and authorised requeue"
     continue
   fi
-  [[ "$result" != 0 && -d "$work" ]]
+  if [[ "$result" == 0 || ! -d "$work" ]]; then
+    echo "FAIL $fault: the fault did not fire"
+    exit 1
+  fi
   LANDING_FAULT=none
   case "$fault" in
     chmod) chmod 700 "$work/memory/facts.jsonl" ;;
@@ -147,35 +160,35 @@ HOOK
       ;;
   esac
   if [[ "$fault" == checkout ]]; then
-    [[ "$(reassessment_file_mode "$work/memory/facts.jsonl")" == 600 ]]
+    [[ "$(reassessment_file_mode "$work/memory/facts.jsonl")" == 600 ]] || { echo "FAIL: $fault: the index lost the operator's file mode" >&2; exit 1; }
   fi
   before="$(git -C "$work" ls-files --stage)"
   land
   case "$fault" in chmod|conflict|unrelated)
-    [[ "$(git -C "$work" ls-files --stage)" == "$before" ]]
-    [[ "$(git -C "$work" rev-parse HEAD)" == "$candidate" && "$(git -C "$repo" rev-parse HEAD)" == "$base" ]]
-    [[ "$(yq -r '.stages[0].status' "$yaml")" == stalled ]]
+    [[ "$(git -C "$work" ls-files --stage)" == "$before" ]] || { echo "FAIL: $fault: a refused retry changed the index" >&2; exit 1; }
+    [[ "$(git -C "$work" rev-parse HEAD)" == "$candidate" && "$(git -C "$repo" rev-parse HEAD)" == "$base" ]] || { echo "FAIL: $fault: a refused retry moved the candidate or dev" >&2; exit 1; }
+    [[ "$(yq -r '.stages[0].status' "$yaml")" == stalled ]] || { echo "FAIL: $fault: a refused retry did not stall the stage" >&2; exit 1; }
     case "$fault" in
-      chmod) [[ "$(reassessment_file_mode "$work/memory/facts.jsonl")" == 700 ]] ;;
-      unrelated) [[ "$(cat "$work/operator")" == operator ]] ;;
+      chmod) [[ "$(reassessment_file_mode "$work/memory/facts.jsonl")" == 700 ]] || { echo "FAIL: $fault: a refused retry changed the operator's file mode" >&2; exit 1; } ;;
+      unrelated) [[ "$(cat "$work/operator")" == operator ]] || { echo "FAIL: $fault: a refused retry lost the operator's file" >&2; exit 1; } ;;
     esac
-    [[ "$(wc -l < "$repo/state/cost-log.jsonl" | tr -d ' ')" == 1 ]]
+    [[ "$(wc -l < "$repo/state/cost-log.jsonl" | tr -d ' ')" == 1 ]] || { echo "FAIL: $fault: a refused retry did not log exactly one cost line" >&2; exit 1; }
     echo "PASS preserved $fault"
     continue
   esac
-  [[ "$(jq -r '.tokens_spent' "$repo/state/budget.json")" == "$spent" ]]
-  [[ "$(git -C "$repo" show -s --format=%P)" == "$landing_parent" ]]
-  [[ "$(git -C "$repo" rev-parse "wip/$stage")" == "$candidate" ]]
-  [[ "$(git hash-object "$repo/$artefact")" == "$digest" && ! -s "$(facts_pending_path "$repo")" ]]
+  [[ "$(jq -r '.tokens_spent' "$repo/state/budget.json")" == "$spent" ]] || { echo "FAIL: $fault: the retry charged the tokens again" >&2; exit 1; }
+  [[ "$(git -C "$repo" show -s --format=%P)" == "$landing_parent" ]] || { echo "FAIL: $fault: the retry did not land one commit on the landing parent" >&2; exit 1; }
+  [[ "$(git -C "$repo" rev-parse "wip/$stage")" == "$candidate" ]] || { echo "FAIL: $fault: the retry moved the preserved candidate" >&2; exit 1; }
+  [[ "$(git hash-object "$repo/$artefact")" == "$digest" && ! -s "$(facts_pending_path "$repo")" ]] || { echo "FAIL: $fault: the retry changed the verdict or left facts pending" >&2; exit 1; }
   git -C "$repo" diff --exit-code "$candidate" HEAD -- . ':(exclude)other' ':(exclude)memory/facts.jsonl'
-  [[ -z "$(git -C "$repo" status --porcelain)" ]]
+  [[ -z "$(git -C "$repo" status --porcelain)" ]] || { echo "FAIL: $fault: the retry left the checkout dirty" >&2; exit 1; }
   git -C "$repo" log -1 --format=%B | grep -qx 'Hook-Receipt: tested'
   jq -se '[.[] | select(.predicate == "verified-by")] | length == 2' "$repo/memory/facts.jsonl" >/dev/null
   if [[ "$fault" == rebase ]]; then
-    [[ "$(yq -r '.stages[0].integration.rebased_tip' "$yaml")" == "$(git -C "$repo" rev-parse HEAD)" ]]
-    [[ "$(yq -r '.stages[0].integration.head' "$yaml")" == "$(yq -r '.stages[0].commit' "$yaml")" ]]
+    [[ "$(yq -r '.stages[0].integration.rebased_tip' "$yaml")" == "$(git -C "$repo" rev-parse HEAD)" ]] || { echo "FAIL: $fault: integration.rebased_tip is not the landed head" >&2; exit 1; }
+    [[ "$(yq -r '.stages[0].integration.head' "$yaml")" == "$(yq -r '.stages[0].commit' "$yaml")" ]] || { echo "FAIL: $fault: integration.head is not the stage's commit" >&2; exit 1; }
   fi
-  [[ "$(wc -l < "$repo/state/cost-log.jsonl" | tr -d ' ')" == 1 ]]
-  [[ "$(git -C "$repo" worktree list --porcelain | grep -c '^worktree ')" == 1 ]]
+  [[ "$(wc -l < "$repo/state/cost-log.jsonl" | tr -d ' ')" == 1 ]] || { echo "FAIL: $fault: the retry logged the cost again" >&2; exit 1; }
+  [[ "$(git -C "$repo" worktree list --porcelain | grep -c '^worktree ')" == 1 ]] || { echo "FAIL: $fault: the run worktree is still registered" >&2; exit 1; }
   echo "PASS $fault and retry"
 done

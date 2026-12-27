@@ -24,7 +24,12 @@ escalations=read("skills/autometta-escalations/SKILL.md")
 yolo=read("skills/yolo/SKILL.md")
 
 def case_1():
-    terms(next(line for line in escalations.splitlines() if line.startswith("| One reproducible implementation defect")), 'own branch', 'wip/', 'preserved commit', 'preservation ref does not match', 'recovery log', 'new', 'trailing', 'heading')
+    row=next(line for line in escalations.splitlines() if line.startswith("| One reproducible implementation defect"))
+    terms(row, 'own branch', 'wip/', 'preserved commit', 'preservation ref does not match', 'appendix format below')
+    start=escalations.index("For a repair from attempt 1 to 2", escalations.index(row))
+    end=escalations.index("For a chat-led reassessment", start)
+    terms(escalations[start:end], 'recovery log', 'fresh heading', 'end of the card',
+          'blank line', 'under the old heading is refused')
 
 def case_2():
     terms(escalations, 'fix round', 'in flight', 'amend', 'fix-refused', 'collected')
