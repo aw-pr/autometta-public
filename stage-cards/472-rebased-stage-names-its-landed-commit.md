@@ -22,7 +22,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Frontier tier on the worker because the operator asked for the stronger models while quota is plentiful (P-20261222-7aa8). High effort: few lines, but in the landing path, where every reader of the field must stay right. Opus 5.6 judges from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at b610a912; findings folded in
 
 ## Surfacing concern
 
@@ -42,6 +42,8 @@ After a mechanical rebase, a stage's `commit` is the rebased commit, and `integr
 - `stage-cards/437-reassessment-bare-tests-can-fail.md`
 
 ## Rules
+
+These are the records the tick writes. `scripts/reap-worktrees.sh` is a known exception and stays as it is: when it closes an `awaiting` record, it writes the current run tip as `integration.head` and drops `rebased_tip`.
 
 | Landing | `commit` | `integration.head` | `integration.rebased_tip` |
 |---|---|---|---|
@@ -66,7 +68,7 @@ After a mechanical rebase, a stage's `commit` is the rebased commit, and `integr
    - New expectation, in both: `[[ "$(yq -r '.stages[0].integration.rebased_tip' "$yaml")" == "$(yq -r '.stages[0].commit' "$yaml")" ]]`
    - The smoke's message on that line becomes `$fault: integration.rebased_tip is not the stage's commit`.
    - `BASE["landing"]` goes from `8dc5672a89509e1b980bffe844c7cadabe721af692b586c18615fbdaba5c68d6` to `47ab2b564faa3e448d51bad20cd49ebae193a2d701728aacf46670d8650f417f`.
-   - What the case still proves: a reassessed landing that was rebased records one commit in both fields, the line can fail, it is reached, and nothing else in the smoke moved. That `integration.head` is the earlier head is now proved by this card's own test.
+   - What the case still proves: a reassessed landing that was rebased records one commit in both fields, the line can fail, it is reached, and nothing else in the smoke moved. That `integration.head` is the earlier head is now proved by this card's own test, in `rebased`, `awaiting` and `interrupted`.
    - Why it cannot be avoided: a fixer round lands as a reassessment, and both incidents did, so the old line asserts the fault this card repairs.
    - `stage-cards/437-reassessment-bare-tests-can-fail.md`: the `Assertions digest` line takes the digest after. At the end append a blank line, `## Amendment, <day> <month> <year>` with the date of the change, a blank line and a note, which ends the card. The note names card 472, the smoke, both fields, the old and new expectation, the second quote on this card's Approval line, and both digests. No other line changes.
 
@@ -106,8 +108,8 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 
 1. **The landed commit is named (P-20261227-df7a).** `rebased`: `commit` is the new tip of dev. `awaiting`: `commit` is the rebased run tip, and is on dev after `merge-awaiting`.
 2. **The earlier head is kept.** The same two cases: `integration.head` sits on the dispatch base, without dev's later commit.
-3. **A reassessed stage too.** Check 3: its `rebase` fault kills the tick after the rebase and lands on the retry.
-4. **What stays.** Check 2, `not-rebased`: a plain landing and a parked overlap are as today. The verifier cites from the diff that a pair with no order link still measures its head from `integration.head`, else `commit`, and lists every reader of a stage's `commit` in `scripts/` with one line each on why the new value is right for it. Every Check after the second passes.
+3. **A reassessed stage too.** `interrupted`: the tick dies between the rebase and the record, and the retry records the landed commit in `commit` and `integration.rebased_tip` and keeps the earlier head in `integration.head`. Check 3 passes with the amended line.
+4. **What stays.** Check 2, `not-rebased`: a plain landing and a parked overlap are as today. `no-order-link`: a pair with no order link does not count another card's file as its head's. The verifier lists every reader of a stage's `commit` in `scripts/` with one line each on why the new value is right for it. Every Check after the second passes.
 5. **The amendment is exactly the one listed.** `owners`: card 437's test has the digest after; card 437 declares it, ends with the dated note and is otherwise unchanged. The verifier compares the diff of both smokes with Deliverable 4, runs `bash scripts/reassessment-bare-tests-can-fail-contract-smoke.sh bites` once, and checks that the note's heading carries the real date of the change.
 6. **Told.** The verifier compares the schema description and both documents with the table under Rules.
 7. **Scope.** Judged by the verifier with `git diff --name-only HEAD` and `git status --short --untracked-files=all` in the run worktree, new files included: only the files in Scope changed, the harness's own `state` link aside, and `scripts/check-contract-test-gate.sh print` on this card's frozen test prints the digest below.
@@ -117,9 +119,9 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/rebased-stage-names-its-landed-commit-contract-smoke.sh`
-- **Assertions digest:** `sha256:03d4f76dc511038107f81dca71ce6e60fcc3d1b1f60afd919fcf5ee9c2ba7244`
-- **Oracle proof:** Red on `8aa16f45`: `rebased` and `awaiting` each exit 1 because `commit` is the head from before the rebase, and `owners` because card 437's test still has the old digest. `not-rebased` is a control and passes there. A minimal stand-in passes all four cases and the amended `scripts/reassessment-landing-smoke.sh` on the host. The logs are author scratch, not committed: `t472.log`.
-- **Residual risk:** `owners` pins the digest after, so a later authorised amendment of card 437's block turns it red. An `awaiting` record from before ticks recorded `rebased_tip` keeps the earlier head in `commit` when `merge-awaiting` closes it.
+- **Assertions digest:** `sha256:3c24ec727db545cb873ff090073d30140ec1f556e5a4ca57cb4c665a39c78781`
+- **Oracle proof:** Red on `8aa16f45`: `rebased`, `awaiting` and `interrupted` each exit 1 because `commit` is the head from before the rebase, `no-order-link` because the fallback reads a head's changes from `commit`, and `owners` because card 437's test still has the old digest. `not-rebased` is a control and passes there. A minimal stand-in passes all six cases and the amended `scripts/reassessment-landing-smoke.sh` on the host. The logs are author scratch, not committed: `t472.log`.
+- **Residual risk:** `interrupted` runs the `rebase` fault of `scripts/reassessment-landing-smoke.sh` in a copy and fails as `setup` if a later card rewrites its loop. `owners` pins the digest after, so a later authorised amendment of card 437's block turns it red. An `awaiting` record from before ticks recorded `rebased_tip` keeps the earlier head in `commit` when `merge-awaiting` closes it.
 - **Neighbours left out:** The other smokes strict lint names share only a file with this change, and do not read a stage's `commit` after a rebase. They stay out to keep a run of the Checks short.
 - **Preparation receipt:** Harness card. Seats, every reader of `commit`, digest pins, base red and stand-in done. Mutants and the regression rehearsal are pending. Usage recorded by the parent.
 
