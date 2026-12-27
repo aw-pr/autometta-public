@@ -21,7 +21,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Bounded wording against a frozen test, read for meaning by the other family. A cheaper coding tier would do the edit; the operator asked for the stronger models while quota is plentiful (P-20261222-7aa8) and approved this pairing, which answers the frontier-tier note.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at cd28daea; no change needed
 
 ## Surfacing concern
 
@@ -75,7 +75,7 @@ The verifier judges each; both seats run the named commands and every Check, and
 
 - **Test file:** `scripts/oracle-pending-lines-and-reruns-contract-smoke.sh`
 - **Assertions digest:** `sha256:b925473359b7c9ca7b5488cfe7b446f164e99cf5df082547c3e38851d671e1f3`
-- **Oracle proof:** At base `8aa16f45` the test exits 1. The first failing assertion is `pending_until_evidence`; the three other rule cases fail at their own assertions, and `kept` passes there as the control. A scratch stand-in passes all five. Five mutants, one per case, turn only that case red. Author scratch, not committed: `apply482.py`, `mutants479.py`, `mut479.log`.
+- **Oracle proof:** At base `8aa16f45` the test exits 1. The first failing assertion is `pending_until_evidence`; the three other rule cases fail at their own assertions, and `kept` passes there as the control. A scratch stand-in passes all five. Five mutants, one per case, turn only that case red. Author scratch, not committed: `apply482.py`, `mutants479.py`.
 - **Neighbour checks left out:** the other smokes that read this skill ran in the regression rehearsal on a stand-in, so they are left out of Checks. The smokes lint lists that do not read it are left out as unaffected.
 - **Residual risk:** The test finds elements, not meaning, so the verifier reads the diff.
 - **Preparation receipt:** Harness card. Both proposals and card 370 read, gap checked at the base, base red, stand-in, mutants, regression rehearsal, strict lint and card-test.

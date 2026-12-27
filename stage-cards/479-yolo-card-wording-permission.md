@@ -21,7 +21,7 @@
 - **Amendment authority:** decide-and-flag
 - **Pairing rationale:** Bounded wording with exact agreed lines and a frozen test, read for meaning by the other family. A cheaper coding tier would do the edit; the operator asked for the stronger models while quota is plentiful (P-20261222-7aa8) and approved this pairing, which answers the frontier-tier note.
 - **Open decisions:** none
-- **Cold read:** pending, parent
+- **Cold read:** GPT-6.1 Sol, 27 December 2026, at cd28daea; one blocking finding, a case name in criterion 1, corrected
 - **Scope:** skills/yolo/SKILL.md, scripts/yolo-card-wording-permission-contract-smoke.sh, scripts/yolo-start-checks-contract-smoke.sh, scripts/answers-from-another-chat-contract-smoke.sh, stage-cards/271-yolo-start-checks.md, stage-cards/456-answers-from-another-chat.md, scripts/routine-landing-conflicts-contract-smoke.sh, stage-cards/457-routine-landing-conflicts.md
 
 ## Surfacing concern
@@ -70,7 +70,7 @@ The yolo skill offers a start-prompt permission, default no, to correct card wor
 
 ## Frozen test amendments
 
-The operator said in the parent chat of this batch: "yes you can change any frozen tests as you see fir in this run." Two frozen tests compare the passages that deliverables 4 and 5 change. Without the change they would refuse the approved permission. Change only what is listed.
+The operator said in the parent chat of this batch: "yes you can change any frozen tests as you see fir in this run." Two frozen tests compare the passages that deliverables 4 and 5 change. Without the change they would refuse the approved permission. Change only what is listed. The date in both note headings, 27 December 2026, is the day the operator approved the amendment: keep it even if the card lands later.
 
 **Card 271, `scripts/yolo-start-checks-contract-smoke.sh`, case `scope_unchanged`.** Old expectation: the table and the Never list hash to the values card 457 left. New expectation: they hash to the text in deliverables 4 and 5.
 
@@ -129,7 +129,7 @@ Digest before: `sha256:f66805a39d03bbb6dc7635763719a00cbac7f75069b6baa7eb153a26f
 
 The verifier judges each; both seats run the named commands and every Check, and observe exit 0 on the candidate.
 
-1. `bash scripts/yolo-card-wording-permission-contract-smoke.sh start_question` and `unanswered`. Read them against deliverables 1 and 2: the default is no on both routes.
+1. `bash scripts/yolo-card-wording-permission-contract-smoke.sh start_question` and `unanswered_means_no`. Read them against deliverables 1 and 2: the default is no on both routes.
 2. Case `only_from_start_prompt`. Read the diff: no other route gives the permission.
 3. Cases `what_it_covers`, `what_it_never_touches` and `doubt_parks`. Read each against deliverable 3 and reject any sentence that widens it.
 4. Case `how_it_is_done`, read against the last item of deliverable 3.
