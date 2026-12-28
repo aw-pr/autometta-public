@@ -499,7 +499,8 @@ on the card's red Checks. Checks run as trusted host shell commands. When either
 seat is Codex, the command also runs under the workspace sandbox. When the
 worker is Claude and the host access line takes effect for the single Codex
 CLI verifier, that additional run uses `:danger-full-access` instead. Checks
-for a Codex worker still use `:workspace`. An unavailable sandbox earns a WARN.
+for a Codex worker use `:danger-full-access` when dispatch grants `Requires GUI`
+and `:workspace` otherwise. An unavailable sandbox earns a WARN.
 Each check has a 600-second timeout, adjustable with `--timeout SECS`.
 
 If Playwright reports that `config.webServer` failed to start, the exit code

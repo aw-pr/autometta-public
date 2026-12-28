@@ -577,12 +577,16 @@ def seat_families(plan):
 def verifier_replay_profile(plan, verifier_family):
     if not plan["host_access"] or verifier_family != "codex":
         return "workspace"
+    return replay_profile("spawn-verifier.sh", "--print-host-access")
+
+
+def replay_profile(script, option):
     # Resolve the grant in the author's environment, before the replay strips
     # dispatch settings and replaces HOME with a disposable directory.
     probe_env = {k: v for k, v in os.environ.items()
                  if not k.startswith(("GIT_", "BASH_FUNC_"))
                  and k not in ("BASH_ENV", "ENV", "CDPATH")}
-    result = subprocess.run([scripts / "spawn-verifier.sh", "--print-host-access", card, repo],
+    result = subprocess.run([scripts / script, option, card, repo],
                             cwd=repo, env=probe_env, check=True, capture_output=True, text=True)
     return "danger-full-access" if result.stdout.strip() == "danger-full-access" else "workspace"
 
@@ -758,6 +762,8 @@ def check_card():
             if checks and "codex" in (worker_family, verifier_family):
                 host_passes = {row["check"] for row in results if row["status"] == "PASS"}
                 check_profile = verifier_profile if worker_family == "claude" else "workspace"
+                if worker_family == "codex":
+                    check_profile = replay_profile("spawn-worker.sh", "--print-gui-access")
                 run_checks(checks, sandbox=check_profile, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
             if commands and verifier_family == "codex":
                 run_criterion_commands(commands, plan["requires_fields"], verifier_profile)
