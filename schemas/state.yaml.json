@@ -223,7 +223,7 @@
           "commit": {
             "type": ["string", "null"],
             "pattern": "^[0-9a-f]{7,40}$",
-            "description": "Git commit SHA of the stage's atomic commit. Null until step 7 of the dispatch contract executes."
+            "description": "Git SHA of the stage's atomic commit. Null until step 7 of the dispatch contract executes. After a mechanical rebase the tick records the rebased tip here, even while awaiting integration. integration.head keeps the verified tip from before the rebase. Rows written before card 472 may still name that earlier tip in commit."
           },
           "failure_counted": {
             "type": "boolean",

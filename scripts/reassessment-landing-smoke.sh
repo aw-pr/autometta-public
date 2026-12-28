@@ -186,7 +186,7 @@ HOOK
   jq -se '[.[] | select(.predicate == "verified-by")] | length == 2' "$repo/memory/facts.jsonl" >/dev/null
   if [[ "$fault" == rebase ]]; then
     [[ "$(yq -r '.stages[0].integration.rebased_tip' "$yaml")" == "$(git -C "$repo" rev-parse HEAD)" ]] || { echo "FAIL: $fault: integration.rebased_tip is not the landed head" >&2; exit 1; }
-    [[ "$(yq -r '.stages[0].integration.head' "$yaml")" == "$(yq -r '.stages[0].commit' "$yaml")" ]] || { echo "FAIL: $fault: integration.head is not the stage's commit" >&2; exit 1; }
+    [[ "$(yq -r '.stages[0].integration.rebased_tip' "$yaml")" == "$(yq -r '.stages[0].commit' "$yaml")" ]] || { echo "FAIL: $fault: integration.rebased_tip is not the stage's commit" >&2; exit 1; }
   fi
   [[ "$(wc -l < "$repo/state/cost-log.jsonl" | tr -d ' ')" == 1 ]] || { echo "FAIL: $fault: the retry logged the cost again" >&2; exit 1; }
   [[ "$(git -C "$repo" worktree list --porcelain | grep -c '^worktree ')" == 1 ]] || { echo "FAIL: $fault: the run worktree is still registered" >&2; exit 1; }

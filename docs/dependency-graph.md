@@ -427,8 +427,9 @@ The landed tip is the first non-empty value of:
 
 1. `integration.rebased_tip`: the commit that actually landed after a
    mechanical rebase.
-2. `commit`: the stage's atomic commit.
-3. `integration.head`: the run branch tip when the record was written.
+2. `commit`: the stage's atomic commit, now the rebased tip after a mechanical
+   rebase, though older rows may name the earlier tip.
+3. `integration.head`: the verified run tip before any mechanical rebase by the tick.
 
 The first non-empty value is the only one tested. If it is malformed, or names
 no commit in this repository, the prerequisite is blocked as `missing-commit`
