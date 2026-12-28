@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
-scratch="$(mktemp -d)"
+scratch="$(mktemp -d /tmp/ancestry.XXXXXXXX)"
 scratch="$(cd "$scratch" && pwd -P)"
 trap 'rm -rf "$scratch"' EXIT
+export TMPDIR="$scratch"
 fail() { echo "FAIL: 240b-session-ancestry: $*" >&2; exit 1; }
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/240b-session-ancestry.md

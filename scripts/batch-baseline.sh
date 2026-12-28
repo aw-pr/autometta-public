@@ -9,6 +9,7 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -136,10 +137,10 @@ def ownership_report(results, records):
         yield f"- `{smoke}` {detail}"
 
 
-def run_child(args, cwd, env, stderr=subprocess.DEVNULL, limit=None):
+def run_child(args, cwd, env, stderr=subprocess.DEVNULL, limit=None, stdout=subprocess.DEVNULL):
     check_running()
     process = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=stderr, start_new_session=True)
+                               stdout=stdout, stderr=stderr, start_new_session=True)
     started = time.monotonic()
     try:
         while True:
@@ -164,7 +165,7 @@ def run_child(args, cwd, env, stderr=subprocess.DEVNULL, limit=None):
         process.wait()
 
 
-def run_smoke(repo, base, smoke, workspace, env, limit):
+def run_smoke(repo, base, smoke, workspace, env, limit, logs):
     check_running()
     with tempfile.TemporaryDirectory(dir=workspace) as directory:
         scratch = Path(directory)
@@ -192,18 +193,24 @@ def run_smoke(repo, base, smoke, workspace, env, limit):
         if not (checkout / smoke).is_file():
             raise RuntimeError(f"{smoke}: missing from the temporary checkout")
         try:
-            return run_child(["bash", smoke], checkout, child_env, limit=limit)
+            output = logs / Path(smoke).with_suffix(".log").name
+            with output.open("wb") as stream:
+                code = run_child(["bash", smoke], checkout, child_env, limit=limit,
+                                 stdout=stream, stderr=subprocess.STDOUT)
+            if code == 0:
+                output.unlink()
+            return code
         except OSError as error:
             raise RuntimeError(f"{smoke}: cannot run or collect smoke: {error}") from error
 
 
-def collect_baseline(repo, base, smokes, env, jobs, limit):
+def collect_baseline(repo, base, smokes, env, jobs, limit, logs):
     results = {}
     with tempfile.TemporaryDirectory(prefix="batch-baseline-") as workspace:
         with ThreadPoolExecutor(max_workers=min(jobs, len(smokes))) as pool:
             try:
                 pending = {
-                    pool.submit(run_smoke, repo, base, smoke, workspace, env, limit): smoke
+                    pool.submit(run_smoke, repo, base, smoke, workspace, env, limit, logs): smoke
                     for smoke in smokes
                 }
                 for future in as_completed(pending):
@@ -221,6 +228,7 @@ def main():
     args = parser.parse_args()
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, interrupt)
+    logs = None
     try:
         env = os.environ.copy()
         local_vars = git_read(env, "rev-parse", "--local-env-vars")
@@ -230,7 +238,8 @@ def main():
             env.pop(name, None)
         repo, base, smokes = select_smokes(args.repo, env)
         records = known_reds(repo, base, env)
-        results = collect_baseline(repo, base, smokes, env, args.jobs, args.timeout)
+        logs = Path(tempfile.mkdtemp(prefix="batch-baseline-logs-"))
+        results = collect_baseline(repo, base, smokes, env, args.jobs, args.timeout, logs)
         report = [
             f"Base commit: {base}",
             f"Jobs: {args.jobs}. Timeout: {args.timeout} seconds.",
@@ -240,14 +249,20 @@ def main():
         report.extend(f"| `{smoke}` | {results[smoke]} |" for smoke in smokes)
         if records is not None:
             report.extend(ownership_report(results, records))
+        if interrupted is not None:
+            return 128 + interrupted
+        print("\n".join(report), flush=True)
+        if any(results.values()):
+            print(f"Red smoke output: {logs}", file=sys.stderr)
+            logs = None
     except Exception as error:
         if interrupted is not None:
             return 128 + interrupted
         print(f"batch-baseline: {error}", file=sys.stderr)
         return 2 if isinstance(error, Refusal) else 1
-    if interrupted is not None:
-        return 128 + interrupted
-    print("\n".join(report))
+    finally:
+        if logs is not None:
+            shutil.rmtree(logs)
     return 0
 
 
