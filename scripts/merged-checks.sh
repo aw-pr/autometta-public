@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -50,8 +51,8 @@ def run_child(argv, cwd, env, *, is_runner=False):
                                text=True, errors="replace", start_new_session=True)
     while True:
         if interrupted is not None:
-            # The runner owns the Check's separate process group. Let its
-            # interrupt handler end that group before removing the checkout.
+            # Both runners own separate process groups for their tests.
+            # Let their interrupt handlers stop them before removing the checkout.
             try:
                 os.killpg(process.pid, interrupted if is_runner else signal.SIGKILL)
             except ProcessLookupError:
@@ -188,6 +189,70 @@ def measure(master, revision, plan, env, limit):
         return rows
 
 
+def smoke_baseline(master, merged, env, limit, jobs):
+    # Match batch-baseline's selection to distinguish an empty tree from a
+    # refused sweep and to check that every selected smoke has a result.
+    selected = run_child(["git", "grep", "-l", "-z", "-E", "^# AUTOMETTA-CONTRACT-BEGIN card=",
+                          merged, "--", ":(glob)scripts/*-smoke.sh"], master, env)
+    if selected.returncode == 1:
+        return {}
+    if selected.returncode:
+        raise RuntimeError(f"cannot select frozen smokes: {reason(selected)}")
+    smokes = sorted(entry.split(":", 1)[1] for entry in selected.stdout.split("\0") if entry)
+    baseline = Path(runner).with_name("batch-baseline.sh")
+    result = run_child(["bash", str(baseline), str(master), "--timeout", str(limit), "--jobs", str(jobs)],
+                       master, env, is_runner=True)
+    if result.returncode:
+        raise RuntimeError(f"batch-baseline failed: {reason(result)}")
+    rows = result.stdout.splitlines()
+    if not rows or rows[0] != f"Base commit: {merged}":
+        raise RuntimeError("batch-baseline did not report the merged commit")
+    exits = {}
+    for smoke, row in zip(smokes, rows[4:]):
+        match = re.fullmatch(r"\| `" + re.escape(smoke) + r"` \| ([0-9]+) \|", row)
+        if not match:
+            raise RuntimeError(f"invalid batch-baseline result for {smoke}")
+        exits[smoke] = int(match[1])
+    if len(exits) != len(smokes):
+        raise RuntimeError("batch-baseline returned incomplete results")
+    return exits
+
+
+def smoke_report(master, merged, live_source, merge_env, env, limit, jobs):
+    exits = smoke_baseline(master, merged, merge_env, limit, jobs)
+    if not exits:
+        return []
+    live_path, live = live_source
+    live_files = set(git(master, merge_env, "ls-tree", "-rz", "--name-only", live, "--", "scripts/").split("\0"))
+    newly_red = []
+    also_red = passed_again = 0
+    for smoke, first in exits.items():
+        if first == 0:
+            continue
+        command = "bash " + shlex.quote(smoke)
+        plan = dict(cards=[dict(path="stage-cards/00-contract-smoke.md", commands=[command])])
+        again = measure(master, merged, plan, env, limit)[0]["exit"]
+        if again == 0:
+            passed_again += 1
+            continue
+        original = "absent"
+        if smoke in live_files:
+            original = measure(master, live, plan, env, limit)[0]["exit"]
+            if original != 0:
+                also_red += 1
+                continue
+        newly_red.append([command, first, again, original])
+
+    lines = [f"{len(exits)} contract smokes, {len(newly_red)} newly red against {live_path.name}. "
+             f"Left out: {also_red} also red on {live_path.name}, {passed_again} that passed when run again alone.", ""]
+    if newly_red:
+        lines.append(table_row(["Smoke", "merged", "merged again", live_path.name]))
+        lines.append(table_row(["---"] * 4))
+        lines.extend(table_row(row) for row in newly_red)
+        lines.append("")
+    return lines
+
+
 def cell(value):
     return str(value).replace("|", "\\|").replace("\n", "<br>")
 
@@ -196,7 +261,7 @@ def table_row(values):
     return "| " + " | ".join(map(cell, values)) + " |"
 
 
-def report_pass(snapshots, merged, plan, rows, red_rows):
+def report_pass(snapshots, merged, plan, rows, red_rows, smoke_lines):
     lines = ["# Merged Checks", ""]
     lines.extend(f"- {path.name}: `{revision}`" for path, revision in snapshots)
     lines.extend([f"- merged: `{merged}`", "", f"{len(rows)} Checks, {len(red_rows)} red.", ""])
@@ -209,11 +274,12 @@ def report_pass(snapshots, merged, plan, rows, red_rows):
         lines.append(table_row(["---"] * len(headings)))
         lines.extend(table_row(row) for row in red_rows)
         lines.append("")
+    lines.extend(smoke_lines)
     lines.append("The operator decides what the reported reds mean for the cutover.")
     return "\n".join(lines) + "\n"
 
 
-def merged_pass(snapshots, out, env, limit):
+def merged_pass(snapshots, env, limit, jobs):
     with tempfile.TemporaryDirectory(prefix="amc-", dir="/tmp") as directory:
         scratch = Path(directory)
         master = scratch / "merged"
@@ -230,15 +296,17 @@ def merged_pass(snapshots, out, env, limit):
             exits = [measure(master, revision, check, env, limit)[0]["exit"]
                      for revision in [merged, *(revision for _, revision in snapshots)]]
             red_rows.append([row["command"], row["card"], row["exit"], *exits])
+        smoke_lines = smoke_report(master, merged, snapshots[0], merge_env, env, limit, jobs)
         check_running()
-        return report_pass(snapshots, merged, plan, rows, red_rows)
+        return report_pass(snapshots, merged, plan, rows, red_rows, smoke_lines)
 
 
 def main():
     parser = argparse.ArgumentParser(prog="merged-checks.sh", allow_abbrev=False,
-                                     usage="%(prog)s --out DIR [--timeout SECS] LIVE CLONE...")
+                                     usage="%(prog)s --out DIR [--timeout SECS] [--jobs N] LIVE CLONE...")
     parser.add_argument("--out", required=True, metavar="DIR")
     parser.add_argument("--timeout", type=positive_integer, default=900)
+    parser.add_argument("--jobs", type=positive_integer, default=4, metavar="N")
     parser.add_argument("sources", nargs="+", metavar="CHECKOUT")
     args = parser.parse_args(sys.argv[2:])
     if len(args.sources) < 2:
@@ -256,7 +324,7 @@ def main():
             out.mkdir()
         except FileExistsError:
             raise Refusal(f"output directory already exists: {args.out}") from None
-        report = merged_pass(snapshots, out, env, args.timeout)
+        report = merged_pass(snapshots, env, args.timeout, args.jobs)
         check_running()
         (out / "report.md").write_text(report, encoding="utf-8")
         check_running()
