@@ -271,6 +271,10 @@ the check. `add-stage` reports this temporary gap and still queues the card.
 Exit 2 identifies invalid metadata or invocation. Correct the declaration
 before queueing.
 
+Readiness warns without blocking the queue if the root `tsconfig.json` could
+pick up archived TypeScript sources under `state/uat` through the worktree's
+`state` link. Add `"state"` to `exclude` in that config to keep them out.
+
 The tick rechecks readiness before starting either an ordinary or pipelined
 worker. It clones the dependency files where supported or copies them and
 checks the relative symlinks. A relative link may stay inside the copy or be a
