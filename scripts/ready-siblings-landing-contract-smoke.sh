@@ -5,6 +5,9 @@
 # fire function (_process_repo_locked) and the real merge-awaiting and requeue
 # verbs. Only the providers, the spend, quota and network gates and the
 # state-branch snapshot are stood in for. Every failing row is reported.
+#
+# Usage: ready-siblings-landing-contract-smoke.sh [formation|landing-1|landing-2]
+# Omit the group to run every row.
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -21,6 +24,39 @@ cleanup() {
 }
 trap cleanup EXIT
 fail() { printf '%s\n' "$1" >&2; exit 1; }
+
+select_rows() {
+  local row group
+  local selected=()
+  for row in "${rows[@]}"; do
+    case "$row" in
+      A[1-9]|A1[0-2]|F[1-9]|F10) group=formation ;;
+      L[1-4]|L8|L9|L10) group=landing-1 ;;
+      L1[1-8]) group=landing-2 ;;
+      *) fail "No group for row $row" ;;
+    esac
+    if [[ "$group" == "$1" ]]; then selected+=("$row"); fi
+  done
+  (( ${#selected[@]} )) || fail "No rows for group $1"
+  rows=("${selected[@]}")
+}
+
+if (( $# )); then
+  (( $# == 1 )) || fail "Expected one group"
+  case "$1" in
+    formation|landing-1|landing-2) ;;
+    *) fail "Unknown group: $1" ;;
+  esac
+  # Run this file's frozen body with one call inserted before its row loop.
+  awk '
+    /^# AUTOMETTA-CONTRACT-[B]EGIN/ { body = 1 }
+    body { print }
+    /^rows=\(/ { print "select_rows \"$1\""; found++ }
+    END { if (found != 1) exit 1 }
+  ' "${BASH_SOURCE[0]}" >"$scratch/group.sh"
+  source "$scratch/group.sh"
+  exit 0
+fi
 
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/194-ready-siblings-land-in-order.md
 card_ref="stage-cards/194-ready-siblings-land-in-order.md"
