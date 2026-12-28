@@ -530,6 +530,62 @@ def criterion_scope_findings(criteria, operator):
             yield "scope-base", f"criterion {number} lists committed changes only. Instead, {scope_guidance}"
 
 
+def instruction_paragraphs(lines):
+    paragraph = []
+    for fenced, line in section_content(lines):
+        line = "" if fenced else line.strip()
+        bullet = re.match(r"(?:[-+*]|\d+[.)])\s+", line)
+        if paragraph and (not line or bullet):
+            yield " ".join(paragraph)
+            paragraph = []
+        if line:
+            paragraph.append(line[bullet.end():] if bullet else line)
+    if paragraph:
+        yield " ".join(paragraph)
+
+
+commit_objects = r"the|your|all|both|every|each|it|them|what|only|this|these|those|any|everything"
+commit_openers = commit_objects + r"|code|changes|work|files|before|after|on|when|once|with|as|and|then|to|atomically"
+commit_actor = r"\b(?:orchestrator|operator|parent|tick|harness|verifier|fixer|referee|lead)s?\b"
+commit_exception = re.compile(r"\b(?:no|not|never|cannot|without|nor|neither|\w+n['’]t)\b|" + commit_actor)
+commit_delegation = re.compile(r"\b(?:by|through)\s+the\s+" + commit_actor)
+commit_instruction = re.compile(
+    rf"^(?:(?:then|please)\s+)?commit(?:$|\s+(?:(?:{commit_openers})\b|\x00[gc]))"
+    rf"|(?:,\s*|\b(?:and|or|then)\s+)commit\s+(?:{commit_objects})\b"
+    r"|\bworkers?\s+(?:must|should|may|can|will|to)\s+(?:(?:then|also)\s+)?commit\b"
+    r"|^the\s+worker\s+commits\b"
+    r"|^(?:(?:then|please)\s+)?run\s+\x00g"
+)
+
+
+def instructs_commit(paragraph):
+    # Keep punctuation and actor names inside code out of the surrounding prose.
+    text = paragraph.lower()
+    for start, end, _, code in reversed(inline_code_spans(text)):
+        if re.fullmatch(r"[0-9a-f]{7,40}", code.strip()):
+            kind = "h"
+        elif re.match(r"git\s+commit(?:\s|$)", code.strip()):
+            kind = "g"
+        else:
+            kind = "c"
+        text = text[:start] + "\x00" + kind + text[end:]
+    text = text.replace("**", "").replace("__", "")
+    for sentence in re.split(r"[.!?;:](?:\s+|$)", text):
+        for match in commit_instruction.finditer(sentence):
+            if not commit_exception.search(sentence[:match.start()]) and not commit_delegation.search(sentence, match.end()):
+                return True
+    return False
+
+
+def worker_commit_section(sections):
+    for heading, bodies in sections.items():
+        name = heading.lower()
+        if name in {"constraints", "dispatch envelope", "family-specific notes"} or name.startswith("re-brief"):
+            if any(instructs_commit(p) for body in bodies for p in instruction_paragraphs(body)):
+                return heading
+    return None
+
+
 def index_step(deliverables):
     content = list(section_content(deliverables))
     prose = "\n".join(line for fenced, line in content if not fenced)
@@ -1298,6 +1354,9 @@ def lint_card(argument):
         ))
 
     claims_value = metadata_value(lines, "Path claims")
+    commit_section = worker_commit_section(sections)
+    if commit_section:
+        findings.append(("worker-commit", f"In {commit_section}, leave the changes uncommitted because the tick commits on PASS."))
     deliverables = section_with_prefix(sections, "Deliverables") or []
     command = index_step(deliverables)
     if command is not None:

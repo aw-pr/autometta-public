@@ -285,6 +285,10 @@ enough that its diff fits one sentence:
    A live candidate is uncommitted, so check the working tree against `HEAD`
    (`git diff --name-only HEAD`) plus `git status --short --untracked-files=all`
    and read each new file. Never tell the worker to commit.
+   For a criterion naming exact paths, exclude the harness's own `state` link with
+   `git diff --name-only HEAD -- . ':(exclude)state'` and
+   `git status --short --untracked-files=all -- . ':(exclude)state'`.
+   These commands exclude everything under `state/`, so name any deliverables there separately.
    Keep the run branch checked out and confirm the run worktree's `HEAD` is
    an ancestor of the base branch before checking scope. After a pipeline
    tail is rebased, the older dispatch base also includes the landed head's files.
