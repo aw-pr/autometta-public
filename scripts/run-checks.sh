@@ -60,14 +60,24 @@ def git_read(directory, env, *args, allowed=(0,)):
     return result.stdout
 
 
+def common_git_dir(root, env):
+    directory = git_read(root, env, "rev-parse", "--git-common-dir")
+    return (root / os.fsdecode(directory).removesuffix("\n")).resolve()
+
+
 def card_checkout(arguments, env):
     cards = []
     root = None
+    top = git_read(None, env, "rev-parse", "--show-toplevel", allowed=(0, 128))
+    caller = Path(os.fsdecode(top).removesuffix("\n")).resolve() if top else None
     for argument in arguments:
         card = Path(argument).resolve()
         if not card.is_file():
             raise Refusal(f"no such card: {argument}")
         checkout = Path(os.fsdecode(git_read(card.parent, env, "rev-parse", "--show-toplevel")).removesuffix("\n")).resolve()
+        if caller and caller != checkout and common_git_dir(caller, env) == common_git_dir(checkout, env):
+            copy = caller / card.relative_to(checkout)
+            raise Refusal(f"card belongs to {checkout}, running from {caller}. Pass {copy} instead")
         if root is not None and checkout != root:
             raise Refusal("cards must belong to one checkout")
         root = checkout
@@ -173,7 +183,7 @@ def fingerprint(root, out, env):
                 entry = [relative, "missing"]
         digest.update(json.dumps(entry).encode("ascii"))
         digest.update(b"\n")
-    return digest.hexdigest()
+    return digest.hexdigest(), head.decode().strip() or "no commit"
 
 
 def is_digest(value):
@@ -310,7 +320,8 @@ def run_check(root, check, limit):
     return dict(check, exit=code, seconds=elapsed, load_before=before, load_after=after, output=tail)
 
 
-def report(rows, total):
+def report(root, head, rows, total):
+    print(f"checkout {root} at {head}")
     for row in rows:
         print(f"{row['card']} check {row['check']}: exit {row['exit']} ({row['seconds']:.2f}s) - {row['command']}")
         if row["exit"]:
@@ -324,12 +335,12 @@ def report(rows, total):
 def run(args, root, declared, out, env):
     checks = check_plan(declared)
     header, rows, unfinished = read_results(out)
-    tree = fingerprint(root, out, env)
+    tree, head = fingerprint(root, out, env)
     reset = (header is None or header["checkout"] != str(root) or header["cards"] != declared
              or (rows[-1]["tree"] if rows else header["tree"]) != tree)
     check_running()
     if not reset and unfinished is None and len(rows) == len(checks):
-        return report(rows, len(checks))
+        return report(root, head, rows, len(checks))
 
     stream = out.open("x+b" if header is None else "r+b")
     try:
@@ -344,19 +355,19 @@ def run(args, root, declared, out, env):
             deadline = math.inf if args.stop_after is None else time.monotonic() + args.stop_after
             while len(rows) < len(checks) and time.monotonic() < deadline:
                 check_running()
-                before = fingerprint(root, out, env)
+                before, head = fingerprint(root, out, env)
                 if before != tree:
                     rows = []
                     reset_results(stream, root, declared, before)
                 if time.monotonic() >= deadline:
                     break
                 row = run_check(root, checks[len(rows)], args.timeout)
-                tree = fingerprint(root, out, env)
+                tree, _ = fingerprint(root, out, env)
                 row.update(changed_tree=tree != before, tree=tree)
                 check_running()
                 write_record(stream, row)
                 rows.append(row)
-        return report(rows, len(checks))
+        return report(root, head, rows, len(checks))
     except (OSError, Refusal, ValueError, RuntimeError) as error:
         # FILE may already contain results. Leave them available for a retry.
         print(f"run-checks: unable to continue: {error}", file=sys.stderr)
