@@ -134,6 +134,25 @@ def checkout_tmpdir(tmp_root):
             temporary.cleanup()
 
 
+def replay_remote_commands():
+    config = git(repo, "config", "--local", "--null", "--list")
+    if config.returncode:
+        raise ReplayError(config.stderr.decode(errors="replace").strip() or "cannot read remote configuration")
+    remotes = {}
+    for entry in config.stdout.split(b"\0"):
+        key, _, value = entry.partition(b"\n")
+        remote, _, field = os.fsdecode(key).rpartition(".")
+        if remote.startswith("remote."):
+            urls = remotes.setdefault(remote, [])
+            if field == "url":
+                urls.append(os.fsdecode(value))
+    for remote, urls in remotes.items():
+        # One explicit push URL prevents Git falling back to any fetch URL.
+        yield ["config", "--local", remote + ".pushurl", os.devnull]
+        for url in urls:
+            yield ["config", "--local", "--add", remote + ".url", url]
+
+
 @contextmanager
 def checkout():
     # A caller may keep TMPDIR inside the subscriber or its controller home.
@@ -160,10 +179,13 @@ def checkout():
                          GIT_CONFIG_GLOBAL=str(home / ".gitconfig"))
         # A transport clone has its own object database, even when the
         # subscriber uses linked worktrees or alternates.
+        with replay_phase("clone", "git"):
+            remote_commands = list(replay_remote_commands())
         for where, argv in (
             (work, ["clone", "--quiet", "--no-local", "--no-checkout", "--template=", "--", str(repo), str(clone)]),
             (clone, ["checkout", "--quiet", "--detach", base]),
             (clone, ["remote", "remove", "origin"]),
+            *((clone, command) for command in remote_commands),
         ):
             with replay_phase("clone", "git"):
                 proc = git(where, *argv, git_env=local_env)
@@ -370,6 +392,19 @@ def matches_gap(cause, command, witness):
     return not separator or re.fullmatch(panel_failure, followup) is not None
 
 
+def server_start_failure(output):
+    for line in re.sub(r"\x1b\[[0-9;]*m", "", output).splitlines():
+        if re.fullmatch(
+            r"Error: (?:Timed out waiting [0-9]+ms from config\.webServer\."
+            r"|Process from config\.webServer was not able to start\. Exit code: [0-9]+"
+            r"|Process from config\.webServer exited early\."
+            r"|\S+ is already used, make sure that nothing is running on the port/url "
+            r"or set reuseExistingServer:true in config\.webServer\.)", line
+        ):
+            return line
+    return None
+
+
 def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cause=None, host_pass=False,
            grants=(), record_result=record):
     criterion = colour is None
@@ -464,7 +499,10 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cau
             reason += f": {detail}"
         if sandbox and not matched and rc == 1 and matches_tmux_refusal(witness):
             reason += " (sandbox red is the tmux socket refusal, not the assertion)"
-        if matched:
+        if matched and colour == "red" and (failure := server_start_failure(receipt_output)):
+            report("GAP" if sandbox and host_pass else "WARN",
+                   f"server start-up failure, not the expected red: {failure}")
+        elif matched:
             report("PASS", reason)
         elif sandbox and colour == "green" and host_pass and rc == 1 and matches_gap(gap_cause, command, witness):
             report("GAP", f"{reason} (declared seat gap: {gap_cause})")

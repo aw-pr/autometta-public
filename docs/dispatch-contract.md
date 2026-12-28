@@ -459,6 +459,8 @@ Commit the card and test on the intended dispatch base, then run
 invoked, checks the card bytes against that commit, runs strict lint and the
 named contract gate, and expects a runnable frozen test to fail on that base.
 It runs each declared command in a fresh local clone with a disposable home.
+The clone carries the checkout's remote names and URLs. Card-test never fetches
+from those remotes, and the clone refuses a push to any of them.
 Each disposable checkout gets a fresh, private `TMPDIR` at most 24 bytes long.
 Declared Checks and the frozen runner each get a fresh private copy of
 `node_modules` when the card declares `Worktree dependencies: local-copy`.
@@ -473,6 +475,10 @@ worker is Claude and the host access line takes effect for the single Codex
 CLI verifier, that additional run uses `:danger-full-access` instead. Checks
 for a Codex worker still use `:workspace`. An unavailable sandbox earns a WARN.
 Each check has a 600-second timeout, adjustable with `--timeout SECS`.
+
+If Playwright reports that `config.webServer` failed to start, the exit code
+does not prove the expected red. A sandbox Check earns GAP if its host Check
+passed. All other such reds, including the frozen test, earn WARN.
 
 For a Codex verifier, card-test also replays commands named in the numbered
 acceptance criteria, after the Checks rows and before checking input symbols.
