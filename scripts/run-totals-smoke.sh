@@ -23,7 +23,7 @@ fail() {
 python3 - "$repo_root/dashboard/index.html" <<'PY' || fail "151: index.html has no run-totals strip above the stages table"
 import re, sys
 page = open(sys.argv[1], encoding="utf-8").read()
-heading = page.find("<h2>Per stage</h2>")
+heading = page.find(">Per stage</h2>")
 strip = page.find('id="run-totals"')
 table = page.find('id="stages-table-wrap"')
 sys.exit(0 if 0 <= heading < strip < table else 1)

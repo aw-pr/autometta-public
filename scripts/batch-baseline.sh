@@ -5,6 +5,7 @@ exec python3 -I - "$@" <<'PY'
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import errno
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -73,6 +74,66 @@ def select_smokes(repo, env):
     if not smokes:
         raise Refusal("no frozen smokes at HEAD")
     return repo, base, smokes
+
+
+def known_reds(repo, base, env):
+    path = "scripts/known-red-smokes.tsv"
+    tree = git_read(env, "-C", repo, "ls-tree", "-rz", "--name-only", base, "--", "scripts/")
+    if tree.returncode:
+        raise RuntimeError(f"cannot check {path}: {git_reason(tree)}")
+    files = set(tree.stdout.split("\0"))
+    if path not in files:
+        return None
+    listing = git_read(env, "-C", repo, "cat-file", "blob", f"{base}:{path}")
+    if listing.returncode:
+        raise RuntimeError(f"cannot read {path}: {git_reason(listing)}")
+    records = {}
+    for number, line in enumerate(listing.stdout.split("\n"), 1):
+        if not line or line.startswith("#"):
+            continue
+        where = f"{path} line {number}"
+        fields = line.split("\t")
+        if len(fields) != 4 or not all(fields):
+            raise Refusal(f"{where}: expected four non-empty tab-separated fields")
+        smoke, need, owner, reason = fields
+        if smoke not in files or not re.fullmatch(r"scripts/[^/]*-smoke\.sh", smoke):
+            raise Refusal(f"{where}: unknown smoke {smoke}")
+        if smoke in records:
+            raise Refusal(f"{where}: duplicate smoke {smoke}")
+        if need not in ("none", "ledger") and not re.fullmatch(r"(python|env):[a-zA-Z_][a-zA-Z_0-9]*", need):
+            raise Refusal(f"{where}: invalid need {need}")
+        if not re.fullmatch(r"operator|card [0-9]+", owner):
+            raise Refusal(f"{where}: invalid owner {owner}")
+        records[smoke] = need, owner, reason
+    return records
+
+
+def need_met(need):
+    kind, _, name = need.partition(":")
+    if kind == "python":
+        return importlib.util.find_spec(name) is not None
+    if kind == "env":
+        return bool(os.environ.get(name))
+    return False
+
+
+def ownership_report(results, records):
+    for smoke in sorted(results.keys() | records.keys()):
+        if smoke not in records:
+            if results[smoke] == 0:
+                continue
+            detail = "NOT RECORDED"
+        else:
+            need, owner, reason = records[smoke]
+            if smoke not in results:
+                detail = f"not run ({owner})"
+            elif results[smoke] == 0:
+                detail = "ready to remove"
+            elif need_met(need):
+                detail = f"NOT RECORDED ({need} is met)"
+            else:
+                detail = f"recorded ({owner}) {reason}"
+        yield f"- `{smoke}` {detail}"
 
 
 def run_child(args, cwd, env, stderr=subprocess.DEVNULL, limit=None):
@@ -168,6 +229,7 @@ def main():
         for name in local_vars.stdout.splitlines():
             env.pop(name, None)
         repo, base, smokes = select_smokes(args.repo, env)
+        records = known_reds(repo, base, env)
         results = collect_baseline(repo, base, smokes, env, args.jobs, args.timeout)
         report = [
             f"Base commit: {base}",
@@ -176,6 +238,8 @@ def main():
             "|---|---:|",
         ]
         report.extend(f"| `{smoke}` | {results[smoke]} |" for smoke in smokes)
+        if records is not None:
+            report.extend(ownership_report(results, records))
     except Exception as error:
         if interrupted is not None:
             return 128 + interrupted

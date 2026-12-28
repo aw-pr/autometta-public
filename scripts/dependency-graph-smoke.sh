@@ -297,6 +297,7 @@ pipeline_p95_tokens() { printf '1\n'; }
 quota_gate_role_dispatch() { QUOTA_GATE_RESOLVED_WINDOW=normal; return 0; }
 budget_gate_dispatch() { return 0; }
 network_preflight_ok() { return 0; }
+worker_admission_routes_ok() { return 0; }
 stage_card_for_id() { printf '%s/stage-cards/%s.md\n' "$1" "$2"; }
 resolve_base_branch() { printf 'dev\n'; }
 ensure_run_worktree() { printf '%s\n' "$1"; }
@@ -357,6 +358,7 @@ budget_check_caps() { return 0; }
 budget_gate_dispatch() { return "$GRAPH_BUDGET"; }
 quota_gate_role_dispatch() { QUOTA_GATE_RESOLVED_WINDOW=normal; return "$GRAPH_QUOTA"; }
 network_preflight_ok() { NETWORK_PREFLIGHT_REASON=fixture; return "$GRAPH_NETWORK"; }
+worker_admission_routes_ok() { return 0; }
 commit_state_branch() { return 0; }
 resolve_base_branch() { printf 'dev\n'; }
 _process_repo_locked "$2" ""

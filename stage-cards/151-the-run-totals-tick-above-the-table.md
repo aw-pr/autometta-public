@@ -96,7 +96,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** scripts/run-totals-smoke.sh
-- **Assertions digest:** `sha256:3813413029943ee682629e2ce52716b253a73c701c987469562f2014246aa203`
+- **Assertions digest:** `sha256:5f0db75b47b729298072c119f259231d5060bb1b5b6a155e9586b7bbee8dbd11`
 
 The orchestrator authored the frozen block on 2026-10-11 from the
 emergence-lab `current_run` of that afternoon. It fails today at its first
@@ -131,3 +131,17 @@ existing verifier contract, giving a criterion-by-criterion verdict.
 The worker is a Codex seat under `workspace-write`; every input is in the
 tree. Criterion 3 belongs to the verifier, because only a Claude seat has
 a transcript under `~/.claude/projects/` while it runs.
+
+## Amendment, 28 December 2026
+
+The operator authorised the amendments in card 474 on 27 December 2026:
+"yes you can change any frozen tests as you see fir in this run."
+
+Commit `158d2af0` added a title to the “Per stage” heading. The
+`scripts/run-totals-smoke.sh` check now matches the end of the heading
+with or without attributes. It still proves that the run totals strip
+sits between that heading and the stages table.
+
+The assertions digest changed from
+`sha256:3813413029943ee682629e2ce52716b253a73c701c987469562f2014246aa203`
+to `sha256:5f0db75b47b729298072c119f259231d5060bb1b5b6a155e9586b7bbee8dbd11`.

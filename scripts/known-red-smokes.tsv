@@ -1,0 +1,6 @@
+# scripts/batch-baseline.sh reads four tab-separated columns: Smoke, Need, Owner, Reason.
+scripts/cwd-independence-smoke.sh	ledger	card 122	Its dry run reads state/state.yaml, which is never committed. It passes in a subscriber checkout and in a run worktree.
+scripts/dependency-graph-smoke.sh	python:jsonschema	operator	One schema case imports jsonschema. Install scripts/requirements-core.txt for the python3 on PATH.
+scripts/sdk-cache-smoke.sh	env:ANTHROPIC_API_KEY	operator	It makes two paid API calls, so it runs only by hand with a key.
+scripts/sdk-pin-smoke.sh	python:claude_agent_sdk	operator	It checks that this host has the pinned SDK. Install scripts/requirements-sdk.txt for the python3 on PATH.
+scripts/superseded-status-smoke.sh	none	operator	It allows no script but alert-statuses.sh to name the failed statuses, and later state logic does. Whether to narrow that check is undecided. It also imports jsonschema.
