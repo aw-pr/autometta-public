@@ -19,7 +19,9 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
-python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$script_dir/lib/reassessment.py" "$@" <<'PY'
+source "$script_dir/resolve-root.sh"
+python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$script_dir/lib/reassessment.py" \
+    "$(autometta_controller_home)" "$@" <<'PY'
 import importlib.util
 import json
 import os
@@ -33,7 +35,8 @@ import sys
 strict = sys.argv[1] == "true"
 json_output = sys.argv[2] == "true"
 gate = sys.argv[3]
-card_arguments = sys.argv[5:]
+controller_home = Path(sys.argv[5])
+card_arguments = sys.argv[6:]
 started_from = os.path.realpath(os.getcwd())
 stage_id_pattern = r"[0-9]{2,}[a-z]*-[a-z0-9-]+"
 depends_pattern = re.compile(r"- \*\*Depends on:\*\* (.+)")
@@ -1170,6 +1173,21 @@ def neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sec
 notes = {}
 
 
+def read_seating():
+    try:
+        with (controller_home / "config.yaml").open("rb") as config:
+            line = next((line for line in config if line.startswith(b"seating:")), None)
+    except OSError:
+        return "standard"
+    if line is None:
+        return "standard"
+    match = re.fullmatch(rb"""seating:\s*(['"]?)(standard|strong)\1(?:\s+#.*)?\s*""", line)
+    return match[2].decode() if match else None
+
+
+seating = read_seating()
+
+
 def lint_card(argument):
     card_path = os.path.realpath(argument)
     root = repository_root(card_path)
@@ -1250,11 +1268,12 @@ def lint_card(argument):
     ):
         findings.append(("pairing", "add 'same-family' to Pairing rationale or choose a verifier from another family"))
 
-    # xhigh and max multiply thinking tokens on every turn of a long run and
-    # burned weekly quota on cards nobody had asked to run that hard.
+    if seating is None:
+        findings.append(("seating", "set seating in the controller's config.yaml to standard or strong"))
     for role in ("Worker", "Verifier", "Fixer", "Referee"):
         effort = (metadata_value(role_lines, f"{role} effort") or "").strip().lower()
-        if effort in ("xhigh", "max") and not (metadata_value(lines, "Effort approved") or "").strip():
+        needs_approval = effort == "max" or (effort == "xhigh" and seating != "strong")
+        if needs_approval and not (metadata_value(lines, "Effort approved") or "").strip():
             findings.append(("effort", f"lower {role} effort to high, or add '- **Effort approved:** <the operator's request>'"))
             break
 
@@ -1299,7 +1318,7 @@ def lint_card(argument):
         identity = metadata_value(role_lines, role) or ""
         if role == "Fixer" and identity == worker_identity:
             continue
-        if re.search(r"fable|astra", identity, flags=re.IGNORECASE):
+        if seating != "strong" and re.search(r"fable|astra", identity, flags=re.IGNORECASE):
             if role == "Worker":
                 advice = (f"{identity} is the Worker; confirm the card is high-complexity or UI work "
                           "where the frontier tier lands in fewer attempts, and keep it if so")

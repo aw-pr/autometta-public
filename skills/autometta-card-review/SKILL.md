@@ -55,7 +55,9 @@ attempt; it must not become a second implementation before the worker starts.
   orchestration chat sessions. Compare like units: cached-inclusive tokens with the
   same token measure, or provider cost with cost. Report cached input separately;
   a dashboard prediction and a historical token estimate are not interchangeable.
-- Use a coding-tier model for routine readiness work. Reuse exact-head evidence
+- Use a coding-tier model for routine readiness work. When the operator enables
+  [strong seating](../../docs/dispatch-contract.md#strong-seating), you may
+  use the stronger tier for card authoring and cold reads. Reuse exact-head evidence
   and cold-read findings; rerun only checks invalidated by code, environment or
   acceptance changes. Read narrow files and excerpts instead of full histories.
   A frontier session is for a concrete unresolved judgement, not polling.
@@ -508,8 +510,12 @@ placeholders, an open decision, a same-family pairing with no rationale,
 missing budget lines or headings, Inputs that do not exist, deliverables
 outside Path claims, absolute home paths, and a contract test that is
 missing, names another card, carries a NONE marker or does not match its
-digest, and xhigh or max effort with no `Effort approved` line (lower it
-per autometta-run-design section 2 unless the operator asked). A `frontier-tier` NOTE does not block: confirm the
+digest. Under standard seating, lint also flags xhigh or max effort with
+no `Effort approved` line (lower it per autometta-run-design section 2
+unless the operator asked). Under strong seating, lint accepts `xhigh`
+without that line and omits the `frontier-tier` NOTE. `max` still needs
+approval and a frontier verifier still needs a reason.
+A `frontier-tier` NOTE does not block: confirm the
 pairing rationale says why the role needs Fable or Astra (high complexity
 or UI work as worker; a judgement-heavy verification as verifier). Keep the
 pin when it does; do not trade it down by default. Commit the final card and

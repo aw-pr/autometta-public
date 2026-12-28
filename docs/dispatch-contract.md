@@ -82,7 +82,7 @@ them; the template itself writes `Recovery attempts`, `Recovery attempt`,
 | `Referee effort` | `high` | Reasoning effort for the referee. |
 | `Amendment authority` | `decide-and-flag` | `decide-and-flag` or `park`. The stricter of the card and run settings applies. See [Referee rulings](#referee-rulings). |
 | `Worker effort`, `Verifier effort` | The CLI or transport default | `low`, `medium` or `high`. |
-| `Effort approved` | None | Quotes the operator's request. Required beside any effort line set to `xhigh` or `max`. |
+| `Effort approved` | None | Quotes the operator's request. Required for `max` and for `xhigh` unless the operator has enabled [strong seating](#strong-seating). |
 | `Operator criteria` | The verifier judges every criterion | Comma-separated criterion numbers the operator checks. The verifier records `OPERATOR` for them. See [verification.md](verification.md#verdict-values). |
 | `Recovery attempts`, `Recovery attempt` | The template writes 10 and 1. On an older card without the lines, the fix-round ceiling, the mechanical retry and reassessment all assume 10 and 1 at their next evaluation. The ceiling of 10 comes from one default in `scripts/lib/reassessment.py`. | Total worker attempts allowed, and the current one. |
 | `Fix rounds` | The attempts left | Round ceiling for the fix loop, 0 to 100. |
@@ -111,6 +111,31 @@ live card. A difference does not stop the dispatch. The spawn logs one
 notice per revision of the card, so a card edited after queueing is visible
 to the chat that owns the run. A dispatch does not overwrite the queue-time
 values.
+
+### Strong seating
+
+Only the operator changes seating. To enable it for the host, the operator
+sets `seating: strong` in the controller home's `config.yaml`. To restore
+the default, the operator sets `seating: standard` or removes the line.
+There is no environment, repository or card override.
+
+Lint reads the first line beginning with `seating:` in column one. The
+value may be quoted and a comment may follow after white space. A missing
+line or an unreadable or absent file means standard seating. Any other
+value, including a blank or `Strong`, gives a `seating` finding and lint
+applies the standard rules.
+
+Under strong seating, strict lint accepts `xhigh` for the worker, verifier,
+fixer or referee without an `Effort approved` line and omits the
+`frontier-tier` note for Fable and Astra. `max` still needs approval.
+All other checks and notes stand, including cross-family pairing and the
+Sol 6.1 verifier pin. Give a reason for a frontier verifier.
+
+Only lint uses this setting. Card-test copies just that line for lint.
+Its Checks and frozen test still get empty controller homes. A card that
+relies on strong seating can fail lint on another host or after a switch
+back to standard. Queued cards still run as written. Model and effort
+defaults, budgets, caps, reserves, allowances and quota gates stay the same.
 
 ### Step 2: Worker prompt assembly
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -eu
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-exec python3 -I - "$script_dir" "$@" <<'PY'
+source "$script_dir/resolve-root.sh"
+exec python3 -I - "$script_dir" "$(autometta_controller_home)" "$@" <<'PY'
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -18,11 +19,12 @@ import tempfile
 import time
 
 scripts = Path(sys.argv[1])
+controller_home = Path(sys.argv[2])
 parser = argparse.ArgumentParser(prog="autometta card-test", allow_abbrev=False)
 parser.add_argument("repo", type=Path)
 parser.add_argument("card", type=Path)
 parser.add_argument("--timeout", default=600, type=int, metavar="SECS")
-args = parser.parse_args(sys.argv[2:])
+args = parser.parse_args(sys.argv[3:])
 if args.timeout <= 0:
     parser.error("--timeout requires a positive integer")
 
@@ -288,9 +290,21 @@ def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=No
             return rc, output.decode(errors="replace").strip(), witness, receipt_output
 
 
+def copy_lint_seating(controller):
+    try:
+        with (controller_home / "config.yaml").open("rb") as config:
+            line = next((line for line in config if line.startswith(b"seating:")), None)
+    except OSError:
+        return
+    if line is not None:
+        (controller / "config.yaml").write_bytes(line)
+
+
 def tool_result(check, argv, *, lint=False, quiet_success=False):
     try:
         with checkout() as (clone, local_env):
+            if lint:
+                copy_lint_seating(Path(local_env["AUTOMETTA_HOME"]))
             rc, output, _, _ = run(argv, clone, local_env, capture=True)
         if not rc and quiet_success:
             return None

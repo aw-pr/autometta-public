@@ -17,6 +17,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 scratch="$(mktemp -d)"
 scratch="$(cd "$scratch" && pwd -P)"
 trap 'rm -rf "$scratch"' EXIT
+export AUTOMETTA_HOME="$scratch" PHAT_CONTROLLER_HOME="$scratch"
 only="${1:-}"
 fail() { printf 'FAIL: 205-tier-checks: %s\n' "$1" >&2; exit 1; }
 
