@@ -299,8 +299,15 @@ consider() {
       fi
     fi
     if [[ "$status" == "completed" && "$integration_state" == "awaiting" ]]; then
-      $dry_run || record_stage_integration "$state_yaml" "$stage_id" \
-        "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "")"
+      if ! $dry_run; then
+        local merged
+        merged="$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "")"
+        merged="$(jq -c --arg id "$stage_id" --argjson merged "$merged" '
+          .stages[] | select(.id == $id) | .integration
+          | if .rebased_tip == $merged.head then $merged + {head, rebased, rebased_tip}
+            else $merged end' "$state_snapshot")"
+        record_stage_integration "$state_yaml" "$stage_id" "$merged"
+      fi
       say "${stage_id}: ${run_branch} is now contained in ${base_branch}; integration closed out"
     fi
   fi
