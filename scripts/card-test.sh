@@ -4,7 +4,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$script_dir/resolve-root.sh"
 exec python3 -I - "$script_dir" "$(autometta_controller_home)" "$@" <<'PY'
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -155,6 +155,42 @@ def replay_remote_commands():
             yield ["config", "--local", "--add", remote + ".url", url]
 
 
+def setup_git(where, *argv, local_env):
+    proc = git(where, *argv, git_env=local_env)
+    if proc.returncode:
+        raise ReplayError(proc.stderr.decode(errors="replace").strip() or "clone setup failed")
+    return os.fsdecode(proc.stdout.rstrip(b"\n"))
+
+
+def history_copy(tmp_root, local_env):
+    global history, history_error
+    if history_error is not None:
+        raise ReplayError(history_error)
+    if history is not None:
+        return history
+    directory = Path(run_files.enter_context(checkout_tmpdir(tmp_root)))
+    try:
+        fmt = setup_git(repo, "rev-parse", "--show-object-format", local_env=local_env)
+        head = git(repo, "symbolic-ref", "-q", "HEAD")
+        if head.returncode not in (0, 1):
+            raise ReplayError(head.stderr.decode(errors="replace").strip() or "cannot read HEAD")
+        setup_git(directory, "init", "--quiet", "--bare", "--template=", f"--object-format={fmt}",
+                  local_env=local_env)
+        # Request HEAD explicitly because a detached commit may have no other ref.
+        setup_git(directory, "fetch", "--quiet", "--update-shallow", "--no-tags", "--", str(repo),
+                  "HEAD", "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*", local_env=local_env)
+        if head.returncode == 0:
+            setup_git(directory, "symbolic-ref", "HEAD", os.fsdecode(head.stdout.rstrip(b"\n")), local_env=local_env)
+        else:
+            setup_git(directory, "update-ref", "--no-deref", "HEAD", base, local_env=local_env)
+    except (ReplayError, OSError) as exc:
+        # Keep the same failure for later rows without retrying a partial fetch.
+        history_error = str(exc)
+        raise
+    history = directory
+    return history
+
+
 @contextmanager
 def checkout():
     # A caller may keep TMPDIR inside the subscriber or its controller home.
@@ -179,20 +215,17 @@ def checkout():
                          PHAT_CONTROLLER_HOME=str(controller), PWD=str(clone),
                          TMPDIR=tmpdir, XDG_CONFIG_HOME=str(home / "config"),
                          GIT_CONFIG_GLOBAL=str(home / ".gitconfig"))
-        # A transport clone has its own object database, even when the
-        # subscriber uses linked worktrees or alternates.
         with replay_phase("clone", "git"):
             remote_commands = list(replay_remote_commands())
+            source = history_copy(tmp_root, local_env)
         for where, argv in (
-            (work, ["clone", "--quiet", "--no-local", "--no-checkout", "--template=", "--", str(repo), str(clone)]),
+            (work, ["clone", "--quiet", "--no-hardlinks", "--no-checkout", "--template=", "--", str(source), str(clone)]),
             (clone, ["checkout", "--quiet", "--detach", base]),
             (clone, ["remote", "remove", "origin"]),
             *((clone, command) for command in remote_commands),
         ):
             with replay_phase("clone", "git"):
-                proc = git(where, *argv, git_env=local_env)
-                if proc.returncode:
-                    raise ReplayError(proc.stderr.decode(errors="replace").strip() or "clone setup failed")
+                setup_git(where, *argv, local_env=local_env)
         yield clone, local_env
 
 
@@ -733,8 +766,10 @@ def check_card():
     check_inputs(plan["inputs"])
 
 
+history = history_error = None
 try:
-    check_card()
+    with ExitStack() as run_files:
+        check_card()
 except (OSError, ReplayError, subprocess.CalledProcessError) as exc:
     record("FAIL", "replay", str(exc))
 

@@ -483,7 +483,8 @@ Commit the card and test on the intended dispatch base, then run
 `autometta card-test REPO CARD`. It pins the subscriber's committed HEAD when
 invoked, checks the card bytes against that commit, runs strict lint and the
 named contract gate, and expects a runnable frozen test to fail on that base.
-It runs each declared command in a fresh local clone with a disposable home.
+Card-test copies the subscriber's history once per run and gives each command
+its own local clone with the full history and a disposable home.
 The clone carries the checkout's remote names and URLs. Card-test never fetches
 from those remotes, and the clone refuses a push to any of them.
 Each disposable checkout gets a fresh, private `TMPDIR` at most 24 bytes long.
