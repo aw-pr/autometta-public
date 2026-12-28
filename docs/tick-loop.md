@@ -711,9 +711,11 @@ The same hooks deliver routine lifecycle notices after pending escalations:
   same stage and run. A requeue that removes the loop produces no close notice.
 - A fixer reports `fixer_started` on registration and `fixer_finished` when heartbeat reaps it. The latter reports the fixer's claim, with collection pending. The collector emits `fixer_collected` after deciding the round, with the claim, collection outcome, refusal reason if any and round directory. The collection notice wakes no chat.
 - Worker and verifier starts, recorded after dispatch registration.
-- Worker and verifier exits, recorded when heartbeat reaps the process. A fresh
-  envelope or verifier artefact supplies the result; missing, malformed or old
-  evidence remains unknown. An exit alone does not mean ready for verification.
+- Worker and verifier exits, recorded when heartbeat reaps the process. If the
+  tick collects a verdict first, it records the verifier's exit at collection
+  using the active registry entry. A fresh envelope or verifier artefact supplies
+  the result. Missing, malformed or old evidence remains unknown. An exit alone
+  does not mean ready for verification.
 - Stage landing, awaiting integration after verifier PASS, or completion without recorded integration.
   A disjoint rebase reports the landed tip. Verifier PASS is not proof of landing.
 - Stages that need attention, run halts, and finished runs with nothing awaiting

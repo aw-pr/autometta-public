@@ -212,11 +212,29 @@ def agent_run_id(repo, doc, stage):
         return None
 
 
+def agent_stage(doc):
+    return doc.get("stage_id") or Path(doc.get("card_path") or "unknown").stem
+
+
+def verifier_collected(repo, stage, row):
+    pid = row.get("verifier_pid")
+    if not str(pid).isascii() or not str(pid).isdigit():
+        return
+    path = Path(repo) / "state/active-agents" / f"{pid}.json"
+    if not path.is_file():
+        return
+    doc = json.loads(path.read_text())
+    if (doc.get("role") == "verifier" and str(doc.get("pid")) == str(pid)
+            and agent_stage(doc) == stage):
+        doc.setdefault("outcome", "exited")
+        agent_event(repo, doc, finished=True)
+
+
 def _agent_event(repo, doc, finished):
     role = doc.get("role")
     if role not in ("worker", "verifier", "fixer", "referee"):
         return
-    stage = doc.get("stage_id") or Path(doc.get("card_path") or "unknown").stem
+    stage = agent_stage(doc)
     episode = doc.get("agent_id") or f'{doc.get("pid")}:{doc.get("started_at")}'
     evidence = doc.get("log_path") or "state/active-agents"
     result = "started"
@@ -519,6 +537,8 @@ def main():
             emit(repo, "fleet_tick_unloaded", uuid.uuid4().hex,
                  pending=pending, in_progress=in_progress, wake_action=False,
                  summary=" ".join(parts))
+        elif mode == "verifier-collected":
+            verifier_collected(repo, args[0], json.load(sys.stdin))
         elif mode == "fixer-collected":
             stage, round_number, started, claimed, collected, reason, evidence = args
             round_number = int(round_number)

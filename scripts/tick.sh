@@ -6395,6 +6395,7 @@ consume_verifier_artefact() {
   local verdict_written="" sleep_destination
   row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
   if tick_card_conflict_detail "$repo_root" "$repo_root/$artefact" "$row" >/dev/null; then
+    python3 -B "$script_dir/lib/lifecycle_events.py" verifier-collected "$repo_root" "$stage_id" <<<"$row" || true
     settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" fail
     return $?
   fi
@@ -6464,6 +6465,7 @@ consume_verifier_artefact() {
 
   operator_criteria="$(python3 -B "$script_dir/lib/reassessment.py" verifier-intake "$repo_root/$artefact" \
     "$repo_root/state/verifiers/$stage_id.as-written.json" "$card")" || return 1
+  python3 -B "$script_dir/lib/lifecycle_events.py" verifier-collected "$repo_root" "$stage_id" <<<"$row" || true
   stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact" || true
   if ! guard_reassessment "$repo_root" "$state_yaml" "$stage_id" "" consume; then
     costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" fail "$verifier_work_dir_acct" "$dispatch_charge" || return 1
