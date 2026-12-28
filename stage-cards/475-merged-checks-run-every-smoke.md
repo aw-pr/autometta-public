@@ -92,9 +92,9 @@ The worker and the verifier run every Check from the root of the run worktree, o
 
 - **Test file:** `scripts/merged-checks-run-every-smoke-contract-smoke.sh`
 - **Assertions digest:** `sha256:b521ce74cdf59eda83fecc04d2bc04ed49842552efbdf92dddb33f441786bfaf`
-- **Oracle proof:** pending
-- **Residual risk:** pending
-- **Preparation receipt:** pending
+- **Oracle proof:** red on `8aa16f45`, exit 1, first `FAIL: 475-merged-checks-run-every-smoke: only_new_reds: smoke rows [], expected only the two that are newly red`; seven of the eight cases are red there, and `no_frozen_smoke` alone is green, since it holds today's report. A minimal stand-in on top of card 474's (author scratch, not committed) passes all eight, on the host and in the Codex `workspace` sandbox. All 15 single-rule mutants are red.
+- **Residual risk:** the full set was not run, so its time is an estimate: 15 smokes, every 23rd by name, took 642 seconds one at a time at a load of 3 to 11, which makes about 4 hours for all 347 at `8aa16f45` and about an hour at the default of 4 jobs. Two smokes were three quarters of that sample, so the true time may differ a good deal. Reds that only load causes are run again alone, which adds to it.
+- **Preparation receipt:** 27 and 28 December 2026, on the stand-in: `merged-checks-contract-smoke.sh` passes. Neither runner changes beyond card 474's, so their own tests were not repeated for this card beyond the Checks.
 
 ## Out of scope
 
