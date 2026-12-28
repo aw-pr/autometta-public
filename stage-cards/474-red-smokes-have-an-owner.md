@@ -130,9 +130,9 @@ The worker and the verifier run every Check from the root of the run worktree, o
 
 - **Test file:** `scripts/red-smokes-have-an-owner-contract-smoke.sh`
 - **Assertions digest:** `sha256:9ea6ffa18bf7f07b85aa6d5c1098ba795aa4e276ca6e99686c042f342190a8b3`
-- **Oracle proof:** pending
-- **Residual risk:** pending
-- **Preparation receipt:** pending
+- **Oracle proof:** red on `8aa16f45`, exit 1, first `FAIL: 474-red-smokes-have-an-owner: accounts_for_reds: unlisted: [], expected one line with ('NOT RECORDED',)`; `table_stays` alone is green there, as Check 4 expects. `run-totals` and `dependency-graph lifecycle` are red there too. A minimal stand-in (author scratch, not committed) passes all six cases, on the host and in the Codex `workspace` sandbox, and both amended smokes. All 31 single-rule mutants are red, two of them faults put into the dashboard page, which the amended `run-totals` still catches.
+- **Residual risk:** the list records why a smoke is red, not that it is red for that reason: a second fault behind `none` or `ledger` would go unseen. `sdk-cache` has no frozen block, so this baseline never runs it and its row only says who owns it.
+- **Preparation receipt:** 27 and 28 December 2026. Every red in the first table was seen again alone at a load below 10. With a `python3` that has `jsonschema` and `claude-agent-sdk`, `sdk-pin` passes, `superseded-status` stays red, the amended `dependency-graph` passes all 15 tests and the old one still fails four. On the stand-in, ten more smokes that read the baseline, the amended smokes or every smoke pass.
 
 ## Out of scope
 
