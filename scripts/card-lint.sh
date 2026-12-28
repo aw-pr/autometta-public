@@ -538,10 +538,13 @@ def instruction_paragraphs(lines):
     for fenced, line in section_content(lines):
         line = "" if fenced else line.strip()
         bullet = re.match(r"(?:[-+*]|\d+[.)])\s+", line)
-        if paragraph and (not line or bullet):
+        heading = re.match(r"#{1,6}(?: |$)", line)
+        if paragraph and (not line or bullet or heading):
             yield " ".join(paragraph)
             paragraph = []
-        if line:
+        if heading:
+            yield line
+        elif line:
             paragraph.append(line[bullet.end():] if bullet else line)
     if paragraph:
         yield " ".join(paragraph)
@@ -550,22 +553,25 @@ def instruction_paragraphs(lines):
 commit_objects = r"the|your|all|both|every|each|it|them|what|only|this|these|those|any|everything"
 commit_openers = commit_objects + r"|code|changes|work|files|before|after|on|when|once|with|as|and|then|to|atomically"
 commit_actor = r"\b(?:orchestrator|operator|parent|tick|harness|verifier|fixer|referee|lead)s?\b"
-commit_exception = re.compile(r"\b(?:no|not|never|cannot|without|nor|neither|\w+n['’]t)\b|" + commit_actor)
-commit_delegation = re.compile(r"\b(?:by|through)\s+the\s+" + commit_actor)
+commit_actor_or_span = rf"(?:{commit_actor}|\x00a)"
+commit_exception = re.compile(r"\b(?:no|not|never|cannot|without|nor|neither|\w+n['’]t)\b|" + commit_actor_or_span)
+commit_delegation = re.compile(r"\b(?:by|through)\s+the\s+" + commit_actor_or_span)
 commit_instruction = re.compile(
-    rf"^(?:(?:then|please)\s+)?commit(?:$|\s+(?:(?:{commit_openers})\b|\x00[gc]))"
+    rf"^(?:(?:then|please)\s+)?commit(?:$|\s+(?:(?:{commit_openers})\b|\x00[agc]))"
     rf"|(?:,\s*|\b(?:and|or|then)\s+)commit\s+(?:{commit_objects})\b"
     r"|\bworkers?\s+(?:must|should|may|can|will|to)\s+(?:(?:then|also)\s+)?commit\b"
     r"|^the\s+worker\s+commits\b"
-    r"|^(?:(?:then|please)\s+)?run\s+\x00g"
+    rf"|^(?:(?:then|please)\s+)?run\s+(?:\x00g|git\s+commit(?=$|,|\s+(?:-|(?:{commit_openers})\b)))"
 )
 
 
 def instructs_commit(paragraph):
-    # Keep punctuation and actor names inside code out of the surrounding prose.
+    # Only a whole actor span can excuse a commit instruction.
     text = paragraph.lower()
     for start, end, _, code in reversed(inline_code_spans(text)):
-        if re.fullmatch(r"[0-9a-f]{7,40}", code.strip()):
+        if re.fullmatch(commit_actor, code):
+            kind = "a"
+        elif re.fullmatch(r"[0-9a-f]{7,40}", code.strip()):
             kind = "h"
         elif re.match(r"git\s+commit(?:\s|$)", code.strip()):
             kind = "g"
