@@ -242,7 +242,12 @@ that check. Strict lint applies the same admission rules, so a card that
 passes it is not refused here for its Gate, Path claims, Depends on or
 Dispatch line. `add-stage` also warns when the card has no fresh passing
 `autometta card-test` receipt, and ends the preparation meter if one was
-started for this card. Neither blocks the insertion. Claims are a dispatch precondition,
+started for this card. Neither blocks the insertion. In a repository with a
+`.autometta-vendor` stamp, `add-stage` refuses a card while the committed
+`templates/verifier-prompt.md` is out of date. Run `autometta refresh-repo REPO`
+and commit the refreshed files, then queue the card again. Do this in every
+stamped subscriber after an upgrade that changes the prompt. A repository with
+no stamp gets a warning and the card is queued. Claims are a dispatch precondition,
 not a landing guarantee: after N passes, the tick checks both actual diffs and
 escalates rather than rebasing on any file overlap or conflict.
 

@@ -235,6 +235,10 @@ checkout before queueing; `add-stage` does not run lint. Then queue a card:
 autometta add-stage /path/to/target-repo stage-cards/02-next-stage.md
 ```
 
+If it refuses because the committed verifier prompt is out of date, run
+`autometta refresh-repo /path/to/target-repo`, commit the refreshed files and
+queue the card again.
+
 Put the tick under a heartbeat. On macOS, prefer the LaunchAgent (it has
 Aqua-session keychain access, which cron lacks):
 
