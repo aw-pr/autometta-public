@@ -39,6 +39,8 @@ session = (now + timedelta(hours=3)).replace(minute=20, second=0, microsecond=0)
 week = (now + timedelta(days=3)).replace(hour=0, minute=0, second=0, microsecond=0)
 iso = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 print(f"session_words='{words(session)} (Europe/London)'; session_iso={iso(session)}")
+dated = words(week).replace(" at ", f", {week.year} at ")
+print(f"week_dated_words='{dated} (Europe/London)'")
 print(f"week_words='{words(week)} (Europe/London)'; week_iso={iso(week)}")
 PY
 )"
@@ -72,6 +74,14 @@ Current week (all models): 39% used · resets ${week_words}")"
 want "plain status" "$(jq -r .status <<<"$reading")" known
 want "plain session reset" "$(window "$reading" 5-hour .resets_at)" "$session_iso"
 printf 'PASS plain\n'
+
+# Claude Code adds the year when a reset falls in the next one.
+reading="$(run_with dated "Current week (all models): 6% used · day 1 of 7 · resets ${week_dated_words}
+Current week (Fable): 2% used · resets ${week_dated_words}")"
+want "dated status" "$(jq -r .status <<<"$reading")" known
+want "dated weekly reset" "$(window "$reading" weekly .resets_at)" "$week_iso"
+want "dated Fable reset" "$(window "$reading" weekly-fable .resets_at)" "$week_iso"
+printf 'PASS dated\n'
 
 reading="$(run_with unknown-shape "Current session: 67 percent used · resets ${session_words}
 Current week (all models): 52% used · resets ${week_words}")"

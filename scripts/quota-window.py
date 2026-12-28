@@ -206,7 +206,7 @@ CLAUDE_USAGE_LINE = re.compile(
     r"(?: · resets (?P<reset>.*))?"
 )
 CLAUDE_RESET_TEXT = re.compile(
-    r"([A-Z][a-z]{2}) ([0-9]{1,2}) at ([0-9]{1,2})(?::([0-9]{2}))?(am|pm) \(([^()\s]+)\)"
+    r"([A-Z][a-z]{2}) ([0-9]{1,2})(?:, ([0-9]{4}))? at ([0-9]{1,2})(?::([0-9]{2}))?(am|pm) \(([^()\s]+)\)"
 )
 CLAUDE_LIVE_TIMEOUT_SECONDS = 15
 
@@ -215,7 +215,7 @@ def claude_reset_time(value: str | None, now: float) -> str | None:
     match = CLAUDE_RESET_TEXT.fullmatch(value or "")
     if match is None:
         return None
-    month_text, day, hour, minute, period, zone_name = match.groups()
+    month_text, day, stated_year, hour, minute, period, zone_name = match.groups()
     months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
     if month_text not in months or not 1 <= int(hour) <= 12:
         return None
@@ -225,7 +225,7 @@ def claude_reset_time(value: str | None, now: float) -> str | None:
         return None
     year = datetime.fromtimestamp(now, zone).year
     hour_24 = int(hour) % 12 + (12 if period == "pm" else 0)
-    for candidate in (year, year + 1):
+    for candidate in (int(stated_year),) if stated_year else (year, year + 1):
         try:
             reset = datetime(candidate, months.index(month_text) + 1, int(day),
                              hour_24, int(minute or 0), tzinfo=zone).timestamp()
