@@ -22,7 +22,7 @@
 - **Scope:** skills/autometta-weekly-review/SKILL.md, docs/learning-log.md, scripts/review-standing-yes-contract-smoke.sh
 - **Pairing rationale:** Bounded wording against a frozen test, with every limit settled below, for Sol 6.2 at medium effort. Opus 5.6 reads it for meaning from the other family.
 - **Open decisions:** none
-- **Cold read:** pending
+- **Cold read:** GPT-6.1 Sol, 29 December 2026, read-only at the commit that made both tests executable; one finding, folded in: `landed` allows no later event, so the table and `record` now say what overruling a landed item needs
 
 ## Surfacing concern
 
@@ -57,7 +57,7 @@ Do not read anything else unless you need to; keep your context lean.
 | Kept back | Any `policy` item. Any change to a gate, a cap, a frozen test or this section, whatever the item's kind. Queueing the cards. The cutover to live `dev`. In doubt, ask |
 | Who | A chat running this review. Not a chat attending a run under `yolo` |
 | Note | The approval's `--note` cites the standing yes and P-20261229-6bf5, the evidence opened, and the cost or recurrence |
-| Report | The review ends with a digest: each item approved with its evidence and cost, and what was held. The operator may overrule any of them, recorded with `scripts/proposals.sh reject` and their words |
+| Report | The review ends with a digest: each item approved with its evidence and cost, and what was held. The operator may overrule any of them, recorded before it lands with `scripts/proposals.sh reject` and their words. One that has landed needs a new proposal to revert it, since the ledger allows no event after `landed` |
 
 ## Constraints
 
@@ -88,8 +88,8 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/review-standing-yes-contract-smoke.sh`
-- **Assertions digest:** `sha256:8f8d86f7782c5a22ca30949cf6a9fd8c1c8f6d3f4e49c744edc25a0d4353bb8d`
-- **Oracle proof:** pending
+- **Assertions digest:** `sha256:602b885546d7d121f8413e9557107374f3c353ca038d6a26b40a03b8b5c90b03`
+- **Oracle proof:** At `5d1f90c4` Check 1 exits 1. First failure, `term: the review skill has no single section named Standing yes`. `grant`, `kept_back`, `record` and `agrees` are red too, and `kept` passes there as the control. All six pass on a disposable stand-in. Eight altered stand-ins, each with one element removed, turned the named case red. Author scratch, not committed.
 - **Residual risk:** The limits are guidance to a chat, not a gate in `scripts/proposals.sh`, which accepts any approval that carries a note. The digest and the ledger are what show a breach.
 - **Preparation receipt:** pending
 

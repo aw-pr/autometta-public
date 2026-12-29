@@ -21,7 +21,7 @@
 - **Scope:** scripts/tick.sh, scripts/proposals.sh, scripts/lib/fleet_watch.py, skills/autometta-weekly-review/SKILL.md, skills/autometta-escalations/SKILL.md, docs/learning-log.md, docs/tick-loop.md, MANUAL.md, README.md, CLAUDE.md, scripts/review-due-notice-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 at high effort for one new function in the tick and one read verb, with every rule settled below. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending
+- **Cold read:** GPT-6.1 Sol, 29 December 2026, read-only at the commit that made both tests executable; no blockers. Its one finding is folded in: `age` now tests 71.9 and 72.1 hours, not 71 and 73
 
 ## Surfacing concern
 
@@ -113,8 +113,8 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/review-due-notice-contract-smoke.sh`
-- **Assertions digest:** `sha256:a492a95e7333dbcde8c1d7c1c0b73a5d5cd7fc906cc84259f438fa3de4b6085e`
-- **Oracle proof:** pending
+- **Assertions digest:** `sha256:3ffd2d8db365125cff4ff2e7658694222fec1086cd77b1e3e67ddf2b6dacd4e7`
+- **Oracle proof:** At `5d1f90c4` Check 1 exits 1. First failure, `count: ten undecided: 0 review-due escalations written, not 1`. Every other case for new behaviour is red too, each at its first missing piece. `quiet` and `decided` pass there as controls. All thirteen pass on a disposable stand-in, on the host. Nineteen altered stand-ins each turned a case red: every threshold, the decided statuses, the record, a pending notice, the picture, the effective root, both log lines, the notification and an agent started by the fire. Author scratch, not committed.
 - **Residual risk:** No lock spans the check, so a tick run by hand beside a scheduled one could write a second notice. An item held at a review that arrived after the notice was written is raised once more. The notice reaches a chat through the lifecycle hooks and the desktop; it does not wake an idle chat, because the wake-up broker resolves only blocked stages and halts.
 - **Preparation receipt:** pending
 

@@ -73,6 +73,8 @@ def record():
     need(re.search(r"(?i)digest", body), "the section does not ask for a digest")
     need(re.search(r"(?i)overrul", body), "the section does not say the operator may overrule")
     need("proposals.sh reject" in body, "the section does not say how an overruled item is recorded")
+    need(re.search(r"(?i)\blanded\b[^.]*\b(?:new|further|revert\w*)\b|\b(?:new|revert\w*)\b[^.]*\blanded\b", body),
+         "the section does not say what an overruled item that has landed needs")
 
 
 def agrees():

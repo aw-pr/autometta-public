@@ -132,12 +132,12 @@ case_recurrence() {
 }
 case_age() {
   home age
-  item 1 1 71
+  item 1 1 71.9
   fire
-  want 0 "undecided for 71 hours"
-  item 2 2 73
+  want 0 "undecided for just under 72 hours"
+  item 2 2 72.1
   fire
-  want 1 "undecided for 73 hours"
+  want 1 "undecided for just over 72 hours"
   reason "age: $(id 2)"
 }
 case_together() {
