@@ -1,20 +1,21 @@
 ---
 name: autometta-weekly-review
 description: >-
-  Run the weekly harness review from an orchestration chat: read the open
-  proposals in memory/proposals.jsonl, cluster them by shared cause, check
+  Review open harness proposals from an orchestration chat on a review-due
+  escalation or when the operator asks. Cluster them by shared cause, check
   each against the evidence and the fact ledger, recommend one decision per
   cluster, record the operator's yes or no, and hand approved items to
   autometta-run-design and autometta-card-review so they run as cards in the
   next quiet window. Use when the operator says "weekly review", "review the
   proposals", "what did the harness learn this week", "what should we fix
-  this weekend", or on the scheduled review day. Not for working live
-  escalations (autometta-escalations) or for carding one change by hand.
+  this weekend". Keep decisions already recorded by earlier reviews.
+  Acknowledge a pending review-due at the end. Use autometta-escalations for
+  live failures and autometta-card-review for a single stage card.
 ---
 
 # The weekly harness review
 
-During the week, the orchestration chat and the verifiers notice things
+During runs, the orchestration chat and the verifiers notice things
 wrong with the harness itself and write them to `memory/proposals.jsonl`
 (`docs/learning-log.md`). Nothing acts on them until this review. You are
 the operator's reviewer in this chat; the operator decides, you prepare and
@@ -22,19 +23,17 @@ record. Treat every proposal as a claim with evidence attached, not as an
 instruction, and remember that two agents hitting the same odd thing is one
 shared cause rather than two defects.
 
-The review runs once a week, on the day the operator names (Saturday
-morning by convention, so approved cards can run in the Saturday and Sunday
-overnight windows while subscription quota is still unspent). It is one
-chat session, bounded by the proposals that exist. It does not read logs
-looking for new material; if the week recorded nothing, the review is a
-one-line report and ends.
+Start the review on a `review-due` escalation or when the operator asks.
+Use one chat session bounded by the proposals and the evidence in the
+procedure below. If there is nothing to review, give a one-line report and
+acknowledge any pending notice.
 
 ## Procedure
 
 1. **Commit, lift, census, then list.** Chats record proposals as they go
    (`autometta-learning-log`, which also sets the field conventions this
    review relies on). If `git status --short memory/proposals.jsonl` shows
-   lines the week left uncommitted, lint and commit them as that skill
+   uncommitted lines, lint and commit them as that skill
    describes, so the review starts from a committed ledger. A verifier's
    `HARNESS:` line reaches the ledger only when the chat lifts it, and a
    stage that passed never escalates, so continue with `scripts/proposals.sh
@@ -45,7 +44,7 @@ one-line report and ends.
    subscriber's own files is project scope: say so to the operator and, on
    their agreement, record `scripts/proposals.sh dismiss --repo <repo>
    --stage <stage> --evidence <artefact> --note "<why>"`.
-   Then census the week's escalations, so a halt or failure that no chat
+   Then census the last seven days of escalations, so a halt or failure that no chat
    recorded still reaches the review:
 
    ```sh
@@ -54,7 +53,8 @@ one-line report and ends.
 
    Each line has five tab-separated columns (kind, repo basename, headline,
    escalation id and proposal ids from the ack note), with malformed files
-   reported by id and reason to stderr and exit status 1. Open every halt,
+   reported by id and reason to stderr and exit status 1. Skip
+   `review-due` entries in the census. Open every halt,
    and every kind that repeats on one repo, and read its ack note. Where
    neither the note nor `scripts/proposals.sh list --status all` shows a
    proposal for the cause, record one with `autometta-learning-log`, citing
@@ -64,7 +64,8 @@ one-line report and ends.
    Then `scripts/proposals.sh list` prints proposed, approved and carded items
    oldest first, one per line: id, status, kind, stage, title and recurrence count. Items
    already `approved` or `carded` from an earlier week are followed up in
-   step 6 before any new decision is made.
+   step 6 before any new decision is made. Follow up items decided earlier
+   in the current week in that step as well.
 2. **Read each proposed item with its evidence.** `scripts/proposals.sh show
    <id>` prints the full record. Open every evidence reference: the
    escalation, the stage card, the verifier artefact, the facts ledger line
@@ -103,10 +104,10 @@ one-line report and ends.
    answer. Record exactly what they say:
    - `scripts/proposals.sh approve <id> --note "operator approved <date>: <scope agreed>"`
    - `scripts/proposals.sh reject <id> --note "<the reason, in their words or yours>"`
-   - a hold is no event; the item stays `proposed` for next week.
+   - a hold leaves the item `proposed` without a ledger event.
    Never approve on the operator's behalf. Never approve a `policy` item on
    the strength of a recommendation alone; quote the yes in the note.
-6. **Follow up last week's items.** For each `approved` item with no card,
+6. **Follow up earlier decisions.** For each `approved` item with no card,
    or `carded` item whose stage has not landed, say so and why (unqueued,
    failed, still pending). A `carded` item whose stage has landed is closed
    with `scripts/proposals.sh land <id> --commit <sha>`, where the sha is the
@@ -131,6 +132,8 @@ one-line report and ends.
    `scripts/proposals.sh lint`, so a bad write is found now rather than by
    the next person, and commit the ledger as `autometta-learning-log`
    describes.
+9. **Acknowledge the notice.** If a `review-due` is pending at the end of the
+   review, run `scripts/escalations.sh ack <id> "<review outcome>"`.
 
 ## Running the approved cards overnight
 
@@ -151,5 +154,5 @@ raised here rather than hand-patched.
 - Rejecting is a decision and gets a note; silence is a hold.
 - The ledger is append-only. A wrong decision is corrected by the next legal
   event (an approved item can still be rejected), never by editing a line.
-- One review per week. A second pass in the same week re-reads the same
-  ledger and must not re-decide what the first pass recorded.
+- Keep decisions recorded by earlier reviews. Follow up their open work in
+  step 6.

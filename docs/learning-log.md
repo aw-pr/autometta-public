@@ -22,8 +22,8 @@ and each card carries the id of the proposal it answers.
 
 ## The weekly cycle
 
-The loop has three beats on different days, and the human sits at the
-middle one.
+Orchestration chats record proposals as they work, the operator decides at
+the review, and approved proposals run as cards.
 
 1. **During runs, record.** Every orchestration chat records as it goes,
    following `skills/autometta-learning-log`: where each kind of
@@ -44,27 +44,29 @@ middle one.
    title prefix, target `skills/yolo/SKILL.md`, and cite the run log entry
    that shows the decision. The operator's overrulings at the morning
    debrief are recorded the same way.
-2. **Once a week, review.** The operator opens an orchestration chat and
-   runs `skills/autometta-weekly-review`: lift any `HARNESS:` line the week
+2. **Review when due or when the operator asks.** Use
+   `skills/autometta-weekly-review` to lift any `HARNESS:` line the chat
    missed (`proposals.sh unlifted`; a stage that passed never escalates, so
-   nothing else would surface its line), census the week's processed
+   nothing else would surface its line), census the last seven days of processed
    escalations so a halt or failure no chat recorded is still raised, list
    open items, read the
    evidence, merge duplicates into one cause, check the fact ledger for
    recurrence, recommend one decision per cluster, record the operator's
    yes or no. Approved items go to `autometta-run-design`,
    `autometta-card-review` and `autometta-oracle` and become cards carrying
-   a `- **Proposal:** <id>` metadata line; the chat records `carded`.
+   a `- **Proposal:** <id>` metadata line. The chat records `carded` and
+   acknowledges any pending `review-due` at the end of the review.
 3. **In the quiet window, run.** The cards queue like any others and the
    tick dispatches them under the usual gates, worker in one family and
    verifier in the other. The overnight block in the controller mandate and
    the weekly pace gate are the only scheduling involved. When a card lands,
    the next review records `landed` with the commit.
 
-Saturday morning is the conventional review day, because approved cards
-then run through the Saturday and Sunday overnight windows while the
-week's subscription quota is still unspent. Nothing in the tooling depends
-on the day.
+The tick writes a `review-due` escalation if ten fresh undecided proposals
+accumulate, a fresh undecided proposal has recurred, or an unlisted
+undecided proposal reaches 72 hours. A proposal is fresh if the last
+notice omitted it or it has recurred since that notice. The tick waits
+for acknowledgement before sending another notice.
 
 ## Why this shape
 

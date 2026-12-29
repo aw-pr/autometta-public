@@ -656,6 +656,15 @@ one is pending update the recorded digest. A live fleet owner or a fleet
 without work clears the digest, so a later unwatched spell starts afresh.
 The escalation stays pending until acknowledged.
 
+As the last step of a fleet fire, the tick reads proposals from the effective
+Autometta root. It writes one `review-due` escalation when ten fresh undecided
+proposals accumulate, any fresh undecided proposal has recurred, or an
+unlisted undecided proposal is at least 72 hours old. After a successful write,
+`$AUTOMETTA_HOME/review-due.json` records every undecided id and its recurrence
+count. A listed proposal counts again once its recurrence count increases.
+While a notice is pending, the record stays as written so later arrivals still
+count after acknowledgement.
+
 Claude Code and Codex orchestration chats receive advisory context through
 `scripts/hooks/session-start-escalations.sh --live <claude|codex>` at
 `SessionStart`, `UserPromptSubmit` and `PostToolUse`. The legacy invocation

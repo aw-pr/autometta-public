@@ -165,7 +165,7 @@ def escalations(home):
     found = []
     for path in sorted(pending.glob("*.md")):
         fields = flat_yaml(path)
-        if fields.get("kind") == "fleet-unwatched":
+        if fields.get("kind") in ("fleet-unwatched", "review-due"):
             continue
         found.append(dict(id=path.stem, repo=os.path.realpath(fields.get("repo", "")),
                           stage=fields.get("stage"), kind=fields.get("kind"),
