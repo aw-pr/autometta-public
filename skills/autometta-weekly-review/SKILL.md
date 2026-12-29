@@ -105,7 +105,8 @@ acknowledge any pending notice.
    - `scripts/proposals.sh approve <id> --note "operator approved <date>: <scope agreed>"`
    - `scripts/proposals.sh reject <id> --note "<the reason, in their words or yours>"`
    - a hold leaves the item `proposed` without a ledger event.
-   Never approve on the operator's behalf. Never approve a `policy` item on
+   Never approve on the operator's behalf except under Standing yes below.
+   Never approve a `policy` item on
    the strength of a recommendation alone; quote the yes in the note.
 6. **Follow up earlier decisions.** For each `approved` item with no card,
    or `carded` item whose stage has not landed, say so and why (unqueued,
@@ -134,6 +135,39 @@ acknowledge any pending notice.
    describes.
 9. **Acknowledge the notice.** If a `review-due` is pending at the end of the
    review, run `scripts/escalations.sh ack <id> "<review outcome>"`.
+
+## Standing yes for routine fixes
+
+The operator agreed to this trial on 29 December 2026 (P-20261229-6bf5).
+Check today's date in UTC before using it. It ends at the end of
+14 January 2027 UTC. Only the operator can renew it.
+
+A chat running this review may approve a non-policy proposal in step 5 once
+it has opened and checked evidence of a real cost or a recurrence. The limit
+is eight cards per review. A chat attending a run under `yolo` is excluded.
+
+The review chat may queue cards only for proposals it approved under this
+standing yes, in an idle build clone and within the caps in force. The fresh
+chat in step 7 prepares the cards and hands them back after each has passed
+`autometta-card-review`. The review chat queues them. It raises no cap,
+starts no drain and lifts no hold.
+
+Keep any `policy` item with the operator. Whatever the item's kind, ask the
+operator about any change to a gate, a cap, a frozen test or this section,
+any open decision or coverage exception on a card, and the cutover to live
+`dev`. In doubt, ask the operator.
+
+The approval's `--note` cites the standing yes and P-20261229-6bf5, the
+evidence opened, and the cost or recurrence. End the review with a digest
+listing each item approved with its evidence and cost, each card queued
+with its stage id and clone, and what was held.
+
+The operator may overrule any of these decisions. Before the item lands,
+record it with `scripts/proposals.sh reject` using the operator's words.
+If its card is queued, first run `autometta hold` on the clone to stop new
+worker starts and let running work finish. Tell the operator the stage is
+still queued and would start on release. A landed item needs a new proposal
+to revert it because the ledger allows no event after `landed`.
 
 ## Running the approved cards overnight
 

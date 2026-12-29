@@ -83,8 +83,10 @@ leave that out, deliberately:
   already makes.
 - **The human is the composer.** Agents proposing edits to their own harness
   is exactly what the load-bearing beliefs fence off. A proposal is a note
-  to the review, never authority. Only an `approved` event, recorded with
-  the operator's words, lets a change become a card, and a `policy` item
+  to the review, never authority. Only an `approved` event lets a change
+  become a card. Record it with the operator's words, subject to the standing
+  yes trial, which ends on 14 January 2027. Its limits are in the Standing
+  yes section of `skills/autometta-weekly-review/SKILL.md`. A `policy` item
   (caps, gates, allowances, anything the recovery policy says needs an
   explicit yes) needs that yes quoted.
 - **Did it help is a ledger question.** The fact ledger's `failed-criterion`
