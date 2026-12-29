@@ -271,8 +271,7 @@ offer_run_wake() {
   local home
   home="$(autometta_controller_home)" || return 0
   [[ -f "$home/wakeups/state.json" ]] || return 0
-  python3 -IB - "$script_dir/lib" "$home/wakeups/state.json" "$1" "$2" <<'PY'
-import json
+  python3 -IB - "$script_dir/lib" "$1" "$2" <<'PY'
 import math
 import os
 from pathlib import Path
@@ -280,14 +279,13 @@ import shlex
 import sys
 import time
 
-_, lib, path, repo, run_id = sys.argv
+_, lib, repo, run_id = sys.argv
 sys.path.insert(0, lib)
-from wakeups import live
+from wakeups import live, load
 
 repo = str(Path(repo).resolve())
-with open(path, encoding="utf-8") as source:
-    state = json.load(source)
-if state.get("enabled") is not True or not isinstance(state.get("owners"), dict):
+state = load()
+if not state["enabled"]:
     sys.exit()
 
 holder = None
