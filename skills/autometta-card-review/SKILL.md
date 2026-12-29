@@ -346,6 +346,11 @@ enough that its diff fits one sentence:
    to list each changed sentence stating a number or rate beside the code line
    it rests on.
 
+   On prose or documentation cards, tell the worker to try to break every
+   number, bound and universal claim before finishing by varying sizes,
+   starting points and renderers. Correct any claim that fails or describe
+   what is typical instead.
+
 Once Inputs, Deliverables and Path claims are drafted, run
 `autometta lessons match "$repo" "$card" --role author`. Check the local
 evidence the lookup cites and apply relevant lessons to the draft before

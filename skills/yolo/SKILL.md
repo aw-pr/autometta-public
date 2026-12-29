@@ -274,6 +274,9 @@ without spending an implementation attempt.
 - **Prefer what git can undo.** A re-brief, a preserved branch and a requeue
   are all revertible. Whatever changes what was asked for, or whether it was
   met, is not yours.
+- Use plain `rm` with an explicit path inside the checkout, never inside
+  `sh -c`, `bash -c` or an inline script. Claude Code prompts for a removal
+  it cannot inspect and no rule can allow it.
 - **Keep restored trees separate.** Put a restored source or executable
   snapshot outside the subscriber checkout, every run worktree and `state/`,
   which run worktrees link to. Record its location in the run log.

@@ -83,9 +83,15 @@ exemption for a card with executable acceptance.
    that layout). Rules:
    - **Everything that decides the verdict goes inside the markers**:
      assertions, assertion helpers, and the fixture builders whose content
-     the assertions depend on. Only paths, `fail()`, temp-dir setup and the
-     final PASS line stay outside. A helper outside the block can be
+     the assertions depend on. Only paths, `fail()`, temp-dir setup, `@MainActor`
+     for XCTest and the final PASS line stay outside. A helper outside the block can be
      weakened without moving the digest.
+   - Judge a wrong version of an async XCTest contract by its verdict alone,
+     regardless of how many cases or assertions fail. On Swift 6.4 with Xcode
+     27.0 beta 5 we saw correct verdicts despite missing failures in the
+     count, so check again after a toolchain change.
+     When the count matters, put `@MainActor` on the class above the frozen
+     markers, a permitted exception because the annotation decides no verdict.
    - **A smoke that writes marker text must not contain the markers
      literally**: assemble them (`"AUTOMETTA-CONTRACT-""BEGIN"`), or the
      gate sees two blocks.
