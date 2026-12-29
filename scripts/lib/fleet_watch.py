@@ -25,6 +25,8 @@ from wakeups import read_held_routine, limits as wake_limits, run_slots
 from repair_activity import activity_text, current_view
 
 SCRIPTS = Path(__file__).resolve().parents[1]
+# Allow for start-up and sequential reads: 45 seconds for Claude, 15 for Codex and 2 for its server to stop.
+QUOTA_READER_TIMEOUT_SECONDS = 90
 BLOCKED = {"verifier_failed", "failed", "stalled"}
 
 
@@ -62,9 +64,9 @@ def read_json(path):
         return None
 
 
-def run(argv, **kwargs):
+def run(argv, *, timeout=60, **kwargs):
     try:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False, **kwargs)
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False, **kwargs)
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -174,7 +176,7 @@ def escalations(home):
 def quota(path):
     if path:
         return read_json(path)
-    done = run([sys.executable, str(SCRIPTS / "quota-window.py"), "all"])
+    done = run([sys.executable, str(SCRIPTS / "quota-window.py"), "all"], timeout=QUOTA_READER_TIMEOUT_SECONDS)
     try:
         return json.loads(done.stdout) if done and done.returncode == 0 else None
     except ValueError:
