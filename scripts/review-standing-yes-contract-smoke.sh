@@ -61,6 +61,9 @@ def grant():
 def queue():
     body = section()
     need(re.search(r"(?i)may (?:also )?queue", body), "the section does not let the chat queue cards")
+    need(re.search(r"(?i)may (?:also )?queue[^.]*\bapproved\b", body), "the section does not tie queueing to what the chat approved")
+    need(re.search(r"(?i)fresh chat", body), "the section does not keep preparation in a fresh chat")
+    need(re.search(r"(?i)still queued", body), "the section does not say an overruled card stays queued")
     need(re.search(r"(?i)idle (?:build )?clone", body), "the section does not ask for an idle clone")
     need("autometta-card-review" in body, "the section does not require the card review before queueing")
     need(re.search(r"(?i)within the caps", body), "the section does not keep queueing within the caps in force")

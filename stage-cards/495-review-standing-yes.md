@@ -22,7 +22,7 @@
 - **Scope:** skills/autometta-weekly-review/SKILL.md, docs/learning-log.md, scripts/review-standing-yes-contract-smoke.sh
 - **Pairing rationale:** Bounded wording against a frozen test, with every limit settled below, for Sol 6.2 at medium effort. Opus 5.6 reads it for meaning from the other family.
 - **Open decisions:** none
-- **Cold read:** GPT-6.1 Sol, 29 December 2026, read-only at the commit that made both tests executable; one finding, folded in: `landed` allows no later event, so the table and `record` now say what overruling a landed item needs
+- **Cold read:** GPT-6.1 Sol, 29 December 2026, read-only at the commit that made both tests executable; one finding, folded in: `landed` allows no later event, so the table and `record` now say what overruling a landed item needs. A second read of the queueing addition the same day raised one blocker and one gap, both folded in: who queues when a fresh chat prepares the cards, and that an overruled card stays queued behind the hold
 
 ## Surfacing concern
 
@@ -54,11 +54,11 @@ Do not read anything else unless you need to; keep your context lean.
 | Term | It ends at the end of 14 January 2027 UTC. The chat checks today's date first. Only the operator can renew it |
 | Covers | Approving a non-policy proposal whose evidence the chat has opened and checked, and which shows a real cost or a recurrence |
 | Limit | Up to eight cards a review |
-| Queueing | The same chat may queue the cards for the proposals it approved this way, in an idle build clone, once each has passed `autometta-card-review`, and within the caps in force. It raises no cap, starts no drain and lifts no hold |
+| Queueing | The same chat may queue the cards for the proposals it approved this way, in an idle build clone, once each has passed `autometta-card-review`, and within the caps in force. Step 7 still has a fresh chat prepare them; that chat hands them back and the review chat queues them. It raises no cap, starts no drain and lifts no hold |
 | Kept back | Any `policy` item. Any change to a gate, a cap, a frozen test or this section, whatever the item's kind. An open decision or a coverage exception on a card. The cutover to live `dev`. In doubt, ask |
 | Who | A chat running this review. Not a chat attending a run under `yolo` |
 | Note | The approval's `--note` cites the standing yes and P-20261229-6bf5, the evidence opened, and the cost or recurrence |
-| Report | The review ends with a digest: each item approved with its evidence and cost, each card queued with its stage id and clone, and what was held. The operator may overrule any of them, recorded before it lands with `scripts/proposals.sh reject` and their words. If its card is queued, the chat first runs `autometta hold` on the clone, which stops new worker starts and leaves running work to finish. One that has landed needs a new proposal to revert it, since the ledger allows no event after `landed` |
+| Report | The review ends with a digest: each item approved with its evidence and cost, each card queued with its stage id and clone, and what was held. The operator may overrule any of them, recorded before it lands with `scripts/proposals.sh reject` and their words. If its card is queued, the chat first runs `autometta hold` on the clone, which stops new worker starts and leaves running work to finish, and tells the operator the stage is still queued and would start on a release. One that has landed needs a new proposal to revert it, since the ledger allows no event after `landed` |
 
 ## Constraints
 
@@ -90,8 +90,8 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/review-standing-yes-contract-smoke.sh`
-- **Assertions digest:** `sha256:4bcc06883dd1025af6c96d908d8838d1fe170da845936c12c0269614f2f6a0dd`
-- **Oracle proof:** At `5d1f90c4` Check 1 exits 1. First failure, `term: the review skill has no single section named Standing yes`. `grant`, `queue`, `kept_back`, `record` and `agrees` are red too, and `kept` passes there as the control. All seven pass on a disposable stand-in. Seventeen altered stand-ins, each with one element removed, turned the named case red. Author scratch, not committed.
+- **Assertions digest:** `sha256:341f2851f8fae3b85d53844b4dc69e9fb731136df8d169787f068eb26d316fc1`
+- **Oracle proof:** At `5d1f90c4` Check 1 exits 1. First failure, `term: the review skill has no single section named Standing yes`. `grant`, `queue`, `kept_back`, `record` and `agrees` are red too, and `kept` passes there as the control. All seven pass on a disposable stand-in. Twenty altered stand-ins, each with one element removed, turned the named case red. Author scratch, not committed.
 - **Residual risk:** The limits are guidance to a chat, not a gate in `scripts/proposals.sh`, which accepts any approval that carries a note. The digest and the ledger are what show a breach.
 - **Preparation receipt:** Harness card. Base red, stand-in and altered stand-ins recorded. The other 230 smokes that name a file either card changes, or scan the scripts or skills, ran on one uncommitted stand-in of both cards: 228 exit 0. `dependency-graph-smoke.sh` and `superseded-status-smoke.sh` exit 1 with the same failures on the base, `jsonschema` being absent from the host `python3` among them. That run covers the neighbour-check notes, and those smokes are left out of Checks for that reason. `card-test` passes on the host and in the Codex sandbox. Usage recorded by the parent.
 
