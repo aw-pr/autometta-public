@@ -58,11 +58,23 @@ def grant():
     need(re.search(r"(?i)\beight cards\b", body), "the section does not cap a review at eight cards")
 
 
+def queue():
+    body = section()
+    need(re.search(r"(?i)may (?:also )?queue", body), "the section does not let the chat queue cards")
+    need(re.search(r"(?i)idle (?:build )?clone", body), "the section does not ask for an idle clone")
+    need("autometta-card-review" in body, "the section does not require the card review before queueing")
+    need(re.search(r"(?i)within the caps", body), "the section does not keep queueing within the caps in force")
+    for word in ("drain", "hold"):
+        need(re.search(rf"(?i)\b(?:no|never|not|nor)\b[^.]*\b{word}\b", body), f"the section does not rule out touching a {word}")
+    need("autometta hold" in body, "the section does not say how to stop a queued card that is overruled")
+
+
 def kept_back():
     body = section()
     for word, pattern in {"policy": r"`policy`", "gates": r"(?i)\bgates?\b", "caps": r"(?i)\bcaps?\b",
                           "frozen tests": r"(?i)frozen tests?", "the cutover": r"(?i)cutover",
-                          "queueing": r"(?i)queu", "this section": r"(?i)this (?:section|authority)"}.items():
+                          "open decisions": r"(?i)open decision", "coverage exceptions": r"(?i)coverage exception",
+                          "this section": r"(?i)this (?:section|authority)"}.items():
         need(re.search(pattern, body), f"the section does not keep back {word}")
     need(re.search(r"(?i)`?yolo`?", body), "the section does not exclude a chat attending a run")
 
@@ -97,7 +109,7 @@ def kept():
     need("and never from inside a run." in flat("skills/yolo/SKILL.md"), "the yolo skill lost its rule")
 
 
-cases = dict(term=term, grant=grant, kept_back=kept_back, record=record, agrees=agrees, kept=kept)
+cases = dict(term=term, grant=grant, queue=queue, kept_back=kept_back, record=record, agrees=agrees, kept=kept)
 chosen = {name: case for name, case in cases.items() if only in ("", name)}
 failed = not chosen
 for name, case in chosen.items():

@@ -1,4 +1,4 @@
-# Stage card 495: A review chat may approve routine fixes alone until 14 January 2027
+# Stage card 495: A review chat may approve and queue routine fixes alone until 14 January 2027
 
 ## Metadata
 
@@ -8,7 +8,7 @@
 - **Verifier:** Claude Opus 5.6 <claude-opus-5-6@local>
 - **Base branch:** dev
 - **Run branch:** autometta/495-review-standing-yes
-- **Source:** Harness review, 29 December 2026. Operator: "yes to all as recommended, card the trigger and standing yes".
+- **Source:** Harness review, 29 December 2026. Operator: "yes to all as recommended, card the trigger and standing yes". Asked the same day whether the review chat should also queue the cards it approves, within existing caps: "Yes que this and let the review chat do that as well."
 - **Proposal:** P-20261229-6bf5
 - **Capabilities:** orchestration
 - **Dispatch:** serial
@@ -26,13 +26,13 @@
 
 ## Surfacing concern
 
-Since 15 December 2026 about 90 per cent of the non-policy proposals decided were approved, against half of the policy ones (`memory/proposals.jsonl`, read on 29 December 2026). Routine fixes waited a median of about 37 hours for that yes. The operator agreed to a trial: a review chat approves routine fixes alone and reports after. They allowed it once before, on 22 December: "Approve non-policy, report after (Recommended)".
+Since 15 December 2026 about 90 per cent of the non-policy proposals decided were approved, against half of the policy ones (`memory/proposals.jsonl`, read on 29 December 2026). Routine fixes waited a median of about 37 hours for that yes. The operator agreed to a trial: a review chat approves routine fixes alone and reports after. They allowed it once before, on 22 December: "Approve non-policy, report after (Recommended)". They then added queueing, because each batch would otherwise still wait for them before it could start.
 
 This relaxes a rule that `docs/learning-log.md` calls deliberate, that a human approves every change to the harness. The limits below are the agreement, so the wording must not widen them.
 
 ## Objective
 
-The review skill states what a review chat may approve alone, until when, what stays with the operator and how it reports.
+The review skill states what a review chat may approve and queue alone, until when, what stays with the operator and how it reports.
 
 ## Inputs (read these in your own context)
 
@@ -54,10 +54,11 @@ Do not read anything else unless you need to; keep your context lean.
 | Term | It ends at the end of 14 January 2027 UTC. The chat checks today's date first. Only the operator can renew it |
 | Covers | Approving a non-policy proposal whose evidence the chat has opened and checked, and which shows a real cost or a recurrence |
 | Limit | Up to eight cards a review |
-| Kept back | Any `policy` item. Any change to a gate, a cap, a frozen test or this section, whatever the item's kind. Queueing the cards. The cutover to live `dev`. In doubt, ask |
+| Queueing | The same chat may queue the cards for the proposals it approved this way, in an idle build clone, once each has passed `autometta-card-review`, and within the caps in force. It raises no cap, starts no drain and lifts no hold |
+| Kept back | Any `policy` item. Any change to a gate, a cap, a frozen test or this section, whatever the item's kind. An open decision or a coverage exception on a card. The cutover to live `dev`. In doubt, ask |
 | Who | A chat running this review. Not a chat attending a run under `yolo` |
 | Note | The approval's `--note` cites the standing yes and P-20261229-6bf5, the evidence opened, and the cost or recurrence |
-| Report | The review ends with a digest: each item approved with its evidence and cost, and what was held. The operator may overrule any of them, recorded before it lands with `scripts/proposals.sh reject` and their words. One that has landed needs a new proposal to revert it, since the ledger allows no event after `landed` |
+| Report | The review ends with a digest: each item approved with its evidence and cost, each card queued with its stage id and clone, and what was held. The operator may overrule any of them, recorded before it lands with `scripts/proposals.sh reject` and their words. If its card is queued, the chat first runs `autometta hold` on the clone, which stops new worker starts and leaves running work to finish. One that has landed needs a new proposal to revert it, since the ledger allows no event after `landed` |
 
 ## Constraints
 
@@ -80,6 +81,7 @@ Do not read anything else unless you need to; keep your context lean.
 The worker and the verifier run every Check from the checkout root, one at a time, and each exits 0 on the candidate. Named cases belong to Check 1. The verifier also reads the section against each row of the table, since the cases find elements and not meaning.
 
 1. **Term and grant (P-20261229-6bf5).** `term` and `grant`, read against the rows Source, Term, Covers and Limit.
+   `queue`, read against Queueing. Reject wording that lets a chat queue a card for any other proposal on this authority.
 2. **What the operator keeps.** `kept_back`, read against Kept back and Who. Reject wording that lets a chat approve an item in that row because its kind is `script`, `skill`, `template`, `schema` or `doc`.
 3. **Record and report.** `record`, read against Note and Report.
 4. **The two files agree.** `agrees` and `kept`. The verifier confirms from the diff that no other rule changed and that the line limits hold.
@@ -88,14 +90,14 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/review-standing-yes-contract-smoke.sh`
-- **Assertions digest:** `sha256:602b885546d7d121f8413e9557107374f3c353ca038d6a26b40a03b8b5c90b03`
-- **Oracle proof:** At `5d1f90c4` Check 1 exits 1. First failure, `term: the review skill has no single section named Standing yes`. `grant`, `kept_back`, `record` and `agrees` are red too, and `kept` passes there as the control. All six pass on a disposable stand-in. Eight altered stand-ins, each with one element removed, turned the named case red. Author scratch, not committed.
+- **Assertions digest:** `sha256:4bcc06883dd1025af6c96d908d8838d1fe170da845936c12c0269614f2f6a0dd`
+- **Oracle proof:** At `5d1f90c4` Check 1 exits 1. First failure, `term: the review skill has no single section named Standing yes`. `grant`, `queue`, `kept_back`, `record` and `agrees` are red too, and `kept` passes there as the control. All seven pass on a disposable stand-in. Seventeen altered stand-ins, each with one element removed, turned the named case red. Author scratch, not committed.
 - **Residual risk:** The limits are guidance to a chat, not a gate in `scripts/proposals.sh`, which accepts any approval that carries a note. The digest and the ledger are what show a breach.
 - **Preparation receipt:** Harness card. Base red, stand-in and altered stand-ins recorded. The other 230 smokes that name a file either card changes, or scan the scripts or skills, ran on one uncommitted stand-in of both cards: 228 exit 0. `dependency-graph-smoke.sh` and `superseded-status-smoke.sh` exit 1 with the same failures on the base, `jsonschema` being absent from the host `python3` among them. That run covers the neighbour-check notes, and those smokes are left out of Checks for that reason. `card-test` passes on the host and in the Codex sandbox. Usage recorded by the parent.
 
 ## Out of scope
 
-A check in `scripts/proposals.sh`. Renewing or widening the trial. Letting a chat queue cards or move live `dev`. `README.md` and `CLAUDE.md`, which describe the standing rule.
+A check in `scripts/proposals.sh`. Renewing or widening the trial. Letting a chat move live `dev`. `README.md` and `CLAUDE.md`, which describe the standing rule.
 
 ## Budget
 
