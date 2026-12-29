@@ -116,7 +116,7 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 - **Assertions digest:** `sha256:3ffd2d8db365125cff4ff2e7658694222fec1086cd77b1e3e67ddf2b6dacd4e7`
 - **Oracle proof:** At `5d1f90c4` Check 1 exits 1. First failure, `count: ten undecided: 0 review-due escalations written, not 1`. Every other case for new behaviour is red too, each at its first missing piece. `quiet` and `decided` pass there as controls. All thirteen pass on a disposable stand-in, on the host. Nineteen altered stand-ins each turned a case red: every threshold, the decided statuses, the record, a pending notice, the picture, the effective root, both log lines, the notification and an agent started by the fire. Author scratch, not committed.
 - **Residual risk:** No lock spans the check, so a tick run by hand beside a scheduled one could write a second notice. An item held at a review that arrived after the notice was written is raised once more. The notice reaches a chat through the lifecycle hooks and the desktop; it does not wake an idle chat, because the wake-up broker resolves only blocked stages and halts.
-- **Preparation receipt:** pending
+- **Preparation receipt:** Harness card. Base red, stand-in and altered stand-ins recorded. The other 230 smokes that name a file either card changes, or scan the scripts or skills, ran on one uncommitted stand-in of both cards: 228 exit 0. `dependency-graph-smoke.sh` and `superseded-status-smoke.sh` exit 1 with the same failures on the base, `jsonschema` being absent from the host `python3` among them. That run covers the neighbour-check notes, and those smokes are left out of Checks for that reason. `card-test` passes on the host and in the Codex sandbox. Usage recorded by the parent.
 
 ## Out of scope
 

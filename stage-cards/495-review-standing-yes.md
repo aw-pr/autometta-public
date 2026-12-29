@@ -91,7 +91,7 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 - **Assertions digest:** `sha256:602b885546d7d121f8413e9557107374f3c353ca038d6a26b40a03b8b5c90b03`
 - **Oracle proof:** At `5d1f90c4` Check 1 exits 1. First failure, `term: the review skill has no single section named Standing yes`. `grant`, `kept_back`, `record` and `agrees` are red too, and `kept` passes there as the control. All six pass on a disposable stand-in. Eight altered stand-ins, each with one element removed, turned the named case red. Author scratch, not committed.
 - **Residual risk:** The limits are guidance to a chat, not a gate in `scripts/proposals.sh`, which accepts any approval that carries a note. The digest and the ledger are what show a breach.
-- **Preparation receipt:** pending
+- **Preparation receipt:** Harness card. Base red, stand-in and altered stand-ins recorded. The other 230 smokes that name a file either card changes, or scan the scripts or skills, ran on one uncommitted stand-in of both cards: 228 exit 0. `dependency-graph-smoke.sh` and `superseded-status-smoke.sh` exit 1 with the same failures on the base, `jsonschema` being absent from the host `python3` among them. That run covers the neighbour-check notes, and those smokes are left out of Checks for that reason. `card-test` passes on the host and in the Codex sandbox. Usage recorded by the parent.
 
 ## Out of scope
 
