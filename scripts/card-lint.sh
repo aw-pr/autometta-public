@@ -19,7 +19,9 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
-python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$script_dir/lib/reassessment.py" "$@" <<'PY'
+source "$script_dir/resolve-root.sh"
+python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$script_dir/lib/reassessment.py" \
+    "$(autometta_controller_home)" "$@" <<'PY'
 import importlib.util
 import json
 import os
@@ -33,7 +35,8 @@ import sys
 strict = sys.argv[1] == "true"
 json_output = sys.argv[2] == "true"
 gate = sys.argv[3]
-card_arguments = sys.argv[5:]
+controller_home = Path(sys.argv[5])
+card_arguments = sys.argv[6:]
 started_from = os.path.realpath(os.getcwd())
 stage_id_pattern = r"[0-9]{2,}[a-z]*-[a-z0-9-]+"
 depends_pattern = re.compile(r"- \*\*Depends on:\*\* (.+)")
@@ -528,6 +531,68 @@ def criterion_scope_findings(criteria, operator):
                     working_tree = True
         if commits_only and not working_tree:
             yield "scope-base", f"criterion {number} lists committed changes only. Instead, {scope_guidance}"
+
+
+def instruction_paragraphs(lines):
+    paragraph = []
+    for fenced, line in section_content(lines):
+        line = "" if fenced else line.strip()
+        bullet = re.match(r"(?:[-+*]|\d+[.)])\s+", line)
+        heading = re.match(r"#{1,6}(?: |$)", line)
+        if paragraph and (not line or bullet or heading):
+            yield " ".join(paragraph)
+            paragraph = []
+        if heading:
+            yield line
+        elif line:
+            paragraph.append(line[bullet.end():] if bullet else line)
+    if paragraph:
+        yield " ".join(paragraph)
+
+
+commit_objects = r"the|your|all|both|every|each|it|them|what|only|this|these|those|any|everything"
+commit_openers = commit_objects + r"|code|changes|work|files|before|after|on|when|once|with|as|and|then|to|atomically"
+commit_actor = r"\b(?:orchestrator|operator|parent|tick|harness|verifier|fixer|referee|lead)s?\b"
+commit_actor_or_span = rf"(?:{commit_actor}|\x00a)"
+commit_exception = re.compile(r"\b(?:no|not|never|cannot|without|nor|neither|\w+n['’]t)\b|" + commit_actor_or_span)
+commit_delegation = re.compile(r"\b(?:by|through)\s+the\s+" + commit_actor_or_span)
+commit_instruction = re.compile(
+    rf"^(?:(?:then|please)\s+)?commit(?:$|\s+(?:(?:{commit_openers})\b|\x00[agc]))"
+    rf"|(?:,\s*|\b(?:and|or|then)\s+)commit\s+(?:{commit_objects})\b"
+    r"|\bworkers?\s+(?:must|should|may|can|will|to)\s+(?:(?:then|also)\s+)?commit\b"
+    r"|^the\s+worker\s+commits\b"
+    rf"|^(?:(?:then|please)\s+)?run\s+(?:\x00g|git\s+commit(?=$|,|\s+(?:-|(?:{commit_openers})\b)))"
+)
+
+
+def instructs_commit(paragraph):
+    # Only a whole actor span can excuse a commit instruction.
+    text = paragraph.lower()
+    for start, end, _, code in reversed(inline_code_spans(text)):
+        if re.fullmatch(commit_actor, code):
+            kind = "a"
+        elif re.fullmatch(r"[0-9a-f]{7,40}", code.strip()):
+            kind = "h"
+        elif re.match(r"git\s+commit(?:\s|$)", code.strip()):
+            kind = "g"
+        else:
+            kind = "c"
+        text = text[:start] + "\x00" + kind + text[end:]
+    text = text.replace("**", "").replace("__", "")
+    for sentence in re.split(r"[.!?;:](?:\s+|$)", text):
+        for match in commit_instruction.finditer(sentence):
+            if not commit_exception.search(sentence[:match.start()]) and not commit_delegation.search(sentence, match.end()):
+                return True
+    return False
+
+
+def worker_commit_section(sections):
+    for heading, bodies in sections.items():
+        name = heading.lower()
+        if name in {"constraints", "dispatch envelope", "family-specific notes"} or name.startswith("re-brief"):
+            if any(instructs_commit(p) for body in bodies for p in instruction_paragraphs(body)):
+                return heading
+    return None
 
 
 def index_step(deliverables):
@@ -1114,6 +1179,21 @@ def neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sec
 notes = {}
 
 
+def read_seating():
+    try:
+        with (controller_home / "config.yaml").open("rb") as config:
+            line = next((line for line in config if line.startswith(b"seating:")), None)
+    except OSError:
+        return "standard"
+    if line is None:
+        return "standard"
+    match = re.fullmatch(rb"""seating:\s*(['"]?)(standard|strong)\1(?:\s+#.*)?\s*""", line)
+    return match[2].decode() if match else None
+
+
+seating = read_seating()
+
+
 def lint_card(argument):
     card_path = os.path.realpath(argument)
     root = repository_root(card_path)
@@ -1194,11 +1274,12 @@ def lint_card(argument):
     ):
         findings.append(("pairing", "add 'same-family' to Pairing rationale or choose a verifier from another family"))
 
-    # xhigh and max multiply thinking tokens on every turn of a long run and
-    # burned weekly quota on cards nobody had asked to run that hard.
+    if seating is None:
+        findings.append(("seating", "set seating in the controller's config.yaml to standard or strong"))
     for role in ("Worker", "Verifier", "Fixer", "Referee"):
         effort = (metadata_value(role_lines, f"{role} effort") or "").strip().lower()
-        if effort in ("xhigh", "max") and not (metadata_value(lines, "Effort approved") or "").strip():
+        needs_approval = effort == "max" or (effort == "xhigh" and seating != "strong")
+        if needs_approval and not (metadata_value(lines, "Effort approved") or "").strip():
             findings.append(("effort", f"lower {role} effort to high, or add '- **Effort approved:** <the operator's request>'"))
             break
 
@@ -1243,7 +1324,7 @@ def lint_card(argument):
         identity = metadata_value(role_lines, role) or ""
         if role == "Fixer" and identity == worker_identity:
             continue
-        if re.search(r"fable|astra", identity, flags=re.IGNORECASE):
+        if seating != "strong" and re.search(r"fable|astra", identity, flags=re.IGNORECASE):
             if role == "Worker":
                 advice = (f"{identity} is the Worker; confirm the card is high-complexity or UI work "
                           "where the frontier tier lands in fewer attempts, and keep it if so")
@@ -1298,6 +1379,9 @@ def lint_card(argument):
         ))
 
     claims_value = metadata_value(lines, "Path claims")
+    commit_section = worker_commit_section(sections)
+    if commit_section:
+        findings.append(("worker-commit", f"In {commit_section}, leave the changes uncommitted because the tick commits on PASS."))
     deliverables = section_with_prefix(sections, "Deliverables") or []
     command = index_step(deliverables)
     if command is not None:

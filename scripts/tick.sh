@@ -3395,7 +3395,7 @@ stacked_prepare_returned_worker() {
 
 pipeline_prepare_tail_rebase() {
   local repo_root="$1" state_yaml="$2" tail_stage="$3"
-  local pair_tail required worker_pid head_stage old_base base_branch head_commit work_dir
+  local pair_tail required worker_pid head_stage old_base base_branch head_row head_commit work_dir
   pair_tail="$(state_json "$state_yaml" | jq -r '.pipeline_pair.tail // empty')"
   [[ "$pair_tail" == "$tail_stage" ]] || return 0
   # The rebase is decided from the head's live integration record, not from
@@ -3435,8 +3435,9 @@ pipeline_prepare_tail_rebase() {
   old_base="$(state_json "$state_yaml" | jq -r '.pipeline_pair.base_tip // empty')"
   base_branch="$(state_json "$state_yaml" | jq -r --arg id "$tail_stage" \
     '[.stages[] | select(.id == $id)][0].base_branch // empty')"
-  head_commit="$(state_json "$state_yaml" | jq -r --arg id "$head_stage" \
-    '[.stages[] | select(.id == $id)][0].commit // empty')"
+  head_row="$(state_json "$state_yaml" | jq -c --arg id "$head_stage" \
+    '[.stages[] | select(.id == $id)][0]')"
+  head_commit="$(jq -r '.commit // empty' <<<"$head_row")"
   work_dir="$(worktree_path_for_stage "$repo_root" "$tail_stage")"
   if [[ -z "$old_base" || -z "$base_branch" || -z "$head_commit" || ! -d "$work_dir" ]]; then
     pipeline_escalate_tail "$repo_root" "$state_yaml" "$tail_stage" "pipeline-rebase-input-missing"
@@ -3449,9 +3450,9 @@ pipeline_prepare_tail_rebase() {
   # tail with the missing evidence named; it never falls back to the pair's base,
   # which differs from the head's own base when a claims-only pair formed after
   # the base moved. Only a pair with no link, formed before links existed,
-  # keeps the pair's base tip and the head's commit. An uncomputable comparison
-  # holds the tail too: it is never read as disjoint.
-  local head_from="$old_base" head_to="$head_commit" link missing=""
+  # compares the pair's base with the verified tip, excluding other work
+  # picked up by a rebase. An uncomputable comparison holds the tail too.
+  local head_from="$old_base" head_to link missing=""
   local head_paths tail_tracked tail_untracked tail_paths overlap
   link="$(pipeline_order_link "$state_yaml" "$tail_stage" || true)"
   if [[ -n "$link" && "$(jq -r '.head' <<<"$link")" == "$head_stage" ]]; then
@@ -3464,8 +3465,11 @@ pipeline_prepare_tail_rebase() {
     elif ! head_paths="$(pipeline_head_changed_paths "$repo_root" "$link")"; then
       missing="the landed diff of head ${head_stage} cannot be computed: ${head_paths}"
     fi
-  elif ! head_paths="$(pipeline_changed_paths "$repo_root" "$head_from" "$head_to")"; then
-    missing="the landed diff of head ${head_stage} cannot be computed: ${head_paths}"
+  else
+    head_to="$(jq -r '.integration.head // .commit // empty' <<<"$head_row")"
+    if ! head_paths="$(pipeline_changed_paths "$repo_root" "$head_from" "$head_to")"; then
+      missing="the landed diff of head ${head_stage} cannot be computed: ${head_paths}"
+    fi
   fi
   if [[ -n "$missing" ]]; then
     log "pipeline pair ${head_stage} + ${tail_stage}: ${missing}; tail held"
@@ -6089,16 +6093,16 @@ _process_verifier_artefact() {
     local merge_result run_branch run_tip dispatch_base_tip rebase_result rebased_tip="" current_base_tip
     run_branch="$(run_branch_for_stage "$stage_id")"
     run_tip="$(cd "$repo_root" && git rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
+    # A reassessment can resume after the rebase but before the integration record.
+    if [[ -n "$original_tip" && "$run_tip" != "$original_tip" ]]; then
+      rebased_tip="$run_tip"
+      run_tip="$original_tip"
+    fi
     merge_result="$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")"
     if [[ "$merge_result" == "merged" ]]; then
       defer_teardown=true
-      if [[ -n "$original_tip" && "$run_tip" != "$original_tip" ]]; then
-        record_stage_integration "$state_yaml" "$stage_id" \
-          "$(integration_record merged "$base_branch" "$run_branch" "$original_tip" "" true "$run_tip")" || return 1
-      else
-        record_stage_integration "$state_yaml" "$stage_id" \
-          "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "")" || return 1
-      fi
+      record_stage_integration "$state_yaml" "$stage_id" \
+        "$(integration_record merged "$base_branch" "$run_branch" "$run_tip" "" "${rebased_tip:+true}" "$rebased_tip")" || return 1
       log "stage ${stage_id} PASS: fast-forwarded ${base_branch} to ${run_branch}"
     else
       dispatch_base_tip="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
@@ -6141,6 +6145,7 @@ _process_verifier_artefact() {
         log "stage ${stage_id} PASS: ${push_note}"
       fi
     fi
+    commit_sha="${rebased_tip:-$commit_sha}"
   fi
 
   state_apply_json "$state_yaml" '
@@ -6390,6 +6395,7 @@ consume_verifier_artefact() {
   local verdict_written="" sleep_destination
   row="$(fix_loop_row "$state_yaml" "$stage_id")" || return 1
   if tick_card_conflict_detail "$repo_root" "$repo_root/$artefact" "$row" >/dev/null; then
+    python3 -B "$script_dir/lib/lifecycle_events.py" verifier-collected "$repo_root" "$stage_id" <<<"$row" || true
     settle_verifier_verdict "$repo_root" "$state_yaml" "$stage_id" "$artefact" "$manifest_path" fail
     return $?
   fi
@@ -6459,6 +6465,7 @@ consume_verifier_artefact() {
 
   operator_criteria="$(python3 -B "$script_dir/lib/reassessment.py" verifier-intake "$repo_root/$artefact" \
     "$repo_root/state/verifiers/$stage_id.as-written.json" "$card")" || return 1
+  python3 -B "$script_dir/lib/lifecycle_events.py" verifier-collected "$repo_root" "$stage_id" <<<"$row" || true
   stamp_verifier_completion "$repo_root" "$state_yaml" "$stage_id" "$artefact" || true
   if ! guard_reassessment "$repo_root" "$state_yaml" "$stage_id" "" consume; then
     costlog_emit_verifier "$repo_root" "$state_yaml" "$stage_id" fail "$verifier_work_dir_acct" "$dispatch_charge" || return 1

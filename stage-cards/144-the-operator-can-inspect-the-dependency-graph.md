@@ -109,7 +109,7 @@ Homebrew installation, live admission, queue dispatch and public publication.
 ## Contract test
 
 - **Test file:** scripts/dependency-graph-smoke.sh
-- **Assertions digest:** `sha256:f540c3557c277689089b7ee01e2baada0731df83fe88fb906b241a4588209098`
+- **Assertions digest:** `sha256:5d9494165a26ef4948d7279a9202fb7fb34e2fb505ab472e48e8da901027d14b`
 
 The orchestrator froze one shared oracle for cards 142-144 before dispatch.
 Its marker names 142; every card records the same digest. Run only this card's
@@ -142,3 +142,20 @@ The implementation is family-neutral. Use the declared Opus/Terra pair through
 normal auth-route and quota admission. If the operator swaps the worker family,
 swap the verifier to the other family and update metadata and rationale before
 queueing. Do not use an ambiguous `Opus or Terra` identity in a dispatched card.
+
+## Amendment, 28 December 2026
+
+The operator authorised the amendments in card 474 on 27 December 2026:
+"yes you can change any frozen tests as you see fir in this run."
+
+Card 236 (`b3aa7424`) added a route check that the fixture roles cannot
+pass. Both fixtures in `scripts/dependency-graph-smoke.sh` now admit
+those routes alongside the budget, quota and network controls. Card 236
+tests the route check itself. The assertions are unchanged. They still
+prove that a graph member cannot enter a pipeline pair, a join waits for
+both parents, a restart cannot dispatch twice and a refused gate prevents
+dispatch.
+
+The assertions digest changed from
+`sha256:f540c3557c277689089b7ee01e2baada0731df83fe88fb906b241a4588209098`
+to `sha256:5d9494165a26ef4948d7279a9202fb7fb34e2fb505ab472e48e8da901027d14b`.

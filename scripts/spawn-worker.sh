@@ -229,6 +229,16 @@ PY
 main() {
   local role=worker auth_role=worker resume_session="" signature_only=false
   case "${1:-}" in
+    --print-gui-access)
+      [[ $# -eq 3 ]] || return 2
+      local gui_request decision
+      gui_request="$(extract_requires_gui "$2")"
+      decision="$(resolve_codex_sandbox_decision "$3" "$gui_request")"
+      if [[ "$decision" == 'danger-full-access gui' ]]; then
+        printf 'danger-full-access\n'
+      fi
+      return 0
+      ;;
     --resume-signature) signature_only=true; shift ;;
     --resume-session) resume_session="${2:?session ID required}"; shift 2 ;;
   esac
@@ -239,6 +249,7 @@ main() {
   [[ -z "$resume_session" || "$role" == worker ]] || return 1
   if [[ $# -lt 2 || $# -gt 3 ]]; then
     log_msg "usage: $0 [--role fixer|referee | --resume-session ID | --resume-signature] <stage-card-path> <repo-root> [work-dir]"
+    log_msg "       $0 --print-gui-access <stage-card-path> <repo-root>"
     exit 1
   fi
 

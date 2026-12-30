@@ -471,11 +471,19 @@ past a window reset, the reader runs
 in an empty temporary directory. The command makes no model turn and the
 reader accesses no credential. The weekly line is required; the session line
 is optional, because a plan with no session limit prints none. A successful
-read publishes Autometta's own `claude.json`, replacing any link to an external publisher. A failed read
-keeps the previous reading and records the failure time in `claude-live-backoff.json`.
-The reader waits five minutes before retrying. Set
-`AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS` to change that interval in seconds
-or to zero to retry on the next read. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
+read publishes Autometta's own `claude.json`, replacing any link to an external publisher.
+
+A failed read keeps the previous snapshot and records the time and cause in
+`claude-live-backoff.json`: `timeout` for a command still running at its limit,
+`exit` for a non-zero exit or signal, or `unrecognised` for an invalid reply,
+including a session line the reader cannot parse. The usual wait is five minutes
+and the command normally has 15 seconds. After a timeout, if every window in the
+last valid snapshot is at 50% used or less, however old the snapshot, the next
+read gets 45 seconds and the wait falls to one minute for the first timeout
+in a row only. A newer valid snapshot from any publisher ends the run of failures.
+
+Set `AUTOMETTA_CLAUDE_LIVE_BACKOFF_SECONDS` to change the usual wait in seconds
+and cap the shorter wait, or to zero to disable waiting and failure recording. Set `AUTOMETTA_CLAUDE_LIVE_READ=0` to turn off
 the live read or `AUTOMETTA_CLAUDE_BIN` to choose the executable.
 
 For Codex, the same reader may inspect local rollout JSONL because that source

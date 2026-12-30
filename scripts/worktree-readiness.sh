@@ -199,12 +199,148 @@ except OSError as error:
 PY
 )
 
+warn_archived_typescript() {
+  [[ -e "$1/tsconfig.json" || -L "$1/tsconfig.json" ]] || return 0
+  python3 -IB - "$1" >&2 <<'PY'
+import json
+import os
+import re
+import sys
+from fnmatch import fnmatchcase
+from functools import lru_cache
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+loading = set()
+
+
+def read_config(path):
+    if not path.is_file():
+        raise ValueError
+    text = path.read_text(encoding="utf-8-sig")
+    # Keep quoted strings intact in both passes, including globs such as **/*.
+    string = r'"(?:[^"\\]|\\.)*"'
+    text = re.sub(string + r'|//[^\r\n]*|/\*.*?\*/',
+                  lambda m: m[0] if m[0].startswith('"') else ' ', text, flags=re.S)
+    text = re.sub(string + r'|,(?=\s*[\]}])',
+                  lambda m: m[0] if m[0].startswith('"') else '', text)
+    config = json.loads(text)
+    if not isinstance(config, dict):
+        raise ValueError
+    return config
+
+
+def strings(value):
+    if not isinstance(value, list) or not all(isinstance(s, str) for s in value):
+        raise ValueError
+    return value
+
+
+@lru_cache(None)
+def settings(path):
+    if path in loading:
+        raise ValueError('Circular extends')
+    loading.add(path)
+    config = read_config(path)
+    result = {}
+    bases = config.get('extends', [])
+    for name in strings([bases] if isinstance(bases, str) else bases):
+        if not name.startswith(('./', '../')):
+            continue
+        base = path.parent / name
+        if not base.is_file() and not name.endswith('.json'):
+            base = path.parent / (name + '.json')
+        result.update(settings(base.resolve()))
+    loading.remove(path)
+
+    def parts(name):
+        return Path(os.path.normpath(path.parent / name.replace('\\', '/'))).parts
+
+    for key in ('files', 'include', 'exclude'):
+        if key in config:
+            result[key] = [parts(s) for s in strings(config[key])]
+    options = config.get('compilerOptions', {})
+    if not isinstance(options, dict):
+        raise ValueError
+    if 'outDir' in options:
+        result['outDir'] = [parts(options['outDir'])]
+    return result
+
+
+def filenames(patterns, excluding=False):
+    # Consume directories only. The two unnamed levels cannot match a
+    # specific stage or directory named in the config.
+    directories = (*root.parts, 'state', 'uat', None, None)
+    for pattern in patterns:
+        if not excluding and (pattern == root.parts or not re.search(r'[.*?]', pattern[-1])):
+            pattern += ('**', '*')
+        depths = {0}
+        for i, part in enumerate(pattern):
+            if part == '**':
+                if depths:
+                    depths = set(range(min(depths), len(directories) + 1))
+            else:
+                if i == len(pattern) - 1 and len(directories) in depths:
+                    yield part
+                glob = part.replace('[', '[[]')
+                depths = {d + 1 for d in depths if d < len(directories) and
+                          (fnmatchcase(directories[d], glob) if directories[d] is not None
+                           else re.fullmatch(r'[*?]+', part))}
+        if excluding and depths:
+            yield '*'
+
+
+def advance(patterns, char):
+    remaining = set()
+    for pattern in patterns:
+        if pattern.startswith('*'):
+            remaining.add(pattern)
+            pattern = pattern[1:]
+        if pattern and pattern[0] in ('?', char):
+            remaining.add(pattern[1:])
+    return frozenset(remaining)
+
+
+def reachable(config):
+    includes = config.get('include', [] if 'files' in config else [(*root.parts, '**', '*')])
+    excludes = config.get('exclude', config.get('outDir', []))
+    # Search glob suffixes together so a named include can be covered by
+    # several excludes. All characters absent from the globs are equivalent.
+    start = tuple(frozenset(re.sub(r'\*+', '*', p) for p in group) for group in (
+        filenames(includes), filenames(excludes, True), ('*.ts', '*.tsx', '*.mts', '*.cts')))
+    pending = [start]
+    seen = set()
+    while pending:
+        state = pending.pop()
+        if state in seen:
+            continue
+        seen.add(state)
+        inc, exc, ext = state
+        if not inc or not ext or '*' in exc:
+            continue
+        if ('' in inc or '*' in inc) and '' in ext and '' not in exc:
+            return True
+        chars = {p.lstrip('*')[0] for group in state for p in group if p not in ('', '*')}
+        for char in chars | {None}:
+            pending.append(tuple(advance(group, char) for group in state))
+    return False
+
+
+try:
+    if reachable(settings(root / 'tsconfig.json')):
+        print('Warning: tsconfig.json can include archived sources under state/uat. Add "state" to exclude.')
+except Exception:
+    print('Worktree readiness could not check tsconfig.json.')
+PY
+}
+
 worktree_readiness_main() {
   if [[ $# -ne 2 ]]; then
     printf 'usage: %s REPO CARD\n' "$0" >&2
     return 2
   fi
   local mode
+  warn_archived_typescript "$1" || :
   mode="$(worktree_dependency_mode "$2")" || return $?
   [[ -n "$mode" ]] || return 0
   worktree_dependency_source "$1" >/dev/null

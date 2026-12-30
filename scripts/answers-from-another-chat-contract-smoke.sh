@@ -77,7 +77,7 @@ OLD_ROW = """\
 | Awaiting integration | `merge-awaiting` when clean. Any overlap or conflict: park. |
 """
 DEFECT = """\
-| Card defect, or a contract that contradicts a criterion | Park. Append `propose-amendment`; never apply it, unless the operator's own answer says so (see An answer given in another chat). |
+| Card defect, or a contract that contradicts a criterion | Park. Append `propose-amendment`; never apply it, unless the operator's own answer says so (see An answer given in another chat). A wording fix the start prompt allowed is made as Card wording fixes says. |
 """
 OLD_DEFECT = """\
 | Card defect, or a contract that contradicts a criterion | Park. Append `propose-amendment`; never apply it. |
@@ -110,7 +110,9 @@ parked.
 STOP = """\
 - edit a card's objective, criteria, specification or thresholds, or change
   what a frozen oracle accepts, unless the operator's own answer to that
-  parked question says so (see An answer given in another chat);
+  parked question says so (see An answer given in another chat). A wording
+  correction that Card wording fixes allows, by a yes at the start prompt, is
+  the one other exception and reaches no criterion, threshold or frozen test;
 """
 OLD_STOP = """\
 - edit a card's objective, criteria, specification or thresholds, or change

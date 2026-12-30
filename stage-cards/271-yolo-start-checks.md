@@ -112,7 +112,7 @@ Path claims: `skills/yolo/SKILL.md`.
 ## Contract test
 
 - **Test file:** `scripts/yolo-start-checks-contract-smoke.sh`
-- **Assertions digest:** `sha256:402b581ec1eef2f7a98a9af2208d1d7e0e36439c0d0a1f1e21bfb6cb76e55723`
+- **Assertions digest:** `sha256:325d32b1cbc5665d701530a14127fd8bdbc5ba976331999f5749c94bd36192b0`
 - **Oracle proof:** On dev `08131bb`, with `AUTOMETTA_HOME` exported to a temporary directory, the full run exits 1; each case run alone gives:
   - `power_check` at "step 4 power check: no single passage names /pmset/".
   - `ask_before_queueing` at "step 2: the passage naming /start questions/ lacks /before[^.]{0,40}queu/".
@@ -156,3 +156,9 @@ Digest before: `sha256:06f5f7cc5758264f23c978781e7c7c1bf4a731525488e4b09d98951ea
 Card 457 (P-20261224-1ac0) changes one bullet of the Never list in Hard stops of `skills/yolo/SKILL.md`, which this card's `scope_unchanged` case pins by hash: a verifier that Landing conflicts allows, at most two per landing, is now an exception to dispatching outside the tick. `NEVER_SHA` takes the hash of the new text. The case still proves that the list does not change unnoticed. Nothing else in the block changes.
 
 Digest before: `sha256:d16b594583e8fabae4c8cc4a8b7a93f21f2f612b8e229de34bd5045cbad2ef31`. Digest after: `sha256:402b581ec1eef2f7a98a9af2208d1d7e0e36439c0d0a1f1e21bfb6cb76e55723`.
+
+## Amendment, 27 December 2026
+
+Card 479 (P-20261122-abed) changes two passages of `skills/yolo/SKILL.md` that this card's `scope_unchanged` case pins by hash: the Card defect row of the table in Deciding alone and the first bullet of the Never list in Hard stops, for a card wording fix the operator allows at the start prompt. `DECIDING_ROWS_SHA` and `NEVER_SHA` take the hashes of the new text. The case still proves that neither the table nor the list changes unnoticed. Nothing else in the block changes.
+
+Digest before: `sha256:402b581ec1eef2f7a98a9af2208d1d7e0e36439c0d0a1f1e21bfb6cb76e55723`. Digest after: `sha256:325d32b1cbc5665d701530a14127fd8bdbc5ba976331999f5749c94bd36192b0`.

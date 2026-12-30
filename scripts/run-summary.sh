@@ -165,12 +165,18 @@ def stage_usage(rows, stage, memberships, halt, verifier_finished):
 
 
 def verdict(state_dir, stage, memberships, halt):
+    import hashlib
+
     relative = f"state/verifiers/{stage['id']}.json"
     linked = stage.get("verifier_artefact")
     if linked is not None and linked != relative:
         return None
     path = state_dir / "verifiers" / f"{stage['id']}.json"
-    report = read_object(path)
+    try:
+        body = path.read_bytes()
+        report = object_or_empty(json.loads(body.decode("utf-8")))
+    except (OSError, ValueError):
+        return None
     overall = report.get("overall")
     if report.get("stage_id") != stage["id"] or overall not in ("PASS", "FAIL"):
         return None
@@ -186,6 +192,18 @@ def verdict(state_dir, stage, memberships, halt):
         if report.get("ran_at") is None and linked == relative and len(memberships) == 1:
             return overall
         return None
+    completed = timestamp(stage.get("completed_at"))
+    if completed is not None and stamp > completed:
+        # reported_at repeats the suspect model time. Bind the observation to the exact bytes instead.
+        receipt = object_or_empty(stage.get("verifier_completed_receipt"))
+        dispatch = f"{stage.get('verifier_attempts') or 0}:{stage.get('verifier_started_at') or ''}"
+        if (receipt.get("artefact") != relative
+                or receipt.get("dispatch") != dispatch
+                or receipt.get("sha256") != hashlib.sha256(body).hexdigest()):
+            return None
+        stamp = timestamp(stage.get("verifier_completed_at"))
+        if stamp is None or (latest_start is not None and stamp < latest_start):
+            return None
     if attribution({"ts": stamp}, stage, memberships, halt) is True:
         return overall
     return None

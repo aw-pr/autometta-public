@@ -173,7 +173,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/answers-from-another-chat-contract-smoke.sh`
-- **Assertions digest:** `sha256:f66805a39d03bbb6dc7635763719a00cbac7f75069b6baa7eb153a26fcc927f0`
+- **Assertions digest:** `sha256:063a359b2e4a0d7a396f5704415f0580ff40bf9840c9202c94b821de711801ac`
 - **Oracle proof:** Red on `f0ee1f6e`, exit 1. First failing assertion: `awaiting_row: skills/yolo/SKILL.md, Deciding alone: want once, found 0: | Awaiting integration`. `defect_row`, `answer`, `hard_stop`, `hand_back` and `owners` are red as well. Positive control: all six pass on a disposable stand-in. Fifteen altered stand-ins, at least one for each case, turned only their named case red. Checks 2 to 17 exit 0 on the base and on the stand-in. So do 26 further smokes that read a skill, a card or every smoke, run on the base and on the stand-in for cards 456 to 458 together. The other smokes that strict lint names as neighbours are left out because a search found no read of a changed file in them. The union-driver claim above was reproduced in a throwaway repository: `git merge-tree` exits 0 and the replaced line returns. Logs are author scratch, not committed: `mut.py`, `final.log`.
 - **Residual risk:** The test compares the agreed text and cannot exercise the reading of a transcript, so criterion 5 carries that. A later card that rewords these passages must amend the test. `owners` follows card 271's chain of amendments, so card 457 can add the next link without turning this test red. The row relies on the chat reading the diff; `merge-awaiting` does not check the ledger rule itself.
 - **Preparation receipt:** Harness card. Seats checked, claims closed, base red and stand-in green recorded, mutants run, neighbouring smokes rehearsed on the stand-in. The cold read and usage are the parent's.
@@ -205,3 +205,9 @@ The parent put each question to the operator with its recommendation. The operat
 | --- | --- |
 | May card 271's frozen test take the two new hashes under Amendment? | Yes |
 | May the operator's own words, read in another chat's transcript, authorise the one card or criterion edit they answer, on a parked stage with no open fix loop? | Yes, as Deliverables 2 to 4 say |
+
+## Amendment, 27 December 2026
+
+Card 479 (P-20261122-abed) changes the text that this card's `defect_row` and `hard_stop` cases compare word for word. `DEFECT` and `STOP` take the new text. The cases still prove that the row and the bullet read exactly as agreed, once, and that the older forms are gone. Nothing else in the block changes.
+
+Digest before: `sha256:f66805a39d03bbb6dc7635763719a00cbac7f75069b6baa7eb153a26fcc927f0`. Digest after: `sha256:063a359b2e4a0d7a396f5704415f0580ff40bf9840c9202c94b821de711801ac`.

@@ -144,7 +144,7 @@ The worker and the verifier run all five Checks from the checkout root, one at a
 ## Contract test
 
 - **Test file:** `scripts/reassessment-bare-tests-can-fail-contract-smoke.sh`
-- **Assertions digest:** `sha256:601e8c28798e4c1fd8fa1ab09872e4a6e2e04fbb490af9212c0ab03f16f0569b`
+- **Assertions digest:** `sha256:d0d599f8e3f009ed819eea4f021367e9d2754ce59719f4cddf8cf9af733e143f`
 - **Oracle proof:** At `2695f099`, the `dev` of the clone that holds card 406, Check 1 exits 1. First failure, `alive: scripts/reassessment-landing-smoke.sh:130 cannot fail`. `kept` fails with `reassessment-landing-smoke.sh has 0 such endings and card 437 lists 24` and `bites` with `scripts/reassessment-landing-smoke.sh:130 is false and the smoke passes`. All three cases pass on a stand-in, on the host and in the Codex worker sandbox. Ten altered stand-ins each turned red the case they should: a line and a `case` arm left bare, a condition weakened, an `|| true`, a missing seat, an ending on a line that is not listed, another fixture line changed, an `exit 0`, and a repeated or missing `FAIL` line. The logs are author scratch, not committed.
 - **Regression list:** Base and stand-in were compared (`reg437.log`, author scratch). Checks 3 to 5 and `scripts/fix-round-ceiling-contract-smoke.sh`, which reads an old commit of `scripts/reassessment-smoke.sh`, exit 0 on both. No other test in the tree names either smoke. This card gives no full-suite baseline.
 - **Residual risk:** `kept` pins both files at this base, so a card that changes either first turns it red, and so does any later one. `bites` replaces a condition to make it false, so it shows that the smoke stops there, not that the condition is a good test. For the landing smoke it runs only the fault that reaches the line. It runs four copies at once.
@@ -169,3 +169,14 @@ Record revision, command, exit and the printed result line for each Check. The v
 ## Family-specific notes
 
 Use Bash 3.2, Git, jq, yq, ShellCheck and Python 3. Every home and repo is disposable, and no agent or network is used. Check 1 took six minutes on a busy host.
+
+## Amendment, 27 December 2026
+
+Under card 472, line 189 of `scripts/reassessment-landing-smoke.sh` and the
+matching frozen assertion now require `commit` to equal `integration.rebased_tip`.
+They previously required it to equal `integration.head`, which keeps the verified
+tip from before the rebase. The operator approved the amendment with
+"yes you can change any frozen tests as you see fir in this run."
+The assertions digest changed from
+`sha256:601e8c28798e4c1fd8fa1ab09872e4a6e2e04fbb490af9212c0ab03f16f0569b`
+to `sha256:d0d599f8e3f009ed819eea4f021367e9d2754ce59719f4cddf8cf9af733e143f`.

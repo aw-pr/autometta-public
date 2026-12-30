@@ -14,7 +14,7 @@ root = Path(sys.argv[1])
 case = ""
 SMOKES = {"landing": "reassessment-landing-smoke.sh", "main": "reassessment-smoke.sh"}
 # SHA-256 of each smoke at the base.
-BASE = {"landing": "8dc5672a89509e1b980bffe844c7cadabe721af692b586c18615fbdaba5c68d6",
+BASE = {"landing": "47ab2b564faa3e448d51bad20cd49ebae193a2d701728aacf46670d8650f417f",
         "main": "429892172418f02597190f8402f413a816965e17265520b614972f917acaf965"}
 OLD_CARD = "printf '# Successor fixture\\n' >"
 NEW_CARD = ("printf '# Successor fixture\\n\\n- **Worker:** Claude Opus 5 <claude-opus-5@local>"
@@ -49,7 +49,7 @@ landing checkout 2 [[ "$(git -C "$repo" rev-parse "wip/$stage")" == "$candidate"
 landing checkout 1 [[ "$(git hash-object "$repo/$artefact")" == "$digest" && ! -s "$(facts_pending_path "$repo")" ]]
 landing checkout 1 [[ -z "$(git -C "$repo" status --porcelain)" ]]
 landing rebase 1 [[ "$(yq -r '.stages[0].integration.rebased_tip' "$yaml")" == "$(git -C "$repo" rev-parse HEAD)" ]]
-landing rebase 1 [[ "$(yq -r '.stages[0].integration.head' "$yaml")" == "$(yq -r '.stages[0].commit' "$yaml")" ]]
+landing rebase 1 [[ "$(yq -r '.stages[0].integration.rebased_tip' "$yaml")" == "$(yq -r '.stages[0].commit' "$yaml")" ]]
 landing checkout 3 [[ "$(wc -l < "$repo/state/cost-log.jsonl" | tr -d ' ')" == 1 ]]
 landing checkout 1 [[ "$(git -C "$repo" worktree list --porcelain | grep -c '^worktree ')" == 1 ]]
 main - 1 [[ "$(git -C "$repo" rev-parse dev)" != "$candidate" ]]

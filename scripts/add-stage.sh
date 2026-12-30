@@ -5,6 +5,8 @@ IFS=$'\n\t'
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./subscribers.sh
 source "$script_dir/subscribers.sh"
+# shellcheck source=./vendor-set.sh
+source "$script_dir/vendor-set.sh"
 
 log_msg() {
   printf '%s\n' "$1" >&2
@@ -208,6 +210,104 @@ validate_contract_test() {
   printf '%s\n' "$assertions_digest"
 }
 
+verifier_prompt_current() {
+  [[ -f "$1" && -f "$2" ]] &&
+    { cmp -s "$1" "$2" || autometta_only_filled_placeholders "$1" "$2"; }
+}
+
+check_queued_verifier_prompt() (
+  local repo="$1" prompt=templates/verifier-prompt.md stamp="$autometta_vendor_stamp_name"
+  local stamped=true restore="" entry committed upstream advice quoted_repo unreadable
+  printf -v quoted_repo '%q' "$repo"
+  if [[ ! -f "$repo/$stamp" ]]; then
+    # An unstamped checkout may have no commit yet.
+    entry="$(git -C "$repo" ls-tree HEAD -- "$stamp" 2>/dev/null)" || return 0
+    if [[ -n "$entry" ]]; then
+      restore="run git -C $quoted_repo restore --staged --worktree $stamp, then "
+    elif [[ -f "$repo/scripts/vendor-set.sh" ]]; then
+      return 0
+    else
+      stamped=false
+    fi
+  fi
+
+  # Only a successful empty listing means dispatch falls back to Autometta.
+  unreadable="cannot queue: committed $prompt cannot be read. ${restore}check HEAD and the repository objects"
+  if ! entry="$(git -C "$repo" ls-tree HEAD -- "$prompt" 2>/dev/null)"; then
+    [[ "$stamped" == true ]] || return 0
+    log_msg "$unreadable"
+    return 1
+  fi
+  [[ -n "$entry" ]] || return 0
+  committed="$(mktemp)" || return 1
+  trap 'rm -f "$committed"' EXIT
+  if ! git -C "$repo" cat-file blob "HEAD:$prompt" >"$committed" 2>/dev/null; then
+    [[ "$stamped" == true ]] || return 0
+    log_msg "$unreadable"
+    return 1
+  fi
+
+  autometta_resolve_root "$(autometta_self_root "$script_dir")"
+  upstream="$AUTOMETTA_ROOT_RESOLVED/$prompt"
+  verifier_prompt_current "$committed" "$upstream" && return 0
+  if [[ "$stamped" == false ]]; then
+    log_msg "WARN committed $prompt differs from Autometta's copy"
+    return 0
+  fi
+  if verifier_prompt_current "$repo/$prompt" "$upstream"; then
+    advice="commit the refreshed files"
+  else
+    advice="run autometta refresh-repo $quoted_repo, then commit the refreshed files"
+    if [[ ! -f "$upstream" ]]; then
+      advice="restore the missing $upstream, then $advice"
+    fi
+  fi
+  log_msg "cannot queue: committed $prompt is out of date. ${restore}${advice}"
+  return 1
+)
+
+offer_run_wake() {
+  [[ ${AUTOMETTA_WAKEUPS:-} != 0 && -n "${CLAUDE_CODE_SESSION_ID:-}${CODEX_THREAD_ID:-}" ]] || return 0
+  local home
+  home="$(autometta_controller_home)" || return 0
+  [[ -f "$home/wakeups/state.json" ]] || return 0
+  python3 -IB - "$script_dir/lib" "$1" "$2" <<'PY'
+import math
+import os
+from pathlib import Path
+import shlex
+import sys
+import time
+
+_, lib, repo, run_id = sys.argv
+sys.path.insert(0, lib)
+from wakeups import live, load
+
+repo = str(Path(repo).resolve())
+state = load()
+if not state["enabled"]:
+    sys.exit()
+
+holder = None
+if repo in state["owners"]:
+    owner = state["owners"][repo]
+    expiry = owner["expires_at"]
+    if (type(expiry) not in (int, float) or not math.isfinite(expiry)
+            or owner["family"] not in ("claude", "codex")
+            or not isinstance(owner["session"], str) or not owner["session"]
+            or not isinstance(owner.get("closed", False), bool)):
+        sys.exit()
+    if live(owner, time.time()):
+        holder = owner["family"], owner["session"]
+
+for family, key in (("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID")):
+    session = os.environ.get(key)
+    if session and (family, session) != holder:
+        print(shlex.join(["autometta", "wake", "enable", family, "--session", session,
+                          "--repo", repo, "--run", run_id]))
+PY
+}
+
 main() {
   local lock_wait_setting="${AUTOMETTA_ADD_STAGE_LOCK_WAIT_SECONDS:-60}" lock_wait_seconds
   # Strip leading zeroes before arithmetic so even very long values cannot wrap.
@@ -290,6 +390,7 @@ main() {
     [[ "$locked_by_controller" != true ]] || exit 10
     exit 0
   fi
+  check_queued_verifier_prompt "$repo_root"
   worker_identity="$(extract_identity "$stage_card_path" "Worker")"
   verifier_identity="$(extract_identity "$stage_card_path" "Verifier")"
   IFS=$'\t' read -r gate_type gate_stage_id < <(extract_gate "$stage_card_path")
@@ -356,11 +457,13 @@ main() {
 
   # A run remains current while any of its stages are pending or in progress.
   # Records from before run_id existed are historic and do not get backfilled.
+  local new_run=false
   run_id="$(yq -r '
     .stages[]? |
     select((.status == "pending" or .status == "in_progress") and .run_id != null) |
     .run_id' "$state_path" | tail -n1)"
   if [[ -z "$run_id" ]]; then
+    new_run=true
     run_id="$(date -u +"run-%Y%m%d-%H%M%S")"
   fi
 
@@ -400,6 +503,9 @@ main() {
   if [[ "$locked_by_controller" == false ]]; then
     release_repo_lock "$repo_root"
     trap - EXIT
+    if [[ "$new_run" == true ]]; then
+      offer_run_wake "$repo_root" "$run_id" >&2 2>/dev/null || true
+    fi
     request_fleet_tick "$repo_root"
     warn_if_fleet_tick_unloaded "$repo_root" "$stage_id"
   fi

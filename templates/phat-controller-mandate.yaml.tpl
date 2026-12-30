@@ -58,6 +58,10 @@
 # and is one interval, not two: "now is inside" means now >= start OR
 # now < end, never start <= now < end, which never matches at all for a
 # wrapping window and fails silently rather than loudly.
+# On a known reading with no 5-hour window, claude_window: 5-hour matches
+# nothing and the Claude reserve holds nothing. Leave the field empty on
+# that plan. A label starting with "5-hour (" also matches. Under a positive
+# hold reserve an unknown Claude reading still holds unless the snapshot is absent.
 window_reserve:
   percent:   # empty = default 20; 0 = off
   action:    # empty = default hold; hold | observe | off

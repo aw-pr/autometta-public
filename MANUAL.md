@@ -7,9 +7,9 @@ links out to the deep design docs under `docs/` rather than duplicating them.
 Autometta is a pattern library for headless agent orchestration on one machine.
 It dispatches worker and verifier agents across two CLI families (Claude Code
 and Codex CLI) in the same working tree, and uses cross-family verification:
-one family checks the other's work. Latest tagged release: v1.2.0, with later
-changes on the working line. Single operator; macOS reference platform, Linux
-cron path. Native Windows is unsupported and WSL2 is untested.
+one family checks the other's work. Latest tagged release: v1.3.0. Single
+operator; macOS reference platform, Linux cron path. Native Windows is
+unsupported and WSL2 is untested.
 
 If you are new, read in this order: this manual for orientation, then
 `docs/dispatch-contract.md` (the load-bearing document) and `docs/lessons.md`
@@ -234,6 +234,10 @@ checkout before queueing; `add-stage` does not run lint. Then queue a card:
 ```sh
 autometta add-stage /path/to/target-repo stage-cards/02-next-stage.md
 ```
+
+If it refuses because the committed verifier prompt is out of date, run
+`autometta refresh-repo /path/to/target-repo`, commit the refreshed files and
+queue the card again.
 
 Put the tick under a heartbeat. On macOS, prefer the LaunchAgent (it has
 Aqua-session keychain access, which cron lacks):

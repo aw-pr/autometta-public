@@ -13,6 +13,7 @@ IFS=$'\n\t'
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 tmp="$(mktemp -d)"
+export AUTOMETTA_HOME="$tmp/controller"
 agent_pid=""
 cleanup() {
   [[ -z "$agent_pid" ]] || kill "$agent_pid" 2>/dev/null || true

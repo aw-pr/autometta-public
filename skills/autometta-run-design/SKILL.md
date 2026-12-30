@@ -130,7 +130,16 @@ admission rules and is independent of `pipeline.pair_on` and pipeline claims.
 Route the open-ended brief to the stronger tier and the mechanical sweep to
 the cheaper one; record the reasoning in the card's pairing rationale.
 
-**Effort tops out at `high` unless the operator asks for more.** Set
+**Strong seating.** When the operator sets [`seating: strong`](../../docs/dispatch-contract.md#strong-seating),
+you may choose frontier workers and use the stronger tier for card authoring
+and cold reads. Lint omits the `frontier-tier` note and accepts `xhigh`
+without an approval line for any role. Still give a reason for a frontier
+verifier. Keep cross-family pairing, the Sol 6.1 verifier pin and all other
+lint rules. `max` still needs the operator's quoted approval. Model and
+effort defaults, budgets, allowances and quota gates stay the same.
+
+**Effort tops out at `high` unless the operator asks for more.** This is
+the rule under standard seating, the default. Set
 `xhigh` or `max` only when the operator has asked for it on this card, and
 quote the request on a `- **Effort approved:**` metadata line;
 `card-lint --strict` refuses xhigh or max without one. Default worker effort is `high`
@@ -159,7 +168,7 @@ for high-complexity work and UI work, where they land in fewer attempts
 and so cost fewer tokens overall; choose them there without hesitation. They
 cost most in a role that does not need them, above all as verifier:
 checking criteria is a reading task, and a cheaper cross-family verifier
-gets there sooner. `card-lint` prints a `frontier-tier` NOTE (never an
+gets there sooner. Under standard seating, the default, `card-lint` prints a `frontier-tier` NOTE (never an
 error) for either pin; answer it in the pairing rationale by saying why the
 role needs the tier.
 

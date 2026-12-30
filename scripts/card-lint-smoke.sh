@@ -9,6 +9,7 @@ lint="$repo_source/scripts/card-lint.sh"
 gate="$repo_source/scripts/check-contract-test-gate.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+export AUTOMETTA_HOME="$tmp" PHAT_CONTROLLER_HOME="$tmp"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2

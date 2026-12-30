@@ -142,8 +142,9 @@ hold_slow='[ "$name" != slow ] || hold 30'
 
 case_the_fire_ends_without_it() {
   new_fleet ends slow a b
-  printf '%s\n' "$hold_slow" >"$FLEET/hook"
-  fire || die "the fire exited $?"
+  # a and b must finish in time on a busy host too: one left working flushes again.
+  printf '%s\n' '[ "$name" != slow ] || hold 60' >"$FLEET/hook"
+  fire AUTOMETTA_FIRE_LINGER_SECONDS=20 || die "the fire exited $?"
   still_working slow
   [[ "$(ticks slow)$(ticks a)$(ticks b)" == 011 ]] || die "tick counts at the end of the fire: $(ticks slow) $(ticks a) $(ticks b)"
   [[ "$(tick_log | grep -cF "subscriber $FLEET/repos/slow is still working; the fire ends without it")" == 1 ]] \
@@ -267,6 +268,33 @@ case_places_hold_across_fires() {
   [[ "$(ticks r1)$(ticks r2)$(ticks r3)" == 222 ]] || die "the second fire did not tick every other subscriber"
   most="$(sort -n "$FLEET/counts" | tail -n 1)"
   [[ "$most" == 2 ]] || die "with two places, $most subscribers were worked on together across two fires"
+}
+
+# SIGTERM, unlike SIGKILL, lets the leading process run its exit trap. The place
+# must still be held while a shell it started is working, and free afterwards.
+case_a_terminated_tick_keeps_its_place() {
+  local pid most
+  new_fleet terminated slow r1 r2 r3
+  count_active 30
+  hold_mv '*/repos/slow/state/state.yaml'
+  touch "$FLEET/release"
+  fire PATH="$held_path" AUTOMETTA_FIRE_PARALLEL=2 || die "the fire exited $?"
+  [[ -d "$FLEET/held" ]] && event_seen 'end slow' && ! event_seen 'mv done' || die "setup: slow is not held inside its tick"
+  pid="$(holder slow)"
+  kill -TERM "$pid" 2>/dev/null || die "the lock names no live process ('$pid')"
+  until_true 15 dead "$pid" || die "setup: the process named in the lock did not end on SIGTERM"
+  kill -0 -- "-$pid" 2>/dev/null || die "setup: the work of the terminated tick ended with it"
+  : >"$FLEET/counts"
+  fire AUTOMETTA_FIRE_PARALLEL=2 || die "the second fire exited $?"
+  [[ "$(event_count 'start slow')" == 1 && "$(holder slow)" == "$pid" ]] || die "a second tick joined a repo where a terminated tick's work was still running"
+  ! event_seen 'mv done' || die "setup: the held work ended too early"
+  [[ "$(ticks r1)$(ticks r2)$(ticks r3)" == 222 ]] || die "the second fire did not tick every other subscriber"
+  most="$(sort -n "$FLEET/counts" | tail -n 1)"
+  [[ "$most" == 1 ]] || die "with two places, $most subscribers were begun beside a terminated tick whose work was still running"
+  touch "$FLEET/mv-release"
+  until_true 30 event_seen 'mv done' || die "setup: the held work did not end"
+  until_true 10 ticked_again slow 2 || die "once the work was gone, no fire reclaimed the place and the lock"
+  (( $(line_of 1 'mv done') < $(line_of 2 'start slow') )) || die "slow was begun again before the terminated tick's work was gone"
 }
 
 # Kill the fire itself while slow is at work. It had no time to say whom it left,
@@ -507,7 +535,7 @@ case_a_verb_still_records_its_own_script() {
   [[ "${got%% *}" == "${got##* }" ]] || die "a verb's lock names ${got##* }, not its script ${got%% *}"
 }
 
-risks=(the-fire-ends-without-it no-second-tick-joins-it a-killed-tick-is-not-joined a-verifier-is-not-the-ticks-work places-hold-across-fires a-killed-fire-leaves-its-subscriber a-narrower-fire-waits one-git-repo-across-fires a-late-failure-is-logged the-drain-lock-follows-the-work the-wait-follows-the-setting the-wait-counts-from-the-last-start docs-describe-it)
+risks=(the-fire-ends-without-it no-second-tick-joins-it a-killed-tick-is-not-joined a-verifier-is-not-the-ticks-work places-hold-across-fires a-terminated-tick-keeps-its-place a-killed-fire-leaves-its-subscriber a-narrower-fire-waits one-git-repo-across-fires a-late-failure-is-logged the-drain-lock-follows-the-work the-wait-follows-the-setting the-wait-counts-from-the-last-start docs-describe-it)
 controls=(everyone-begins-first one-place-leaves-nobody a-verb-still-records-its-own-script)
 selected=()
 for case_id in "${risks[@]}" "${controls[@]}"; do

@@ -82,7 +82,7 @@ them; the template itself writes `Recovery attempts`, `Recovery attempt`,
 | `Referee effort` | `high` | Reasoning effort for the referee. |
 | `Amendment authority` | `decide-and-flag` | `decide-and-flag` or `park`. The stricter of the card and run settings applies. See [Referee rulings](#referee-rulings). |
 | `Worker effort`, `Verifier effort` | The CLI or transport default | `low`, `medium` or `high`. |
-| `Effort approved` | None | Quotes the operator's request. Required beside any effort line set to `xhigh` or `max`. |
+| `Effort approved` | None | Quotes the operator's request. Required for `max` and for `xhigh` unless the operator has enabled [strong seating](#strong-seating). |
 | `Operator criteria` | The verifier judges every criterion | Comma-separated criterion numbers the operator checks. The verifier records `OPERATOR` for them. See [verification.md](verification.md#verdict-values). |
 | `Recovery attempts`, `Recovery attempt` | The template writes 10 and 1. On an older card without the lines, the fix-round ceiling, the mechanical retry and reassessment all assume 10 and 1 at their next evaluation. The ceiling of 10 comes from one default in `scripts/lib/reassessment.py`. | Total worker attempts allowed, and the current one. |
 | `Fix rounds` | The attempts left | Round ceiling for the fix loop, 0 to 100. |
@@ -111,6 +111,31 @@ live card. A difference does not stop the dispatch. The spawn logs one
 notice per revision of the card, so a card edited after queueing is visible
 to the chat that owns the run. A dispatch does not overwrite the queue-time
 values.
+
+### Strong seating
+
+Only the operator changes seating. To enable it for the host, the operator
+sets `seating: strong` in the controller home's `config.yaml`. To restore
+the default, the operator sets `seating: standard` or removes the line.
+There is no environment, repository or card override.
+
+Lint reads the first line beginning with `seating:` in column one. The
+value may be quoted and a comment may follow after white space. A missing
+line or an unreadable or absent file means standard seating. Any other
+value, including a blank or `Strong`, gives a `seating` finding and lint
+applies the standard rules.
+
+Under strong seating, strict lint accepts `xhigh` for the worker, verifier,
+fixer or referee without an `Effort approved` line and omits the
+`frontier-tier` note for Fable and Astra. `max` still needs approval.
+All other checks and notes stand, including cross-family pairing and the
+Sol 6.1 verifier pin. Give a reason for a frontier verifier.
+
+Only lint uses this setting. Card-test copies just that line for lint.
+Its Checks and frozen test still get empty controller homes. A card that
+relies on strong seating can fail lint on another host or after a switch
+back to standard. Queued cards still run as written. Model and effort
+defaults, budgets, caps, reserves, allowances and quota gates stay the same.
 
 ### Step 2: Worker prompt assembly
 
@@ -458,7 +483,10 @@ Commit the card and test on the intended dispatch base, then run
 `autometta card-test REPO CARD`. It pins the subscriber's committed HEAD when
 invoked, checks the card bytes against that commit, runs strict lint and the
 named contract gate, and expects a runnable frozen test to fail on that base.
-It runs each declared command in a fresh local clone with a disposable home.
+Card-test copies the subscriber's history once per run and gives each command
+its own local clone with the full history and a disposable home.
+The clone carries the checkout's remote names and URLs. Card-test never fetches
+from those remotes, and the clone refuses a push to any of them.
 Each disposable checkout gets a fresh, private `TMPDIR` at most 24 bytes long.
 Declared Checks and the frozen runner each get a fresh private copy of
 `node_modules` when the card declares `Worktree dependencies: local-copy`.
@@ -471,8 +499,13 @@ on the card's red Checks. Checks run as trusted host shell commands. When either
 seat is Codex, the command also runs under the workspace sandbox. When the
 worker is Claude and the host access line takes effect for the single Codex
 CLI verifier, that additional run uses `:danger-full-access` instead. Checks
-for a Codex worker still use `:workspace`. An unavailable sandbox earns a WARN.
+for a Codex worker use `:danger-full-access` when dispatch grants `Requires GUI`
+and `:workspace` otherwise. An unavailable sandbox earns a WARN.
 Each check has a 600-second timeout, adjustable with `--timeout SECS`.
+
+If Playwright reports that `config.webServer` failed to start, the exit code
+does not prove the expected red. A sandbox Check earns GAP if its host Check
+passed. All other such reds, including the frozen test, earn WARN.
 
 For a Codex verifier, card-test also replays commands named in the numbered
 acceptance criteria, after the Checks rows and before checking input symbols.
