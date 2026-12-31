@@ -25,11 +25,8 @@ root, scratch = Path(sys.argv[1]), Path(sys.argv[2])
 ours = root / "stage-cards/496-smokes-hold-under-load.md"
 MARK = "# AUTOMETTA-" + "CONTRACT-"  # in halves, or the gate counts a second block here
 FILES = [f"scripts/{name}-smoke.sh" for name in (
-    "card-lint", "fleet-watch", "lesson-receipts", "proposals", "reassessment-landing", "repo-ticker",
+    "card-lint", "fleet-watch", "lesson-receipts", "proposals", "repo-ticker",
     "state-branch", "ticker-spend", "verifier-route-matrix")] + ["tests/contract-gate-smoke.sh"]
-# A commit hook the fixture writes. It runs under sh with no pipefail, so grep's own answer stands.
-HOOK = ["git diff --cached --name-only | grep -qx output || exit 1",
-        "git show :memory/facts.jsonl | grep -q earlier@local || exit 1"]
 QUIET = re.compile(r"(?<!\|)\|&?(?!\|)[^|;&]*?\b[efz]?grep\b[^|;&]*?\s(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)(?=\s|$)")
 
 
@@ -58,7 +55,7 @@ def piped_lines(text):
 
 
 def piped():
-    """No loose line in the ten files, nor card 157's block, pipes into a quiet grep, however it is written."""
+    """No loose line in the nine files, nor card 157's block, pipes into a quiet grep, however it is written."""
     caught = ["printf '%s\\n' \"$out\" | grep -q x", "echo \"$out\" | grep -Eq 'x'", "cmd \\\n  | grep -q x", "cmd |\n  grep -q x",
               "cmd\\\n | LC_ALL=C grep -Fq x", "cmd |& grep --quiet x", "cmd | grep -E -q x", "cmd | { grep -q x; }",
               "cmd | command grep -qx x", "a | sed s/a/b/ | egrep -q x"]
@@ -70,10 +67,7 @@ def piped():
     for text in clean:
         if piped_lines(text):
             fail("piped", f"the scan wrongly reports {text!r}")
-    left = []
-    for name in FILES:
-        rows = [row for row in piped_lines((root / name).read_text()) if row not in HOOK]
-        left += [f"{name}: {row}" for row in rows]
+    left = [f"{name}: {row}" for name in FILES for row in piped_lines((root / name).read_text())]
     if left:
         fail("piped", f"{len(left)} lines still pipe into a quiet grep, first {left[0][:160]}")
 

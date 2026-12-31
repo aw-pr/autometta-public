@@ -19,7 +19,7 @@
 - **Recovery attempts:** 10
 - **Recovery attempt:** 1
 - **Amendment authority:** decide-and-flag
-- **Scope:** scripts/card-lint-smoke.sh, scripts/fleet-watch-smoke.sh, scripts/lesson-receipts-smoke.sh, scripts/proposals-smoke.sh, scripts/reassessment-landing-smoke.sh, scripts/repo-ticker-smoke.sh, scripts/state-branch-smoke.sh, scripts/ticker-spend-smoke.sh, scripts/verifier-route-matrix-smoke.sh, tests/contract-gate-smoke.sh, scripts/usage-smoke-declaration-contract-smoke.sh, stage-cards/157-a-card-is-linted-before-it-is-queued.md, stage-cards/279-usage-smoke-declaration.md, scripts/smokes-hold-under-load-contract-smoke.sh
+- **Scope:** scripts/card-lint-smoke.sh, scripts/fleet-watch-smoke.sh, scripts/lesson-receipts-smoke.sh, scripts/proposals-smoke.sh, scripts/repo-ticker-smoke.sh, scripts/state-branch-smoke.sh, scripts/ticker-spend-smoke.sh, scripts/verifier-route-matrix-smoke.sh, tests/contract-gate-smoke.sh, scripts/usage-smoke-declaration-contract-smoke.sh, stage-cards/157-a-card-is-linted-before-it-is-queued.md, stage-cards/279-usage-smoke-declaration.md, scripts/smokes-hold-under-load-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 at medium effort for a mechanical edit with exact rules. Opus 5.6 judges from the other family that no assertion changed meaning.
 - **Open decisions:** none
 - **Cold read:** pending
@@ -32,7 +32,7 @@ Separately, card 279's test pins every byte of claude-usage-segments-smoke.sh, s
 
 ## Objective
 
-Every loose assertion in ten smokes, and the four in card 157's block, gives the same answer whatever the load. Card 279's test protects its declaration line and nothing else.
+Every loose assertion in nine smokes, and the four in card 157's block, gives the same answer whatever the load. Card 279's test protects its declaration line and nothing else.
 
 ## Inputs (read these in your own context)
 
@@ -43,7 +43,7 @@ Do not read anything else unless you need to; keep your context lean.
 
 ## Deliverables
 
-1. The 44 lines below, repaired by the table of rules.
+1. The 43 lines below, repaired by the table of rules.
 
 | File | Lines that pipe into a quiet grep |
 | --- | --- |
@@ -51,7 +51,6 @@ Do not read anything else unless you need to; keep your context lean.
 | `scripts/fleet-watch-smoke.sh` | 3 |
 | `scripts/lesson-receipts-smoke.sh` | 2 |
 | `scripts/proposals-smoke.sh` | 18 |
-| `scripts/reassessment-landing-smoke.sh` | 1, the `Hook-Receipt` line. The two in the commit hook it writes run under `sh` without `pipefail` and stay |
 | `scripts/repo-ticker-smoke.sh` | 1 |
 | `scripts/state-branch-smoke.sh` | 4. The one in card 116's block stays |
 | `scripts/ticker-spend-smoke.sh` | 4 |
@@ -106,7 +105,6 @@ grep -Eq '^card-lint: OK .*/20-good\.md$' <<<"$both" \
 - green: bash scripts/fleet-watch-smoke.sh
 - green: bash scripts/lesson-receipts-smoke.sh
 - green: bash scripts/proposals-smoke.sh
-- green: bash scripts/reassessment-landing-smoke.sh
 - green: bash scripts/repo-ticker-smoke.sh
 - green: bash scripts/state-branch-smoke.sh
 - green: bash scripts/ticker-spend-smoke.sh
@@ -120,25 +118,27 @@ grep -Eq '^card-lint: OK .*/20-good\.md$' <<<"$both" \
 
 The worker and the verifier run every Check from the checkout root, one at a time, and each exits 0 on the candidate. Named cases belong to Check 1.
 
-1. **The form is gone (P-20261229-c63f).** `piped`: no line in the ten files pipes into a quiet grep, however it is spelt, apart from the two hook lines and card 116's.
+1. **The form is gone (P-20261229-c63f).** `piped`: no line in the nine files pipes into a quiet grep, however it is spelt, apart from card 116's.
 2. **Length and load no longer decide.** `flooded`: three of the smokes pass when the script they read prints 300,000 bytes after the match, which fails the old form every time. `bites`: planted forbidden text turns three negative assertions red, long output included.
 3. **A failing command still fails its assertion.** `status`.
 4. **Card 279's test holds one line (P-20261229-1e82).** `declaration`, and Check 3.
-5. **No assertion changed meaning.** Check 2, `kept`, compares every quiet grep in the ten files with `HEAD`. The verifier reads the diff of each of the 44 lines and confirms that a match and a miss lead where they did, and that each failure message is unchanged.
+5. **No assertion changed meaning.** Check 2, `kept`, compares every quiet grep in the nine files with `HEAD`. The verifier reads the diff of each of the 43 lines and confirms that a match and a miss lead where they did, and that each failure message is unchanged.
 6. **Both amendments are the listed ones, on record.** `owners`. The verifier reads both notes against Deliverable 4 and runs `bash scripts/check-contract-test-gate.sh --verify-card CARD --base <dispatch-base-sha>` for cards 157 and 279, which exits 0.
 7. **Scope.** The verifier measures the working tree against the run worktree's `HEAD`, new files included, with `git diff --name-only HEAD -- . ':(exclude)state'` and `git status --short --untracked-files=all -- . ':(exclude)state'`. Only the files in Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/smokes-hold-under-load-contract-smoke.sh`
-- **Assertions digest:** `sha256:36662da4a64af852cfe84befe5d5955dcb8b359e79112d3ff70b4235e0e62573`
+- **Assertions digest:** `sha256:af2de5b76d5c74217e7c4d9c77b6eeebe35beafe61c1a6cc363e09227f5399c4`
 - **Oracle proof:** pending
-- **Residual risk:** `piped` reads text, so a quiet grep reached through a variable or a function would escape it. `flooded` drives three of the ten smokes; the rest rest on `piped`. `owners` pins both new digests, so a later authorised amendment of either block turns it red. `kept` compares with `HEAD` and means something only before the landing, so the whole test leaves it out.
+- **Residual risk:** `piped` reads text, so a quiet grep reached through a variable or a function would escape it. `flooded` drives three of the nine smokes; the rest rest on `piped`. `owners` pins both new digests, so a later authorised amendment of either block turns it red. `kept` compares with `HEAD` and means something only before the landing, so the whole test leaves it out.
 - **Preparation receipt:** pending
 
 ## Out of scope
 
 The lines in other cards' frozen blocks, by smoke (the `-contract` and `-smoke.sh` endings left off): approved-parked-amendment 1, attempt-ledger 3, automatic-retry-after-reap 2, budget-fail-closed 2, canonical-ledger 3, cap-and-hold-verbs 2, card-template-fields 4, card-test 1, card-text-atomic 2, case-arm-assertions 1, contract-check-fails-attempt 8, contract-gate-digest-line 6, corrected-contract-base 2, cost-tolerance-resolver 4, escalations 4, evidence-only-repair 4, fable-default 8, failed-stage-not-awaiting 1, first-attempt-history 3, fix-loop 1, fix-loop-follow-ups 1, fix-loop-waits-for-pipeline-tail 1, fixer-role 2, fixer-role-follow-ups 3, fleet-fire-parallel 3, fleet-watch-sees-parked-and-waiting 1, halt-guards 2, hermetic-smokes 1, killed-and-refused-roles-are-accounted 1, landing-carries-the-accepted-card 1, landing-correctness 1, landing-hygiene 3, landing-subject-from-card 1, launchagent-fleet 1, ledger-recurrence-event 7, limit-resume 2, loop-policy-docs 2, negated-assertions 1, one-history-copy 1, operator-hold-is-announced 5, panel-cleanup 1, panel-run-tree 5, pipeline-eligibility-is-explained 1, preparation-launcher 1, preserve-stays-inside 3, preserved-work-and-candidate-leaks 7, prompt-scratch-and-scope 1, provider-error-classification 1, ready-siblings-landing 4, reassessment-waits-for-idle 1, referee 2, review-due-notice 4, session-start-escalations 8, stacked-start 3, state-branch 1, status-live-agents-when-off 1, status-loop-label 1, tail-liveness 1, tail-rebase-stash 3, tick-stops-leaving-loose-objects 1, ticker-shared-reader 1, tier-checks 10, unwatched-fleet-escalates 3, verifier-evidence-per-dispatch 2, verifier-launch-hygiene 2, verifier-prompt-from-base 2, verify-collected-fix 1, wake-lease-until 1, worker-prompt-guidance 3.
+
+One loose line, the `Hook-Receipt` one in `scripts/reassessment-landing-smoke.sh`: card 437 pins that whole file, and one line is not worth amending it.
 
 The same form in the scripts themselves (`tick.sh`, `attach.sh`, `candidate-viability.sh` and others), which is a change of behaviour. A lint rule against it.
 
