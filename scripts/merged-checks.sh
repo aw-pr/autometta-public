@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -195,7 +196,7 @@ def smoke_baseline(master, merged, env, limit, jobs):
     selected = run_child(["git", "grep", "-l", "-z", "-E", "^# AUTOMETTA-CONTRACT-BEGIN card=",
                           merged, "--", ":(glob)scripts/*-smoke.sh"], master, env)
     if selected.returncode == 1:
-        return {}
+        return {}, None
     if selected.returncode:
         raise RuntimeError(f"cannot select frozen smokes: {reason(selected)}")
     smokes = sorted(entry.split(":", 1)[1] for entry in selected.stdout.split("\0") if entry)
@@ -215,17 +216,51 @@ def smoke_baseline(master, merged, env, limit, jobs):
         exits[smoke] = int(match[1])
     if len(exits) != len(smokes):
         raise RuntimeError("batch-baseline returned incomplete results")
-    return exits
+    prefix = "Red smoke output: "
+    for line in result.stderr.splitlines():
+        if line.startswith(prefix):
+            logs = Path(line[len(prefix):])
+            if logs.parent == Path(env["TMPDIR"]) and logs.name.startswith("batch-baseline-logs-"):
+                return exits, logs
+    return exits, None
 
 
-def smoke_report(master, merged, live_source, merge_env, env, limit, jobs):
-    exits = smoke_baseline(master, merged, merge_env, limit, jobs)
+def keep_smoke_logs(exits, logs, out):
+    kept = {}
+    lost = []
+    destination = out / "smoke-logs"
+    for smoke, first in exits.items():
+        if first == 0:
+            continue
+        check_running()
+        if logs is None:
+            lost.append(smoke)
+            continue
+        name = Path(smoke).with_suffix(".log").name
+        try:
+            destination.mkdir(exist_ok=True)
+            # Publish only after the copy succeeds, including for empty logs.
+            with tempfile.TemporaryDirectory(dir=destination) as directory:
+                copy = Path(directory) / name
+                shutil.copyfile(logs / name, copy)
+                copy.replace(destination / name)
+        except OSError:
+            lost.append(smoke)
+        else:
+            kept[smoke] = f"smoke-logs/{name}"
+    return kept, lost
+
+
+def smoke_report(master, merged, live_source, merge_env, env, limit, jobs, out):
+    exits, logs = smoke_baseline(master, merged, merge_env, limit, jobs)
     if not exits:
         return []
+    kept, lost = keep_smoke_logs(exits, logs, out)
     live_path, live = live_source
     live_files = set(git(master, merge_env, "ls-tree", "-rz", "--name-only", live, "--", "scripts/").split("\0"))
     newly_red = []
     also_red = passed_again = 0
+    new_logs, live_logs, passed_logs = [], [], []
     for smoke, first in exits.items():
         if first == 0:
             continue
@@ -234,14 +269,20 @@ def smoke_report(master, merged, live_source, merge_env, env, limit, jobs):
         again = measure(master, merged, plan, env, limit)[0]["exit"]
         if again == 0:
             passed_again += 1
+            if smoke in kept:
+                passed_logs.append(kept[smoke])
             continue
         original = "absent"
         if smoke in live_files:
             original = measure(master, live, plan, env, limit)[0]["exit"]
             if original != 0:
                 also_red += 1
+                if smoke in kept:
+                    live_logs.append(kept[smoke])
                 continue
         newly_red.append([command, first, again, original])
+        if smoke in kept:
+            new_logs.append(kept[smoke])
 
     lines = [f"{len(exits)} contract smokes, {len(newly_red)} newly red against {live_path.name}. "
              f"Left out: {also_red} also red on {live_path.name}, {passed_again} that passed when run again alone.", ""]
@@ -249,6 +290,13 @@ def smoke_report(master, merged, live_source, merge_env, env, limit, jobs):
         lines.append(table_row(["Smoke", "merged", "merged again", live_path.name]))
         lines.append(table_row(["---"] * 4))
         lines.extend(table_row(row) for row in newly_red)
+        lines.append("")
+    if kept or lost:
+        lines.extend(["Output from the first run of red smokes:", ""])
+        for label, names in (("newly red", new_logs), (f"also red on {live_path.name}", live_logs),
+                             ("passed when run again alone", passed_logs), ("not kept", lost)):
+            if names:
+                lines.append(f"- {label}: " + ", ".join(f"`{name}`" for name in names))
         lines.append("")
     return lines
 
@@ -279,7 +327,7 @@ def report_pass(snapshots, merged, plan, rows, red_rows, smoke_lines):
     return "\n".join(lines) + "\n"
 
 
-def merged_pass(snapshots, env, limit, jobs):
+def merged_pass(snapshots, env, limit, jobs, out):
     with tempfile.TemporaryDirectory(prefix="amc-", dir="/tmp") as directory:
         scratch = Path(directory)
         master = scratch / "merged"
@@ -296,7 +344,7 @@ def merged_pass(snapshots, env, limit, jobs):
             exits = [measure(master, revision, check, env, limit)[0]["exit"]
                      for revision in [merged, *(revision for _, revision in snapshots)]]
             red_rows.append([row["command"], row["card"], row["exit"], *exits])
-        smoke_lines = smoke_report(master, merged, snapshots[0], merge_env, env, limit, jobs)
+        smoke_lines = smoke_report(master, merged, snapshots[0], merge_env, env, limit, jobs, out)
         check_running()
         return report_pass(snapshots, merged, plan, rows, red_rows, smoke_lines)
 
@@ -324,7 +372,7 @@ def main():
             out.mkdir()
         except FileExistsError:
             raise Refusal(f"output directory already exists: {args.out}") from None
-        report = merged_pass(snapshots, env, args.timeout, args.jobs)
+        report = merged_pass(snapshots, env, args.timeout, args.jobs, out)
         check_running()
         (out / "report.md").write_text(report, encoding="utf-8")
         check_running()
