@@ -34,6 +34,13 @@ The card's [route](../autometta-card-review/SKILL.md#choose-the-route-first)
 sets how much proof it needs. A small card stops at one frozen test, its
 base red and one positive control.
 
+Until 14 January 2027,
+[Lighter preparation](../autometta-card-review/SKILL.md#lighter-preparation-on-trial-to-14-january-2027)
+applies wherever this skill asks for more: no frozen wording test for a
+prose-only card, one altered stand-in per negative or control case, proof
+run in series through the host's queue, and `card-test` once on the final
+commit.
+
 Use the shared preparation allowance in `autometta-card-review`; this skill
 gets no separate budget. A larger test, reference implementation, code map
 or conventions survey needs a named risk on the card first. Describe which

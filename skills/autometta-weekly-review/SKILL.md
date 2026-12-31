@@ -159,6 +159,12 @@ operator about any change to a gate, a cap, a frozen test or this section,
 any open decision or coverage exception on a card, and the cutover to live
 `dev`. In doubt, ask the operator.
 
+The standing yes does not cover a proposal that adds or tightens a
+preparation step: anything aimed at the carding skills, `card-lint`,
+`card-test` or the batch preparation scripts. The operator excluded these on
+31 December 2026, after bulk approvals of such proposals made preparation
+cost more than the runs it protects. Keep each one with the operator.
+
 The approval's `--note` cites the standing yes and P-20261229-6bf5, the
 evidence opened, and the cost or recurrence. End the review with a digest
 listing each item approved with its evidence and cost, each card queued
@@ -170,6 +176,17 @@ If its card is queued, first run `autometta hold` on the clone to stop new
 worker starts and let running work finish. Tell the operator the stage is
 still queued and would start on release. A landed item needs a new proposal
 to revert it because the ledger allows no event after `landed`.
+
+## A new preparation check has to pay for itself
+
+A proposal that adds a preparation step, a lint rule or a frozen wording
+test names four things: the kind of failed attempt it would prevent, how
+many of those the last 30 days hold, what the step costs each card in
+seconds, and what it replaces. Recommend approval only with all four.
+Date an approved one for a second look 30 days after it lands, and
+recommend removing it then if the failures it names did not fall.
+A proposal that removes or lightens a step needs the same count, to show
+what the step caught.
 
 ## Running the approved cards overnight
 

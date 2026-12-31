@@ -34,6 +34,12 @@ any request for serial preparation.
 Prepare a batch in a fresh chat from a written handover and keep the parent
 chat short.
 
+Until 14 January 2027,
+[Lighter preparation](../autometta-card-review/SKILL.md#lighter-preparation-on-trial-to-14-january-2027)
+applies wherever the steps below ask for more. Authors draft in parallel
+and prove in series, at most two cards in proof at once, and the batch
+cites the last merged sweep for its base in place of a fresh baseline.
+
 1. The parent checks existing work, settles shared decisions and maps card
    IDs, dependencies, file ownership and any frozen cases moving between
    cards. Keep coupled drafts with one author. Two cards can be drafted

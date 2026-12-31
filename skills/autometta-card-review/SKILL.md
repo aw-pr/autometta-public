@@ -69,6 +69,61 @@ whether to queue the card as it stands, make the change in chat, or carry on.
 If the reference you built to prove the test is already the finished change,
 say so and offer to land it in chat.
 
+## Lighter preparation, on trial to 14 January 2027
+
+The operator changed preparation on 31 December 2026, after a month in which
+preparing a harness card cost three to four times what running it did. Until
+14 January 2027 this section applies wherever a later section or
+`autometta-oracle` asks for more.
+
+Record the route on the card as `- **Preparation:** small`, `standard` or
+`full`. Strict lint reads it and the Throughput page compares the routes.
+
+| Route | When it fits | What it needs |
+| --- | --- | --- |
+| `small` | As in [Choose the route first](#choose-the-route-first) | The steps given there |
+| `full` | A change to the tick, landing, queue admission, a gate, a budget, credentials, publishing or the form of stored state, and a UI card that is not small | [Preparation by card tier](#preparation-by-card-tier) |
+| `standard` | Every other card, harness cards included | The `small` steps, the card's own Checks run once against a stand-in, and the tests the lint neighbour note names run once. A cold read only for a risk named on the card |
+
+On every route:
+
+- Draft in parallel and prove in series. `card-test`, `batch-baseline.sh`
+  and `merged-checks.sh` wait in the host's queue by themselves. Wrap any
+  other test run in `autometta heavy-slot`. Never start test runs from
+  several authors at once.
+- Work in this order: draft, base red, one build that passes, the cold read
+  where the route has one, fold its findings in, then the altered stand-ins
+  and `card-test`. Folding a finding in then repeats no proof.
+- Run `card-test` once, when the card and its test are final. While
+  drafting, run the frozen test and strict lint directly. Run it again only
+  if the card or its test changes, a prerequisite it names lands, or a later
+  landing touches a file the card claims or its Checks run. Another card
+  landing is otherwise no reason, and the stale receipt warning from
+  `add-stage` is then expected.
+- Do not run the whole suite for a card or to open a batch. Cite the last
+  merged sweep recorded for the base and `scripts/known-red-smokes.tsv`, and
+  run one test on the base only when its colour is in doubt. Run
+  `batch-baseline.sh` when no sweep is recorded for the base.
+- Keep Checks to the frozen test and the tests that guard what this change
+  could break. The merged sweep covers the rest. `card-test` warns when
+  the Checks take more than 300 seconds.
+- Prove each negative or control case with one altered stand-in. After an
+  edit, rerun only the case that changed. A `full` card keeps every
+  stand-in `autometta-oracle` asks for.
+- A card whose deliverables are prose alone (skill, doc or template
+  wording, with no script, schema or configuration) takes no frozen wording
+  test and no altered stand-in. Quote the wording on the card, leave
+  `Contract test` as `None` and let the verifier judge the diff.
+
+A change that re-pins a landed frozen test is never `small`. On a `small`
+card "one frozen test" means a handful of cases, not a matrix.
+
+The operator reviews this section on 14 January 2027. Go back to the
+earlier rules sooner, and tell the operator, if among the cards prepared this
+way a failed attempt traces to the card or its test on more than one card in
+five, or fewer than 65 in 100 pass at the first verdict. Count UI cards
+apart. `autometta dashboard --open --page throughput` shows both by route.
+
 ## Preparation must earn its cost
 
 The default is strict lint, one frozen case per criterion and testable
