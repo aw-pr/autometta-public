@@ -88,7 +88,7 @@ esac
 
 printf '== 5. the codex family is untouched ==\n' >&2
 check "a non-claude family passes through unguarded" \
-  "$(claude_route_guard codex sdk default-sdk "$OAUTH" | grep -q '^sdk default-sdk$' && printf 'ok\n' || printf 'codex was rewritten\n')"
+  "$(seen="$(claude_route_guard codex sdk default-sdk "$OAUTH")" && grep -q '^sdk default-sdk$' <<<"$seen" && printf 'ok\n' || printf 'codex was rewritten\n')"
 
 if [[ "$fail" -eq 0 ]]; then
   printf 'verifier-route-matrix-smoke: PASS\n' >&2

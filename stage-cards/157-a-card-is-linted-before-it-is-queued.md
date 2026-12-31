@@ -166,7 +166,7 @@ run worktree, offline.
 ## Contract test
 
 - **Test file:** scripts/card-lint-smoke.sh
-- **Assertions digest:** `sha256:b6d3cfde3cab2fed1bf4df98674e6fa43821a75a16589882f05cb9c955b52ef1`
+- **Assertions digest:** `sha256:4f639e123d59338f0bd6f3d80c40a05c89a210521a6a51c7478e9ed236fce527`
 - **Oracle proof:** fails today at its first assertion, because the script
   does not exist. A throwaway reference in a detached scratch worktree,
   then removed, passed every assertion after two fixes the worker will
@@ -244,3 +244,7 @@ fixture; a throwaway reference with the four fixes passed every assertion.
 **Budget for this attempt.** Worker 20 minutes (kill at 30); verifier 20
 minutes. The verifier may re-judge criteria 1 to 6 from fresh runs rather
 than re-derive them.
+
+## Amendment, 31 December 2026
+
+Card 496 records the operator’s approval, "Yes to all please and take your recomednations". This amends `scripts/card-lint-smoke.sh`. Four quiet grep assertions now read captured output directly, so an early match cannot interrupt the producer under load. The same options and patterns still check the expected error, warning and OK lines. The assertions digest changed from `sha256:b6d3cfde3cab2fed1bf4df98674e6fa43821a75a16589882f05cb9c955b52ef1` to `sha256:4f639e123d59338f0bd6f3d80c40a05c89a210521a6a51c7478e9ed236fce527`.

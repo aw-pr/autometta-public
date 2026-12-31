@@ -58,7 +58,7 @@ Case 8 scans the whole repository. Check the dispatch base for any additional un
 ## Contract test
 
 - **Test file:** `scripts/usage-smoke-declaration-contract-smoke.sh`
-- **Assertions digest:** `sha256:bcc57400be57f6c88a6ab6663d0757b20f3252790531e36e629d7478fc4c4ab5`
+- **Assertions digest:** `sha256:5c2a148bd6c8873519ebc57039231cabb91a55833bcf082a05d11e9d2b6756a0`
 - **Oracle proof:** On `765f92e0` the oracle exits 1 for the missing reason after the shebang. The inventory exits 1 naming only `claude-usage-segments-smoke.sh`. All three parser fixtures pass. The oracle hashes the original bytes after removing the declaration to detect a weakened fixture.
 
 - **Preparation receipt:** See `docs/reviews/2026-12-11-run-fixes-and-wave-2.md` for the shared 143/163 baseline, all 20 exclusions and rehearsal method. Reviewed consumers and lessons, reproduced the stated red and checked a disposable positive control. The Checks select regressions for the listed deliverables.
@@ -81,3 +81,7 @@ Both seats record each Check, revision, result and exit status. The verifier rec
 ## Family-specific notes
 
 Use the offline fixtures in a disposable directory. No live dispatch, provider access or GUI is needed.
+
+## Amendment, 31 December 2026
+
+Card 496 records the operator’s approval, "Yes to all please and take your recomednations". This amends `scripts/usage-smoke-declaration-contract-smoke.sh`. The whole-file hash check was removed so changes to usage regression cases can proceed independently. The test still requires the exact declaration and reason on the second line. The assertions digest changed from `sha256:bcc57400be57f6c88a6ab6663d0757b20f3252790531e36e629d7478fc4c4ab5` to `sha256:5c2a148bd6c8873519ebc57039231cabb91a55833bcf082a05d11e9d2b6756a0`.

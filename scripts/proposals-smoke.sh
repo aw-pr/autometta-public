@@ -26,7 +26,7 @@ expect_fail() {
 [[ -x "$sh" ]] || fail "scripts/proposals.sh missing or not executable"
 
 # 1. Lint of an absent ledger passes.
-"$sh" lint | grep -q '^PASS' || fail "lint of an absent ledger should pass"
+seen="$("$sh" lint)" && grep -q '^PASS' <<<"$seen" || fail "lint of an absent ledger should pass"
 
 # 2. add mints an id and the line lints.
 id="$("$sh" add --title "Verifier template names HARNESS findings" --kind template \
@@ -35,12 +35,12 @@ id="$("$sh" add --title "Verifier template names HARNESS findings" --kind templa
   --evidence 160-escalations-skill,memory/facts.jsonl \
   --repo emergence-lab --stage 07-thing --run run-20261101-010203)"
 [[ "$id" =~ ^P-[0-9]{8}-[0-9a-f]{4}$ ]] || fail "add did not mint a P- id: $id"
-"$sh" lint | grep -q 'PASS proposals ledger: 1 proposal$' || fail "ledger with one proposal should lint"
+seen="$("$sh" lint)" && grep -q 'PASS proposals ledger: 1 proposal$' <<<"$seen" || fail "ledger with one proposal should lint"
 jq -e --arg id "$id" 'select(.id == $id) | .target | length == 2' "$PROPOSALS_LEDGER_PATH" >/dev/null \
   || fail "comma-separated targets should become a two-element array"
 
 # 3. list defaults to open items and shows the status column.
-"$sh" list | grep -q "^$id	proposed	template	07-thing	Verifier template" || fail "list should show the proposed item"
+seen="$("$sh" list)" && grep -q "^$id	proposed	template	07-thing	Verifier template" <<<"$seen" || fail "list should show the proposed item"
 [[ -z "$("$sh" list --status landed)" ]] || fail "list --status landed should be empty"
 
 # 4. Refusals: no agent, missing evidence, absolute target, unknown id.
@@ -58,27 +58,27 @@ expect_fail "card before approve" "$sh" card "$id" --stage 90-harness-findings
 expect_fail "land before card" "$sh" land "$id" --commit abc1234
 
 # 6. The happy path: approve, card, land; then the id is closed.
-"$sh" approve "$id" --note "operator approved 2026-11-08" | grep -q "approved$" || fail "approve failed"
-"$sh" card "$id" --stage 90-harness-findings | grep -q "carded$" || fail "card failed"
-"$sh" list | grep -q "^$id	carded	template	90-harness-findings	" || fail "list should show the card stage once carded"
-"$sh" land "$id" --commit abc1234 | grep -q "landed$" || fail "land failed"
+seen="$("$sh" approve "$id" --note "operator approved 2026-11-08")" && grep -q "approved$" <<<"$seen" || fail "approve failed"
+seen="$("$sh" card "$id" --stage 90-harness-findings)" && grep -q "carded$" <<<"$seen" || fail "card failed"
+seen="$("$sh" list)" && grep -q "^$id	carded	template	90-harness-findings	" <<<"$seen" || fail "list should show the card stage once carded"
+seen="$("$sh" land "$id" --commit abc1234)" && grep -q "landed$" <<<"$seen" || fail "land failed"
 expect_fail "approve after landed" "$sh" approve "$id" --note "too late"
 [[ -z "$("$sh" list)" ]] || fail "a landed proposal should leave the open list"
-"$sh" list --status all | grep -q "^$id	landed	" || fail "list --status all should still show it"
+seen="$("$sh" list --status all)" && grep -q "^$id	landed	" <<<"$seen" || fail "list --status all should still show it"
 
 # 7. merge folds a duplicate into a known id and refuses an unknown or self target.
 dup="$("$sh" add --title "Duplicate of the HARNESS findings step" --kind template \
   --target templates/verifier-prompt.md --change "Same change, seen again in another run." --evidence 08-other)"
 expect_fail "merge into an unknown id" "$sh" merge "$dup" --into P-20000101-beef
 expect_fail "merge into itself" "$sh" merge "$dup" --into "$dup"
-"$sh" merge "$dup" --into "$id" | grep -q "merged$" || fail "merge failed"
+seen="$("$sh" merge "$dup" --into "$id")" && grep -q "merged$" <<<"$seen" || fail "merge failed"
 
 # 7b. An approved item may land directly when the operator had it fixed in the chat.
 direct="$("$sh" add --title "Operator asked for a direct fix in the chat" --kind script \
   --target scripts/x.sh --change "Fixed by the orchestration chat at the operator's request." --evidence 09-direct)"
 expect_fail "land before approve" "$sh" land "$direct" --commit beef123
 "$sh" approve "$direct" --note "operator asked for it now" >/dev/null
-"$sh" land "$direct" --commit beef123 --note "fixed directly, no card" | grep -q "landed$" || fail "approved should land directly"
+seen="$("$sh" land "$direct" --commit beef123 --note "fixed directly, no card")" && grep -q "landed$" <<<"$seen" || fail "approved should land directly"
 
 # 8. show prints every event for one id, oldest first.
 events="$("$sh" show "$id" | jq -r .event | paste -sd, -)"
@@ -116,34 +116,36 @@ printf 'not json' > "$lab/state/verifiers/23-broken.json"
 
 out="$("$sh" unlifted)"
 [[ "$(printf '%s\n' "$out" | grep -c .)" == 2 ]] || fail "unlifted should list two lines once each, got: $out"
-printf '%s\n' "$out" | grep -q "^lab	20-thing	state/verifiers/20-thing.json	HARNESS: templates/x.md misled" \
+grep -q "^lab	20-thing	state/verifiers/20-thing.json	HARNESS: templates/x.md misled" <<<"$out" \
   || fail "unlifted should list the string-form HARNESS line"
-printf '%s\n' "$out" | grep -q "^lab	22-listed	state/verifiers/22-listed.json	HARNESS: the fixture" \
+grep -q "^lab	22-listed	state/verifiers/22-listed.json	HARNESS: the fixture" <<<"$out" \
   || fail "unlifted should list the array-form HARNESS line"
 
 "$sh" add --title "Template x misleads workers" --kind template --target templates/x.md \
   --change "Lifted from the stage 20 verifier artefact in the smoke repo." \
   --evidence "state/verifiers/20-thing.json#additional_findings" --repo other >/dev/null
-"$sh" unlifted | grep -q "20-thing" || fail "a citation under another repo should not clear the line"
+seen="$("$sh" unlifted)" && grep -q "20-thing" <<<"$seen" || fail "a citation under another repo should not clear the line"
 "$sh" add --title "Template x misleads workers" --kind template --target templates/x.md \
   --change "Lifted from the stage 20 verifier artefact in the smoke repo." \
   --evidence "state/verifiers/20-thing.json#additional_findings" --repo lab --stage 20-thing >/dev/null
-"$sh" unlifted | grep -q "20-thing" && fail "a proposal citing the artefact should clear the line"
+seen="$("$sh" unlifted)"
+grep -q "20-thing" <<<"$seen" && fail "a proposal citing the artefact should clear the line"
 
 expect_fail "dismiss without a note" "$sh" dismiss --repo lab --evidence state/verifiers/22-listed.json
 expect_fail "dismiss without a repo" "$sh" dismiss --evidence state/verifiers/22-listed.json --note "project scope"
 dismissed="$("$sh" dismiss --repo lab --stage 22-listed --evidence state/verifiers/22-listed.json \
   --note "project fixture, not the harness" | cut -d' ' -f1)"
 [[ -z "$("$sh" unlifted)" ]] || fail "a dismissal should clear the last line"
-"$sh" list --status dismissed | grep -q "^$dismissed	dismissed	-	22-listed	project fixture" \
+seen="$("$sh" list --status dismissed)" && grep -q "^$dismissed	dismissed	-	22-listed	project fixture" <<<"$seen" \
   || fail "list --status dismissed should show the dismissal with its note"
-"$sh" list | grep -q "$dismissed" && fail "a dismissal should not be open"
+seen="$("$sh" list)"
+grep -q "$dismissed" <<<"$seen" && fail "a dismissal should not be open"
 expect_fail "approve after dismissed" "$sh" approve "$dismissed" --note "changed my mind"
-"$sh" lint | grep -q '^PASS' || fail "ledger with a dismissal should lint"
+seen="$("$sh" lint)" && grep -q '^PASS' <<<"$seen" || fail "ledger with a dismissal should lint"
 
 jq -nc '{stage_id:"20-thing", ran_at:"2099-01-01T00:00:00Z",
   additional_findings:"HARNESS: a new finding after re-verification."}' > "$lab/state/verifiers/20-thing.json"
-"$sh" unlifted | grep -q "a new finding after re-verification" \
+seen="$("$sh" unlifted)" && grep -q "a new finding after re-verification" <<<"$seen" \
   || fail "a re-verification after the citation should list the line again"
 
 printf 'PASS: proposals-smoke\n'
