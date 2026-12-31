@@ -595,6 +595,49 @@ def worker_commit_section(sections):
     return None
 
 
+amendment_subject = re.compile(
+    r"\bamended\s+(?:frozen\s+)?(?:(?:contracts?|tests?|smokes?|cases?|assertions?|oracles?|\d+[a-z]*)\b|\x00)"
+    r"|\bunit\s+(?:suite|test\s+suite|tests)\b",
+    re.IGNORECASE,
+)
+amendment_admission = re.compile(
+    r"\b(?:not|never)\s+(?:yet\s+)?(?:been\s+)?run\b"
+    r"(?:\s*$|\s+(?:yet|because|for|before|together)\b"
+    r"|\s+(?:on|against)\s+(?:(?:a|the)\s+)?(?:merged\s+)?stand-ins?\b)",
+    re.IGNORECASE,
+)
+amendment_clause_break = re.compile(
+    r"[;:]|,(?!\s*(?:\d|\x00))|\b(?:but|while|though|although|whereas)\b"
+    r"|\band\s+(?=(?:the|its|no|every|all|other)\b)|$",
+    re.IGNORECASE,
+)
+
+
+def unrun_amendments(sections):
+    prefixes = ("contract test", "review evidence", "amended frozen contracts")
+    for heading, bodies in sections.items():
+        if not heading.lower().startswith(prefixes):
+            continue
+        for body in bodies:
+            for paragraph in instruction_paragraphs(body):
+                text = paragraph
+                # Keep offsets so a finding can quote the original clause.
+                for start, end, _, _ in reversed(inline_code_spans(text, skip_unmatched=True)):
+                    text = text[:start] + "\x00" * (end - start) + text[end:]
+                text = re.sub(r'"(?:\\.|[^"\\])*"|“[^”]*”', lambda match: "\x01" * len(match[0]), text)
+                text = text.replace("**", "  ").replace("__", "  ")
+                sentence_start = 0
+                for sentence in re.split(r"[.!?](?=\s|$)", text):
+                    if not re.search(r"\bcoverage\s+exception\b", sentence, re.IGNORECASE):
+                        clause_start = 0
+                        for boundary in amendment_clause_break.finditer(sentence):
+                            clause = sentence[clause_start:boundary.start()]
+                            if amendment_subject.search(clause) and amendment_admission.search(clause):
+                                yield paragraph[sentence_start + clause_start:sentence_start + boundary.start()].strip()
+                            clause_start = boundary.end()
+                    sentence_start += len(sentence) + 1
+
+
 def index_step(deliverables):
     content = list(section_content(deliverables))
     prose = "\n".join(line for fenced, line in content if not fenced)
@@ -1382,6 +1425,8 @@ def lint_card(argument):
     commit_section = worker_commit_section(sections)
     if commit_section:
         findings.append(("worker-commit", f"In {commit_section}, leave the changes uncommitted because the tick commits on PASS."))
+    for clause in unrun_amendments(sections):
+        findings.append(("unrun-amendment", f"'{clause}': run the test on the merged stand-ins or name the operator's coverage exception in the same sentence."))
     deliverables = section_with_prefix(sections, "Deliverables") or []
     command = index_step(deliverables)
     if command is not None:

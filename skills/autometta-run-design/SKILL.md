@@ -70,6 +70,11 @@ chat short.
    in place of the old one and list the amendment, and treat any other red
    Check as a coupling to fix in the cards.
 
+   Admit no card until every contract it amends and the repo's unit suite,
+   where there is one, have run on the merged stand-ins. Compiling a contract
+   or applying its patch does not count as a run. Record each command and
+   result on the card. Only an authorised coverage exception lifts this rule.
+
    Take timing figures in a quiet, serial pass after the drafts and cold
    reads have finished.
 

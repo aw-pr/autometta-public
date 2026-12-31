@@ -437,6 +437,13 @@ Run every command in `## Checks` as written against the stand-in, including
 any regression loop. Beyond `## Checks`, run every other test that reads,
 runs or exercises what the card changes against the stand-in.
 
+Admit a card only after every contract it amends and the repo's unit suite,
+where there is one, have run on the merged stand-ins, unless the operator
+has authorised a coverage exception. Compiling a contract or applying its
+patch does not count as a run. Record each command and result on the card,
+and name any authorised coverage exception in the same sentence as the
+gap to satisfy strict lint's `unrun-amendment` finding.
+
 For each frozen test the card amends, search the repo's tests and cards
 (`scripts/` and `stage-cards/` here) for its old digest. Run every test that
 pins that digest against the stand-in.
