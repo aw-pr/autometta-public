@@ -130,9 +130,9 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 
 - **Test file:** `scripts/smokes-hold-under-load-contract-smoke.sh`
 - **Assertions digest:** `sha256:af2de5b76d5c74217e7c4d9c77b6eeebe35beafe61c1a6cc363e09227f5399c4`
-- **Oracle proof:** pending
+- **Oracle proof:** Red on `a0b780d3`, exit 1, first at `piped: 43 lines still pipe into a quiet grep, first scripts/card-lint-smoke.sh`. `flooded`, `bites`, `status`, `declaration` and `owners` are red there too, and `kept` passes. A disposable stand-in that makes the 43 edits and both amendments passes every case. Fourteen altered stand-ins each fail the case meant for them: the old form once, the old form under length, the old negative form, a dropped negative in `scripts/proposals-smoke.sh` and in `scripts/card-lint-smoke.sh`, a failing command ignored in a positive, a negative and `scripts/fleet-watch-smoke.sh`, a loosened pattern, a missing declaration, a declaration on the third line, another line changed in card 157's block, changed history on card 279, and a misquoted approval
 - **Residual risk:** `piped` reads text, so a quiet grep reached through a variable or a function would escape it. `flooded` drives three of the nine smokes; the rest rest on `piped`. `owners` pins both new digests, so a later authorised amendment of either block turns it red. `kept` compares with `HEAD` and means something only before the landing, so the whole test leaves it out.
-- **Preparation receipt:** pending
+- **Preparation receipt:** On the stand-in, every Check exits 0, and so do 16 neighbours that read or copy these smokes, among them `scripts/case-arm-assertions-contract-smoke.sh`, `scripts/negated-assertions-contract-smoke.sh` and `scripts/reassessment-bare-tests-can-fail-contract-smoke.sh`. They are left out of Checks because they read the files as text and take up to five minutes each
 
 ## Out of scope
 
