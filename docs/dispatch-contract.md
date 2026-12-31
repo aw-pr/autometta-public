@@ -524,6 +524,13 @@ If Playwright reports that `config.webServer` failed to start, the exit code
 does not prove the expected red. A sandbox Check earns GAP if its host Check
 passed. All other such reds, including the frozen test, earn WARN.
 
+A `check-N-types` WARN reports Swift or TypeScript compiler errors about types
+that already exist in a host Check that failed as expected. The frozen test
+can earn the same advisory as `frozen-test-types`. Card-test reads the full
+output and reports up to three new errors per row, counting any others.
+If the card leaves the signature unchanged, review the test against the
+dispatch base and correct its use of the existing type.
+
 For a Codex verifier, card-test also replays commands named in the numbered
 acceptance criteria, after the Checks rows and before checking input symbols.
 It reads inline code spans, including wrapped spans and nested bullets, and

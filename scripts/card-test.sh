@@ -74,6 +74,7 @@ except OSError as exc:
 base = git(repo, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
 results = []
 outputs = {}
+seen_type_errors = set()
 
 
 def record(status, check, reason):
@@ -261,7 +262,7 @@ provision_worktree_dependencies "$source_dir" "$3"
 
 
 def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None, phase=None,
-        absence_marker=None):
+        absence_marker=None, inspect_failure=None):
     executable = argv[0]
     with replay_phase(phase or "launch", executable):
         log = tempfile.TemporaryFile()
@@ -320,6 +321,14 @@ def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=No
                 for marker in markers:
                     tail = tail.replace(marker, b"", 1)
             receipt_output = tail[-OUTPUT_TAIL_BYTES:].decode(errors="replace").strip()
+            if (inspect_failure is not None and rc > 0 and rc not in (126, 127)
+                    and not server_start_failure(receipt_output)):
+                try:
+                    log.seek(0)
+                    inspect_failure(log)
+                except OSError:
+                    # The extra scan is advisory; the replay result is already captured.
+                    pass
             return rc, output.decode(errors="replace").strip(), witness, receipt_output
 
 
@@ -452,9 +461,59 @@ def server_start_failure(output):
     return None
 
 
+COLOUR_CODE = re.compile(r"\x1b\[[0-9;:]*m")
+DIAGNOSTIC_PATH = r"(?:[A-Za-z]:)?[^\s:\x00][^:\x00]*"
+SWIFT_ERROR = re.compile(rf"{DIAGNOSTIC_PATH}\.swift:[0-9]+:[0-9]+: error: (.*)")
+SWIFT_TYPE_MISUSE = re.compile(
+    r"missing (?:argument for parameter|arguments for parameters) .+ in call"
+    r"|extra argument(?: .+)? in call"
+    r"|extra arguments at positions .+ in call"
+    r"|argument passed to call that takes no arguments"
+    r"|(?:missing|extraneous) argument labels? .+ in call"
+    r"|incorrect argument labels? in call \(have .+, expected .+\)"
+    r"|argument .+ must precede argument .+"
+    r"|cannot assign to property: .+ (?:is a 'let' constant|is a get-only property|setter is inaccessible)"
+    r"|cannot assign through subscript: subscript is get-only"
+)
+TYPESCRIPT_TYPE_MISUSE = re.compile(
+    rf"{DIAGNOSTIC_PATH}(?:\([0-9]+,[0-9]+\):|:[0-9]+:[0-9]+ -)"
+    r" error TS(?:2554|2555|2540|2542|2739|2740|2741): .+"
+)
+
+
+def type_errors(log, clone):
+    checkout_prefix = f"{clone}/"
+    for raw_line in log:
+        line = COLOUR_CODE.sub("", raw_line.decode(errors="replace").rstrip("\r\n"))
+        swift = SWIFT_ERROR.fullmatch(line)
+        if (swift and SWIFT_TYPE_MISUSE.fullmatch(swift[1])) or TYPESCRIPT_TYPE_MISUSE.fullmatch(line):
+            yield line.replace(checkout_prefix, "")
+
+
+def warn_type_errors(check, errors):
+    named = []
+    count = 0
+    for error in errors:
+        if error in seen_type_errors:
+            continue
+        seen_type_errors.add(error)
+        count += 1
+        if len(named) < 3:
+            named.append(error[:300])
+    if count:
+        reason = "compiler errors about types that already exist: " + "; ".join(named)
+        if count > len(named):
+            reason += f"; and {count - len(named)} more"
+        record("WARN", f"{check}-types", reason + ". Expected only if this card changes that signature")
+
+
 def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cause=None, host_pass=False,
            grants=(), record_result=record):
     criterion = colour is None
+    errors = []
+
+    def inspect_failure(log):
+        errors.extend(dict.fromkeys(type_errors(log, clone)))
 
     def report(status, reason, *, dependency_failure=False):
         if sandbox == "danger-full-access":
@@ -527,7 +586,8 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cau
                     raise SandboxUnavailable(str(exc))
             else:
                 rc, detail, witness, receipt_output = run(
-                    argv, clone, local_env, deadline=deadline, absence_marker=absence_marker)
+                    argv, clone, local_env, deadline=deadline, absence_marker=absence_marker,
+                    inspect_failure=inspect_failure if colour == "red" else None)
             if rc >= 0 and receipt_output:
                 outputs[check] = receipt_output
         runner = codex if sandbox else argv[0]
@@ -551,6 +611,7 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cau
                    f"server start-up failure, not the expected red: {failure}")
         elif matched:
             report("PASS", reason)
+            warn_type_errors(check, errors)
         elif sandbox and colour == "green" and host_pass and rc == 1 and matches_gap(gap_cause, command, witness):
             report("GAP", f"{reason} (declared seat gap: {gap_cause})")
         else:
