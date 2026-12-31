@@ -40,34 +40,7 @@ That takes work. Writing and checking the cards costs tokens before the first li
 
 ## How it works
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 36, "rankSpacing": 56, "padding": 14, "wrappingWidth": 320}}}%%
-flowchart LR
-  classDef store fill:#e9e9ec,stroke:#55585e,stroke-width:1.5px,color:#15171a
-  classDef op fill:#dbe4f2,stroke:#3b5b8a,stroke-width:1.5px,color:#13213a
-  classDef worker fill:#e4ecda,stroke:#5e7a3a,stroke-width:1.5px,color:#1e2b11
-  classDef verifier fill:#f4e7cf,stroke:#9a6b1f,stroke-width:1.5px,color:#3a2808
-  classDef pass fill:#d4ead8,stroke:#2f7a46,stroke-width:2px,color:#0f3b1d
-  classDef fail fill:#f2d9d7,stroke:#a3352e,stroke-width:2px,color:#4a1210
-
-  STATE[("git state store<br/>state.yaml · budget.json")]:::store
-  CARD["Stage card<br/>scope · acceptance · budget"]:::op
-
-  subgraph TICK["Tick · cron or launchd · read state, one transition, exit"]
-    direction LR
-    W["Worker · family A<br/>sandboxed run worktree"]:::worker
-    ENV["Completion<br/>envelope"]:::worker
-    V["Verifier · family B<br/>acceptance outside the sandbox"]:::verifier
-    W --> ENV --> V
-  end
-
-  LAND["PASS<br/>commit with role trailers<br/>land or await integration"]:::pass
-  KEEP["FAIL<br/>preserve the attempt<br/>fix loop, referee, then operator"]:::fail
-
-  STATE --> CARD --> W
-  V --> LAND
-  V --> KEEP
-```
+![How Autometta works. The operator agrees a stage card. A worker from one model family writes the change inside a sandbox and reports in an envelope. A verifier from the other family runs the agreed test outside the sandbox. A pass lands as a commit that names who wrote and who checked. A fail keeps the attempt: a fixer from the worker's family repairs an implementation defect for a fresh check, within the card's fix rounds and spend allowance, and a referee from the other family rules on a dispute. What the loop cannot settle goes to the operator. A scheduled tick reads state, makes one transition, writes state and exits.](docs/images/how-it-works.svg)
 
 The card is the brief for both roles. The worker returns a structured completion report (the envelope). The verifier checks the work against the card. The orchestrator owns the commit and integration. Git records who wrote, checked and integrated the change.
 
@@ -83,24 +56,7 @@ Budget, quota and liveness checks limit the run. The tick handles mechanical rec
 
 A failed run can expose a fault in Autometta itself. Since November 2026 those faults have gone into a proposals ledger. The old incident logs made it hard to see which ones anyone had acted on.
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 30, "rankSpacing": 44, "padding": 12, "wrappingWidth": 240}}}%%
-flowchart LR
-  classDef store fill:#e9e9ec,stroke:#55585e,stroke-width:1.5px,color:#15171a
-  classDef op fill:#dbe4f2,stroke:#3b5b8a,stroke-width:1.5px,color:#13213a
-  classDef worker fill:#e4ecda,stroke:#5e7a3a,stroke-width:1.5px,color:#1e2b11
-  classDef pass fill:#d4ead8,stroke:#2f7a46,stroke-width:2px,color:#0f3b1d
-
-  RUN[("Runs<br/>halts · failed attempts · workarounds")]:::store
-  PROP["Proposal<br/>one ledger line, with evidence"]:::op
-  REVIEW["Review<br/>the operator decides"]:::op
-  CARD["Stage card<br/>frozen test, red first"]:::op
-  PAIR["Worker and verifier<br/>opposite families"]:::worker
-  LAND["Landed<br/>proposal closed against the commit"]:::pass
-
-  RUN --> PROP --> REVIEW --> CARD --> PAIR --> LAND
-  LAND -.-> RUN
-```
+![How Autometta learns. Runs produce halts, failed attempts and workarounds. Each becomes a proposal, one ledger line with evidence. The operator reviews them. An approved fix becomes a stage card with a frozen test that fails first, goes to a worker and a verifier from opposite model families, and lands as a commit that closes the proposal. Later runs test the result.](docs/images/how-it-learns.svg)
 
 An orchestration chat records a halt, workaround or misleading check with one shell command and a link to the evidence. Verifiers can flag faults for the chat to record. Writing the entry costs no extra model turn and gives the harness no authority to change itself.
 

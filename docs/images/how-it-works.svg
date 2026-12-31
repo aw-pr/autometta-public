@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 730" width="1280" height="730" role="img" aria-label="How Autometta works: an agreed stage card goes to a sandboxed worker from one model family; a verifier from the other family runs the agreed test outside the sandbox; a pass lands as a commit, a fail goes to a bounded fix loop, a referee and then the operator; a scheduled tick advances all of it one transition at a time." font-family="'Helvetica Neue', Helvetica, Arial, sans-serif">
+<defs><marker id="head-63e99a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0.8 L9 5 L0 9.2 z" fill="#63e99a"/></marker><marker id="head-7f8ea3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0.8 L9 5 L0 9.2 z" fill="#7f8ea3"/></marker><marker id="head-b3b8ff" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0.8 L9 5 L0 9.2 z" fill="#b3b8ff"/></marker><marker id="head-f2c776" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0.8 L9 5 L0 9.2 z" fill="#f2c776"/></marker><marker id="head-ff8a80" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0.8 L9 5 L0 9.2 z" fill="#ff8a80"/></marker></defs>
+<rect x="1" y="1" width="1278" height="728" rx="18" fill="#0f1722" stroke="#24344b"/>
+<circle cx="46" cy="47" r="6" fill="#5cc8ea"/>
+<text x="60" y="52" font-size="15" font-weight="400" fill="#93a3b8" text-anchor="start">one model family writes</text>
+<circle cx="262" cy="47" r="6" fill="#f2c776"/>
+<text x="276" y="52" font-size="15" font-weight="400" fill="#93a3b8" text-anchor="start">the other family checks</text>
+<circle cx="474" cy="47" r="6" fill="#b3b8ff"/>
+<text x="488" y="52" font-size="15" font-weight="400" fill="#93a3b8" text-anchor="start">the operator decides</text>
+<rect x="40" y="100" width="200" height="116" rx="12" fill="#172335" stroke="#b3b8ff" stroke-width="2"/>
+<text x="140.0" y="144.0" font-size="22" font-weight="700" fill="#b3b8ff" text-anchor="middle">Stage card</text>
+<text x="140.0" y="169.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">scope · frozen test</text>
+<text x="140.0" y="191.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">budget</text>
+<rect x="300" y="100" width="200" height="116" rx="12" fill="#172335" stroke="#5cc8ea" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="400.0" y="144.0" font-size="22" font-weight="700" fill="#5cc8ea" text-anchor="middle">Worker</text>
+<text x="400.0" y="169.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">writes the change</text>
+<text x="400.0" y="191.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">inside a sandbox</text>
+<rect x="560" y="118" width="170" height="80" rx="12" fill="#172335" stroke="#7f8ea3" stroke-width="2"/>
+<text x="645.0" y="155.0" font-size="22" font-weight="700" fill="#e6edf6" text-anchor="middle">Envelope</text>
+<text x="645.0" y="180.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">the worker's report</text>
+<rect x="790" y="100" width="200" height="116" rx="12" fill="#172335" stroke="#f2c776" stroke-width="2"/>
+<text x="890.0" y="144.0" font-size="22" font-weight="700" fill="#f2c776" text-anchor="middle">Verifier</text>
+<text x="890.0" y="169.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">runs the agreed test</text>
+<text x="890.0" y="191.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">outside the sandbox</text>
+<polyline points="240,158 294,158" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<polyline points="500,158 554,158" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<polyline points="730,158 784,158" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<rect x="1060" y="84" width="180" height="68" rx="12" fill="#172335" stroke="#63e99a" stroke-width="2"/>
+<text x="1150.0" y="115.0" font-size="22" font-weight="700" fill="#63e99a" text-anchor="middle">PASS</text>
+<text x="1150.0" y="140.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">lands as a commit</text>
+<rect x="1060" y="176" width="180" height="68" rx="12" fill="#172335" stroke="#ff8a80" stroke-width="2"/>
+<text x="1150.0" y="207.0" font-size="22" font-weight="700" fill="#ff8a80" text-anchor="middle">FAIL</text>
+<text x="1150.0" y="232.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">the attempt is kept</text>
+<polyline points="990,140 1022,140 1022,118 1054,118" fill="none" stroke="#63e99a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-63e99a)"/>
+<polyline points="990,176 1022,176 1022,210 1054,210" fill="none" stroke="#ff8a80" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-ff8a80)"/>
+<text x="1240" y="66" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="end">the commit names who wrote and who checked</text>
+<rect x="790" y="350" width="200" height="92" rx="12" fill="#172335" stroke="#5cc8ea" stroke-width="2"/>
+<text x="890.0" y="393.0" font-size="22" font-weight="700" fill="#5cc8ea" text-anchor="middle">Fixer</text>
+<text x="890.0" y="418.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">the worker's family repairs</text>
+<rect x="1060" y="350" width="180" height="92" rx="12" fill="#172335" stroke="#f2c776" stroke-width="2"/>
+<text x="1150.0" y="393.0" font-size="22" font-weight="700" fill="#f2c776" text-anchor="middle">Referee</text>
+<text x="1150.0" y="418.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">the other family rules</text>
+<rect x="40" y="350" width="200" height="92" rx="12" fill="#172335" stroke="#b3b8ff" stroke-width="2"/>
+<text x="140.0" y="393.0" font-size="22" font-weight="700" fill="#b3b8ff" text-anchor="middle">Operator</text>
+<text x="140.0" y="418.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">decides what is left</text>
+<polyline points="1150,244 1150,344" fill="none" stroke="#ff8a80" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-ff8a80)"/>
+<polyline points="1150,296 940,296 940,344" fill="none" stroke="#ff8a80" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-ff8a80)"/>
+<text x="1044" y="286" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="middle">implementation defect</text>
+<text x="1162" y="326" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="start">dispute</text>
+<polyline points="840,350 840,222" fill="none" stroke="#f2c776" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-f2c776)"/>
+<text x="828" y="290" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="end">a fresh check</text>
+<text x="890" y="468" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="middle">bounded by the card's fix rounds and spend allowance</text>
+<polyline points="1150,442 1150,506 140,506 140,448" fill="none" stroke="#b3b8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-b3b8ff)"/>
+<text x="600" y="496" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="middle">what the loop cannot settle</text>
+<polyline points="140,350 140,222" fill="none" stroke="#b3b8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-b3b8ff)"/>
+<text x="154" y="290" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="start">agrees the card</text>
+<text x="510" y="326" font-size="16.5" font-weight="500" fill="#e6edf6" text-anchor="middle">The card is the brief for both roles.</text>
+<text x="510" y="352" font-size="16.5" font-weight="400" fill="#93a3b8" text-anchor="middle">The orchestrator owns the commit.</text>
+<rect x="40" y="556" width="1200" height="138" rx="14" fill="#131d2c" stroke="#24344b"/>
+<text x="66" y="598" font-size="22" font-weight="700" fill="#e6edf6" text-anchor="start">The tick</text>
+<text x="66" y="626" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="start">a short script, run by launchd or cron</text>
+<text x="66" y="650" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="start">advances the work above, one step at a time</text>
+<text x="66" y="674" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="start">Git and plain files hold the state</text>
+<rect x="446" y="590" width="156" height="42" rx="21.0" fill="#172335" stroke="#7f8ea3" stroke-width="1.5"/>
+<text x="524.0" y="616.5" font-size="16" font-weight="500" fill="#e6edf6" text-anchor="middle">read state</text>
+<rect x="642" y="590" width="156" height="42" rx="21.0" fill="#172335" stroke="#7f8ea3" stroke-width="1.5"/>
+<text x="720.0" y="616.5" font-size="16" font-weight="500" fill="#e6edf6" text-anchor="middle">one transition</text>
+<polyline points="604,611 636,611" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<rect x="838" y="590" width="156" height="42" rx="21.0" fill="#172335" stroke="#7f8ea3" stroke-width="1.5"/>
+<text x="916.0" y="616.5" font-size="16" font-weight="500" fill="#e6edf6" text-anchor="middle">write state</text>
+<polyline points="800,611 832,611" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<rect x="1034" y="590" width="156" height="42" rx="21.0" fill="#172335" stroke="#7f8ea3" stroke-width="1.5"/>
+<text x="1112.0" y="616.5" font-size="16" font-weight="500" fill="#e6edf6" text-anchor="middle">exit</text>
+<polyline points="996,611 1028,611" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<polyline points="1112,636 1112,664 524,664 524,638" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6" marker-end="url(#head-7f8ea3)"/>
+<text x="818.0" y="656" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="middle">the next tick</text>
+</svg>
