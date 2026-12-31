@@ -341,6 +341,9 @@ and explicitly supply each transcript for the full scope. Run
 active card also ends it.
 A failed insertion or insertion of a different card leaves measurement active.
 
+`add-stage` records `queued_at` on the stage in `state/state.yaml`, in
+UTC to the second. Stages queued by earlier versions do not have it.
+
 ### Session receipts
 
 `autometta prep-usage` reads explicit Claude and Codex JSONL transcript files

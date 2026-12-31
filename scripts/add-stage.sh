@@ -514,6 +514,7 @@ main() {
 
   STAGE_ID="$stage_id" WORKER="$worker_identity" VERIFIER="$verifier_identity" \
     QUEUED_CARD_SHA256="$queued_card_sha256" QUEUED_ASSERTIONS_DIGEST="$queued_assertions_digest" \
+    QUEUED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     RUN_ID="$run_id" GATE_JSON="$gate_json" PATH_CLAIMS_STATE_JSON="$path_claims_state_json" DEPENDS_ON_JSON="$depends_on_json" DISPATCH_LINE="$dispatch_line" LANDING_ACTION="$landing_action" yq -i \
     '.stages += [({
       "id": strenv(STAGE_ID),
@@ -523,6 +524,7 @@ main() {
       "verifier": strenv(VERIFIER),
       "queued_card_sha256": strenv(QUEUED_CARD_SHA256),
       "queued_assertions_digest": (if strenv(QUEUED_ASSERTIONS_DIGEST) == "null" then null else strenv(QUEUED_ASSERTIONS_DIGEST) end),
+      "queued_at": strenv(QUEUED_AT),
       "started_at": null,
       "worker_pid": null,
       "verifier_pid": null,
