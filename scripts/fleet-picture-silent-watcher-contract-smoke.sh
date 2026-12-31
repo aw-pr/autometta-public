@@ -75,6 +75,11 @@ def queued(ago):
     return dict(type="queue-operation", operation="enqueue", timestamp=stamp(ago), content="<task-notification>")
 
 
+def exactly(ago, row):
+    """The same row stamped a whole number of seconds ago, to the millisecond."""
+    return dict(row, timestamp=stamp(ago, 0))
+
+
 def side(row):
     return dict(row, isSidechain=True)
 
@@ -143,6 +148,12 @@ def held(picture, scope):
     return found(picture, scope, "chat-held-at-prompt")
 
 
+def carries(owner, tool, ago, whose):
+    call = owner.get("held_call") or {}
+    require(call.get("tool") == tool and call.get("seconds") in range(ago - 5, ago + 6),
+            f"{whose} entry does not carry the held call and its age: {owner.get('held_call')}")
+
+
 def held_text(tool, ago):
     return f"{tool} since {second(ago)}, probably a permission prompt"
 
@@ -160,6 +171,11 @@ def last_turn(work):
     # A check-in that has only just arrived is a turn.
     fleet.owner("fleet", says(3 * 60 * MINUTE), prompt(MINUTE))
     require(not silent(fleet.picture()), "a prompt that arrived a minute ago was not counted as a turn")
+    # The newest turn is the newest by its time, wherever it stands in the file.
+    fleet.owner("fleet", says(MINUTE, "msg-new"), says(8 * 60 * MINUTE, "msg-old"))
+    picture = fleet.picture()
+    require(picture["fleet_owner"]["last_turn_seconds"] in range(55, 66) and not silent(picture),
+            f"the last row in the file was taken for the newest turn: {picture['fleet_owner']['last_turn_seconds']}")
 
 
 def silence(work):
@@ -167,6 +183,10 @@ def silence(work):
     fleet.repo("alpha")
     fleet.owner("fleet", says(59 * MINUTE))
     require(not silent(fleet.picture()), "59 minutes, inside two check-in intervals, was called silent")
+    fleet.owner("fleet", exactly(60 * MINUTE, says(0)))
+    require(not silent(fleet.picture()), "a last turn exactly 60 minutes ago was called silent")
+    fleet.owner("fleet", exactly(60 * MINUTE + 1, says(0)))
+    require(len(silent(fleet.picture())) == 1, "a last turn 60 minutes and a second ago was not called silent")
     fleet.owner("fleet", says(61 * MINUTE))
     picture = fleet.picture()
     require(silent(picture) == [(f"last turn {second(61 * MINUTE)}", True)],
@@ -200,6 +220,9 @@ def unknown(work):
     expect_unknown("a transcript with no dated turn")
     (fleet.projects / "chat-fleet.jsonl").write_bytes(b'{"type":"assistant"\n[1]\n"text"\n\xff\xfe\n')
     expect_unknown("a transcript that does not parse")
+    # Only the last mebibyte is read, as for an open question.
+    fleet.owner("fleet", old, *[dict(type="progress", pad="x" * 1000)] * 1100)
+    expect_unknown("a transcript whose last mebibyte holds no turn")
     fleet.owner("fleet", old, lease=-60)
     picture = fleet.picture()
     require(not silent(picture) and found(picture, "fleet", "fleet-owner-missing"),
@@ -213,6 +236,9 @@ def held_prompt(work):
         incident=[prompt(age + 60), call(age, "t1", command="git log"), attachment(age)],
         browser=[call(age, "t1", name="mcp__browser__navigate")],
         over=[call(16 * MINUTE, "t1")],
+        exact=[exactly(15 * MINUTE, call(0, "t1"))],
+        oldest=[call(20 * MINUTE, "t1", name="Edit", message="m"), call(30 * MINUTE, "t2", name="Write", message="m"),
+                call(25 * MINUTE, "t3", name="Bash", message="m")],
         second=[call(age, "t0", message="m"), call(age - 2, "t1", name="Edit", message="m"), started(age, "t0"), result(age - 5, "t0")],
         noise=[dict(type="progress"), call(age, "t1"), side(says(60, "msg-side")), queued(30)],
     )
@@ -220,13 +246,13 @@ def held_prompt(work):
         fleet.repo(name)
         fleet.owner(name, *rows)
     picture = fleet.picture()
-    want = dict(incident=("Bash", age), browser=("mcp__browser__navigate", age), over=("Bash", 16 * MINUTE),
+    want = dict(incident=("Bash", age), browser=("mcp__browser__navigate", age), over=("Bash", 16 * MINUTE), exact=("Bash", 15 * MINUTE),
+                oldest=("Write", 30 * MINUTE),
                 second=("Edit", age - 2), noise=("Bash", age))
     for name, (tool, ago) in want.items():
         require(held(picture, name) == [(held_text(tool, ago), True)], f"{name}: expected one held chat, got {held(picture, name)}")
     row = next(row for row in picture["repos"] if row["name"] == "incident")
-    require(row["owner"].get("held_call", {}).get("tool") == "Bash" and row["owner"]["held_call"].get("seconds") in range(age - 5, age + 6),
-            f"the row does not carry the held call and its age: {row['owner'].get('held_call')}")
+    carries(row["owner"], "Bash", age, "the repo's owner")
     require(fleet.picture(later=600)["digest"] == picture["digest"], "the digest moved though the same prompts were still open")
 
 
@@ -240,6 +266,7 @@ def not_held(work):
         answered=[call(age, "t1"), result(age - 60, "t1")],
         moved=[call(age, "t1"), says(age - 60, "msg-later")],
         fresh=[call(14 * MINUTE, "t1")],
+        just_under=[exactly(15 * MINUTE - 1, call(0, "t1"))],
         asked=[call(age, "t1", name="AskUserQuestion", **question)],
         subagent=[says(age), side(call(age, "t1"))],
     )
@@ -265,13 +292,17 @@ def held_watcher(work):
     picture = fleet.picture()
     require(held(picture, "fleet") == [(held_text("Bash", 20 * MINUTE), True)], f"a held fleet chat: {held(picture, 'fleet')}")
     require(not silent(picture), "a fleet chat held for 20 minutes was already called silent")
+    carries(picture["fleet_owner"], "Bash", 20 * MINUTE, "the fleet owner")
     fleet.owner("fleet", call(20 * MINUTE, "t1"), started(20 * MINUTE, "t1"))
     require(not held(fleet.picture(), "fleet"), "a fleet chat with a running command was called held")
     fleet.owner("fleet", call(20 * MINUTE, "t1", name="AskUserQuestion", questions=[dict(question="Which route?", options=[])]))
     require(not held(fleet.picture(), "fleet"), "a fleet chat at an open question was called held at a permission prompt")
     fleet.repo("runs", stages=[dict(id="01-a", status="pending", run_id="run-1")])
     fleet.owner("runs#run-1", call(8 * 60 * MINUTE, "t1"))
-    require(len(held(fleet.picture(), "runs")) == 1, "a chat registered for one run was not looked at")
+    picture = fleet.picture()
+    require(len(held(picture, "runs")) == 1, "a chat registered for one run was not looked at")
+    row = next(row for row in picture["repos"] if row["name"] == "runs")
+    carries(row["run_owners"]["run-1"], "Bash", 8 * 60 * MINUTE, "the run's owner")
 
 
 def sourced(fleet, script, *argv):
@@ -303,13 +334,20 @@ def pauses(work):
     schedule(both)
     sourced(fleet, refuse, both, log)
     sourced(fleet, 'budget_pause_until "$1" "$2" "a kind added later"', fleet.repo("later_kind"), NOW + 7200)
+    ledger = [dict(started_at=NOW - 60, until=NOW + 7200, reason=reason) for reason in
+              ("usage limit reached", "quota reserve: codex Weekly; resets at later", "scheduled start: nine")]
+    fleet.repo("not_in_ledger", paused_until=NOW + 7200, paused_reason="a kind added later", pause_windows=ledger)
+    fleet.repo("reserve_in_ledger", paused_until=NOW + 7200, paused_reason=ledger[1]["reason"], pause_windows=ledger)
+    fleet.repo("timed_in_ledger", paused_until=NOW + 7200, paused_reason=ledger[2]["reason"], pause_windows=ledger)
+    fleet.repo("not_text", paused_until=NOW + 7200, paused_reason=5)
     fleet.repo("no_reason", paused_until=NOW + 7200)
     fleet.repo("blank", paused_until=NOW + 7200, paused_reason=" ")
     fleet.repo("elapsed", paused_until=NOW - 60, paused_reason="scheduled start")
     picture = fleet.picture()
     want = dict(timed="scheduled start", timed_because="scheduled start", reserve="quota reserve", refused="provider limit",
                 refused_while_timed="provider limit", later_kind="unrecognised reason", no_reason="reason not recorded",
-                blank="reason not recorded")
+                blank="reason not recorded", not_text="reason not recorded", not_in_ledger="unrecognised reason",
+                reserve_in_ledger="quota reserve", timed_in_ledger="scheduled start")
     for name, label in want.items():
         require(found(picture, name, "paused") == [(label, False)], f"{name}: {found(picture, name, 'paused')}, not {label} outside the digest")
     require(not found(picture, "elapsed", "paused"), "a pause that has ended is still shown")

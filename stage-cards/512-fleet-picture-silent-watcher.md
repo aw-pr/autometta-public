@@ -22,7 +22,7 @@
 - **Scope:** scripts/lib/fleet_watch.py, docs/observability.md, scripts/fleet-picture-silent-watcher-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 at medium effort for one read-only script with every rule settled in tables. Opus 5.6 judges it from the other family. No Check needs the process table, a socket or the network.
 - **Open decisions:** none
-- **Cold read:** pending
+- **Cold read:** GPT-6.1 Sol, 31 December 2026, read-only at 1becc171, no blockers; five gaps frozen
 
 ## Surfacing concern
 
@@ -54,7 +54,7 @@ Do not read anything else unless you need to; keep your context lean.
 2. `docs/observability.md`, the same passage: say what the last-turn age is and when it is unknown, and when each new signal is raised (60 minutes, 15 minutes), and that the second is probably a permission prompt.
 3. `scripts/fleet-picture-silent-watcher-contract-smoke.sh`: authored and frozen with this card. It must pass; leave the file unchanged.
 
-**The fleet owner's last turn.** A turn is a `user` or `assistant` row that carries a message, in the owner's own Claude transcript and not a subagent's (`isSidechain`). Its age comes from the newest dated one. The check-in interval is 30 minutes, from `skills/watch-the-watchers/SKILL.md`.
+**The fleet owner's last turn.** A turn is a `user` or `assistant` row that carries a message, in the owner's own Claude transcript and not a subagent's (`isSidechain`). Its age comes from the newest dated one, wherever it stands in the file. `transcript_tail` reads the transcript's last 1 MiB, and finding no turn there reads as unknown. The check-in interval is 30 minutes, from `skills/watch-the-watchers/SKILL.md`.
 
 | Fleet owner | `fleet_owner.last_turn_seconds` | Header, after the lease | `fleet-owner-silent` |
 | --- | --- | --- | --- |
@@ -125,11 +125,11 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/fleet-picture-silent-watcher-contract-smoke.sh`
-- **Assertions digest:** `sha256:7a062ea082e43825ffb3af2a62d5313de4f1aa320c62a23256d7076a117a0446`
-- **Oracle proof:** At `a0b780d3` Check 1 exits 1. First failure, `last_turn: fleet_owner.last_turn_seconds is None, not about 1200`. Seven cases are red there, each at its own missing piece. `not_held` and `reads_only` pass as controls. All nine pass on a disposable stand-in of about a hundred lines. Thirty single changes to it each turned a case red: both waits moved each way, each kind of row counted wrongly as a turn, an unknown read as silent, a running call or a queued neighbour called held, each subject carrying an age, each signal on the wrong side of the digest, and each pause label. The pauses in the test are written by `scripts/hold.sh`, `scripts/budget.sh` and the tick's own refusal handler. Author scratch, not committed.
+- **Assertions digest:** `sha256:f98959b4f215796e5609c0bd6e8cb5164f2bdd65ec8b4eb6b970f400f1c5f737`
+- **Oracle proof:** At `a0b780d3` Check 1 exits 1. First failure, `last_turn: fleet_owner.last_turn_seconds is None, not about 1200`. Seven cases are red there, each at its own missing piece. `not_held` and `reads_only` pass as controls. All nine pass on a disposable stand-in of about a hundred lines. Forty single changes to it each turned a case red: both waits moved each way, each kind of row counted wrongly as a turn, an unknown read as silent, a running call or a queued neighbour called held, each subject carrying an age, each signal on the wrong side of the digest, each threshold at its exact second, the oldest call and the newest turn chosen by place instead of time, the held call left off each kind of owner, and each pause label and their order. The pauses in the test are written by `scripts/hold.sh`, `scripts/budget.sh` and the tick's own refusal handler. Author scratch, not committed.
 - **Residual risk:** A watcher that is resting on purpose until its session window resets also reads as silent after an hour. A chat running a Claude Code older than the `call-started` row could be named while one long call runs. A held Codex chat is not seen. The tick still raises `fleet-unwatched` only for a missing owner, so a silent one is seen by whoever reads the picture.
 - **Neighbours left out:** `scripts/reassessment-smoke.sh`, `scripts/fixer-role-contract-smoke.sh`, `scripts/fleet-spinup-trust-and-run-chats-contract-smoke.sh`, `scripts/fleet-run-stop-time-and-keep-awake-contract-smoke.sh` and `scripts/operator-accept-and-role-routes-contract-smoke.sh` also name the picture. They exit 0 on the stand-in and stay out to keep a run of the Checks short. The others strict lint names share only a landed card with one of these files.
-- **Preparation receipt:** Harness card. Base red, stand-in and altered stand-ins recorded. The 75 smokes that name the picture or `docs/observability.md`, or that strict lint lists, ran on the uncommitted stand-in: all 75 exit 0. The host was heavily loaded: `fix-collect`, `fleet-fire-parallel`, `tui` and `verifier-tick-wake` failed on the first pass and `fix-loop` was stopped, and each passed on a second run. `card-test` passes every row on the host and in the Codex sandbox at `f14ac261`. Usage recorded by the parent.
+- **Preparation receipt:** Harness card. Base red, stand-in and altered stand-ins recorded. The 75 smokes that name the picture or `docs/observability.md`, or that strict lint lists, ran on the uncommitted stand-in: all 75 exit 0. The host was heavily loaded: `fix-collect`, `fleet-fire-parallel`, `tui` and `verifier-tick-wake` failed on the first pass and `fix-loop` was stopped, and each passed on a second run. The rehearsal came before the cold read; only this card, its test and no stand-in code changed after it. `card-test` passes every row on the host and in the Codex sandbox on the final text. Usage recorded by the parent.
 
 ## Out of scope
 
