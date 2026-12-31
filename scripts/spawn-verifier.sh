@@ -643,6 +643,22 @@ print_verifier_host_access() {
   fi
 }
 
+print_verifier_gui_access() {
+  local card_path="$1" repo_root="$2" family decision transport_result
+  family="$(verifier_family "$(extract_verifier_identity "$card_path")")"
+  [[ "$family" == codex ]] || return 0
+  decision="$(resolve_codex_sandbox_decision "$repo_root" "$(extract_requires_gui "$card_path")")"
+  [[ "$decision" == 'danger-full-access gui' ]] || return 0
+  if ! is_panel_mode "$card_path"; then
+    transport_result="$(probe_verifier_transport "$family" "$repo_root")"
+    case "${transport_result%% *}" in
+      cli|agent-sdk) ;;
+      *) return 0 ;;
+    esac
+  fi
+  printf 'danger-full-access\n'
+}
+
 # Populate the caller's auth and transport variables for a single verifier.
 prepare_verifier_route() {
   local family="$1" repo_root="$2"
@@ -997,11 +1013,18 @@ main() {
     exit 0
   fi
 
+  if [[ "${1:-}" == "--print-gui-access" ]]; then
+    [[ $# -eq 3 ]] || exit 2
+    print_verifier_gui_access "$2" "$3"
+    exit 0
+  fi
+
   if [[ $# -lt 2 || $# -gt 3 ]]; then
     log_msg "usage: $0 <stage-card-path> <repo-root> [work-dir]"
     log_msg "       $0 --classify <stage-card-path> <repo-root> <work-dir> <verdict-path> <criteria-json>"
     log_msg "       $0 --print-transport <claude|codex> [repo-root]"
     log_msg "       $0 --print-host-access <stage-card-path> <repo-root>"
+    log_msg "       $0 --print-gui-access <stage-card-path> <repo-root>"
     log_msg "       $0 --render-established-facts <work-dir> <stage-card-path> <stage-id>"
     log_msg "       $0 --check-template=<template-path>"
     exit 1

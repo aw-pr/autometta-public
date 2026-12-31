@@ -497,8 +497,8 @@ each affected Check. An explicit copy failure or invalid declaration earns a
 FAIL. A frozen test with no replay runner earns a WARN, and its red proof rests
 on the card's red Checks. Checks run as trusted host shell commands. When either
 seat is Codex, the command also runs under the workspace sandbox. When the
-worker is Claude and the host access line takes effect for the single Codex
-CLI verifier, that additional run uses `:danger-full-access` instead. Checks
+worker is Claude, that additional run uses `:danger-full-access` if dispatch
+grants its Codex verifier `Requires GUI` or the host access line takes effect. Checks
 for a Codex worker use `:danger-full-access` when dispatch grants `Requires GUI`
 and `:workspace` otherwise. An unavailable sandbox earns a WARN.
 Each check has a 600-second timeout, adjustable with `--timeout SECS`.

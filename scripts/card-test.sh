@@ -574,10 +574,14 @@ def seat_families(plan):
     return families.stdout.splitlines()
 
 
-def verifier_replay_profile(plan, verifier_family):
-    if not plan["host_access"] or verifier_family != "codex":
+def verifier_replay_profile(plan, verifier_family, *, include_gui=False):
+    if verifier_family != "codex":
         return "workspace"
-    return replay_profile("spawn-verifier.sh", "--print-host-access")
+    if include_gui and replay_profile("spawn-verifier.sh", "--print-gui-access") == "danger-full-access":
+        return "danger-full-access"
+    if plan["host_access"]:
+        return replay_profile("spawn-verifier.sh", "--print-host-access")
+    return "workspace"
 
 
 def replay_profile(script, option):
@@ -757,15 +761,16 @@ def check_card():
     commands = plan["criterion_commands"]
     if checks or commands:
         worker_family, verifier_family = seat_families(plan)
-        verifier_profile = verifier_replay_profile(plan, verifier_family)
         try:
             if checks and "codex" in (worker_family, verifier_family):
                 host_passes = {row["check"] for row in results if row["status"] == "PASS"}
-                check_profile = verifier_profile if worker_family == "claude" else "workspace"
                 if worker_family == "codex":
                     check_profile = replay_profile("spawn-worker.sh", "--print-gui-access")
+                else:
+                    check_profile = verifier_replay_profile(plan, verifier_family, include_gui=True)
                 run_checks(checks, sandbox=check_profile, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
             if commands and verifier_family == "codex":
+                verifier_profile = verifier_replay_profile(plan, verifier_family)
                 run_criterion_commands(commands, plan["requires_fields"], verifier_profile)
         except SandboxUnavailable as exc:
             record("WARN", "sandbox", str(exc))

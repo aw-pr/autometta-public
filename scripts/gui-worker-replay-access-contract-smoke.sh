@@ -133,9 +133,9 @@ def case_not_gui():
 
 
 def case_claude_worker():
-    """A Claude worker has no Codex sandbox to lift, so the Codex verifier's rows stay as they are."""
+    """A Claude worker has no Codex sandbox to lift, so its Checks run with the Codex verifier's access."""
     narrow("no line", replay(worker=OPUS, verifier=SOL_VERIFIER))
-    narrow("with the line", replay(GUI.format("true"), worker=OPUS, verifier=SOL_VERIFIER))
+    full("with the line", replay(GUI.format("true"), worker=OPUS, verifier=SOL_VERIFIER))
 
 
 def case_same_rule():
