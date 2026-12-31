@@ -4882,9 +4882,52 @@ recovery_attempt_available() {
   (( attempt < limit ))
 }
 
+keep_dead_worker_log() {
+  python3 -B - "$script_dir/lib" "$1" "$2" <<'PY'
+import filecmp
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, sys.argv[1])
+import attempt_ledger
+
+repo, stage = Path(sys.argv[2]), sys.argv[3]
+source = repo / "state" / "logs" / f"{stage}-worker.log"
+try:
+    stream = source.open("rb")
+except FileNotFoundError:
+    sys.exit(0)
+
+with stream:
+    try:
+        starts = sum(row.get("event") == "worker_started" for row in attempt_ledger.read(repo, stage))
+    except OSError:
+        starts = 0
+    directory = attempt_ledger.ledger_path(repo, stage).parent / f"attempt-{starts or 1}"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / "worker.log"
+    number = 1
+    while target.exists() or target.is_symlink():
+        if not target.is_symlink() and target.is_file() and filecmp.cmp(source, target, shallow=False):
+            break
+        number += 1
+        target = directory / f"worker-{number}.log"
+    else:
+        # Publish only a complete, independent copy without replacing a racing writer.
+        with tempfile.NamedTemporaryFile(dir=directory) as copy:
+            shutil.copyfileobj(stream, copy)
+            copy.flush()
+            os.link(copy.name, target)
+    print(target.relative_to(repo))
+PY
+}
+
 auto_retry_dead_workers() {
   local repo_root="$1" state_yaml="$2"
-  local stage stage_id worker_pid marker reason wip_commit recovery_card
+  local stage stage_id worker_pid marker reason wip_commit recovery_card kept_log
   if [[ -f "$repo_root/state/budget.json" ]] \
       && ! jq -e '.halted != true' "$repo_root/state/budget.json" >/dev/null 2>&1; then
     return 0
@@ -4914,14 +4957,21 @@ auto_retry_dead_workers() {
       continue
     fi
     wip_commit="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
-      '.stages[] | select(.id == $id) | .wip_commit // empty')"
+      '.stages[] | select(.id == $id and .started_at != null and .wip_worker_started_at == .started_at)
+       | .wip_commit // empty')"
+    if ! kept_log="$(keep_dead_worker_log "$repo_root" "$stage_id")"; then
+      log "stage ${stage_id} automatic retry held: could not keep state/logs/${stage_id}-worker.log"
+      continue
+    fi
     if ! "$script_dir/requeue-stage.sh" --keep-budget "$repo_root" "$stage_id"; then
       log "stage ${stage_id} automatic retry failed: requeue refused (${reason}); preserved commit ${wip_commit:-none}"
       continue
     fi
     state_apply_json "$state_yaml" \
-      '(.stages[] | select(.id == $id)).auto_retries = 1' --arg id "$stage_id" || return 1
-    log "stage ${stage_id} automatic retry 1: ${reason}; preserved commit ${wip_commit:-none (clean worktree)}"
+      '(.stages[] | select(.id == $id)) |=
+        (.auto_retries = 1 | if $sha != "" then .retry_commit = $sha else . end)' \
+      --arg id "$stage_id" --arg sha "$wip_commit" || return 1
+    log "stage ${stage_id} automatic retry 1: ${reason}; preserved commit ${wip_commit:-none (clean worktree)}${kept_log:+; kept $kept_log}"
   done < <(state_json "$state_yaml" | jq -c \
     '.stages[] | select(.status == "stalled" and (.auto_retries // 0) == 0)')
   return 0

@@ -407,6 +407,11 @@
             "default": 0,
             "description": "Count of times `tick.sh --repair` has requeued this stage from stalled/failed back to pending. Capped at AUTOMETTA_REPAIR_ATTEMPT_CAP (default 2): a stage that stalls twice after repair stays down for the operator. Absent or missing is treated as 0."
           },
+          "retry_commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$",
+            "description": "Commit holding the previous worker's unverified work for an automatic retry. Cleared on requeue."
+          },
           "auto_retries": {
             "type": "integer",
             "minimum": 0,
