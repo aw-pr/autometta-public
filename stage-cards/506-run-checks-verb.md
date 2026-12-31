@@ -113,3 +113,7 @@ Run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is this 
 ## Family-specific notes
 
 Use Bash 3.2, Git, jq, yq and Python 3. Every checkout, package and home in the test is disposable. No network or live credentials.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-31T17:29:17Z on base 17f2c94f25f6daada3e651f064350167995ce5e3. Fixed from 60054b1385a22dce22edceecacecb0f20eefb087 (wip/506-run-checks-verb-attempt-1) in 5f685ffddae2890e9b917bd229320adc3cf5aef1. Guidance makes separate permitted fallback conditions cumulative.. Evidence in state/uat/506-run-checks-verb/fix/1/evidence.md.
