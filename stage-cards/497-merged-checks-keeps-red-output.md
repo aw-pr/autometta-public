@@ -99,7 +99,7 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 - **Assertions digest:** `sha256:581d8fc3b545e4e2000e6760a885782b918692af35b2d597f9beefdba6d8e9e2`
 - **Oracle proof:** Red on `a0b780d3`, exit 1, first at `kept: the report directory holds {}`. `groups`, `lost_log` and `stopped_later` are red there too; `no_red`, `no_frozen_smoke` and `stopped_in_the_sweep` pass on it. A disposable stand-in passes every case. Ten altered stand-ins each fail the case meant for them: only newly red logs, a copy decoded as text, absolute names, a folder on every pass, a lost log that ends the pass, a lost log not mentioned, a hard-coded `live`, names out of order, empty groups shown, and a copy made after the second runs
 - **Residual risk:** An interruption while the logs are being copied can leave some of them. A log can hold temporary paths the smoke printed; DIR is already refused inside a checkout, so it is not committed by accident.
-- **Preparation receipt:** pending
+- **Preparation receipt:** On the stand-in every Check exits 0, and so do `scripts/run-checks-contract-smoke.sh` and `scripts/batch-preparation-scripts-contract-smoke.sh`, which are left out of Checks because they cover the other two scripts. The guidance smokes that lint names read skills and documents this card does not change. The parent runs card-test on the commit it queues
 
 ## Out of scope
 
