@@ -42,6 +42,7 @@ body {
    aggregator is no longer running. A dashboard that has quietly stopped
    updating reads exactly like a live one without it. */
 .live-status { margin-left: .75rem; }
+.page-link { margin-left: .75rem; color: var(--accent); }
 .live-status::before { content: "\25CF"; margin-right: .35rem; }
 .live-status.ok { color: var(--pass); }
 .live-status.warn { color: var(--stall); }
