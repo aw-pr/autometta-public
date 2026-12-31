@@ -37,6 +37,38 @@ card is not queued for execution until it reads `none`. Known implementation
 uncertainty or an explicitly assigned evidence task is not an undecided product
 choice; record it as a risk or deliverable, not as an endless readiness blocker.
 
+## Choose the route first
+
+Choose by the size and risk of the change. Do not use its folder or judging
+seat to decide. Take the first row that fits.
+
+| Route | When it fits | What it needs |
+| --- | --- | --- |
+| In chat | The operator is present, the change is a few lines and easy to undo, and an existing test or a look by eye settles it | No card. Make the change, run the tests that cover it, and commit |
+| Small card | About 30 changed lines or fewer in named files, tests aside, and no landed frozen test changes | The steps below |
+| Any other card | Everything else | [Preparation by card tier](#preparation-by-card-tier) |
+
+A small card needs one frozen test, its base red, one positive control,
+strict lint and `card-test`.
+
+- The cold read and claims closure are optional on a small card.
+- Rehearse only the suites that read what the change touches.
+- A change to the tick, landing, queue admission, a gate, a budget,
+  credentials, publishing or the form of stored state is never small, however
+  few lines it takes.
+
+Before drafting, tell the operator the route, the expected preparation time
+in minutes, and the expected worker and verifier times alongside it. Say
+when working in chat would be quicker. If the operator names a route, use
+it. A harness change made in chat needs their yes to that change.
+
+When preparation reaches twice your estimate, or exceeds the expected
+combined worker and verifier time on a small card, stop and ask the operator
+whether to queue the card as it stands, make the change in chat, or carry on.
+
+If the reference you built to prove the test is already the finished change,
+say so and offer to land it in chat.
+
 ## Preparation must earn its cost
 
 The default is strict lint, one frozen case per criterion and testable
@@ -139,6 +171,8 @@ Include each subagent transcript once. Report missing usage explicitly.
 The cold read is optional on ordinary cards. The regression
 rehearsal is optional on ordinary cards. Claims closure is optional on ordinary
 cards. Full preparation is required on harness and UI cards.
+A [small card](#choose-the-route-first) follows the steps for that route,
+including for harness or UI work.
 
 For ordinary cards, these exceptions take precedence over
 claims closure in [1. Interview, briefly](#1-interview-briefly), regression

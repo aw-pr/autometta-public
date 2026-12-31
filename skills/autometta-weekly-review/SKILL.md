@@ -115,7 +115,9 @@ acknowledge any pending notice.
    landing commit on the base branch (`git log --format='%h %s' --grep
    '<stage-id>'`). A carded stage that failed its third attempt goes back to
    the operator as a decision: reject the proposal, or re-card it.
-7. **Card the approved items.** Hand the approved set to
+7. **Choose a [route](../autometta-card-review/SKILL.md#choose-the-route-first)**
+   for each approved item. Offer to make the smallest changes in chat.
+   Hand the items that need cards to
    `autometta-run-design` as one batch in a fresh chat from a written handover
    of the decisions, the approved proposal ids and the clone to use, so it
    can set pairings, gates and the parallelism plan, then take each card

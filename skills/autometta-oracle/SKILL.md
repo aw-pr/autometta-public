@@ -30,6 +30,10 @@ Surfacing concern. Decide this first.
 
 ## Keep proof proportional
 
+The card's [route](../autometta-card-review/SKILL.md#choose-the-route-first)
+sets how much proof it needs. A small card stops at one frozen test, its
+base red and one positive control.
+
 Use the shared preparation allowance in `autometta-card-review`; this skill
 gets no separate budget. A larger test, reference implementation, code map
 or conventions survey needs a named risk on the card first. Describe which

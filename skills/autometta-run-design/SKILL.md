@@ -18,6 +18,11 @@ tick and the orchestration chat execute a plan rather than improvising one.
 
 ## 1. Decompose into cards
 
+[Choose the route first](../autometta-card-review/SKILL.md#choose-the-route-first)
+for each change before planning lanes. Leave changes that are quicker in
+chat out of the batch and tell the operator the expected preparation time
+for the remaining changes.
+
 ### Draft independent cards in parallel
 
 For a batch, use subagents by default when two or more drafts can proceed
