@@ -163,7 +163,7 @@ The listed cases are the whole of each criterion. Put anything further in `addit
 ## Contract test
 
 - **Test file:** `scripts/chat-evidence-record-contract-smoke.sh`
-- **Assertions digest:** `sha256:a7c4fa69b7445ca8f6725b920b9c67d84e2c408b61865e4979c3ff6eeccf122a`
+- **Assertions digest:** `sha256:026b2ba3b17e63f5bae1e8aa576bddf20341b1b8100d3492c18cc9b835d1d8eb`
 - **Oracle proof:** Red on `a0b780d3`: exit 1, first failure `grammar`, because the verb is absent. `unchanged_without_the_field` passes there as the control. A stand-in passes all 22 cases. Before the cold read, each of 50 altered stand-ins failed the case meant for it.
 - **Preparation receipt:** The parent holds the neighbour sweep and the `card-test` receipt. Left out of Checks: `scripts/reassessment-smoke.sh`, `scripts/panel-run-tree-smoke.sh`, `scripts/verifier-prompt-wording-contract-smoke.sh` and `scripts/fixer-role-follow-ups-contract-smoke.sh`, rehearsed only, to keep the list short. `scripts/sdk-cache-smoke.sh` needs an API key and was not proved. The other neighbours the lint names read files this card changes without exercising the changed lines.
 
@@ -187,3 +187,12 @@ Run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is this 
 ## Family-specific notes
 
 Use Bash 3.2, Git, jq, yq and Python 3. Git refuses `git add` with an exclude pathspec that names an ignored path, and `state` is ignored in most subscribers. Homes and repositories are disposable stand-ins. Never run the verb against a live subscriber.
+
+## Referee ruling
+
+Round 1 (correct).
+Criteria: 4, 7, 9, 10
+Reason: The frozen helper `silent` searched the whole rendered dispatch for the phrase, so it also read the checkout's own path on the existing `- Command:` line. The tick names the run worktree after the stage id, which holds `chat-evidence`, so `unchanged_without_the_field` and `field_removed` failed there on the candidate and on the unmodified base alike. The correction removes the two folders the host chooses, the checkout root and the fixture's temporary folder, from the text before the same two phrases are searched for. Meaning, cases and coverage are unchanged.
+Previous digest: sha256:a7c4fa69b7445ca8f6725b920b9c67d84e2c408b61865e4979c3ff6eeccf122a
+Current digest: sha256:026b2ba3b17e63f5bae1e8aa576bddf20341b1b8100d3492c18cc9b835d1d8eb
+Ruling: state/uat/509-chat-evidence-record/referee/1/ruling.json
