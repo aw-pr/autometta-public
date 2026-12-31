@@ -86,8 +86,8 @@ The report gains one short introductory line and up to four lines, after the smo
 
 The worker and the verifier run every Check from the checkout root, one at a time, and each exits 0 on the candidate. Named cases belong to Check 1.
 
-1. **Every red smoke's output is kept and named (P-20261228-4dc2).** `kept`: three kinds of red, byte for byte, each named in its group, no absolute path in the report, and the sources untouched.
-2. **A pass with no red smoke is as it was.** `no_red`.
+1. **Every red smoke's output is kept and named (P-20261228-4dc2).** `kept`: three kinds of red, byte for byte, each named in its group, no absolute path in the report, and the sources untouched. `groups`: two smokes in each other group, and a LIVE by another name.
+2. **A pass with no red smoke is as it was.** `no_red` and `no_frozen_smoke`.
 3. **A lost log is said, and costs nothing else.** `lost_log`.
 4. **An interrupted pass leaves what the table says.** `stopped_later` and `stopped_in_the_sweep`.
 5. **Nothing else moves.** Checks 4 to 6 are green, and the verifier confirms from the diff that the table, count and exit code paths are unchanged.
@@ -96,8 +96,8 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/merged-checks-keeps-red-output-contract-smoke.sh`
-- **Assertions digest:** `sha256:9719defcdbbc8dcd17c0ef19cdfee28ee0183e35294aeae5089eb9aaa5f663df`
-- **Oracle proof:** pending
+- **Assertions digest:** `sha256:581d8fc3b545e4e2000e6760a885782b918692af35b2d597f9beefdba6d8e9e2`
+- **Oracle proof:** Red on `a0b780d3`, exit 1, first at `kept: the report directory holds {}`. `groups`, `lost_log` and `stopped_later` are red there too; `no_red`, `no_frozen_smoke` and `stopped_in_the_sweep` pass on it. A disposable stand-in passes every case. Ten altered stand-ins each fail the case meant for them: only newly red logs, a copy decoded as text, absolute names, a folder on every pass, a lost log that ends the pass, a lost log not mentioned, a hard-coded `live`, names out of order, empty groups shown, and a copy made after the second runs
 - **Residual risk:** An interruption while the logs are being copied can leave some of them. A log can hold temporary paths the smoke printed; DIR is already refused inside a checkout, so it is not committed by accident.
 - **Preparation receipt:** pending
 

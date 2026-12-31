@@ -45,9 +45,9 @@ def smoke(name, body):
     return {f"scripts/{name}-smoke.sh": f"#!/bin/bash\n# {MARK}BEGIN card=stage-cards/01-x.md\n{body}\n"}
 
 
-def world(name, live_files, clone_files):
+def world(name, live_files, clone_files, live_name="live"):
     base = scratch / name
-    live, clone = base / "live", base / "clone"
+    live, clone = base / live_name, base / "clone"
     live.mkdir(parents=True)
     git(live, "init", "-q")
     commit(live, "base", {"tick.txt": "old\n", **live_files})
@@ -57,12 +57,12 @@ def world(name, live_files, clone_files):
     return base
 
 
-def args(base, scripts=root / "scripts"):
-    return ["bash", str(scripts / "merged-checks.sh"), "--out", str(base / "out"), str(base / "live"), str(base / "clone")]
+def args(base, scripts=root / "scripts", live_name="live"):
+    return ["bash", str(scripts / "merged-checks.sh"), "--out", str(base / "out"), str(base / live_name), str(base / "clone")]
 
 
-def run(base, scripts=root / "scripts"):
-    result = subprocess.run(args(base, scripts), cwd=base, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=400)
+def run(base, scripts=root / "scripts", live_name="live"):
+    result = subprocess.run(args(base, scripts, live_name), cwd=base, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=400)
     require("Traceback" not in result.stderr, " ".join(result.stderr.split())[-300:])
     return result
 
@@ -109,6 +109,29 @@ def case_kept():
     require(before == after, "a source checkout changed")
 
 
+def case_groups():
+    """Two smokes in each other group, in the order of the sweep, and a LIVE by another name."""
+    flaky = 'test -e "{seen}" || {{ touch "{seen}"; exit 1; }}'
+    base = world("groups", {**smoke("z-always", "exit 1"), **smoke("a-always", "exit 1"),
+                            **smoke("y-flaky", flaky.format(seen=scratch / "y-seen")), **smoke("b-flaky", flaky.format(seen=scratch / "b-seen"))},
+                 {"tick.txt": "new\n"}, "canonical")
+    result = run(base, live_name="canonical")
+    require(result.returncode == 0, f"exit {result.returncode}: {result.stderr.strip()[-200:]}")
+    lines = result.stdout.splitlines()
+    for line in ("- also red on canonical: `smoke-logs/a-always-smoke.log`, `smoke-logs/z-always-smoke.log`",
+                 "- passed when run again alone: `smoke-logs/b-flaky-smoke.log`, `smoke-logs/y-flaky-smoke.log`"):
+        require(line in lines, f"no line {line!r} in {lines[-12:]}")
+    require(not named(result, "newly red") and "- newly red" not in result.stdout, "a group with nothing to name has a line")
+
+
+def case_no_frozen_smoke():
+    base = world("bare", {}, {"tick.txt": "new\n"})
+    result = run(base)
+    require(result.returncode == 0, f"exit {result.returncode}: {result.stderr.strip()[-200:]}")
+    require([path.name for path in (base / "out").iterdir()] == ["report.md"] and "smoke-logs" not in result.stdout,
+            "a tree with no frozen smoke leaves more than its report")
+
+
 def case_no_red():
     base = world("quiet", smoke("green", "echo green"), {"tick.txt": "new\n"})
     result = run(base)
@@ -118,20 +141,21 @@ def case_no_red():
 
 
 def case_lost_log():
-    # The sweep's own copy of one log has gone by the time it is read.
+    # The sweep's own copies of two logs have gone by the time they are read.
     base = reds("lost")
     scripts = base / "scripts"
     shutil.copytree(root / "scripts", scripts, symlinks=True)
     (scripts / "batch-baseline.sh").rename(scripts / "batch-baseline-real.sh")
     (scripts / "batch-baseline.sh").write_text(
         '#!/usr/bin/env bash\nrc=0\nbash "$(dirname "${BASH_SOURCE[0]}")/batch-baseline-real.sh" "$@" || rc=$?\n'
-        'rm "${TMPDIR:?}"/batch-baseline-logs-*/earlier-smoke.log || exit 9\nexit "$rc"\n')
+        'rm "${TMPDIR:?}"/batch-baseline-logs-*/{earlier,always}-smoke.log || exit 9\nexit "$rc"\n')
     result = run(base, scripts)
     require(result.returncode == 0, f"exit {result.returncode}: {result.stderr.strip()[-200:]}")
     require(named(result, "newly red") == ["smoke-logs/added-smoke.log"], f"newly red: names {named(result, 'newly red')}")
-    require(named(result, "not kept") == ["scripts/earlier-smoke.sh"], f"not kept: names {named(result, 'not kept')}")
+    require(named(result, "not kept") == ["scripts/always-smoke.sh", "scripts/earlier-smoke.sh"], f"not kept: names {named(result, 'not kept')}")
+    require("- also red on live" not in result.stdout, "a group whose only log is lost still has a line")
     require(re.search(r"\| bash scripts/earlier-smoke\.sh \| 1 \| 1 \| 0 \|", result.stdout), "the smoke whose log is lost left the table")
-    require("smoke-logs/earlier-smoke.log" not in kept(base), "a log was made up")
+    require(not {"smoke-logs/earlier-smoke.log", "smoke-logs/always-smoke.log"} & set(kept(base)), "a log was made up")
 
 
 def stopped(name, body):
