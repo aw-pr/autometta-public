@@ -225,6 +225,7 @@ def case_docs(w):
     text = " ".join((root / "docs/setup.md").read_text().split())
     said = [s for s in text.replace(". ", ".\n").splitlines() if "receipt" in s]
     require(any("worktree" in s and "same repository" in s for s in said), "docs/setup.md does not say that a receipt may stand in another worktree")
+    require(any("newest" in s for s in said), "docs/setup.md does not say that the newest receipt decides")
     require(any("clone" in s for s in said), "docs/setup.md does not say that a clone's receipt does not count")
 
 

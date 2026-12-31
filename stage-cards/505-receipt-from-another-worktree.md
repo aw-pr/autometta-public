@@ -92,8 +92,8 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/receipt-from-another-worktree-contract-smoke.sh`
-- **Assertions digest:** `sha256:03f9e43d48928a1ce659acca32592bb4b81e317926681aaf5af756d19b53cabc`
-- **Oracle proof:** Red on `a0b780d3`, exit 1, first at `taken: a receipt in a carding worktree: warned`. `newest_decides`, `missing_worktrees`, `reads_only` and `docs` are red there too; `every_rule_stays` and `same_repository_only` pass on it. A disposable stand-in passes every case. Fourteen altered stand-ins each fail the case meant for them: any PASS wins, the target's own PASS wins, each of the commit, card digest, stage and path ignored, empty results or a missing time accepted, an undated FAIL taken as oldest, a damaged receipt or a folder in its place ending the search, the caller's Git variables kept, neighbouring folders searched, and Git's list pruned
+- **Assertions digest:** `sha256:e3ef8b317604266b9f4606474b93ea72a26440a2d81f19dc59a20dc3c9b35db0`
+- **Oracle proof:** Red on `a0b780d3`, exit 1, first at `taken: a receipt in a carding worktree: warned`. `newest_decides`, `missing_worktrees`, `reads_only` and `docs` are red there too; `every_rule_stays` and `same_repository_only` pass on it. A disposable stand-in passes every case. Fifteen altered stand-ins each fail the case meant for them: any PASS wins, the target's own PASS wins, each of the commit, card digest, stage and path ignored, empty results or a missing time accepted, an undated FAIL taken as oldest, a damaged receipt or a folder in its place ending the search, the caller's Git variables kept, neighbouring folders searched, Git's list pruned, and a guide that does not say which receipt decides
 - **Residual risk:** A receipt says nothing about the state of the worktree it was taken in beyond the commit and the card bytes, which is what card-test pins.
 - **Preparation receipt:** pending
 
