@@ -131,3 +131,7 @@ Run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is this 
 ## Family-specific notes
 
 Use Bash 3.2, Git, jq, yq and Python 3. Compiler output is a fixture. No compiler, network or live credentials.
+
+## Recovery log
+
+- Fixer round 1, dispatched 2026-12-31T19:08:06Z on base 5ea21436dfa62643edc44db3e92b1f003fb88dc4. Fixed from b40fe345d001fe0fd303126197e6e4e89b6ece8a (wip/504-card-test-names-type-misuse-attempt-1) in f406f360a743a4abc55e74acaf637ac3ce45cd95. Checkout path normalisation applied only at the start of compiler diagnostics. Checkout-specific paths in their messages consumed the display limit and prevented deduplication across host replays.. Evidence in state/uat/504-card-test-names-type-misuse/fix/1/evidence.md.
