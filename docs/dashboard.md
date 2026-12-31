@@ -429,7 +429,7 @@ page. These are unavailable until something records them:
   `prep-meter/history.jsonl`. Cards queued before that file existed stay unknown.
 - **Queue wait** needs `queued_at` on the stage. It is also unknown when a
   requeue stamped `queued_at` after the first worker had started.
-- **Card test** needs `total_seconds` in `state/card-tests/<stage>.json`.
+- **Card test** needs `total_seconds` in `state/card-tests/timing/<stage>.json`.
 - **Preparation in dollars** is not recorded per card at all.
 
 A cost log that cannot be opened puts its repo in `unavailable_repos`, and the

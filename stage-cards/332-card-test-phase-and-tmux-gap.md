@@ -119,7 +119,7 @@ The verifier checks each criterion except those declared in `Operator criteria`.
 ## Contract test
 
 - **Test file:** `scripts/card-test-phase-and-tmux-gap-contract-smoke.sh`
-- **Assertions digest:** `sha256:2484e1184664bcd0844ea17a2fdd199fbc1c5b8b974e41daaa6545fbf4b08662`
+- **Assertions digest:** `sha256:67a12b1070005f3b4a043c0e661285b0530b5cb476bf5002ea920e7253a71a44`
 - **Oracle proof:** At `69c2a725` the smoke exits 1 at `FAIL: 332-card-test-phase-and-tmux-gap: tmux: sandbox check 1: wanted GAP, got ... FAIL ... error creating /tmp/ac-7r6qpxye/s (Operation not permitted)`. Run alone, the other cases fail at their first phase assertion on the base: `phases` at check-1 (`invalid shell command` with no phase), `clone` at check-1 (`fatal: could not create work tree dir: Operation not permitted` with no phase), `dependencies` at check-1 (`Restore a readable node_modules directory ...` with no phase). Each red reaches the measured path: the base receipt rows carry the original error text the case then requires behind the phase prefix.
 - **Residual risk:** The frozen cases print the refusal lines through stage 248's offline launcher, so criterion 3 is the only live sandbox evidence. The launch phase and a process-group kill error have no deterministic offline trigger and are judged by criterion 4. The clone case fails the third and later clones, so it depends on the lint and contract-gate rows cloning first, as at the base. A scratch stand-in (not committed) passed every case on the host and under `codex sandbox -P :workspace`, where the base gave the same reds, and 21 mutants of it were each caught. Under the real launcher the stand-in turned the scratch tmux Checks into GAP with the note and left the cat-herdr contract Check FAIL.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check against mutants of a scratch stand-in, regression rehearsal of the eight frozen card-test smokes against that stand-in, strict lint and card-test ran. Cross-family cold read by the parent.
@@ -142,3 +142,11 @@ Both seats run every Check from the checkout root and record revision, command, 
 ## Family-specific notes
 
 The Codex worker runs the Checks under workspace-write. They use stage 248's offline seat launcher, disposable homes and `/tmp` replay directories, and need no network or real tmux. Only the Claude verifier runs the real Codex launcher, for criterion 3.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/card-test-phase-and-tmux-gap-contract-smoke.sh` these expectations move:
+
+- `phases`, check 5 (`true`): the same PASS row on both seats; now that exact row on the sandbox and no `check-5` row.
+
+The assertions digest moves from `sha256:2484e1184664bcd0844ea17a2fdd199fbc1c5b8b974e41daaa6545fbf4b08662` to `sha256:67a12b1070005f3b4a043c0e661285b0530b5cb476bf5002ea920e7253a71a44`.

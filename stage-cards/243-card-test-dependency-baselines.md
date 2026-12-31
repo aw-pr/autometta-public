@@ -60,7 +60,7 @@ Arbitrary replay commands must never receive a shared writable node_modules link
 ## Contract test
 
 - **Test file:** `scripts/card-test-dependency-baselines-contract-smoke.sh`
-- **Assertions digest:** `sha256:a192a1c58745d080ae752c5dd648140b9138bf001c0967b834062578dee12800`
+- **Assertions digest:** `sha256:3862647548ef4a793012539f6311ec9df2393ed9d76a77c2609f9da3b8f7cf01`
 - **Oracle proof:** On dev `0f65cfe`, the no-source replay control passed. With a source, both replay receipts recorded exit 127 for the installed fixture executable. Strict lint rejected the qualified check syntax, so the corresponding receipt rows were absent even after the real dependency commit reached dev. The smoke exited 1. The fixture does not probe the host Codex sandbox's access policy.
 
 ## Out of scope
@@ -81,3 +81,11 @@ Both seats record command, revision, exit status and observed result. The indepe
 ## Family-specific notes
 
 Checks are offline. Fixture replay covers host execution and Codex command routing through a local stand-in where used.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/card-test-dependency-baselines-contract-smoke.sh` these expectations move:
+
+- The `rows` helper, for a green that passes: `check-N` and `sandbox-check-N` both PASS; now `sandbox-check-N` PASS and no `check-N` row. Reds, WARNs and FAILs still need both rows.
+
+The assertions digest moves from `sha256:a192a1c58745d080ae752c5dd648140b9138bf001c0967b834062578dee12800` to `sha256:3862647548ef4a793012539f6311ec9df2393ed9d76a77c2609f9da3b8f7cf01`.

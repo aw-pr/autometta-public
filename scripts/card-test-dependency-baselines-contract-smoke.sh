@@ -92,7 +92,12 @@ Replay fixture checks.
         return run.returncode, {row["check"]:row for row in receipt["results"]}
 
     def rows(result, number, status, evidence):
-        for prefix in ("check-", "sandbox-check-"):
+        prefixes = ("check-", "sandbox-check-")
+        if (status, evidence) == ("PASS", "expected green, exit 0"):
+            # A green that passes in the seat is not run again on the host.
+            expect(f"check-{number} not repeated", f"check-{number}" not in result, result.get(f"check-{number}"))
+            prefixes = ("sandbox-check-",)
+        for prefix in prefixes:
             row = result.get(prefix+str(number), {})
             expect(prefix+str(number), row.get("status") == status and evidence in row.get("reason",""), row or result.get("lint"))
 
@@ -109,7 +114,7 @@ Replay fixture checks.
     (dep/"fixture-tool/value").write_text("original")
     (dep/".bin/fixture-tool").symlink_to("../fixture-tool/tool")
     write_card("- green: test ! -L node_modules && node_modules/.bin/fixture-tool\n- red: false")
-    # The two replay seats must each execute the package from a fresh private tree.
+    # The replay must execute the package from a fresh private tree.
     _, result = replay()
     rows(result, 1, "PASS", "expected green, exit 0")
     rows(result, 2, "PASS", "expected red, exit 1")

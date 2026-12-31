@@ -108,7 +108,7 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/card-test-replay-and-codex-rules-contract-smoke.sh`
-- **Assertions digest:** `sha256:d6a27bcbaca0be2db9392bc5e4ac5b583839f3cbbf9d302decfb8a6a371a9f74`
+- **Assertions digest:** `sha256:eadcd439a1f63ed197a120165f39f8c376e3d6f7b01786d4a60d12eb15b63a58`
 - **Oracle proof:** Red was proved at `7c1cc006`, the base without prerequisite 375; the parent proves it again at admission. Check 1 exits 1 there. First failure, `rules_worker: worker, subscription route: the launch does not pass --ignore-rules once`. Every other case is red too, each at its first missing piece, except `rules_claude`, a control that passes on the base. All thirteen pass on a disposable stand-in on top of a stand-in of card 375, on the host and in the Codex sandbox. Forty-five altered stand-ins each turned their named case red (`mut376.log`). Regression rehearsal on that stand-in: 73 existing smokes that launch a role, run card-test, copy dependencies or read `docs/setup.md` (`reg376.tsv`, `reg376b.tsv`, `reg376c.tsv`). 68 exit 0. `local-route-smoke.sh` and `local-worktree-write-smoke.sh` are among them: each failed once under host load and then passed twice when run alone, on the base as well. The second starts the real Codex CLI on local weights, so the flag is accepted on a live launch. That it suppresses rules was proved apart: codex-cli 0.180.0 on local weights, with a disposable Codex home whose only rule allows `ps`, ran `ps -p 1` under `workspace-write` without the flag and denied it with the flag. Four exit 1 on the base too, with the same first failure: `budget-fail-closed`, `dependency-graph`, `panel-receipts-contract` and `verifier-host-access-contract`. `sdk-cache-smoke.sh` needs an API key and did not run. Not rehearsed, for time on a loaded host: `limit-resume-contract` and `stacked-start-contract`, which start workers through stand-ins. After the cold read changed only the wording of the stand-in's `docs/setup.md`, the six existing smokes that read that file or the dependency copy ran again and exit 0 (`reg376d.tsv`). The logs are author scratch, not committed.
 - **Residual risk:** A command that worked only because the operator's rules let it out of the sandbox is now denied. Card-test already reports such a command, and `Requires host access` or `Requires GUI` is the declared way to allow it. The flag was proved with codex-cli 0.180.0; a release without it would refuse every Codex launch. `scripts/card-cold-read.sh` starts Codex by itself and still loads rules files. A workspace package's own nested `node_modules` is not copied.
 - **Preparation receipt:** Harness card. Seats checked, every caller of the three changed functions and every reader of the receipt searched for. Base red, stand-in green, altered stand-ins and existing smokes recorded above. Usage recorded by the parent.
@@ -131,3 +131,13 @@ Record revision, command, exit and the printed result line for each Check. The v
 ## Family-specific notes
 
 Use Bash, Git, jq, yq and Python 3. Agents, the sandbox launcher, homes and repositories are disposable stand-ins. No network or live credentials.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/card-test-replay-and-codex-rules-contract-smoke.sh` these expectations move:
+
+- `outputs`, checks 2 to 4: the same kept output (or none, for the silent command) on both seats; now that of the sandbox run, with no `check-N` row and no `check-N` output. Check 1, a red, keeps both.
+- `outputs_edges`, checks 1 to 3: the same; checks 4 and 5, which fail, keep both rows.
+- `workspace_links`: `check-1` and `sandbox-check-1` both PASS; now `sandbox-check-1` PASS and no `check-1` row.
+
+The assertions digest moves from `sha256:d6a27bcbaca0be2db9392bc5e4ac5b583839f3cbbf9d302decfb8a6a371a9f74` to `sha256:eadcd439a1f63ed197a120165f39f8c376e3d6f7b01786d4a60d12eb15b63a58`.

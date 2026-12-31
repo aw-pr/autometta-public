@@ -108,7 +108,7 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/card-test-names-type-misuse-contract-smoke.sh`
-- **Assertions digest:** `sha256:26315f85190cfca7b10abc2994fe60e711260921a112e5f9d5852c18d20e231d`
+- **Assertions digest:** `sha256:35fe059fbd37a846c4520dc22c6a9923d5588344115c4c2b57f4e259c910db46`
 - **Oracle proof:** Red on `a0b780d3`, exit 1, at the first message of `swift`, the one from card 111. `swift_quiet`, `typescript_quiet` and `criterion_command` pass on it. A disposable stand-in passes every case. Twenty-two altered stand-ins each fail the case meant for them: only the tail read, missing names warned about, every TypeScript error warned about, the colon form missed, four errors named, a cut at 299 and at 301 characters, repeats named again, green Checks read, sandbox replays read, a FAIL in place of the warning, bytes that are not text refused, the frozen test left out, no closing sentence, errors joined by commas, the count joined otherwise, a field added to the receipt, the plural of an extraneous label missed, an error only counted before named again, a TypeScript code matched in a warning, one matched in a log line, and a warned Check's output changed on the receipt
 - **Residual risk:** The messages are those of Swift 6.4 and TypeScript 5.9.3, and a later compiler may reword them, which makes the row silent, never wrong. A runner that writes the compiler's output to a file and prints only its path is not seen. A card that changes a signature on purpose earns a warning it can disregard.
 - **Preparation receipt:** On the stand-in, which stands on card 503's, every Check exits 0, run one at a time at the final digest. Lint names more smokes that read `scripts/card-test.sh` or `docs/dispatch-contract.md`. They are left out of Checks because they cover other passages and card-test's other rows, which do not change. The parent runs the full suite on the merged result
@@ -135,3 +135,9 @@ Use Bash 3.2, Git, jq, yq and Python 3. Compiler output is a fixture. No compile
 ## Recovery log
 
 - Fixer round 1, dispatched 2026-12-31T19:08:06Z on base 5ea21436dfa62643edc44db3e92b1f003fb88dc4. Fixed from b40fe345d001fe0fd303126197e6e4e89b6ece8a (wip/504-card-test-names-type-misuse-attempt-1) in f406f360a743a4abc55e74acaf637ac3ce45cd95. Checkout path normalisation applied only at the start of compiler diagnostics. Checkout-specific paths in their messages consumed the display limit and prevented deduplication across host replays.. Evidence in state/uat/504-card-test-names-type-misuse/fix/1/evidence.md.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. In `scripts/card-test-names-type-misuse-contract-smoke.sh`, the `only_an_expected_red` case moves: the passing green's PASS is read from `sandbox-check-1`, where it was read from `check-1`, and the case now also requires that no `check-1` row exists. The other three rows and the single `check-4-types` warning are as frozen.
+
+The assertions digest moves from `sha256:26315f85190cfca7b10abc2994fe60e711260921a112e5f9d5852c18d20e231d` to `sha256:35fe059fbd37a846c4520dc22c6a9923d5588344115c4c2b57f4e259c910db46`.

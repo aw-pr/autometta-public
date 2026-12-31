@@ -69,7 +69,7 @@ PANEL = "- **Verifier panel:** true\n"
 OWNER, SMOKE = "stage-cards/484-gui-worker-replay-access.md", "scripts/gui-worker-replay-access-contract-smoke.sh"
 APPROVED = "yes to all as recommended, card the trigger and standing yes"  # 29 December 2026
 BEFORE = "76b949f92e026fd010964eafe124111db3a98f003abc8a91bf15e5e560b4d07e"
-AFTER = "74b61711926f078bb021c093313464514cae10888f8490a2d8b47beb3bd33fb8"
+AFTER = "4870f676deb2fe6074a2fc52b13a819023bc034c27f838129604818ac348fe63"
 HISTORY = "fff73b17ee4749d6bf4309970bb38e6e28df6ff95cf84b76e6ca29474178b8bf"
 
 
@@ -99,15 +99,20 @@ def replay(metadata="", worker=OPUS, verifier=SOL_VERIFIER, scripts=root / "scri
     expect(receipt.is_file(), f"card-test left no receipt: {proc.stderr.strip()[-300:]}")
     rows = {row["check"]: row for row in json.loads(receipt.read_text())["results"]}
     receipt.unlink()
-    expect("check-1" in rows and rows["check-1"]["status"] == "PASS" and rows["check-2"]["status"] == "PASS",
-           f"control: the host rows are not PASS: {rows}")
+    expect("check-2" in rows and rows["check-2"]["status"] == "PASS", f"control: the red's host row is not PASS: {rows}")
     return rows, Path("profiles").read_text().split()
 
 
 def ran(label, want, result):
     """WANT is the profile of both Checks in the sandbox, or None for no sandbox run."""
     rows, used = result
-    expect(used == ([want] * 2 if want else []), f"{label}: the Checks ran under {used}, not {want}")
+    # Under WORKSPACE the green fails in the seat, passes on the host and fails in the seat again.
+    runs = {FULL: 2, WORKSPACE: 3, None: 0}[want]
+    expect(used == [want] * runs, f"{label}: the Checks ran under {used}, not {runs} times under {want}")
+    if want == FULL:
+        expect("check-1" not in rows, f"{label}: a green that passed in the seat ran again on the host: {rows.get('check-1')}")
+    else:
+        expect(rows.get("check-1", {}).get("status") == "PASS", f"{label}: the green's host row is not PASS: {rows}")
     seen = rows.get("sandbox-check-1")
     if want is None:
         expect(seen is None, f"{label}: {seen}")

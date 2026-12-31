@@ -128,7 +128,7 @@ The verifier checks each criterion. Failure of any criterion is a failure of the
 ## Contract test
 
 - **Test file:** `scripts/card-test-replays-criterion-commands-contract-smoke.sh`
-- **Assertions digest:** `sha256:ef78a398f1433eeb942837ebee4abd3b30011d8c86683d06196802936b3d6b1b`
+- **Assertions digest:** `sha256:ca8416a7f3d88d2f17f5d6bfd69367e85178a075a40722fa68d8ad7699aa2da2`
 - **Oracle proof:** At `c03c05d4` the smoke exits 1 at `FAIL: 353-card-test-replays-criterion-commands: denied: wanted one row, criterion-2-command-1, for the discovery command`, listing a receipt whose Checks rows did run in the sandbox. Run alone, each of the other nine cases is also red, at its first missing criterion or `sandbox` row. `seats` gets there only after its Claude verifier control passes.
 - **Residual risk:** The frozen cases use stage 248's offline seat launcher, which does not confine anything, so criterion 3 is the only live sandbox evidence. The replay does not grant network to a card that declares `Requires network`: at the Cat Herdr 87 commit, discovery without the grant fails 44 ways, mostly tmux sockets, which hide the two process-table failures that are all that remain with it. A command named only in prose, a compound that starts with another word, and a program the candidate has yet to add are not picked. A Codex worker's own commands outside Checks are not covered.
 - **Preparation receipt:** Harness card. Seat check, claims closure, base red, negative-case cross-check, regression rehearsal, strict lint and card-test ran. A scratch stand-in (not committed) passed the smoke on the host and under `codex sandbox -P :workspace`, and each of 44 mutants of it failed the smoke. Criterion 3 was rehearsed on the stand-in with codex-cli 0.179.0 on macOS 27.4 and gave the expected FAIL, PASS and exit 1. Of 24 card-test, card-lint and seat smokes run on the base and the stand-in, 22 exit 0 on both. `card-check-contract-smoke.sh` and `shared-preflight-contract-smoke.sh` exit 1 on both and are not Checks. No preparation usage meter ran.
@@ -151,3 +151,11 @@ Both seats run every Check from the checkout root and record revision, command, 
 ## Family-specific notes
 
 The Codex worker runs the Checks under workspace-write. They use an offline seat launcher, disposable homes and `/tmp` replay directories, and need no network, tmux or process table. Only the Claude verifier runs the real Codex launcher, for criterion 3.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/card-test-replays-criterion-commands-contract-smoke.sh` these expectations move:
+
+- `grammar`: the listed Check ran once on the host and once in the sandbox; now exactly once, in the sandbox, with `sandbox-check-1` PASS and no `check-1` row.
+
+The assertions digest moves from `sha256:ef78a398f1433eeb942837ebee4abd3b30011d8c86683d06196802936b3d6b1b` to `sha256:ca8416a7f3d88d2f17f5d6bfd69367e85178a075a40722fa68d8ad7699aa2da2`.

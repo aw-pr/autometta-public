@@ -521,6 +521,25 @@ for a Codex worker use `:danger-full-access` when dispatch grants `Requires GUI`
 and `:workspace` otherwise. An unavailable sandbox earns a WARN.
 Each check has a 600-second timeout, adjustable with `--timeout SECS`.
 
+Card-test runs a Check once where one run settles it. With a Codex seat, a
+green Check runs in the sandbox first and, if it passes there, is not run on
+the host, so it has a `sandbox-check-N` row and no `check-N` row. A green
+that does not pass in the sandbox runs on the host and then in the sandbox
+again, so the two rows can tell a seat gap from a failure. A green with a
+declared seat gap runs on the host first and then in the sandbox, so the gap
+never hides a failure on the host. A red Check also runs on the host and then
+in the sandbox, because a command can fail in the sandbox for the sandbox's
+own reasons. A red Check that is the frozen test run again takes the
+`frozen-test` row's result and says so. It still runs when the frozen test
+ran without dependencies the Check would be given. With no sandbox available
+every Check runs on the host.
+
+Beside the receipt, `state/card-tests/timing/<stage-id>.json` records
+`total_seconds`, `load_1m_at_start` and, for each row, its `seconds` and the
+one-minute `load_1m` when it finished. The receipt's own form is unchanged.
+A `checks-time` WARN says when one pass over the Checks took longer than the
+300 seconds after which `run-checks` stops starting Checks in card mode.
+
 If Playwright reports that `config.webServer` failed to start, the exit code
 does not prove the expected red. A sandbox Check earns GAP if its host Check
 passed. All other such reds, including the frozen test, earn WARN.

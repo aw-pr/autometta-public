@@ -20,6 +20,8 @@ smoke=scripts/verifier-host-access-contract-smoke.sh
 card354="$root/stage-cards/354-verifier-host-access.md"
 before=sha256:eb40025ed74fce125671ffb21d91c920989faf04e12fd05d617d14e0ce860d85
 after=sha256:e8c2d5494431c57cd3e4259d9223602f55a01b8ddced8d88c9e6559a1d0ba195
+# Card 354's block moved again when card-test came to run a Check once.
+current=sha256:491aeabd4324474407e4fd98f831230ee0c31e5148794e864f7b56d0e118cec6
 die() { printf '%s: %s\n' "$case_name" "$1" >&2; exit 1; }
 panel_case() { rc=0; bash "$1/$smoke" panel >"$scratch/out" 2>&1 </dev/null || rc=$?; }
 
@@ -53,12 +55,15 @@ case_owners() {
   local printed declared note
   printed="$("$gate" print "$root/$smoke")" || die "cannot digest card 354's smoke"
   [[ "$printed" != "$before" ]] || die "card 354's smoke is not amended"
-  [[ "$printed" == "$after" ]] || die "card 354's smoke changed beyond the stage record: $printed"
+  [[ "$printed" == "$current" ]] || die "card 354's smoke changed beyond its two amendments: $printed"
   declared="$("$gate" --read-declaration "$card354" | jq -r '.[1]')" || die "cannot read card 354's digest"
-  [[ "$declared" == "$after" ]] || die "card 354 declares $declared and its smoke is $printed"
-  note="$(awk '/^## Amendment, / {n++} n > 0' "$card354")"
+  [[ "$declared" == "$current" ]] || die "card 354 declares $declared and its smoke is $printed"
+  note="$(awk '/^## Amendment, / {n++} n == 1' "$card354")"
   [[ "${note%%$'\n'*}" =~ ^##\ Amendment,\ [0-9]+\ [A-Z][a-z]+\ [0-9]{4}$ ]] || die "card 354 has no dated Amendment section"
   [[ "${note#*$'\n'}" == $'\n'"$(note_text)" ]] || die "card 354's note is not the text on card 413"
+  note="$(awk '/^## Amendment, / {n++} n > 1' "$card354")"
+  [[ "$note" == "## Amendment, 31 December 2026"$'\n'* && "$note" == *"$after"* && "$note" == *"$current"* ]] ||
+    die "card 354 has no second Amendment that names both digests"
 }
 
 # Control: all that card 354 said before, its digest line apart, is left as written.

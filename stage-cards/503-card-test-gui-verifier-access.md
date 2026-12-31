@@ -120,7 +120,7 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/gui-verifier-replay-access-contract-smoke.sh`
-- **Assertions digest:** `sha256:b2f80e671b9d74d72bc7d89c2c7e488bb3a33c084b2cbb5bd2c39ab6b5995027`
+- **Assertions digest:** `sha256:42eaa3ab5a17fd83028f260cdf47fa8eb91e1b66cd8b708caa79cf95eb4f83d6`
 - **Oracle proof:** Red on `a0b780d3`, exit 1, first at `gui: true: the Checks ran under [':workspace', ':workspace'], not :danger-full-access`. `option`, `same_rule`, `docs` and `owners` are red there too; `pairings` and `not_granted` pass on it. A disposable stand-in with the amendment passes every case. Fifteen altered stand-ins each fail the case meant for them: the SDK transport ignored, a panel refused, a panel judged by its transport, any wide setting taken for the line, host access lost, full access for everyone, a list of values in card-test, a note that does not name this card, a note that quotes the approval of the batch in place of the proposal's, an option that writes in the repository, one that prints for a Claude verifier, a wider setting and a wider manifest that override the line, and a narrower setting and a narrower manifest that lift the sandbox without it
 - **Residual risk:** The smoke's launcher is a stand-in that records the profile, so it does not show that a real Codex accepts it. Cards 354 and 484 already use the same profile. `owners` pins card 484's new digest, so a later authorised amendment of that block turns it red.
 - **Preparation receipt:** On the stand-in every Check exits 0, run one at a time at the final digest. The parent runs card-test on the commit it queues. Lint names more smokes that read `scripts/spawn-verifier.sh`, `scripts/card-test.sh` or `docs/dispatch-contract.md`. They are left out of Checks because they cover dispatch and other passages, which do not change. The run on the stand-in of the 27 likeliest to notice: pending
@@ -143,3 +143,14 @@ Run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is this 
 ## Family-specific notes
 
 Use Bash 3.2, Git, jq, yq and Python 3. Repositories and homes are disposable stand-ins. No network or live credentials.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/gui-verifier-replay-access-contract-smoke.sh` these expectations move:
+
+- Control: host rows `check-1` and `check-2` PASS; now `check-2`, the red.
+- Under full access: 2 sandbox runs and a host row for the green; now 2 sandbox runs and no `check-1` row.
+- Under `:workspace`: 2 sandbox runs; now 3, and `check-1` is still PASS. With no sandbox: still no sandbox run, and `check-1` PASS.
+- `owners`: card 484's digest `sha256:74b61711926f078bb021c093313464514cae10888f8490a2d8b47beb3bd33fb8`; now `sha256:4870f676deb2fe6074a2fc52b13a819023bc034c27f838129604818ac348fe63`.
+
+The assertions digest moves from `sha256:b2f80e671b9d74d72bc7d89c2c7e488bb3a33c084b2cbb5bd2c39ab6b5995027` to `sha256:42eaa3ab5a17fd83028f260cdf47fa8eb91e1b66cd8b708caa79cf95eb4f83d6`.

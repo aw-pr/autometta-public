@@ -91,11 +91,32 @@ base = git(repo, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
 results = []
 outputs = {}
 seen_type_errors = set()
+# Kept beside the receipt, whose form frozen tests pin.
+timings = []
+started = last_row = time.monotonic()
+# run-checks.sh stops starting Checks after this long in card mode.
+CHECKS_BUDGET_SECONDS = 300
+frozen_test_file = None
+frozen_test_lacked_dependencies = False
+
+
+def load_now():
+    try:
+        return round(os.getloadavg()[0], 2)
+    except OSError:
+        return None
+
+
+load_at_start = load_now()
 
 
 def record(status, check, reason):
+    global last_row
     reason = " ".join(reason.splitlines()).strip()
+    now = time.monotonic()
     results.append(dict(check=check, status=status, reason=reason))
+    timings.append(dict(check=check, seconds=round(now - last_row, 1), load_1m=load_now()))
+    last_row = now
     print(f"{status} {check} {reason}", flush=True)
 
 
@@ -258,7 +279,11 @@ def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
     if not mode:
         if destination.is_symlink() and not Path(os.path.realpath(destination)).is_relative_to(clone):
             raise ImplicitDependenciesUnavailable("node_modules in the replay checkout links outside it")
-        if not allow_implicit or not os.path.isdir(repo / "node_modules") or os.path.exists(destination):
+        if not os.path.isdir(repo / "node_modules") or os.path.exists(destination):
+            return
+        if not allow_implicit:
+            global frozen_test_lacked_dependencies
+            frozen_test_lacked_dependencies = True
             return
 
     try:
@@ -781,16 +806,74 @@ def replay_checks(checks):
             yield after if landed else before, command, None
 
 
-def run_checks(checks, *, sandbox=None, seat_gaps=(), host_passes=()):
+def frozen_test_row(command):
+    """The frozen test's own row, when a red Check is that same run again."""
+    test = frozen_test_file
+    if test is None or frozen_test_lacked_dependencies:
+        return None
+    runner = {".sh": "bash ", ".py": "python3 "}.get(Path(test).suffix)
+    same = [runner + test] if runner else [test, "./" + test]
+    if " ".join(command.split()) not in same:
+        return None
+    return next((row for row in results if row["check"] == "frozen-test" and row["status"] == "PASS"), None)
+
+
+def run_checks(checks, *, sandbox=None, seat_gaps=(), host_passes=(), only=None, record_result=record):
     prefix = "sandbox-check-" if sandbox else "check-"
     gap_causes = {gap["check"]: gap["cause"] for gap in seat_gaps}
     for number, (colour, command, warning) in enumerate(checks, 1):
+        if only is not None and number not in only:
+            continue
         check = f"{prefix}{number}"
         if warning:
-            record("WARN", check, warning)
+            record_result("WARN", check, warning)
+        elif not sandbox and colour == "red" and (row := frozen_test_row(command)):
+            if "frozen-test" in outputs:
+                outputs[check] = outputs["frozen-test"]
+            record_result("PASS", check, f"{row['reason']} (the frozen-test run above, not repeated)")
         else:
             replay(check, colour, command, sandbox=sandbox, gap_cause=gap_causes.get(number),
-                   host_pass=f"check-{number}" in host_passes)
+                   host_pass=f"check-{number}" in host_passes, record_result=record_result)
+
+
+def run_checks_in_seat(checks, profile, seat_gaps):
+    """Run each Check once where one run settles it.
+
+    A green that passes in the Codex seat is not replayed on the host: across
+    some 3,500 recorded pairs no green passed in the seat and failed on the
+    host. A red runs on the host first, because a command can fail in the
+    seat for the seat's own reasons. So does a green with a declared seat gap:
+    the gap must never hide a failure on the host.
+    """
+    numbers = range(1, len(checks) + 1)
+    hosted = {number for number in numbers if checks[number - 1][0] != "green" or checks[number - 1][2]}
+    hosted |= {gap["check"] for gap in seat_gaps}
+    run_checks(checks, seat_gaps=seat_gaps, only=hosted)
+    try:
+        for number in numbers:
+            if number not in hosted:
+                rows = []
+                run_checks(checks, sandbox=profile, seat_gaps=seat_gaps, only={number},
+                           record_result=lambda *row: rows.append(row))
+                if [status for status, _, _ in rows] == ["PASS"]:
+                    record(*rows[0])
+                    continue
+                outputs.pop(f"sandbox-check-{number}", None)
+                run_checks(checks, seat_gaps=seat_gaps, only={number})
+                hosted.add(number)
+            host_passes = {row["check"] for row in results if row["status"] == "PASS"}
+            run_checks(checks, sandbox=profile, seat_gaps=seat_gaps, host_passes=host_passes, only={number})
+    except SandboxUnavailable:
+        run_checks(checks, seat_gaps=seat_gaps, only=set(numbers) - hosted)
+        checks_time("check-")
+        raise
+
+
+def checks_time(prefix):
+    spent = sum(row["seconds"] for row in timings if row["check"].startswith(prefix))
+    if spent > CHECKS_BUDGET_SECONDS:
+        record("WARN", "checks-time", f"the Checks took {int(spent)} s here; run-checks stops starting Checks "
+               f"after {CHECKS_BUDGET_SECONDS} s, so a verifier may not reach the last of them")
 
 
 def run_criterion_commands(commands, grants, sandbox):
@@ -828,24 +911,36 @@ def check_card():
                 quiet_success=True)
     if plan is None:
         return
+    global frozen_test_file
     checks = list(replay_checks(plan["checks"]))
     test_file = plan["test_file"]
     if test_file:
         replay("frozen-test", "red", test_file=test_file)
+        frozen_test_file = test_file
     else:
         record("WARN", "frozen-test", "no frozen test named")
-    run_checks(checks, seat_gaps=plan["seat_gaps"])
     commands = plan["criterion_commands"]
+    worker_family = verifier_family = None
     if checks or commands:
         worker_family, verifier_family = seat_families(plan)
+    seated = bool(checks) and "codex" in (worker_family, verifier_family)
+    if not seated:
+        run_checks(checks, seat_gaps=plan["seat_gaps"])
+        checks_time("check-")
+    if checks or commands:
         try:
-            if checks and "codex" in (worker_family, verifier_family):
-                host_passes = {row["check"] for row in results if row["status"] == "PASS"}
-                if worker_family == "codex":
-                    check_profile = replay_profile("spawn-worker.sh", "--print-gui-access")
-                else:
-                    check_profile = verifier_replay_profile(plan, verifier_family, include_gui=True)
-                run_checks(checks, sandbox=check_profile, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
+            if seated:
+                try:
+                    if worker_family == "codex":
+                        check_profile = replay_profile("spawn-worker.sh", "--print-gui-access")
+                    else:
+                        check_profile = verifier_replay_profile(plan, verifier_family, include_gui=True)
+                except (subprocess.CalledProcessError, OSError):
+                    run_checks(checks, seat_gaps=plan["seat_gaps"])
+                    checks_time("check-")
+                    raise
+                run_checks_in_seat(checks, check_profile, plan["seat_gaps"])
+                checks_time("sandbox-check-")
             if commands and verifier_family == "codex":
                 verifier_profile = verifier_replay_profile(plan, verifier_family)
                 run_criterion_commands(commands, plan["requires_fields"], verifier_profile)
@@ -867,14 +962,18 @@ receipt = dict(stage_id=stage, card=relative, card_sha256=hashlib.sha256(card_by
                                          if row["check"] in outputs})
 directory = repo / "state" / "card-tests"
 directory.mkdir(parents=True, exist_ok=True)
-with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as stream:
-    temporary = Path(stream.name)
-    try:
-        json.dump(receipt, stream, indent=2)
-        stream.write("\n")
-        stream.close()
-        os.replace(temporary, directory / f"{stage}.json")
-    finally:
-        temporary.unlink(missing_ok=True)
+timing = dict(stage_id=stage, checked_at=receipt["checked_at"], total_seconds=round(time.monotonic() - started, 1),
+              load_1m_at_start=load_at_start, rows=timings)
+for folder, name, content in ((directory, f"{stage}.json", receipt), (directory / "timing", f"{stage}.json", timing)):
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(content, stream, indent=2)
+            stream.write("\n")
+            stream.close()
+            os.replace(temporary, folder / name)
+        finally:
+            temporary.unlink(missing_ok=True)
 sys.exit(int(any(result["status"] == "FAIL" for result in results)))
 PY

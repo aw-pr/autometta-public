@@ -124,7 +124,7 @@ The verifier will check each of these. Failure of any one is a failure of the st
 ## Contract test
 
 - **Test file:** `scripts/card-test-replay-contract-smoke.sh`
-- **Assertions digest:** `sha256:0f2f8920ba303779451b806488df3d4fed07f477bd72884b879a97ff3e9b5baf`
+- **Assertions digest:** `sha256:67691751b3818fe6c5a671663ff0f3998015cb4c23a8f4804e1acff7ff99e4cf`
 - **Oracle proof:** Base `584e397` returned exit 1. T1 yielded a long TMPDIR in both seats. D2 omitted the copy, D3 to D5 lacked the required refusal and R4 raised an execute-permission error. The unchanged runner and invalid-path controls passed.
 
 **Cold-read disposition.** T3 covers both protected storage and an injected PermissionError from creating the short directory. The outer offline Codex sandbox ran the real fixture in both seats. Worker and verifier must confirm actual creation permissions and cleanup in their own seats.
@@ -151,3 +151,15 @@ Worker writes `state/envelopes/226-card-test-replay.json`. Verifier writes `stat
 ## Family-specific notes
 
 The Sol worker uses Codex workspace-write with the network off (`CODEX_SANDBOX_NETWORK_DISABLED=1`); the Claude verifier runs through `claude -p` outside the worker sandbox, and judges with the same offline commands. The frozen test runs offline without a GUI: temporary directories and fixture Git repositories only, a stub in place of the Codex binary (`AUTOMETTA_CODEX_BIN`), and a fixture `node_modules` of a few files. `/tmp` must be writable by the seat for rows T1 and T3; if the workspace-write sandbox denies it, the worker records that as an environment gap and the verifier judges row T1 from the host seat.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/card-test-replay-contract-smoke.sh` these expectations move:
+
+- `host-and-seat`: 6 runs of the probe for a pass, a fail and a timeout; now 7 (one, three and three).
+- `T1-fresh`: 6 distinct temporary directories; now 7, one for each run.
+- `T2-outcomes`: host rows PASS, FAIL, FAIL; now no `check-1` row, then FAIL, FAIL. The sandbox rows are unchanged.
+- `D2-receipt`: `check-1` and `sandbox-check-1` both PASS; now `sandbox-check-1` PASS and no `check-1` row.
+- `D2-copy`: 2 observations of the private dependency copy; now 1.
+
+The assertions digest moves from `sha256:0f2f8920ba303779451b806488df3d4fed07f477bd72884b879a97ff3e9b5baf` to `sha256:67691751b3818fe6c5a671663ff0f3998015cb4c23a8f4804e1acff7ff99e4cf`.

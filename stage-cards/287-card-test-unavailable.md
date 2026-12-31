@@ -63,7 +63,7 @@ Classify a missing direct executable path such as .venv/bin/python in both host 
 ## Contract test
 
 - **Test file:** `scripts/card-test-unavailable-contract-smoke.sh`
-- **Assertions digest:** `sha256:9ff75c56fb175585bbc0b2bc4764cd8208cbb8a0a7a97d18fa965451a27e6da0`
+- **Assertions digest:** `sha256:0c851882c0059eb9043cbd10f8cf4783f086374cbadf8006ed7b4fe04d5168a7`
 - **Oracle proof:** On `5f6e226`, the red Check exited 1. Replay reached the missing interpreter and recorded FAIL with exit 127 instead of GAP for check 1. A disposable classification stand-in passed the full matrix on retry using a fixture launcher. One earlier control and two selected regression smokes hit intermittent process-group cleanup EPERM separately from the intended red.
 - **Residual risk:** The fixture launcher marks process entry but does not prove a real Codex sandbox seat. Sandbox replay and independent receipt checks remain required.
 - **Preparation receipt:** All 3 labelled green Checks passed on `5f6e226` with isolated fixtures. The two replay regressions passed on retry after intermittent cleanup errors. See `docs/reviews/2026-12-11-wave-2-baseline.md` for the shared exclusions. Record the final replay against the committed admission revision in the preparation receipt.
@@ -86,3 +86,11 @@ Run from the checkout root with Bash and the fixture tools named by the Checks. 
 ## Recovery log
 
 - Fixer round 1, dispatched 2026-12-12T01:04:15Z on base 2ce8d42bc7de97f064083be40762c6d1936a8420. Fixed from a9c242bbcd6e0741ee97a29f4b992b0907de835a (wip/287-card-test-unavailable-attempt-1) in 73276f0e674c8757b0a2f9dbb0c9f3a11b8f6657. Ordinary Codex sandbox Check mismatches with an explicit Seat gap lost advisory GAP treatment when the missing-executable classification was introduced. Restored the sandbox GAP branch after the PASS and exit 126/127 guards. The card-test CLI delegates to this runner, and add-stage consumes its receipts.. Evidence in state/uat/287-card-test-unavailable/fix/1/evidence.md.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/card-test-unavailable-contract-smoke.sh` these expectations move:
+
+- The `rows` helper, for a green that passes: `check-N` and `sandbox-check-N` both PASS; now `sandbox-check-N` PASS and no `check-N` row. GAP, FAIL and red rows still need both.
+
+The assertions digest moves from `sha256:9ff75c56fb175585bbc0b2bc4764cd8208cbb8a0a7a97d18fa965451a27e6da0` to `sha256:0c851882c0059eb9043cbd10f8cf4783f086374cbadf8006ed7b4fe04d5168a7`.

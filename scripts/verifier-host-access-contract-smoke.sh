@@ -291,9 +291,9 @@ def case_card_test(s):
                 f"{check}: wanted {want} naming {FULL}: {rows[check]}")
     require("does not grant" not in rows["criterion-1-command-2"]["reason"] and code != 0,
             f"a full-access replay reports a missing grant: {rows['criterion-1-command-2']}")
-    # A Codex worker still runs the Checks in its own narrower sandbox.
+    # A Codex worker still runs the Checks in its own narrower sandbox, where this one fails before and after its host run.
     _, rows, used = s.replay(s.write("52-two-codex", GRANT, criteria=criteria, checks=("bash ./ps.sh",)))
-    require(used == [":workspace", ":danger-full-access", ":danger-full-access"],
+    require(used == [":workspace"] * 2 + [":danger-full-access"] * 2,
             f"the Codex worker's Checks left its sandbox: {used}")
     require(status(rows, "sandbox-check-1") == "FAIL" and status(rows, "criterion-1-command-1") == "PASS",
             f"wrong seats: {rows}")

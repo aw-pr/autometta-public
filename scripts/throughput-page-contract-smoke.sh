@@ -67,14 +67,14 @@ stages = [
 ]
 for name, rows, ledger in (("alpha", alpha, stages), ("beta", [dispatch("01-light", "worker", 30, 60, 0.1)], [])):
     repo = tmp / name
-    (repo / "state" / "card-tests").mkdir(parents=True)
+    (repo / "state" / "card-tests" / "timing").mkdir(parents=True)
     (repo / "stage-cards").mkdir()
     (controller / "subscribers" / f"{name}.yaml").write_text(f"enabled: true\nrepo_path: {repo}\nmanifest_path: \n")
     (repo / "state" / "state.yaml").write_text(json.dumps({"version": 1, "current_stage": None, "stages": ledger}))
     (repo / "state" / "cost-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
 (tmp / "alpha/stage-cards/01-light.md").write_text(
     "# Card\n\n## Checks\n\n- red: bash a.sh\n- green: bash b.sh\n\n## Scope\n\n- c\n")
-(tmp / "alpha/state/card-tests/01-light.json").write_text(json.dumps({"total_seconds": 42}))
+(tmp / "alpha/state/card-tests/timing/01-light.json").write_text(json.dumps({"total_seconds": 42}))
 (tmp / "alpha/state/card-tests/02-full.json").write_text(json.dumps({"results": []}))
 
 

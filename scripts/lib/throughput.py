@@ -230,7 +230,7 @@ def phase_totals(rows):
 
 def card_test_seconds(repo_path, stage_id):
     try:
-        receipt = json.loads((Path(repo_path) / "state" / "card-tests" / f"{stage_id}.json").read_bytes())
+        receipt = json.loads((Path(repo_path) / "state" / "card-tests" / "timing" / f"{stage_id}.json").read_bytes())
     except (OSError, ValueError):
         return None
     return amount(receipt.get("total_seconds")) if isinstance(receipt, dict) else None

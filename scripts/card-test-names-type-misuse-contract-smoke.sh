@@ -305,7 +305,10 @@ def case_only_an_expected_red(s):
     card = s.card("18-colours", ["green: " + s.compiles("chatty", SWIFT_WARNS[:1], 0), "green: " + s.compiles("broken", SWIFT_WARNS[:1]),
                                  "red: " + s.compiles("passes", SWIFT_WARNS[:1], 0), "red: " + s.compiles("bad", SWIFT_WARNS[:1])])
     code, rows, _ = s.card_test(card)
-    require([result(rows, f"check-{n}")["status"] for n in (1, 2, 3, 4)] == ["PASS", "FAIL", "FAIL", "PASS"] and code == 1, f"exit {code}: {rows}")
+    # A green that passes in the seat is not run on the host again, so its only row is the seat's.
+    require([result(rows, name)["status"] for name in ("sandbox-check-1", "check-2", "check-3", "check-4")]
+            == ["PASS", "FAIL", "FAIL", "PASS"] and code == 1, f"exit {code}: {rows}")
+    require(not any(row["check"] == "check-1" for row in rows), f"the passing green ran on the host as well: {rows}")
     require([row["check"] for row in rows if row["check"].endswith("-types")] == ["check-4-types"],
             f"only the fourth Check is an expected red with an error to name: {rows}")
 
