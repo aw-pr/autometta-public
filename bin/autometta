@@ -45,6 +45,9 @@ Usage:
     preparation or cold-read transcript paths (claude or codex).
   autometta prep-stop                            # also stops on insertion of the active card
   autometta prep-usage --since ISO [--until ISO] --source ROLE FAMILY FILE ...
+  autometta heavy-slot [--kind sweep|single] [--label TEXT] -- COMMAND ...
+    Run a heavy test command in this machine's shared queue. card-test
+    and the batch runners take a slot themselves.
   autometta attempts show <repo> <stage>
   autometta attempts backfill <repo> [<stage>] [--write]
   autometta graph [--repo <repo-path>] [--json]   # read-only dependency readiness
@@ -201,6 +204,9 @@ case "$command_name" in
     ;;
   prep-start|prep-stop)
     exec python3 -B "$autometta_root/scripts/lib/prep-meter.py" "$command_name" "$@"
+    ;;
+  heavy-slot)
+    run_script heavy-slot.sh "$@"
     ;;
   prep-usage)
     exec python3 -B "$autometta_root/scripts/lib/prep-usage.py" "$@"

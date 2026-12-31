@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -eu
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# One queue for heavy test runs across every chat on the host (heavy-slot.sh).
+case " $* " in
+  *" --help "*|*" -h "*) ;;
+  *)
+    if [[ -z "${AUTOMETTA_HEAVY_SLOT_HELD:-}" && "${AUTOMETTA_HEAVY_SLOT:-on}" != off ]]; then
+      exec "$script_dir/heavy-slot.sh" --kind single --label "card-test ${2:-}" -- "${BASH_SOURCE[0]}" "$@"
+    fi
+    ;;
+esac
 source "$script_dir/resolve-root.sh"
 exec python3 -I - "$script_dir" "$(autometta_controller_home)" "$@" <<'PY'
 import argparse
@@ -35,6 +44,8 @@ env = {k: v for k, v in os.environ.items()
        and k not in ("BASH_ENV", "ENV", "CDPATH", "OLDPWD", "PWD", "REPO_ROOT",
                      "CODEX_HOME", "ZDOTDIR", "PYTHONPATH", "VIRTUAL_ENV")}
 env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+# Replayed smokes run card-test on fixtures; they must not queue behind this run.
+env["AUTOMETTA_HEAVY_SLOT_HELD"] = os.environ.get("AUTOMETTA_HEAVY_SLOT_HELD") or "card-test"
 codex = os.environ.get("AUTOMETTA_CODEX_BIN", "codex")
 OUTPUT_TAIL_BYTES = 1000
 TMUX_SOCKET_CAUSE = "no tmux socket in the Codex sandbox"

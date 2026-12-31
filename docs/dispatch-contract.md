@@ -582,6 +582,43 @@ Under `outputs` it keeps the end of what each command printed, when captured.
 Queue insertion warns when the receipt is missing, unreadable, stale or
 contains a FAIL. A fresh receipt containing only PASS and WARN is quiet.
 
+### One queue for heavy test runs
+
+Preparation runs tests on the machine that is also running workers and
+verifiers. Several chats proving cards at once can overload it: smokes that
+pass alone go red, and a sound candidate can fail verification. So heavy test
+runs from every chat on the host wait in one queue, kept in the controller
+home, and go in order of arrival.
+
+There are two kinds of slot, one of each by default. A sweep starts many tests
+at once: `batch-baseline.sh` and `merged-checks.sh`. A single run starts one
+test at a time: `card-test`. These three take a slot themselves, so a chat that
+only calls them needs to do nothing. Wrap anything else that is heavy, such as
+a hand-run `run-checks` or a repo's own browser or build suite during a
+rehearsal:
+
+```sh
+autometta heavy-slot --kind sweep --label "237 rehearsal" -- npm run test:e2e
+```
+
+A run that waits says what holds the slot and how many are ahead of it. On a
+busy host, one whose one-minute load is above `heavy_slot_busy_load`, a sweep
+also waits while a verifier or referee is running in a subscribed repo, for up
+to `heavy_slot_verifier_wait_seconds`. A run that has waited
+`heavy_slot_wait_seconds` goes ahead without a slot and says so: the queue
+protects the host and is never a reason for work to stop.
+
+Three callers never queue. A dispatched worker, verifier, fixer or referee is
+let straight through, as is any command it starts. A command already inside a
+slot does not wait for its own slot. A seat that cannot write the controller
+home, such as a Codex sandbox, runs as before, and so does one whose
+controller home has no `config.yaml`, such as a test fixture.
+
+`<controller home>/heavy-slots/history.jsonl` gains one line per run with
+`waited_s` and `ran_s` apart, the one-minute load at the start and the exit
+status, so time spent queueing is not mistaken for time spent testing. The
+keys are in [deployment](deployment.md).
+
 ### When a contract test is not warranted
 
 Not every stage earns one. A pure-prose stage with no structural acceptance, a throwaway spike, or an exploratory card can state its acceptance in prose alone and leave the card's Contract test section as "None". The cost is real: authoring frozen assertions up front slows card creation, so spend it on durable behaviour, not on stages you expect to discard.

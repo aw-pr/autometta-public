@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# One queue for heavy test runs across every chat on the host (heavy-slot.sh).
+case " $* " in
+  *" --help "*|*" -h "*) ;;
+  *)
+    if [[ -z "${AUTOMETTA_HEAVY_SLOT_HELD:-}" && "${AUTOMETTA_HEAVY_SLOT:-on}" != off ]]; then
+      exec "$script_dir/heavy-slot.sh" --kind sweep --label "batch-baseline" -- "${BASH_SOURCE[0]}" "$@"
+    fi
+    ;;
+esac
+
 exec python3 -I - "$@" <<'PY'
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed

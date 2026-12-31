@@ -84,6 +84,22 @@ first and stops if a required command is missing. See
 tick does not enforce it and visits every enabled subscriber. Do not use it
 as a concurrency or spend control.
 
+Five optional keys set how heavy test runs share the host
+([one queue for heavy test runs](dispatch-contract.md#one-queue-for-heavy-test-runs)):
+
+```yaml
+heavy_slots_sweep: 1                    # runs that start many tests at once
+heavy_slots_single: 1                   # runs that start one test at a time
+heavy_slot_wait_seconds: 3600           # then run without a slot, and say so
+heavy_slot_verifier_wait_seconds: 900   # how long a sweep gives way to a verifier
+heavy_slot_busy_load: 12                # one-minute load above which it gives way
+```
+
+Those are the defaults, `heavy_slot_busy_load` being the number of cores.
+Zero slots removes that limit. Each key has an
+`AUTOMETTA_<KEY>` override in upper case, and `AUTOMETTA_HEAVY_SLOT=off`
+skips the queue for one call.
+
 Each subscribed repo may also carry a gitignored local manifest:
 
 ```yaml
