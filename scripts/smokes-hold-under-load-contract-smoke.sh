@@ -28,14 +28,17 @@ FILES = [f"scripts/{name}-smoke.sh" for name in (
     "card-lint", "fleet-watch", "lesson-receipts", "proposals", "repo-ticker",
     "state-branch", "ticker-spend", "verifier-route-matrix")] + ["tests/contract-gate-smoke.sh"]
 QUIET = re.compile(r"(?<!\|)\|&?(?!\|)[^|;&]*?\b[efz]?grep\b[^|;&]*?\s(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)(?=\s|$)")
+# A quiet grep and, among its operands or before it, a process substitution.
+CALL = r"\b[efz]?grep\b(?:'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^|;&'\"])*?\s(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)(?=\s)"
+FED = re.compile(CALL + r"(?:'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^|;&'\"<]|<(?!\())*<\(" + r"|<\([^)]*\)\s*(?:\w+=\S*\s+|command\s+)*" + CALL)
 
 
 def fail(case, evidence):
     sys.exit(f"FAIL: 496-smokes-hold-under-load: {case}: {evidence}")
 
 
-def piped_lines(text):
-    """Each logical line, outside another card's frozen block, that pipes into a quiet grep."""
+def piped_lines(text, form=QUIET):
+    """Each logical line, outside another card's frozen block, that feeds a quiet grep by FORM."""
     found, held, logical = [], False, ""
     rows = text.split("\n")
     for number, row in enumerate(rows):
@@ -46,7 +49,7 @@ def piped_lines(text):
             follows = rows[number + 1].lstrip() if number + 1 < len(rows) else ""
             if row.endswith("\\") or re.search(r"\|&?\s*$", row) or re.match(r"\|[^|]", follows):
                 continue
-            if not held and QUIET.search(logical):
+            if not held and form.search(logical):
                 found.append(logical.strip())
         logical = ""
         if row.startswith(MARK + "END"):
@@ -67,9 +70,20 @@ def piped():
     for text in clean:
         if piped_lines(text):
             fail("piped", f"the scan wrongly reports {text!r}")
+    fed = ["grep -q x < <(cmd)", "grep -Eq 'a|b' < <(cmd arg)", "grep -q \"x\" <(cmd)", "grep -q x \\\n  < <(cmd | sort)", "< <(cmd) grep -q x",
+           "if ! LC_ALL=C grep --quiet x < <(cmd); then"]
+    for text in fed:
+        if not piped_lines(text, FED):
+            fail("piped", f"the scan misses {text!r}")
+    for text in [*clean, "grep -q x <<<\"$(cmd)\"", "grep -q '<(' f", "sort < <(cmd); grep -q x f", "grep -c x < <(cmd)"]:
+        if piped_lines(text, FED):
+            fail("piped", f"the scan wrongly reports {text!r}")
     left = [f"{name}: {row}" for name in FILES for row in piped_lines((root / name).read_text())]
     if left:
         fail("piped", f"{len(left)} lines still pipe into a quiet grep, first {left[0][:160]}")
+    left = [f"{name}: {row}" for name in FILES for row in piped_lines((root / name).read_text(), FED)]
+    if left:
+        fail("piped", f"a quiet grep reads a process substitution, whose exit status is lost: {left[0][:160]}")
 
 
 def kept():
@@ -158,6 +172,24 @@ def status():
             fail("status", f"{smoke}: the failing call was never made")
         if code == 0:
             fail("status", f"{smoke}: passes though the command it read exited 1 when {when}")
+    # These two assertions stand inside "$(...)", where Bash 3.2 drops errexit. They read git itself.
+    smoke, shim, git = "scripts/state-branch-smoke.sh", scratch / "bin", shutil.which("git")
+    shim.mkdir()
+    for call in ("ls-tree -r --name-only autometta/state", "log -1 --format=%b autometta/state"):
+        (scratch / "once").unlink(missing_ok=True)
+        (shim / "git").write_text(f"""#!/usr/bin/env bash
+[[ "$*" == *" {call}" && ! -e "{scratch}/once" ]] || exec "{git}" "$@"
+: >"{scratch}/once"
+"{git}" "$@"
+exit 1
+""")
+        (shim / "git").chmod(0o755)
+        done = subprocess.run(["/bin/bash", str(root / smoke)], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              env={"PATH": f"{shim}:{os.environ['PATH']}", "HOME": os.environ["HOME"], "TMPDIR": str(scratch)})
+        if not (scratch / "once").exists():
+            fail("status", f"{smoke}: the failing call was never made: git {call}")
+        if done.returncode == 0:
+            fail("status", f"{smoke}: passes though git {call} exited 1")
 
 
 def declaration():
