@@ -8,9 +8,9 @@ You freeze the acceptance test before work starts. One agent writes the code. Th
 
 [One card](#one-card) · [How it compares](#how-it-compares) · [How it works](#how-it-works) · [Evidence and limits](#evidence-and-limits) · [Get started](#get-started) · [Documentation](#documentation)
 
-![Cat Herdr shows two Autometta runs in parallel. Claude and Codex take turns writing and checking four cards. Both runs finish and the terminal shows the four commits.](docs/images/demo-run.gif)
+![Cat Herdr shows one overnight Autometta run of 16 cards. For each card, one model family writes the change and the other checks it. Some changes are rejected, repaired and checked again, a referee rules twice, and all 16 cards finish.](docs/images/demo-run.gif)
 
-*Two Autometta runs in [Cat Herdr](https://github.com/aw-pr/cat-herdr), an optional terminal dashboard. This 16-second recording uses scripted run data and ends with the Git logs from two sample repositories. [Still image](docs/images/dashboard.png)*
+*A real overnight run in [Cat Herdr](https://github.com/aw-pr/cat-herdr), an optional terminal dashboard. This 83-second time-lapse covers 8 hours 20 minutes on 30 and 31 December 2026 and starts with the first of 16 cards already landed. The screens are as recorded. The caption line was added afterwards. [Still image](docs/images/dashboard.png)*
 
 ## Why bother
 
@@ -20,7 +20,7 @@ Autometta keeps the brief, the frozen test, the verifier's verdict and the commi
 
 ## One card
 
-In the first run above, a comma in a place name puts half the address in the next CSV column.
+Take one small card as an example. A comma in a place name puts half the address in the next CSV column.
 
 | Artefact | `01-quote-commas` |
 | --- | --- |
