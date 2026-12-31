@@ -91,7 +91,7 @@ them; the template itself writes `Recovery attempts`, `Recovery attempt`,
 | `Fixes`, `Supersedes` | None | The stage id this card repairs or replaces. Feeds the fact ledger. |
 | `Proposal` | None | The `P-YYYYMMDD-xxxx` id from `memory/proposals.jsonl` when the card lands an approved harness proposal. |
 | `Capabilities` | None | Exact comma-separated tags for live lesson matching. |
-| `Preparation` | Treated as `standard` | `small`, `standard` or `full`: the preparation route the card took. Lint refuses `small` on a card that claims the tick, queue admission, budget, contract gate, credential, publishing, hook or schema files. |
+| `Preparation` | Treated as `standard` | `small`, `standard` or `full`: the preparation route the card took. Lint refuses `small` on a card that claims the tick, queue admission, budget, contract gate, credential, publishing, hook or schema files, and gives a `small` card no `neighbour-checks` note. |
 | `Requires GUI` | Sandboxed | `true` when a role must reach the window server. Grants that agent full machine access. |
 | `Requires host access` | Sandboxed | `verifier` grants full host access to the single Codex CLI verifier of this stage, subject to the operator's sandbox settings. Use when the acceptance command needs the process table. |
 | `Host access reason` | None | A nonblank reason in Metadata, required when declaring `Requires host access`. |

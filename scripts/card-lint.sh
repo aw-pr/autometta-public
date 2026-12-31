@@ -1242,9 +1242,11 @@ def neighbour_checks_notes(claims, root, card_path, card, sections, test_file):
 
         if carried:
             ordered = sorted(carried, key=lambda test: (-len(carried[test]), test))
-            listed = ", ".join(f"{test} ({', '.join(carried[test])})" for test in ordered)
+            listed = ", ".join(f"{test} ({', '.join(carried[test])})" for test in ordered[:6])
+            if len(ordered) > 6:
+                listed += f" and {len(ordered) - 6} more"
             advice = " Name a plain command whole, in backticks." if carries_plain_command else ""
-            yield ("neighbour-checks", f"{claim}: {listed}. Add to Checks, or name on the card with the reason for leaving out.{advice}")
+            yield ("neighbour-checks", f"{claim}: {listed}. Rehearse these once before queueing. Add one to Checks only if it guards something this change could break.{advice}")
 
 
 notes = {}
@@ -1519,9 +1521,10 @@ def lint_card(argument):
     named_paths = claimed_paths(claims_value, scope_value)
     preparation = metadata_value(metadata, "Preparation")
     findings.extend(preparation_findings(preparation, named_paths))
-    neighbour_notes = list(neighbour_checks_notes(named_paths, root, card_path, card, sections, test_file))
-    if neighbour_notes:
-        notes.setdefault(argument, []).extend(neighbour_notes)
+    if preparation != "small":
+        neighbour_notes = list(neighbour_checks_notes(named_paths, root, card_path, card, sections, test_file))
+        if neighbour_notes:
+            notes.setdefault(argument, []).extend(neighbour_notes)
 
     plan = {
         "checks": checks,

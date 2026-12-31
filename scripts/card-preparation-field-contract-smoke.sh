@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Preparation field in card-lint.
+# The Preparation field and the size of the neighbour-checks note in card-lint.
 # Offline: every card and history is written to a temporary repository.
 #
 # Usage: card-preparation-field-contract-smoke.sh [case...]
@@ -18,6 +18,7 @@ root, wanted = Path(sys.argv[1]), sys.argv[2:]
 ME = "90-example"
 TOOL = "scripts/tool.sh"
 GIT = ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@local", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+ADVICE = "Rehearse these once before queueing. Add one to Checks only if it guards something this change could break."
 
 CARD = """# Stage card 90: fixture
 
@@ -70,6 +71,17 @@ def git(*args):
     subprocess.run([*GIT, *args], check=True, capture_output=True)
 
 
+def land(stage, *names):
+    for name in names:
+        Path("scripts", name).write_text("true\n")
+    rows = "\n".join(f"- green: bash scripts/{name}" for name in names)
+    Path(f"stage-cards/{stage}.md").write_text(f"# Stage card\n\n## Checks\n\n{rows}\n\n## Budget\n")
+    with open(TOOL, "a") as handle:
+        handle.write(f"# {stage}\n")
+    git("add", "-A")
+    git("commit", "-qm", f"{stage}: a change")
+
+
 def lint(preparation=None, claims=TOOL, field="Path claims"):
     meta = f"- **{field}:** {claims}"
     if field == "Scope":
@@ -82,6 +94,10 @@ def lint(preparation=None, claims=TOOL, field="Path claims"):
     plan = json.loads(proc.stdout)
     expect(proc.returncode == int(bool(plan["findings"])), f"lint exits {proc.returncode} with findings {plan['findings']}")
     return plan
+
+
+def neighbour_notes(plan):
+    return [message for key, message in plan["notes"] if key == "neighbour-checks"]
 
 
 def case_allowed_values():
@@ -117,6 +133,20 @@ def case_never_small():
         expect(lint(value, "scripts/tick.sh")["findings"] == [], f"{value}: the tick is refused")
     for path in ("scripts/tick.sh.md", "scripts/tick-profile.sh", "schemas-old/a.json", "docs/tick-loop.md"):
         expect(lint("small", path)["findings"] == [], f"{path}: an ordinary claim is refused")
+
+
+def case_neighbour_note():
+    land("11-first", *(f"{letter}-smoke.sh" for letter in "abcdef"))
+    for value in (None, "standard", "full"):
+        found = neighbour_notes(lint(value))
+        expect(len(found) == 1 and "f-smoke.sh (11). " + ADVICE in found[0] and " more" not in found[0], f"six, {value}: {found}")
+        expect("Add to Checks, or name" not in found[0], f"six, {value}: the old instruction is there: {found}")
+    land("12-second", "h-smoke.sh", "g-smoke.sh")
+    land("13-third", "h-smoke.sh")
+    found = neighbour_notes(lint())
+    want = ", ".join(["scripts/h-smoke.sh (13, 12)", *(f"scripts/{letter}-smoke.sh (11)" for letter in "abcde")])
+    expect(found == [f"{TOOL}: {want} and 2 more. {ADVICE}"], f"eight: {found}")
+    expect(neighbour_notes(lint("small")) == [], "a small card gets the note")
 
 
 cases = {name[5:]: run for name, run in list(globals().items()) if name.startswith("case_")}

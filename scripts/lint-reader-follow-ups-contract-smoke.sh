@@ -269,7 +269,7 @@ def case_test_file_note():
     Path("scripts/near-smoke.sh").write_text("true\n")
     land("11-first", "- green: bash scripts/near-smoke.sh")
     said = note()
-    expect(said == f"{TOOL}: scripts/near-smoke.sh (11). Add to Checks, or name on the card with the reason for leaving out.",
+    expect(said == f"{TOOL}: scripts/near-smoke.sh (11). Rehearse these once before queueing. Add one to Checks only if it guards something this change could break.",
            f"the note moved: {said!r}")
     expect(note(outside="near-smoke.sh takes an hour.") == "", "a test named in prose is listed")
 

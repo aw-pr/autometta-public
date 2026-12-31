@@ -127,7 +127,7 @@ def case_missed():
     """Card 393's shape: a neighbour's Check that the new card never names."""
     land("11-first", smoke("landing-smoke.sh"), smoke("known-smoke.sh"))
     land("12-second", "- red: bash scripts/landing-smoke.sh --quick", smoke("other-smoke.sh"))
-    one("missed", [TOOL, "scripts/landing-smoke.sh", "11", "12", "scripts/other-smoke.sh", "reason"], ["known-smoke.sh", "--quick"],
+    one("missed", [TOOL, "scripts/landing-smoke.sh", "11", "12", "scripts/other-smoke.sh", "Rehearse"], ["known-smoke.sh", "--quick"],
         checks="- green: bash scripts/known-smoke.sh")
     one("half named", ["scripts/other-smoke.sh"], ["landing-smoke.sh"],
         checks="- green: bash scripts/known-smoke.sh\n- green: bash scripts/landing-smoke.sh part")
