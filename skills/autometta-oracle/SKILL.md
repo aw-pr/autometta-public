@@ -285,6 +285,13 @@ the production range, and retain the behavioural assertions across later tuning.
   screenshot probe of edge pixels at several angles in both engines. Compare
   the pixels with a known-good renderer in each engine and include a control
   whose unsupported crop fails the probe.
+- To check that a card leaves a picture unchanged, compare it with the picture
+  from the base build served in the same run. If a hash literal is unavoidable,
+  say on the card that a later approved picture change supersedes it.
+- For a card that changes rendered output, freeze at least one case on a first
+  visit with no saved settings.
+- If a card changes the opening state or a preset, list the frozen picture
+  contracts that seed other values and rerun them.
 - When the card requires steady layout, sample the main figure's document
   position across every changing state at each tested width.
 - For responsive hydration, compare horizontal position and width before and

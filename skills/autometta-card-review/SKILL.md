@@ -223,6 +223,10 @@ enough that its diff fits one sentence:
    Record an unavailable capability as an environment gap and preserve the
    cause separately from the result of any product assertion that ran.
 
+   Before queueing a UI card with a Codex verifier, launch every browser engine
+   the frozen spec uses from a dispatched Codex seat. `card-test` skips
+   criterion commands for a seat with `Requires GUI`.
+
    For a check or regression pass that outlasts one tool call, the card must
    tell the worker to run it in foreground groups and never wait on a
    background job or use a sleep to wait for it.
@@ -311,6 +315,10 @@ enough that its diff fits one sentence:
    grep its consumers and read them. Each file the worker must touch is a
    numbered Deliverable inside Path claims. Card 113's first attempt spent
    822k tokens finding one unclaimed schema.
+
+   If a card moves code between modules, threads or workers, list every frozen
+   test that hooks, routes or patches that code, including already-red tests.
+   Record whether each test's hook still captures.
 
    For every function whose return value changes, grep the tests for
    assertions on its exact output. Name them as permitted edits or keep
