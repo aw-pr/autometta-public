@@ -1173,10 +1173,34 @@ def neighbour_cards(root, card_path, claim):
             break
 
 
-def neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sections, test_file):
-    claims = dict.fromkeys(os.path.normpath(claim.strip())
-                           for value in (claims_value, scope_value)
-                           for claim in (value or "").split(",") if claim.strip())
+def claimed_paths(claims_value, scope_value):
+    return dict.fromkeys(os.path.normpath(claim.strip())
+                         for value in (claims_value, scope_value)
+                         for claim in (value or "").split(",") if claim.strip())
+
+
+# The tick, queue admission, budget, gate, credentials, publishing and the form of stored state.
+NEVER_SMALL = (
+    "scripts/tick.sh", "scripts/add-stage.sh", "scripts/budget.sh", "scripts/check-contract-test-gate.sh",
+    "scripts/auth-route.sh", "op-refs.sh", "scripts/install-guards.sh", "schemas/", "scripts/hooks/", "scripts/git-hooks/",
+)
+
+
+def preparation_findings(preparation, claims):
+    # An unfilled template line already earns the placeholder finding.
+    if preparation is None or re.search(r"<<.*>>", preparation):
+        return
+    if preparation not in ("small", "standard", "full"):
+        yield ("preparation", "choose small, standard or full for Preparation")
+    if preparation != "small":
+        return
+    for claim in claims:
+        if any(claim == "." or f"{claim}/".startswith(f"{path.rstrip('/')}/") or path.startswith(f"{claim}/")
+               for path in NEVER_SMALL):
+            yield ("preparation", f"'{claim}' is never a small change; choose standard or full for Preparation")
+
+
+def neighbour_checks_notes(claims, root, card_path, card, sections, test_file):
     own_test = os.path.normpath(test_file) if test_file is not None else None
     commands = list(check_row_commands(sections))
     named_commands = {" ".join(command.split()) for command in commands}
@@ -1492,7 +1516,10 @@ def lint_card(argument):
     findings.extend(claimed_owner_findings(claims_value, root, test_file))
     scope_value = metadata_value(lines, "Scope")
     findings.extend(digest_pin_findings(claims_value, scope_value, checks, root, test_file))
-    neighbour_notes = list(neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sections, test_file))
+    named_paths = claimed_paths(claims_value, scope_value)
+    preparation = metadata_value(metadata, "Preparation")
+    findings.extend(preparation_findings(preparation, named_paths))
+    neighbour_notes = list(neighbour_checks_notes(named_paths, root, card_path, card, sections, test_file))
     if neighbour_notes:
         notes.setdefault(argument, []).extend(neighbour_notes)
 
@@ -1508,6 +1535,8 @@ def lint_card(argument):
         plan["criterion_commands"] = list(criterion_commands(lines, checks, root, card_path))
         plan["requires_fields"] = requires_fields(lines)
         plan["host_access"] = host_access
+        if preparation in ("small", "standard", "full"):
+            plan["preparation"] = preparation
     return findings, plan
 
 

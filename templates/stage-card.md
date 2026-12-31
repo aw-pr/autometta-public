@@ -20,6 +20,7 @@ Stage card template, part of the dispatch-contract pattern library. Reusable in 
 - **Supersedes:** <<stage-id this card replaces; optional, omit otherwise>>
 - **Proposal:** <<P-YYYYMMDD-xxxx id from memory/proposals.jsonl when this card lands an approved harness proposal; optional, omit otherwise>>
 - **Capabilities:** <<exact comma-separated tags for live lesson matching, such as browser-evidence; optional, omit otherwise>>
+- **Preparation:** <<small|standard|full. The route this card took (card-review skill, "Choose the route first"); optional, omit on a card written before the field existed>>
 <!-- Optional operator review. List one or more acceptance criterion numbers, separated by commas, in Metadata. For example:
     - **Operator criteria:** 2, 9
 The verifier records OPERATOR for these criteria. The landing notice names them for the operator to check. Omit the line when the verifier judges every criterion. -->
