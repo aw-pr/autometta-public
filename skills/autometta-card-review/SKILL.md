@@ -237,6 +237,10 @@ enough that its diff fits one sentence:
    defect. Record environment gaps in the baseline evidence and give each
    replay GAP a disposition before the cold read.
 
+   When a card names `autometta run-checks`, confirm before queueing that
+   `autometta run-checks --help` exits 0. An older installed launcher refuses
+   the verb until the package is reinstalled.
+
    Before a card lists as green a Check that can fail on its own time limit,
    run it ten times in a row on the base and record any misses with the load
    from `uptime`. If any run misses, leave the Check out or have its limit

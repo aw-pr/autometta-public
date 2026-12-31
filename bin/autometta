@@ -30,6 +30,8 @@ Usage:
   autometta refresh-all-repos [--dry-run]
   autometta add-stage <repo-path> <stage-card-path>
   autometta card-test REPO CARD [--timeout SECS]
+  autometta run-checks --out FILE CARD [CARD ...]
+    Repeat the same call while it exits 3.
   autometta status
   autometta hold REPO [--at UTC | --on-next-pause]
   autometta schedule REPO --at UTC [--reason TEXT]
@@ -178,6 +180,9 @@ case "$command_name" in
     ;;
   card-test)
     run_script card-test.sh "$@"
+    ;;
+  run-checks)
+    run_script run-checks.sh "$@"
     ;;
   add-stage)
     if [[ $# -ne 2 ]]; then
