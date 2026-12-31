@@ -2913,6 +2913,10 @@ rebase_disjoint_run_branch() {
   if [[ -n "${6:-}" ]]; then
     printf '%s\n' "$base_tip" > "$6.onto.tmp" && mv "$6.onto.tmp" "$6.onto" || return 1
   fi
+  if [[ -n "${7:-}" ]]; then
+    landing_step "$work_dir" "$7" onto "$run_tip" "$base_tip" || return 1
+    local -x GIT_REFLOG_ACTION="${7##*/}"
+  fi
   git -c maintenance.auto=false -C "$work_dir" rebase "$base_tip" >/dev/null 2>&1 || rebase_rc=$?
   if (( rebase_rc != 0 )); then
     git -c maintenance.auto=false -C "$work_dir" rebase --abort >/dev/null 2>&1 || true
@@ -3019,6 +3023,184 @@ verifier_tree_listing() (
     awk -F '\t' '$2 !~ /^"?state(\/|$)/'
 )
 
+# The verifier record describes the input. This private, atomic receipt names
+# the staged tree, then the original commit and each intended rebase target.
+# The receipt name also marks Git's ref updates, including the interval before
+# the tick can read back a newly created commit id.
+landing_step() {
+  python3 -I - "$@" <<'PYLAND'
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+work, receipt, step, *args = sys.argv[1:]
+os.chdir(work)
+receipt = Path(receipt)
+ledger = Path("memory/facts.jsonl")
+
+
+def require(condition):
+    if not condition:
+        sys.exit(1)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args]).rstrip(b"\n")
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def contents(path):
+    require(not path.is_symlink())
+    return path.read_bytes() if path.exists() else b""
+
+
+def replace(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+    os.replace(out.name, path)
+
+
+def save(**fields):
+    record.update(fields)
+    payload = json.dumps(record, sort_keys=True).encode()
+    replace(receipt, sha(payload).encode() + b"\n" + payload)
+
+
+def prefix(data):
+    return [len(data), sha(data)]
+
+
+def before_commit(listing, verified):
+    if "ledger" not in record:
+        require(listing == verified)
+        return
+
+    def without_ledger(lines):
+        return [line for line in lines.split(b"\n") if not line.endswith(b"\tmemory/facts.jsonl")]
+
+    require(without_ledger(listing) == without_ledger(verified))
+    require(not ledger.parent.is_symlink())
+    data = contents(ledger)
+    size, digest = record["ledger"]
+    require(sha(data[:size]) == digest)
+    mode = record["mode"]
+    if mode is not None:
+        require(ledger.is_file() and ledger.stat().st_mode == mode)
+        if len(data) > size:
+            with ledger.open("r+b") as out:
+                out.truncate(size)
+    elif ledger.exists():
+        require(data and not ledger.stat().st_mode & 0o111)
+        ledger.unlink()
+
+
+def recover(branch, base, verifier):
+    saved = Path(verifier).read_bytes()
+    require(sha(saved) == record["verifier"])
+    listing = os.fdopen(3, "rb").read()
+    head = git("rev-parse", "HEAD").decode()
+    run = git("rev-parse", branch).decode()
+    original, onto = record["original"], record["onto"]
+    rebase = receipt.parent / "rebase-merge"
+    require(not (receipt.parent / "rebase-apply").exists())
+    if not rebase.exists():
+        require(git("symbolic-ref", "HEAD").decode() == branch and head == run)
+        if not original and head == record["verified"]:
+            before_commit(listing, saved.split(b"\n", 1)[1])
+            return
+
+    # Check the index as well as the files before any abort or reset.
+    require(not git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)state"))
+    entries = git("-c", "core.quotePath=true", "ls-tree", "-r", "HEAD").splitlines()
+    tree = b"\n".join(line for line in entries if line.split(b"\t", 1)[1].lstrip(b'"').split(b"/", 1)[0] != b"state")
+    require(listing.rstrip(b"\n") == (head.encode() + b"\n" + tree).rstrip(b"\n"))
+    action = receipt.name
+    if rebase.exists():
+        require(onto and run == original)
+        for name, value in (("head-name", branch), ("orig-head", original), ("onto", onto)):
+            require((rebase / name).read_text().strip() == value)
+        # Every detached commit back to the recorded target must be a pick
+        # made by this rebase. A clean checkout alone also fits a foreign commit.
+        git("merge-base", "--is-ancestor", onto, head)
+        picks = git("rev-list", "--first-parent", f"{onto}..HEAD").splitlines()
+        log = git("reflog", "show", "-n", str(len(picks) + 1), "--format=%H %gs", "HEAD").splitlines()
+        require(len(log) == len(picks) + 1 and log[-1].startswith(f"{onto} {action} (start):".encode()))
+        require(all(line.startswith(oid + f" {action} (pick):".encode()) for oid, line in zip(picks, log)))
+        git("-c", "maintenance.auto=false", "rebase", "--abort")
+    elif not original:
+        require(git("show", "-s", "--format=%P %T", head).decode() == f"{record['verified']} {record['tree']}")
+        require(git("reflog", "show", "-1", "--format=%H %gs", branch).startswith(f"{head} {action}:".encode()))
+        original = head
+    elif head != original:
+        require(onto and git("reflog", "show", "-1", "--format=%H %gs", branch)
+                == f"{head} {action} (finish): {branch} onto {onto}".encode())
+        git("merge-base", "--is-ancestor", onto, head)
+        if git("rev-parse", base).decode() != onto:
+            ancestor_rc = subprocess.run(["git", "merge-base", "--is-ancestor", head, base]).returncode
+            require(ancestor_rc in (0, 1))
+            if ancestor_rc == 1:
+                # Compare only the original work with the new base.
+                git("reset", "--keep", original)
+    print(original)
+
+
+if step == "begin":
+    verifier = Path(args[0])
+    saved = verifier.read_bytes()
+    require(not receipt.exists())
+    record = {}
+    save(episode=receipt.name, verifier=sha(saved), verified=saved.splitlines()[1].decode(),
+         tree=None, original=None, onto=None)
+    sys.exit(0)
+
+digest, _, payload = contents(receipt).partition(b"\n")
+require(sha(payload).encode() == digest)
+record = json.loads(payload)
+require(record["episode"] == receipt.name)
+if step == "resume":
+    recover(*args)
+elif step == "facts":
+    require(not ledger.parent.is_symlink())
+    mode = ledger.lstat().st_mode if ledger.exists() else None
+    require(mode is None or stat.S_ISREG(mode))
+    save(ledger=prefix(contents(ledger)), mode=mode, pending=prefix(contents(Path(args[0]))))
+elif step == "prepare":
+    save(tree=git("write-tree").decode())
+elif step == "seal":
+    if not record["original"]:
+        tip = git("rev-parse", "HEAD").decode()
+        pending = Path(args[0])
+        data = contents(pending)
+        if "pending" in record:
+            size, digest = record["pending"]
+            # A later queue entry belongs to the next landing. If the tick
+            # died after the rename, the old prefix is already gone.
+            if size and sha(data[:size]) == digest:
+                replace(pending, data[size:])
+        elif len(args) > 1:
+            # Keep the first timestamps if interrupted between the two renames.
+            measured = record["measured"].encode() if "measured" in record else Path(args[1]).read_bytes()
+            if measured and not data[record.get("offset", len(data)):].startswith(measured):
+                save(measured=measured.decode(), offset=len(data))
+                replace(pending, data + measured)
+        save(original=tip)
+    print(record["original"])
+elif step == "onto":
+    require(record["original"] == args[0])
+    save(onto=args[1])
+else:
+    sys.exit(1)
+PYLAND
+}
+
 # A matching record outlives a verifier crash, but a new worker attempt or
 # tick-owned rebase changes the key. Status 1 means the stage was stopped;
 # status 2 means the guard could not finish and no dispatch may proceed.
@@ -3027,6 +3209,7 @@ verifier_tree_listing() (
 # if a paused verdict cannot be settled yet.
 guard_verifier_tree() (
   local repo="$1" yaml="$2" stage="$3" phase="$4" work row key record saved_key="" tmp listing detail
+  local landing="" episode base resumed last_action
   work="$(worktree_path_for_stage "$repo" "$stage")" || return 2
   [[ -d "$work" ]] || return 0
   row="$(fix_loop_row "$yaml" "$stage")" || return 2
@@ -3035,6 +3218,14 @@ guard_verifier_tree() (
   if ! record="$(git -C "$work" rev-parse --path-format=absolute --git-path autometta-verifier-tree 2>/dev/null)"; then
     log "stage ${stage}: cannot locate verifier tree record"
     return 2
+  fi
+  if [[ "$phase" == consume && "${5:-}" == PASS ]]; then
+    base="$(jq -r '.base_branch // empty' <<<"$row")" || return 2
+    if [[ -n "$base" ]]; then
+      episode="$(jq -c --arg key "$key" '[$key,.id,.run_id,.repair_attempts,.limit_rewinds,.verifier_attempts,.verifier_started_at,.base_branch]' <<<"$row" |
+        git hash-object --stdin)" || return 2
+      landing="${record%/*}/autometta-landing-$episode"
+    fi
   fi
   if [[ -e "$record" ]] && ! IFS= read -r saved_key 2>/dev/null < "$record"; then
     [[ "$phase" != deferred ]] || return 3
@@ -3048,18 +3239,30 @@ guard_verifier_tree() (
     return 0
   elif [[ "$saved_key" != "$key" ]]; then
     if [[ "$phase" == consume ]]; then
-      log "stage ${stage}: no matching verifier tree record, skipping comparison"
-      return 0
-    fi
-    if tmp="$(mktemp "$record.XXXXXX" 2>/dev/null)"; then
-      trap 'rm -f "$tmp"' EXIT
-      if { printf '%s\n' "$key" && verifier_tree_listing "$work"; } >"$tmp" 2>/dev/null &&
-         mv "$tmp" "$record" 2>/dev/null; then
-        return 0
+      # A legacy verdict has no dispatch snapshot. Capture its starting
+      # point now, unless this attempt has already begun landing.
+      if [[ -n "$landing" ]]; then
+        last_action="$(git -C "$work" reflog show -1 --format=%gs HEAD)" || return 2
+        if [[ -e "$landing" || -L "$landing" || "$last_action" == "${landing##*/}"* ]]; then
+          detail="comparison unavailable"
+        fi
+      fi
+      if [[ -z "${detail:-}" ]]; then
+        log "stage ${stage}: no matching verifier tree record, skipping comparison"
+        [[ -n "$landing" ]] || return 0
       fi
     fi
-    log "dispatch deferred: cannot write verifier tree record for ${stage}"
-    return 2
+    if [[ -z "${detail:-}" ]]; then
+      tmp="$(mktemp "$record.XXXXXX" 2>/dev/null)" || return 2
+      trap 'rm -f "$tmp"' EXIT
+      if ! { printf '%s\n' "$key" && verifier_tree_listing "$work"; } >"$tmp" 2>/dev/null ||
+         ! mv "$tmp" "$record" 2>/dev/null; then
+        log "$phase deferred: cannot write verifier tree record for ${stage}"
+        return 2
+      fi
+      [[ "$phase" != dispatch ]] || return 0
+      detail=""
+    fi
   elif ! listing="$(verifier_tree_listing "$work" 2>/dev/null)" ||
        ! detail="$(awk -F '\t' '
          NR == FNR { if (FNR == 2) head = $0; if (FNR > 2) before[$2] = $1; next }
@@ -3074,8 +3277,19 @@ guard_verifier_tree() (
     if [[ -n "$recorded_head" && -n "$fresh_head" && "$recorded_head" != "$fresh_head" ]]; then
       detail=$'HEAD\ncomparison unavailable'
     fi
+  elif [[ -e "$landing" || -L "$landing" ]]; then
+    if resumed="$(landing_step "$work" "$landing" resume "refs/heads/$(run_branch_for_stage "$stage")" \
+        "refs/heads/$base" "$record" 3<<<"$listing")"; then
+      printf '%s\n%s\n' "$landing" "$resumed"
+      return 3
+    fi
+    detail="${detail:-comparison unavailable}"
   fi
   if [[ -z "$detail" ]]; then
+    if [[ -n "$landing" ]]; then
+      landing_step "$work" "$landing" begin "$record" || return 2
+      printf '%s\n' "$landing"
+    fi
     [[ "$phase" != consume ]] || return 3
     return 0
   fi
@@ -5768,16 +5982,19 @@ _process_verifier_artefact() {
   local artefact_abs="$repo_root/$artefact_rel"
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier landing" || return 1
 
-  local tree_guard_rc=0
-  guard_verifier_tree "$repo_root" "$state_yaml" "$stage_id" consume || tree_guard_rc=$?
+  local tree_guard_rc=0 overall landing="" resumed_tip="" guard_result
+  overall="$(jq -r '.overall // empty' "$artefact_abs" 2>/dev/null || true)"
+  guard_result="$(guard_verifier_tree "$repo_root" "$state_yaml" "$stage_id" consume "$overall")" || tree_guard_rc=$?
   case "$tree_guard_rc" in
-    0|3) ;;
+    0) ;;
+    3)
+      landing="${guard_result%%$'\n'*}"
+      if [[ "$guard_result" != "$landing" ]]; then resumed_tip="${guard_result#*$'\n'}"; fi
+      ;;
     1) return 0 ;;
     *) return 1 ;;
   esac
 
-  local overall
-  overall="$(jq -r '.overall // empty' "$artefact_abs" 2>/dev/null || true)"
   if [[ "$overall" != "PASS" && "$overall" != "FAIL" ]]; then
     log "verifier artefact for ${stage_id} has missing or malformed 'overall' field (got '${overall}'); treating as FAIL"
     overall="FAIL"
@@ -5891,6 +6108,10 @@ _process_verifier_artefact() {
   local commit_rc=0 made_commit
   made_commit="$(
     cd "$commit_dir" || exit 2
+    if [[ -n "$resumed_tip" ]]; then
+      printf '%s\n' committed
+      exit 0
+    fi
     local candidate dispatch_base non_state_changes scratch receipt prepared expected_tree carried_card=""
     candidate="$(jq -r '.reassessment.candidate // empty' <<<"$loop_row")" || exit 2
     non_state_changes="$(git status --porcelain -- . ':(exclude)state' || true)"
@@ -5964,7 +6185,14 @@ _process_verifier_artefact() {
     # commit, so the facts about this landing are part of it. It runs after
     # the two guards above rather than before them, so a stage with nothing
     # to commit still takes the path it always took.
-    if facts_ledger_enabled "$commit_dir"; then
+    if [[ -n "$landing" && ( -L memory || -L memory/facts.jsonl ) ]]; then
+      # Leave the link in the staged diff for the overlap check. Its target
+      # is outside the ledger bytes that recovery can safely restore.
+      log "stage ${stage_id} PASS: leaving linked fact ledger untouched"
+    elif facts_ledger_enabled "$commit_dir"; then
+      if [[ -n "$landing" ]]; then
+        landing_step "$work_dir" "$landing" facts "$(facts_pending_path "$repo_root")" || exit 2
+      fi
       facts_record_landing "$commit_dir" "$repo_root" "$state_yaml" "$stage_id" \
         "$verifier_identity" "$artefact_rel" "$card_path" "$commit_subject" "$measurements" || true
       if ! git add -- memory/facts.jsonl; then
@@ -5998,6 +6226,9 @@ _process_verifier_artefact() {
     if [[ -n "$candidate" ]]; then
       expected_tree="$(git write-tree)" || exit 2
       commit_args+=( --allow-empty )
+    elif [[ -n "$landing" ]]; then
+      landing_step "$work_dir" "$landing" prepare || exit 2
+      export GIT_REFLOG_ACTION="${landing##*/}"
     fi
     local operator_hooks hook_log="$repo_root/state/logs/${stage_id}-leak-guard.log"
     operator_hooks="$(operator_hooks_path "$repo_root")" || exit 2
@@ -6032,7 +6263,9 @@ _process_verifier_artefact() {
         printf '%s\n' "$prepared" "$carried_card" > "$receipt.tmp" && mv "$receipt.tmp" "$receipt" || exit 2
       publish_reassessment_checkout "$work_dir" "$candidate" "$prepared" "$mode" "$carried_card" || exit 2
     fi
-    facts_clear_pending "$repo_root" "${receipt:-}" || true
+    if [[ -z "$landing" ]]; then
+      facts_clear_pending "$repo_root" "${receipt:-}" || true
+    fi
     printf '%s\n' committed
   )" || commit_rc=$?
   if (( commit_rc != 0 )); then
@@ -6059,9 +6292,23 @@ _process_verifier_artefact() {
     publication="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || return 1
     read -r original_tip < "$publication" || return 1
     commit_sha="$original_tip"
+  elif [[ -n "$landing" ]]; then
+    original_tip="$(
+      pending="$(facts_pending_path "$repo_root")"
+      if [[ "$made_commit" != committed && -n "$measurements" ]] && facts_ledger_enabled "$commit_dir"; then
+        measured="$(mktemp)" || exit 1
+        trap 'rm -f "$measured"' EXIT
+        facts_record_measurements "$measured" "$stage_id" \
+          "$(facts_stage_field "$state_yaml" "$stage_id" run_id)" "$measurements" "$repo_root" || true
+        landing_step "$work_dir" "$landing" seal "$pending" "$measured"
+      else
+        landing_step "$work_dir" "$landing" seal "$pending"
+      fi
+    )" || return 1
+    commit_sha="$original_tip"
   fi
   if [[ -n "$commit_sha" ]]; then
-    if [[ "$made_commit" != committed && -n "$measurements" ]] && facts_ledger_enabled "$commit_dir"; then
+    if [[ -z "$landing" && "$made_commit" != committed && -n "$measurements" ]] && facts_ledger_enabled "$commit_dir"; then
       facts_record_measurements "$(facts_pending_path "$repo_root")" "$stage_id" \
         "$(facts_stage_field "$state_yaml" "$stage_id" run_id)" "$measurements" "$repo_root" || true
     fi
@@ -6093,12 +6340,17 @@ _process_verifier_artefact() {
     local merge_result run_branch run_tip dispatch_base_tip rebase_result rebased_tip="" current_base_tip
     run_branch="$(run_branch_for_stage "$stage_id")"
     run_tip="$(cd "$repo_root" && git rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
-    # A reassessment can resume after the rebase but before the integration record.
+    # A landing can resume after the rebase but before the integration record.
     if [[ -n "$original_tip" && "$run_tip" != "$original_tip" ]]; then
       rebased_tip="$run_tip"
       run_tip="$original_tip"
     fi
-    merge_result="$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")"
+    if [[ -n "$resumed_tip" ]] &&
+       git -C "$repo_root" merge-base --is-ancestor "${rebased_tip:-$run_tip}" "refs/heads/$base_branch"; then
+      merge_result=merged
+    else
+      merge_result="$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")"
+    fi
     if [[ "$merge_result" == "merged" ]]; then
       defer_teardown=true
       record_stage_integration "$state_yaml" "$stage_id" \
@@ -6110,7 +6362,7 @@ _process_verifier_artefact() {
       current_base_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${base_branch}" 2>/dev/null || true)"
       rebase_result="unavailable"
       if [[ -n "$dispatch_base_tip" && -n "$current_base_tip" && "$dispatch_base_tip" != "$current_base_tip" ]]; then
-        rebase_result="$(rebase_disjoint_run_branch "$repo_root" "$work_dir" "$dispatch_base_tip" "$base_branch" "$run_branch" "$publication")" || return 1
+        rebase_result="$(rebase_disjoint_run_branch "$repo_root" "$work_dir" "$dispatch_base_tip" "$base_branch" "$run_branch" "$publication" "$landing")" || return 1
       fi
       if [[ "$rebase_result" == rebased:* ]]; then
         rebased_tip="${rebase_result#rebased:}"
