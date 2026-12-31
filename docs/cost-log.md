@@ -367,8 +367,8 @@ Time spent before the first sighting or `prep-start` is not measured, and the
 interval is elapsed time, including any idle time.
 
 Markers expire after 14 days. Recording a sighting never changes the output
-or exit status of either command, and does nothing if the controller home is
-missing or the card is outside a Git repository.
+or exit status of either command, and does nothing if the controller home has
+no `config.yaml` or the card is outside a Git repository.
 
 `add-stage` also records `queued_at` on the stage in `state/state.yaml`, in
 UTC to the second. Stages queued by earlier versions do not have it.

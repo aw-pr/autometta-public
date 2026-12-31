@@ -39,6 +39,7 @@ class Fixture:
         self.path = path.resolve()
         self.home = self.path / "controller"
         self.home.mkdir()
+        (self.home / "config.yaml").write_text("version: 1\n")
         (self.path / "home").mkdir()
         self.env = dict(PATH=os.environ["PATH"], HOME=str(self.path / "home"), AUTOMETTA_HOME=str(self.home),
                         PHAT_CONTROLLER_HOME=str(self.home), AUTOMETTA_ROOT=str(ROOT), AUTOMETTA_WAKEUPS="0",
@@ -211,6 +212,11 @@ def observe_never_fails(f):
         f.env["AUTOMETTA_HOME"] = str(home)
         f.observe()
     require(not (f.path / "missing").exists(), "observe created a controller home")
+    bare = f.path / "bare-home"
+    bare.mkdir()
+    f.env["AUTOMETTA_HOME"] = str(bare)
+    f.observe()
+    require(not list(bare.iterdir()), "observe wrote into a home init-host has not set up")
 
 
 def old_markers_are_pruned(f):

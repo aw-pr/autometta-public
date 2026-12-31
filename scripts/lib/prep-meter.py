@@ -47,8 +47,9 @@ def read_marker(path):
 
 
 def observe(repo, card, by):
-    # Creating a missing home would change which home a legacy host resolves to.
-    if not home().is_dir():
+    # A home init-host has not set up is a fixture or a sandbox: card-test
+    # promises to leave such a caller's home as it found it.
+    if not (home() / "config.yaml").is_file():
         return
     root, common_dir = git_path(repo, "--show-toplevel"), git_path(repo, "--git-common-dir")
     path = marker_path(common_dir, card)
