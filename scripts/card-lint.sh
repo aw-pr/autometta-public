@@ -19,6 +19,10 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
+for card in "$@"; do
+  [[ ! -f "$card" ]] || python3 -B "$script_dir/lib/prep-meter.py" observe "$(dirname -- "$card")" "$card" --by card-lint >/dev/null 2>&1 || true
+done
+
 source "$script_dir/resolve-root.sh"
 python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$script_dir/lib/reassessment.py" \
     "$(autometta_controller_home)" "$@" <<'PY'

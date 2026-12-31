@@ -81,6 +81,11 @@ try:
     card_bytes = card.read_bytes()
 except OSError as exc:
     parser.error(str(exc))
+try:
+    subprocess.run([sys.executable, "-B", scripts / "lib/prep-meter.py", "observe", repo, card, "--by", "card-test"],
+                   stdin=subprocess.DEVNULL, capture_output=True)
+except OSError:
+    pass
 
 base = git(repo, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
 results = []

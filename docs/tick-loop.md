@@ -1782,7 +1782,7 @@ The `autometta` CLI is the preferred operator surface:
 
 For the day-to-day picture across chats and runs, [Cat Herdr](https://github.com/aw-pr/cat-herdr) is the recommended view (section (i)). `autometta attach`, `autometta tui` and `autometta dashboard` remain the detail views.
 
-**The preparation meter measures and never interrupts.** `autometta prep-start CARD`, run in the target repository, records the card and the UTC start of card preparation. `autometta prep-stop` ends the interval, and so does a successful `add-stage` of the active card. `autometta prep-usage` turns that start and the named transcripts into a receipt. Since card 255 the meter is passive: it has no checkpoints, the session hooks deliver no preparation line, and nothing tells an author to stop or ask. Card-preparation notices no longer exist. `docs/cost-log.md` describes the receipts.
+**The preparation meter measures and never interrupts.** `autometta prep-start CARD`, run in the target repository, records the card and the UTC start of card preparation. `autometta prep-stop` ends the interval, and so does a successful `add-stage` of the active card. `autometta prep-usage` turns that start and the named transcripts into a receipt. Since card 255 the meter is passive: it has no checkpoints, the session hooks deliver no preparation line, and nothing tells an author to stop or ask. Card-preparation notices no longer exist. `docs/cost-log.md` describes the receipts and the history kept of finished intervals.
 
 The CLI delegates to these scripts:
 

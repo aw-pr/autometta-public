@@ -545,7 +545,7 @@ main() {
   if ! fresh_card_test "$repo_root" "$stage_card_path" "$stage_id" 2>/dev/null; then
     log_msg "WARN card-test: ${stage_id} has no fresh passing receipt"
   fi
-  python3 -B "$script_dir/lib/prep-meter.py" complete "$repo_root" "$stage_id" || log_msg "could not close preparation meter"
+  python3 -B "$script_dir/lib/prep-meter.py" complete "$repo_root" "$stage_id" --card-file "$stage_card_path" || log_msg "could not close preparation meter"
   log_msg "added: ${stage_id}"
   if [[ "$locked_by_controller" == false ]]; then
     release_repo_lock "$repo_root"
