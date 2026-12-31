@@ -199,19 +199,19 @@ def measure(master, revision, plan, env, limit):
         return rows
 
 
-def smoke_baseline(master, merged, env, limit, jobs):
+def smoke_baseline(master, merged, env, limit, jobs, durations):
     # Match batch-baseline's selection to distinguish an empty tree from a
     # refused sweep and to check that every selected smoke has a result.
     selected = run_child(["git", "grep", "-l", "-z", "-E", "^# AUTOMETTA-CONTRACT-BEGIN card=",
                           merged, "--", ":(glob)scripts/*-smoke.sh"], master, env)
     if selected.returncode == 1:
-        return {}, None
+        return {}, {}, None
     if selected.returncode:
         raise RuntimeError(f"cannot select frozen smokes: {reason(selected)}")
     smokes = sorted(entry.split(":", 1)[1] for entry in selected.stdout.split("\0") if entry)
     baseline = Path(runner).with_name("batch-baseline.sh")
-    result = run_child(["bash", str(baseline), str(master), "--timeout", str(limit), "--jobs", str(jobs)],
-                       master, env, is_runner=True)
+    result = run_child(["bash", str(baseline), str(master), "--timeout", str(limit), "--jobs", str(jobs),
+                        "--seconds", str(durations)], master, env, is_runner=True)
     if result.returncode:
         raise RuntimeError(f"batch-baseline failed: {reason(result)}")
     rows = result.stdout.splitlines()
@@ -225,13 +225,15 @@ def smoke_baseline(master, merged, env, limit, jobs):
         exits[smoke] = int(match[1])
     if len(exits) != len(smokes):
         raise RuntimeError("batch-baseline returned incomplete results")
+    seconds = {smoke: float(spent) for smoke, spent in
+               (line.split("\t") for line in durations.read_text(encoding="utf-8").splitlines())}
     prefix = "Red smoke output: "
     for line in result.stderr.splitlines():
         if line.startswith(prefix):
             logs = Path(line[len(prefix):])
             if logs.parent == Path(env["TMPDIR"]) and logs.name.startswith("batch-baseline-logs-"):
-                return exits, logs
-    return exits, None
+                return exits, seconds, logs
+    return exits, seconds, None
 
 
 def keep_smoke_logs(exits, logs, out):
@@ -260,11 +262,44 @@ def keep_smoke_logs(exits, logs, out):
     return kept, lost
 
 
-def smoke_report(master, merged, live_source, merge_env, env, limit, jobs, out):
-    exits, logs = smoke_baseline(master, merged, merge_env, limit, jobs)
+def swept_checks(master, plan, exits):
+    listing = master / "scripts/known-red-smokes.tsv"
+    known_red = {line.split("\t")[0] for line in listing.read_text(encoding="utf-8").splitlines()} if listing.is_file() else set()
+    # Only the plain command is the run the sweep made. An argument, a prefix
+    # or a redirection makes it another Check.
+    whole = {"bash " + shlex.quote(smoke): smoke for smoke in exits if smoke not in known_red}
+    commands = dict.fromkeys(command for card in plan["cards"] for command in card["commands"])
+    return {command: whole[command] for command in commands if command in whole}
+
+
+def cards_listing(plan, command):
+    return ", ".join(Path(card["path"]).stem for card in plan["cards"] if command in card["commands"])
+
+
+def check_exits(master, merged, plan, exits, swept, env, limit):
+    remaining = [dict(card, commands=commands) for card in plan["cards"]
+                 if (commands := [command for command in card["commands"] if command not in swept])]
+    rows = measure(master, merged, dict(cards=remaining), env, limit) if remaining else []
+    results = {row["command"]: row["exit"] for row in rows}
+    results.update((command, exits[smoke]) for command, smoke in swept.items())
+    return {command: results[command] for card in plan["cards"] for command in card["commands"]}
+
+
+def swept_report(plan, swept, exits, seconds, total):
+    if not swept:
+        return []
+    saved = sum(seconds[smoke] for smoke in swept.values())
+    lines = [f"{len(swept)} of {total} Checks taken from the contract smoke sweep and not run again, "
+             f"which saved {saved:.0f} seconds.", "",
+             table_row(["Check taken from the sweep", "Cards", "sweep", "seconds"]), table_row(["---"] * 4)]
+    lines.extend(table_row([command, cards_listing(plan, command), exits[smoke], f"{seconds[smoke]:.1f}"])
+                 for command, smoke in swept.items())
+    return [*lines, ""]
+
+
+def smoke_report(master, merged, live_source, merge_env, env, limit, exits, kept, lost):
     if not exits:
         return []
-    kept, lost = keep_smoke_logs(exits, logs, out)
     live_path, live = live_source
     live_files = set(git(master, merge_env, "ls-tree", "-rz", "--name-only", live, "--", "scripts/").split("\0"))
     newly_red = []
@@ -318,10 +353,10 @@ def table_row(values):
     return "| " + " | ".join(map(cell, values)) + " |"
 
 
-def report_pass(snapshots, merged, plan, rows, red_rows, smoke_lines):
+def report_pass(snapshots, merged, plan, total, red_rows, swept_lines, smoke_lines):
     lines = ["# Merged Checks", ""]
     lines.extend(f"- {path.name}: `{revision}`" for path, revision in snapshots)
-    lines.extend([f"- merged: `{merged}`", "", f"{len(rows)} Checks, {len(red_rows)} red.", ""])
+    lines.extend([f"- merged: `{merged}`", "", f"{total} Checks, {len(red_rows)} red.", ""])
     if plan["skipped"]:
         lines.append("Landed cards without readable Checks: " + ", ".join(Path(path).stem for path in plan["skipped"]) + ".")
         lines.append("")
@@ -331,6 +366,7 @@ def report_pass(snapshots, merged, plan, rows, red_rows, smoke_lines):
         lines.append(table_row(["---"] * len(headings)))
         lines.extend(table_row(row) for row in red_rows)
         lines.append("")
+    lines.extend(swept_lines)
     lines.extend(smoke_lines)
     lines.append("The operator decides what the reported reds mean for the cutover.")
     return "\n".join(lines) + "\n"
@@ -344,18 +380,22 @@ def merged_pass(snapshots, env, limit, jobs, out):
         merged = merge_sources(scratch, master, snapshots, merge_env)
         cards = landed_cards(master, snapshots[0][1], merged, merge_env)
         plan = collect_plan(master, cards, scratch / "landed.json", merge_env)
-        rows = measure(master, merged, plan, env, limit) if plan["cards"] else []
+        exits, seconds, logs = smoke_baseline(master, merged, merge_env, limit, jobs, scratch / "seconds.tsv")
+        kept, lost = keep_smoke_logs(exits, logs, out)
+        swept = swept_checks(master, plan, exits)
+        results = check_exits(master, merged, plan, exits, swept, env, limit)
         red_rows = []
-        for row in rows:
-            if row["exit"] == 0:
+        for command, first in results.items():
+            if first == 0:
                 continue
-            check = dict(cards=[dict(path=f"stage-cards/{row['card']}.md", commands=[row["command"]])])
-            exits = [measure(master, revision, check, env, limit)[0]["exit"]
+            check = dict(cards=[dict(path="stage-cards/00-red-check.md", commands=[command])])
+            placed = [measure(master, revision, check, env, limit)[0]["exit"]
                      for revision in [merged, *(revision for _, revision in snapshots)]]
-            red_rows.append([row["command"], row["card"], row["exit"], *exits])
-        smoke_lines = smoke_report(master, merged, snapshots[0], merge_env, env, limit, jobs, out)
+            red_rows.append([command, cards_listing(plan, command), first, *placed])
+        swept_lines = swept_report(plan, swept, exits, seconds, len(results))
+        smoke_lines = smoke_report(master, merged, snapshots[0], merge_env, env, limit, exits, kept, lost)
         check_running()
-        return report_pass(snapshots, merged, plan, rows, red_rows, smoke_lines)
+        return report_pass(snapshots, merged, plan, len(results), red_rows, swept_lines, smoke_lines)
 
 
 def main():

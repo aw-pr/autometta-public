@@ -383,6 +383,13 @@ both clones are idle and always before a cutover. Use a fresh report
 directory outside the checkouts. Report the reds to the operator. A red
 blocks nothing by itself; the operator decides about the cutover.
 
+The command sweeps every frozen smoke first, then runs the landed Checks. A
+Check that is exactly `bash scripts/NAME-smoke.sh` takes the sweep's result
+and is not run again. The report lists each one with its cards, exit and
+seconds, and says how much time that saved. A Check with an argument or an
+environment prefix, a smoke with no frozen block and one listed in
+`scripts/known-red-smokes.tsv` still run as Checks.
+
 ## 5. Spend plan
 
 Size preparation by card tier according to
