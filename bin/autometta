@@ -75,8 +75,8 @@ Usage:
   autometta cost-tolerance show [REPO] [--json]
   autometta check-deps
   autometta check-build
-  autometta dashboard [--repo <repo-path>] [--open] [--watch] [--serve]
-                      [--interval <secs>] [--port <port>]
+  autometta dashboard [--repo <repo-path>] [--page <dashboard|throughput>] [--open]
+                      [--watch] [--serve] [--interval <secs>] [--port <port>]
   autometta failures (<repo-path> | --fleet) [--json]
   autometta first-attempts <repo-path> [--json] [--since <n>]
   autometta retro-grade [--last N] [--dry-run]

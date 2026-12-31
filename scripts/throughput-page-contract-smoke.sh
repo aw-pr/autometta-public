@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# AUTOMETTA-CONTRACT-NONE reason=operator-approved tuning change; no stage card freezes it
+# throughput-page-contract-smoke.sh: the payload's `throughput` object and the
+# `dashboard --page` selector. Offline, in a throwaway controller home.
+set -euo pipefail
+IFS=$'\n\t'
+export LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+for dependency in jq yq python3; do
+  command -v "$dependency" >/dev/null 2>&1 || {
+    printf 'ENV %s: required command not found (%s)\n' "${0##*/}" "$dependency" >&2
+    exit 3
+  }
+done
+
+tmp="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf -- "$tmp"' EXIT
+export HOME="$tmp/home" AUTOMETTA_HOME="$tmp/controller" PHAT_CONTROLLER_HOME="$tmp/controller"
+unset AUTOMETTA_ROOT
+mkdir -p "$HOME" "$AUTOMETTA_HOME/subscribers" "$AUTOMETTA_HOME/prep-meter"
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+
+python3 - "$tmp" <<'PY'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+tmp = Path(sys.argv[1])
+controller = tmp / "controller"
+base = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=2)
+
+
+def at(minutes):
+    return (base + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def dispatch(stage, role, start, seconds, usd, result="pass", model="claude-opus-5-6", with_id=True):
+    row = {"ts": at(start + seconds / 60), "stage_id": stage, "role": role, "identity": "GPT-6.1 Sol <gpt-6-1-sol@local>",
+           "wall_clock_s": seconds, "cost_usd_est": usd, "total_cost_usd_est": usd, "result": result,
+           "input_tokens": 1, "output_tokens": 1}
+    if model:
+        row["model"] = model
+    if with_id:
+        row["dispatch_id"] = f"{stage}:{role}:1:{at(start)}"
+    return row
+
+
+repeated = dispatch("01-light", "worker", 0, 600, 1.0)
+alpha = [
+    repeated, repeated,
+    dispatch("01-light", "verifier", 11, 300, 0.5),
+    dispatch("02-full", "worker", 60, 600, 2.0),
+    dispatch("02-full", "verifier", 71, 300, 1.0, "fail", None, False),
+    dispatch("02-full", "fixer", 77, 120, 0.25),
+    dispatch("02-full", "referee", 80, 60, 0.25),
+    dispatch("02-full", "verifier", 82, 300, 1.0),
+    dispatch("03-bare", "worker", 120, 600, None),
+    dispatch("04-old", "worker", -60 * 24 * 40, 600, 1.0),
+    dispatch("05-ancient", "worker", -60 * 24 * 200, 600, 1.0),
+]
+stages = [
+    {"id": "01-light", "run_id": "run-1", "status": "completed", "queued_at": at(-5), "started_at": at(0), "completed_at": at(20)},
+    {"id": "02-full", "status": "completed", "queued_at": at(70), "started_at": at(60), "completed_at": at(90)},
+    {"id": "03-bare", "status": "stalled", "started_at": at(120)},
+]
+for name, rows, ledger in (("alpha", alpha, stages), ("beta", [dispatch("01-light", "worker", 30, 60, 0.1)], [])):
+    repo = tmp / name
+    (repo / "state" / "card-tests").mkdir(parents=True)
+    (repo / "stage-cards").mkdir()
+    (controller / "subscribers" / f"{name}.yaml").write_text(f"enabled: true\nrepo_path: {repo}\nmanifest_path: \n")
+    (repo / "state" / "state.yaml").write_text(json.dumps({"version": 1, "current_stage": None, "stages": ledger}))
+    (repo / "state" / "cost-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+(tmp / "alpha/stage-cards/01-light.md").write_text(
+    "# Card\n\n## Checks\n\n- red: bash a.sh\n- green: bash b.sh\n\n## Scope\n\n- c\n")
+(tmp / "alpha/state/card-tests/01-light.json").write_text(json.dumps({"total_seconds": 42}))
+(tmp / "alpha/state/card-tests/02-full.json").write_text(json.dumps({"results": []}))
+
+
+def prep(repo, card, until, seconds, route):
+    return json.dumps({"repo": str(repo), "card": card, "since": at(until - seconds / 60), "until": at(until),
+                       "seconds": seconds, "opened_by": "prep-start", "closed_by": "queued", "sources": [], "route": route})
+
+
+(controller / "prep-meter/history.jsonl").write_text("\n".join([
+    prep(tmp / "alpha", "01-light", -30, 60, "stale"),
+    prep(tmp / "alpha", "01-light", -5, 1800, "light"),
+    prep(tmp / "elsewhere", "01-light", 5, 9999, "wrong-repo"),
+    "{not json", "[]", json.dumps({"card": "03-bare", "until": "whenever", "seconds": 5}),
+    prep(tmp / "elsewhere", "02-full", 40, 3600, None),
+]) + "\n")
+PY
+
+aggregate() {
+  local out="$1"
+  shift
+  bash "$root/scripts/aggregate-dashboard.sh" --out-dir "$out" "$@" >/dev/null || fail 'aggregate failed'
+}
+expect() {
+  local file="$1" name="$2" filter="$3"
+  jq -e "def card(\$r; \$s): .cards[] | select(.repo == \$r and .stage == \$s); .throughput | $filter" "$file" >/dev/null \
+    || { jq '.throughput | del(.weekly)' "$file" >&2; fail "$name"; }
+  printf 'PASS: %s\n' "$name"
+}
+
+aggregate "$tmp/fleet"
+data="$tmp/fleet/data.json"
+expect "$data" 'a card carries its phases, once per dispatch id' '
+  card("alpha"; "01-light") | .run_id == "run-1" and .status == "completed" and .worker_s == 600 and .verifier_s == 300
+  and .fixer_s == 0 and .queue_wait_s == 300 and .between_s == 300 and .worker_usd == 1 and .worker_attempts == 1
+  and .card_test_s == 42 and .checks == 2 and .first_verdict == "pass" and .first_verifier_model == "claude-opus-5-6"'
+expect "$data" 'preparation prefers its own repo and the latest interval' '
+  card("alpha"; "01-light") | .prep_s == 1800 and .route == "light"'
+expect "$data" 'preparation from another checkout joins by card' '
+  card("alpha"; "02-full") | .prep_s == 3600 and .route == null'
+expect "$data" 'fix loop, first verdict and identity fallback' '
+  card("alpha"; "02-full") | .fix_rounds == 1 and .referee_s == 60 and .verifier_s == 600
+  and .first_verdict == "fail" and .first_verifier_model == "gpt-6.1-sol"'
+expect "$data" 'unknown figures are null' '
+  (card("alpha"; "03-bare") | .prep_s == null and .route == null and .queue_wait_s == null and .between_s == null
+    and .landed_at == null and .card_test_s == null and .checks == null and .worker_usd == null and .first_verdict == null)
+  and (card("alpha"; "02-full") | .queue_wait_s == null and .card_test_s == null)
+  and (card("beta"; "01-light") | .status == null)'
+expect "$data" 'the card list is thirty days, newest first' '
+  [.cards[] | .stage] == ["03-bare", "02-full", "01-light", "01-light"]'
+expect "$data" 'cards group by route' '
+  ([.routes[] | {route, cards}] | sort_by(.route)) ==
+    [{route: "light", cards: 1}, {route: "unrecorded", cards: 2}, {route: "wrong-repo", cards: 1}]
+  and (.routes[] | select(.route == "light") | .median_prep_min == 30 and .median_run_min == 15 and .first_pass_pct == 100 and .fix_loop_pct == 0)'
+expect "$data" 'fourteen weeks, empty ones null' '
+  (.weekly | length) == 14 and ([.weekly[].cards] | add) == 5
+  and all(.weekly[] | select(.cards == 0); .first_pass_pct == null and .median_run_min == null and .prep_run_ratio == null)'
+expect "$data" 'verifier rates and phase hours' '
+  (.verifiers | map({key: .model, value: [.n, .first_pass_pct]}) | from_entries) == {"claude-opus-5-6": [1, 100], "gpt-6.1-sol": [1, 0]}
+  and .phase_known.prep == 3 and .phase_hours.queue_wait == 0.08 and .summary.prep_known == 3'
+
+mv "$AUTOMETTA_HOME/prep-meter/history.jsonl" "$tmp/history.jsonl"
+aggregate "$tmp/unknown"
+expect "$tmp/unknown/data.json" 'no preparation history is unknown, not zero' '
+  all(.cards[]; .prep_s == null and .route == null) and .phase_hours.prep == null and .phase_known.prep == 0
+  and .summary.median_prep_min == null and .summary.prep_run_ratio == null and all(.weekly[]; .median_prep_min == null and .prep_known == 0)
+  and [.routes[].route] == ["unrecorded"]'
+mv "$tmp/history.jsonl" "$AUTOMETTA_HOME/prep-meter/history.jsonl"
+
+aggregate "$tmp/only" --only "$tmp/beta"
+expect "$tmp/only/data.json" 'a repo page holds that repo alone' '[.cards[].repo] == ["beta"] and .summary.cards == 1'
+
+# The vendored chart library is fetched at install time, so the selector runs
+# against a copy of the tree with a stand-in for it.
+tree="$tmp/tree"
+mkdir -p "$tree" "$tmp/bin"
+cp -R "$root/scripts" "$root/dashboard" "$tree/"
+mkdir -p "$tree/dashboard/vendor"
+printf '/* stand-in */\n' > "$tree/dashboard/vendor/chart.min.js"
+for opener in open xdg-open; do
+  printf '#!/bin/sh\nprintf "%%s\\n" "$1" > "%s"\n' "$tmp/opened" > "$tmp/bin/$opener"
+  chmod +x "$tmp/bin/$opener"
+done
+page() {
+  rm -f "$tmp/opened"
+  PATH="$tmp/bin:$PATH" bash "$tree/scripts/dashboard.sh" --open "$@" >"$tmp/out" 2>"$tmp/err"
+}
+opened_is() {
+  [[ "$(cat "$tmp/opened" 2>/dev/null)" == "file://$1" && -s "$1" ]] || fail "$2: opened $(cat "$tmp/opened" 2>/dev/null)"
+  printf 'PASS: %s\n' "$2"
+}
+page --page throughput || fail "--page throughput exited non-zero: $(cat "$tmp/err")"
+opened_is "$AUTOMETTA_HOME/dashboard/throughput.html" '--page throughput opens that page'
+for asset in throughput.js throughput.css index.html; do
+  [[ -s "$AUTOMETTA_HOME/dashboard/$asset" ]] || fail "$asset was not copied"
+done
+page --repo "$tmp/beta" --page throughput || fail '--repo with --page exited non-zero'
+opened_is "$AUTOMETTA_HOME/dashboard/repos/beta/throughput.html" '--page works with --repo'
+page || fail 'the default page exited non-zero'
+opened_is "$AUTOMETTA_HOME/dashboard/index.html" 'the default page is unchanged'
+if page --page nonsense; then fail 'an unknown page was accepted'; fi
+[[ ! -e "$tmp/opened" ]] || fail 'an unknown page still opened something'
+grep -q 'unknown page: nonsense' "$tmp/err" || fail 'the refusal does not name the page'
+grep -q 'Usage: autometta dashboard' "$tmp/err" || fail 'the refusal does not print the usage'
+printf 'PASS: an unknown page is refused with the usage\n'
+
+grep -q 'href="throughput.html"' "$root/dashboard/index.html" || fail 'the main page has no link to Throughput'
+grep -q 'href="index.html"' "$root/dashboard/throughput.html" || fail 'Throughput has no link back'
+if command -v node >/dev/null 2>&1; then
+  node --check "$root/dashboard/throughput.js" || fail 'throughput.js does not parse'
+fi
+printf 'throughput-page-contract-smoke: PASS\n'
