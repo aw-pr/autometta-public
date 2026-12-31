@@ -121,6 +121,8 @@ def case_every_rule_stays(w):
                            ("a row of another type", dict(results=["PASS"])),
                            ("an unknown status", dict(results=[dict(check="check-1", status="SKIP", reason="x")])),
                            ("a reason of another type", dict(results=[dict(check="check-1", status="PASS", reason=None)])),
+                           ("a row without a check", dict(results=[dict(status="PASS", reason="x")])),
+                           ("a check of another type", dict(results=[dict(check=1, status="PASS", reason="x")])),
                            ("a row without a reason", dict(results=[dict(check="check-1", status="PASS")]))):
         w.receipt(w.lane, **changes)
         w.queue(label, False)
@@ -212,12 +214,16 @@ def case_reads_only(w):
     receipt = w.receipt(w.lane)
 
     def seen():
-        return (receipt.read_bytes(), receipt.stat().st_mtime_ns, sorted(str(p) for p in w.lane.rglob("*")),
-                sorted(p.name for p in (w.repo / ".git/worktrees").iterdir()), (w.repo / "state/card-tests").exists())
+        # Every file and folder with its content. A read may refresh the index, so that one is left out.
+        found = {str(path): None if path.is_dir() else path.read_bytes() for tree in (w.lane, w.repo / ".git/worktrees")
+                 for path in tree.rglob("*") if path.name != "index"}
+        return found | {"receipt time": receipt.stat().st_mtime_ns, "copied here": (w.repo / "state/card-tests").exists()}
 
     before = seen()
     w.queue("a receipt in a carding worktree", True)
-    require(seen() == before, "queueing changed a worktree, its receipt or Git's list of worktrees")
+    after = seen()
+    changed = sorted(name for name in before.keys() | after.keys() if name not in before or name not in after or before[name] != after[name])
+    require(not changed, f"queueing changed {changed}")
 
 
 def case_docs(w):

@@ -21,7 +21,7 @@
 - **Scope:** scripts/add-stage.sh, docs/setup.md, scripts/receipt-from-another-worktree-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 at medium effort for one lookup with every rule settled below. Opus 5.6 judges from the other family that no receipt counts which would not have counted on its own merits.
 - **Open decisions:** none
-- **Cold read:** pending
+- **Cold read:** GPT-6.1 Sol, 31 December 2026, at 3f39d53d; findings folded in
 
 ## Surfacing concern
 
@@ -62,7 +62,7 @@ Do not read anything else unless you need to; keep your context lean.
 - The lookup only reads. It does not copy a receipt, prune Git's list of worktrees or write to any worktree.
 - Git variables in the caller's environment do not choose the repository, as today.
 - `scripts/card-test.sh` and the receipt's form do not change.
-- A removal is a plain `rm` command with an explicit path inside the checkout, never inside `sh -c`, `bash -c` or an inline script. Claude Code prompts for a removal it cannot inspect, and no rule can allow it.
+- A removal that the worker or the verifier runs is a plain `rm` command with an explicit path inside the checkout, never inside `sh -c`, `bash -c` or an inline script. Claude Code prompts for a removal it cannot inspect, and no rule can allow it. This governs the commands they run, not code inside the frozen test.
 - British English in prose, no em dashes, repo-relative paths only.
 
 ## Checks
@@ -92,10 +92,10 @@ The worker and the verifier run every Check from the checkout root, one at a tim
 ## Contract test
 
 - **Test file:** `scripts/receipt-from-another-worktree-contract-smoke.sh`
-- **Assertions digest:** `sha256:e3ef8b317604266b9f4606474b93ea72a26440a2d81f19dc59a20dc3c9b35db0`
-- **Oracle proof:** Red on `a0b780d3`, exit 1, first at `taken: a receipt in a carding worktree: warned`. `newest_decides`, `missing_worktrees`, `reads_only` and `docs` are red there too; `every_rule_stays` and `same_repository_only` pass on it. A disposable stand-in passes every case. Fifteen altered stand-ins each fail the case meant for them: any PASS wins, the target's own PASS wins, each of the commit, card digest, stage and path ignored, empty results or a missing time accepted, an undated FAIL taken as oldest, a damaged receipt or a folder in its place ending the search, the caller's Git variables kept, neighbouring folders searched, Git's list pruned, and a guide that does not say which receipt decides
+- **Assertions digest:** `sha256:be542b1a1721acbfcd7e8a14fb6cff27fe13f73aefaebe3311452d67900a2b6c`
+- **Oracle proof:** Red on `a0b780d3`, exit 1, first at `taken: a receipt in a carding worktree: warned`. `newest_decides`, `missing_worktrees`, `reads_only` and `docs` are red there too; `every_rule_stays` and `same_repository_only` pass on it. A disposable stand-in passes every case. Nineteen altered stand-ins each fail the case meant for them: any PASS wins, the target's own PASS wins, each of the commit, card digest, stage and path ignored, empty results, a missing time, a row without a check or a check that is no string accepted, an undated FAIL taken as oldest, a damaged receipt or a folder in its place ending the search, the caller's Git variables kept, neighbouring folders searched, Git's list pruned, an existing file changed in a worktree and in Git's record of one, and a guide that does not say which receipt decides
 - **Residual risk:** A receipt says nothing about the state of the worktree it was taken in beyond the commit and the card bytes, which is what card-test pins.
-- **Preparation receipt:** pending
+- **Preparation receipt:** On the stand-in every Check exits 0, run one at a time. Checks 1 to 3 were run again on the final text of the test. The parent runs card-test on the commit it queues. Lint names more smokes that call `scripts/add-stage.sh` or read `docs/setup.md`. They are left out of Checks because they queue cards without a receipt or read other passages. Their run on the stand-in: pending
 
 ## Out of scope
 
