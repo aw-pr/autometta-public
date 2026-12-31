@@ -44,7 +44,8 @@ Anything the tick cannot decide
 becomes an escalation in the escalations folder for the chat to work
 (`skills/autometta-escalations`). A diagnosis that implicates the harness
 itself is recorded, as it happens, as a proposal in `memory/proposals.jsonl`
-(`scripts/proposals.sh`, `skills/autometta-learning-log`) and decided once a week with the operator
+(`scripts/proposals.sh`, `skills/autometta-learning-log`). The operator decides
+when a `review-due` escalation prompts a review or when they ask for one
 (`skills/autometta-weekly-review`, `docs/learning-log.md`); a proposal is
 never authority to edit the harness. Claude Code and Codex lifecycle hooks deliver
 new or changed escalations and lifecycle notices at session start, user prompts and after tools;
@@ -121,7 +122,7 @@ Invariants when reviewing or writing scaffolding. This list is numbered on its o
 - `skills/autometta-requeue/` - re-queue a stage safely after a FAIL, a dead agent or a stale run worktree.
 - `skills/autometta-escalations/` - work the operator's pending escalations from an orchestration chat.
 - `skills/autometta-learning-log/` - where and how any orchestration chat records halts, harness-caused failures, workarounds and missing guidance as they happen, for the weekly review. Every other orchestration skill points here.
-- `skills/autometta-weekly-review/` - once a week, decide the open harness proposals in `memory/proposals.jsonl` with the operator and card the approved ones (`docs/learning-log.md`).
+- `skills/autometta-weekly-review/` - on a `review-due` escalation or at the operator's request, decide the open harness proposals in `memory/proposals.jsonl` with the operator and card the approved ones (`docs/learning-log.md`).
 - `skills/yolo/` - attend a queued run with the operator away: caps and stop time agreed in one prompt, a written standing authority, a hard stop at a stage's agreed attempt ceiling (ten unless the operator sets more), and a decision log whose lessons go to the proposals ledger.
 - `skills/watch-the-watchers/` - attend the whole fleet from one master chat above the per-repo chats: ceilings agreed in one prompt, one read-only picture (`scripts/fleet-watch.sh`) whose digest decides whether anything needs a look, cover for a repo whose chat has gone deaf, and a fleet log.
 - `skills/autometta-fleet-run/` - start or reconnect one orchestration chat per named subscriber through `scripts/fleet-spinup.sh` (a plan by default, `--launch` to start), in the family, model and effort the operator names, and make the invoking chat their fleet watcher. It needs the operator's own tmux launchers on `PATH` (`docs/setup.md`, section 2).

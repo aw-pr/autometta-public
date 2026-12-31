@@ -8431,6 +8431,59 @@ check_unwatched_fleet() {
   return 0
 }
 
+check_review_due() {
+  autometta_resolve_root "$(autometta_self_root "$script_dir")"
+  local root="$AUTOMETTA_ROOT_RESOLVED"
+  local ledger="$root/memory/proposals.jsonl" record="$controller_home/review-due.json"
+  [[ -e "$ledger" || -L "$ledger" ]] || return 0
+
+  local report detail dir path
+  if ! report="$(PROPOSALS_LEDGER_PATH="$ledger" bash "$script_dir/proposals.sh" due --seen "$record" 2>/dev/null)" ||
+     ! detail="$(jq -r 'select(.reasons | length > 0) | .reasons[], "",
+       (.undecided[] | "- \(.id) \(.title | gsub("[\r\n]"; " "))")' <<<"$report" 2>/dev/null)"; then
+    log "could not read proposals for review-due"
+    return 0
+  fi
+  [[ -n "$detail" ]] || return 0
+
+  if ! dir="$(escalations_dir)"; then
+    log "could not locate review-due escalations"
+    return 0
+  fi
+  for path in "$dir/pending/"*.md; do
+    [[ -f "$path" ]] || continue
+    if sed -n '2,5p' "$path" 2>/dev/null | grep -Fxq 'kind: "review-due"'; then
+      return 0
+    fi
+  done
+
+  if ! escalation_write "$root" "" review-due "Harness proposals are ready for review" \
+      /dev/stdin <<<"$detail" >/dev/null 2>&1; then
+    log "could not write review-due escalation"
+    return 0
+  fi
+
+  if ! python3 - "$record" 3<<<"$report" 2>/dev/null <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+record = Path(sys.argv[1])
+with os.fdopen(3) as source:
+    seen = {item["id"]: item["recurrences"] for item in json.load(source)["undecided"]}
+with TemporaryDirectory(dir=record.parent, prefix=".review-due.") as directory:
+    replacement = Path(directory) / record.name
+    replacement.write_text(json.dumps(seen) + "\n", encoding="utf-8")
+    replacement.replace(record)
+PY
+  then
+    log "could not write review-due record"
+  fi
+  return 0
+}
+
 fire_parallel_width() {
   local setting="${AUTOMETTA_FIRE_PARALLEL:-}"
   if tick_profile_enabled; then
@@ -8766,6 +8819,7 @@ main() {
   fi
 
   check_unwatched_fleet || true
+  check_review_due || true
 }
 
 # Only auto-run when executed directly; sourcing (e.g. for tests) loads the

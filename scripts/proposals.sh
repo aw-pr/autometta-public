@@ -18,6 +18,7 @@
 #                    [--advice TEXT] [--applies-to PATH] [--capability TAG] [--share-advice]
 #   proposals.sh recur <id> --evidence REF[,REF] [--repo NAME] [--stage ID] [--run ID] [--note TEXT]
 #   proposals.sh list [--status proposed|approved|rejected|merged|carded|landed|dismissed|open|all]
+#   proposals.sh due [--seen FILE]
 #   proposals.sh show <id>
 #   proposals.sh approve <id> --note TEXT
 #   proposals.sh reject  <id> --note TEXT
@@ -68,7 +69,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   printf 'proposals: python3 not found on PATH\n' >&2
   exit 2
 fi
-if [[ "${1:-}" != match ]] && ! command -v jq >/dev/null 2>&1; then
+if [[ "${1:-}" != match && "${1:-}" != due ]] && ! command -v jq >/dev/null 2>&1; then
   printf 'proposals: jq not found on PATH\n' >&2
   exit 2
 fi
@@ -141,6 +142,8 @@ import re
 import subprocess
 import sys
 import unicodedata
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 NEEDS = {
@@ -241,6 +244,7 @@ def validate(rec, latest):
 
 def load_proposals(ledger, lint=False):
     opened, latest = {}, {}
+    recurrences = Counter()
     if not ledger.is_file():
         raise OSError("proposal ledger is unavailable")
     for lineno, raw in enumerate(ledger.read_text(encoding="utf-8").split("\n"), 1):
@@ -256,9 +260,55 @@ def load_proposals(ledger, lint=False):
         pid = rec["id"]
         if rec["event"] == "proposed":
             opened[pid] = rec
-        if rec["event"] != "recurred":
+        if rec["event"] == "recurred":
+            recurrences[pid] += 1
+        else:
             latest[pid] = rec
-    return opened, latest
+    return opened, latest, recurrences
+
+
+def load_review_record(path):
+    try:
+        record = json.loads(path.read_text(encoding="utf-8")) if path and path.is_file() else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if isinstance(record, dict) and all(
+        ID.fullmatch(pid) and type(count) is int and count >= 0
+        for pid, count in record.items()
+    ):
+        return record
+    return {}
+
+
+def review_due(ledger, seen_path):
+    opened, latest, recurrences = load_proposals(ledger)
+    seen = load_review_record(seen_path)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=72)
+    undecided, recurring, aged = [], [], []
+    fresh_count = 0
+    for pid in sorted(opened, key=lambda pid: opened[pid]["recorded_at"]):
+        if latest[pid]["event"] != "proposed":
+            continue
+        proposal = opened[pid]
+        count = recurrences[pid]
+        undecided.append(dict(id=pid, kind=proposal["kind"], title=proposal["title"], recurrences=count))
+        if pid not in seen or count > seen[pid]:
+            fresh_count += 1
+            if count:
+                recurring.append(pid)
+        if pid not in seen:
+            recorded_at = datetime.strptime(proposal["recorded_at"], "%Y-%m-%dT%H:%M:%SZ")
+            if recorded_at.replace(tzinfo=timezone.utc) <= cutoff:
+                aged.append(pid)
+
+    reasons = []
+    if fresh_count >= 10:
+        reasons.append(f"count: {fresh_count} undecided")
+    if recurring:
+        reasons.append("recurrence: " + " ".join(recurring))
+    if aged:
+        reasons.append("age: " + " ".join(aged))
+    return dict(reasons=reasons, undecided=undecided)
 
 
 def card_selectors(text):
@@ -392,7 +442,7 @@ def specificity(proposal, paths, tags):
 
 
 def matching_lessons(ledger, repo, card_text, source_repo, registry, role, json_output):
-    opened, latest = load_proposals(ledger)
+    opened, latest, _ = load_proposals(ledger)
     paths, tags = ((), {"orchestration"}) if role == "orchestrator" else card_selectors(card_text)
     uncapped = role == "orchestrator" and json_output
     keys = source_keys(repo, registry)
@@ -450,11 +500,20 @@ def matching_lessons(ledger, repo, card_text, source_repo, registry, role, json_
 ledger, mode, *arguments = sys.argv[1:]
 if mode == "lint":
     try:
-        _, latest = load_proposals(Path(ledger), lint=True)
+        _, latest, _ = load_proposals(Path(ledger), lint=True)
     except (OSError, ValueError) as exc:
         print(f"FAIL proposals ledger {exc}", file=sys.stderr)
         raise SystemExit(1)
     print(f"PASS proposals ledger: {len(latest)} proposal{'' if len(latest) == 1 else 's'}")
+elif mode == "due":
+    parser = argparse.ArgumentParser(prog="proposals.sh due", allow_abbrev=False)
+    parser.add_argument("--seen", type=Path)
+    args = parser.parse_args(arguments)
+    try:
+        print(json.dumps(review_due(Path(ledger), args.seen)))
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"proposals: {exc}", file=sys.stderr)
+        raise SystemExit(1)
 else:
     source_repo, count, *arguments = arguments
     count = int(count)
@@ -654,6 +713,9 @@ transition() {
 verb="$1"; shift
 if [[ "$verb" == match ]]; then
   match_lessons "$@"
+  exit
+elif [[ "$verb" == due ]]; then
+  read_ledger "$ledger_path" due "$@"
   exit
 fi
 agent=""

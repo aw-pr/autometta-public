@@ -248,6 +248,8 @@ closing the episode. A refusal is a reason to inspect the reported condition.
    are unavailable. A silent hook does not prove the queue is healthy.
    Delivery is per session and is separate from `ack`; another orchestration
    chat may already have acted, so re-check current state before a mutation.
+   Take a `review-due` escalation to `autometta-weekly-review` and acknowledge
+   it at the end of that review.
 2. **Read each one, with its evidence.** `scripts/escalations.sh show <id>`
    names the worker envelope, the verifier artefact, the UAT folder and the
    logs. Open them alongside the summary. Read `Attempt:`,

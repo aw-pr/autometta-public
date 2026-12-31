@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" width="1280" height="520" role="img" aria-label="How Autometta learns: runs produce proposals in a ledger; the operator reviews them; an approved fix becomes a stage card with a frozen test, goes through a worker and a verifier from opposite families, and lands as a commit that closes the proposal; later runs test the result." font-family="'Helvetica Neue', Helvetica, Arial, sans-serif">
+<defs><marker id="head-63e99a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0.8 L9 5 L0 9.2 z" fill="#63e99a"/></marker><marker id="head-7f8ea3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0.8 L9 5 L0 9.2 z" fill="#7f8ea3"/></marker><marker id="head-b3b8ff" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0.8 L9 5 L0 9.2 z" fill="#b3b8ff"/></marker></defs>
+<rect x="1" y="1" width="1278" height="518" rx="18" fill="#0f1722" stroke="#24344b"/>
+<rect x="80" y="70" width="280" height="96" rx="12" fill="#172335" stroke="#7f8ea3" stroke-width="2"/>
+<text x="220.0" y="115.0" font-size="22" font-weight="700" fill="#e6edf6" text-anchor="middle">Runs</text>
+<text x="220.0" y="140.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">halts · failed attempts · workarounds</text>
+<circle cx="80" cy="70" r="15" fill="#0f1722" stroke="#7f8ea3" stroke-width="2"/>
+<text x="80" y="75.5" font-size="15" font-weight="700" fill="#7f8ea3" text-anchor="middle">1</text>
+<rect x="500" y="70" width="280" height="96" rx="12" fill="#172335" stroke="#7f8ea3" stroke-width="2"/>
+<text x="640.0" y="115.0" font-size="22" font-weight="700" fill="#e6edf6" text-anchor="middle">Proposal</text>
+<text x="640.0" y="140.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">one ledger line, with evidence</text>
+<circle cx="500" cy="70" r="15" fill="#0f1722" stroke="#7f8ea3" stroke-width="2"/>
+<text x="500" y="75.5" font-size="15" font-weight="700" fill="#7f8ea3" text-anchor="middle">2</text>
+<rect x="920" y="70" width="280" height="96" rx="12" fill="#172335" stroke="#b3b8ff" stroke-width="2"/>
+<text x="1060.0" y="115.0" font-size="22" font-weight="700" fill="#b3b8ff" text-anchor="middle">Review</text>
+<text x="1060.0" y="140.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">the operator decides</text>
+<circle cx="920" cy="70" r="15" fill="#0f1722" stroke="#b3b8ff" stroke-width="2"/>
+<text x="920" y="75.5" font-size="15" font-weight="700" fill="#b3b8ff" text-anchor="middle">3</text>
+<rect x="920" y="344" width="280" height="96" rx="12" fill="#172335" stroke="#b3b8ff" stroke-width="2"/>
+<text x="1060.0" y="389.0" font-size="22" font-weight="700" fill="#b3b8ff" text-anchor="middle">Stage card</text>
+<text x="1060.0" y="414.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">frozen test, red first</text>
+<circle cx="920" cy="344" r="15" fill="#0f1722" stroke="#b3b8ff" stroke-width="2"/>
+<text x="920" y="349.5" font-size="15" font-weight="700" fill="#b3b8ff" text-anchor="middle">4</text>
+<defs><linearGradient id="pair" x1="0" x2="1" y1="0" y2="0"><stop offset="0.35" stop-color="#5cc8ea"/><stop offset="0.65" stop-color="#f2c776"/></linearGradient></defs>
+<rect x="500" y="344" width="280" height="96" rx="12" fill="#172335" stroke="url(#pair)" stroke-width="2"/>
+<text x="640.0" y="389.0" font-size="22" font-weight="700" fill="#e6edf6" text-anchor="middle">Worker and verifier</text>
+<text x="640.0" y="414.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">opposite model families</text>
+<circle cx="500" cy="344" r="15" fill="#0f1722" stroke="url(#pair)" stroke-width="2"/>
+<text x="500" y="349.5" font-size="15" font-weight="700" fill="#e6edf6" text-anchor="middle">5</text>
+<rect x="80" y="344" width="280" height="96" rx="12" fill="#172335" stroke="#63e99a" stroke-width="2"/>
+<text x="220.0" y="389.0" font-size="22" font-weight="700" fill="#63e99a" text-anchor="middle">Landed</text>
+<text x="220.0" y="414.0" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">the commit closes the proposal</text>
+<circle cx="80" cy="344" r="15" fill="#0f1722" stroke="#63e99a" stroke-width="2"/>
+<text x="80" y="349.5" font-size="15" font-weight="700" fill="#63e99a" text-anchor="middle">6</text>
+<polyline points="360,118.0 492,118.0" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<polyline points="780,118.0 912,118.0" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<polyline points="1060.0,166 1060.0,336" fill="none" stroke="#b3b8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-b3b8ff)"/>
+<polyline points="920,392.0 788,392.0" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<polyline points="500,392.0 368,392.0" fill="none" stroke="#7f8ea3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#head-7f8ea3)"/>
+<polyline points="220.0,344 220.0,174" fill="none" stroke="#63e99a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6" marker-end="url(#head-63e99a)"/>
+<text x="1074.0" y="262" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="start">approved</text>
+<text x="234.0" y="262" font-size="14.5" font-weight="400" fill="#93a3b8" text-anchor="start">the next runs test it</text>
+<text x="640" y="208" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">recorded with one shell command:</text>
+<text x="640" y="232" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">no extra model turn, and no authority to change the harness</text>
+<text x="640" y="300" font-size="17" font-weight="500" fill="#e6edf6" text-anchor="middle">A fault in the harness goes round the same loop as any other change.</text>
+<text x="640" y="476" font-size="15.5" font-weight="400" fill="#93a3b8" text-anchor="middle">an approved fix gets the same frozen test and independent check</text>
+</svg>

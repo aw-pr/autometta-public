@@ -8,9 +8,9 @@ You freeze the acceptance test before work starts. One agent writes the code. Th
 
 [One card](#one-card) · [How it compares](#how-it-compares) · [How it works](#how-it-works) · [Evidence and limits](#evidence-and-limits) · [Get started](#get-started) · [Documentation](#documentation)
 
-![Cat Herdr shows two Autometta runs in parallel. Claude and Codex take turns writing and checking four cards. Both runs finish and the terminal shows the four commits.](docs/images/demo-run.gif)
+![Cat Herdr shows one overnight Autometta run of 16 cards. For each card, one model family writes the change and the other checks it. Some changes are rejected, repaired and checked again, a referee rules twice, and all 16 cards finish.](docs/images/demo-run.gif)
 
-*Two Autometta runs in [Cat Herdr](https://github.com/aw-pr/cat-herdr), an optional terminal dashboard. This 16-second recording uses scripted run data and ends with the Git logs from two sample repositories. [Still image](docs/images/dashboard.png)*
+*A real overnight run in [Cat Herdr](https://github.com/aw-pr/cat-herdr), an optional terminal dashboard. This 82-second time-lapse covers 8 hours 20 minutes on 30 and 31 December 2026 and starts with the first of 16 cards already landed. The screens are as recorded. The caption line was added afterwards. [Still image](docs/images/dashboard.png)*
 
 ## Why bother
 
@@ -20,7 +20,7 @@ Autometta keeps the brief, the frozen test, the verifier's verdict and the commi
 
 ## One card
 
-In the first run above, a comma in a place name puts half the address in the next CSV column.
+Take one small card as an example. A comma in a place name puts half the address in the next CSV column.
 
 | Artefact | `01-quote-commas` |
 | --- | --- |
@@ -40,34 +40,7 @@ That takes work. Writing and checking the cards costs tokens before the first li
 
 ## How it works
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 36, "rankSpacing": 56, "padding": 14, "wrappingWidth": 320}}}%%
-flowchart LR
-  classDef store fill:#e9e9ec,stroke:#55585e,stroke-width:1.5px,color:#15171a
-  classDef op fill:#dbe4f2,stroke:#3b5b8a,stroke-width:1.5px,color:#13213a
-  classDef worker fill:#e4ecda,stroke:#5e7a3a,stroke-width:1.5px,color:#1e2b11
-  classDef verifier fill:#f4e7cf,stroke:#9a6b1f,stroke-width:1.5px,color:#3a2808
-  classDef pass fill:#d4ead8,stroke:#2f7a46,stroke-width:2px,color:#0f3b1d
-  classDef fail fill:#f2d9d7,stroke:#a3352e,stroke-width:2px,color:#4a1210
-
-  STATE[("git state store<br/>state.yaml · budget.json")]:::store
-  CARD["Stage card<br/>scope · acceptance · budget"]:::op
-
-  subgraph TICK["Tick · cron or launchd · read state, one transition, exit"]
-    direction LR
-    W["Worker · family A<br/>sandboxed run worktree"]:::worker
-    ENV["Completion<br/>envelope"]:::worker
-    V["Verifier · family B<br/>acceptance outside the sandbox"]:::verifier
-    W --> ENV --> V
-  end
-
-  LAND["PASS<br/>commit with role trailers<br/>land or await integration"]:::pass
-  KEEP["FAIL<br/>preserve the attempt<br/>fix loop, referee, then operator"]:::fail
-
-  STATE --> CARD --> W
-  V --> LAND
-  V --> KEEP
-```
+![How Autometta works. The operator agrees a stage card. A worker from one model family writes the change inside a sandbox and reports in an envelope. A verifier from the other family runs the agreed test outside the sandbox. A pass lands as a commit that names who wrote and who checked. A fail keeps the attempt: a fixer from the worker's family repairs an implementation defect for a fresh check, within the card's fix rounds and spend allowance, and a referee from the other family rules on a dispute. What the loop cannot settle goes to the operator. A scheduled tick reads state, makes one transition, writes state and exits.](docs/images/how-it-works.svg)
 
 The card is the brief for both roles. The worker returns a structured completion report (the envelope). The verifier checks the work against the card. The orchestrator owns the commit and integration. Git records who wrote, checked and integrated the change.
 
@@ -83,28 +56,11 @@ Budget, quota and liveness checks limit the run. The tick handles mechanical rec
 
 A failed run can expose a fault in Autometta itself. Since November 2026 those faults have gone into a proposals ledger. The old incident logs made it hard to see which ones anyone had acted on.
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 30, "rankSpacing": 44, "padding": 12, "wrappingWidth": 240}}}%%
-flowchart LR
-  classDef store fill:#e9e9ec,stroke:#55585e,stroke-width:1.5px,color:#15171a
-  classDef op fill:#dbe4f2,stroke:#3b5b8a,stroke-width:1.5px,color:#13213a
-  classDef worker fill:#e4ecda,stroke:#5e7a3a,stroke-width:1.5px,color:#1e2b11
-  classDef pass fill:#d4ead8,stroke:#2f7a46,stroke-width:2px,color:#0f3b1d
-
-  RUN[("Runs<br/>halts · failed attempts · workarounds")]:::store
-  PROP["Proposal<br/>one ledger line, with evidence"]:::op
-  REVIEW["Weekly review<br/>the operator decides"]:::op
-  CARD["Stage card<br/>frozen test, red first"]:::op
-  PAIR["Worker and verifier<br/>opposite families"]:::worker
-  LAND["Landed<br/>proposal closed against the commit"]:::pass
-
-  RUN --> PROP --> REVIEW --> CARD --> PAIR --> LAND
-  LAND -.-> RUN
-```
+![How Autometta learns. Runs produce halts, failed attempts and workarounds. Each becomes a proposal, one ledger line with evidence. The operator reviews them. An approved fix becomes a stage card with a frozen test that fails first, goes to a worker and a verifier from opposite model families, and lands as a commit that closes the proposal. Later runs test the result.](docs/images/how-it-learns.svg)
 
 An orchestration chat records a halt, workaround or misleading check with one shell command and a link to the evidence. Verifiers can flag faults for the chat to record. Writing the entry costs no extra model turn and gives the harness no authority to change itself.
 
-At the weekly review the operator checks for repeat incidents, merges duplicates and decides which fixes to approve. An approved card goes through the same frozen test and independent verification as any other change. The landing commit closes the proposal.
+On a `review-due` notice, or when they choose, the operator checks for repeat incidents, merges duplicates and decides which fixes to approve. An approved card goes through the same frozen test and independent verification as any other change. The landing commit closes the proposal.
 
 In the [first fortnight](docs/learning-log.md#the-first-fortnight), five of seven cards passed first time. Card 183 exhausted three attempts. The worker reported success three times and the verifier disagreed each time. The work was preserved. By 1 December 2026 the ledger held 267 entries, of which 209 still awaited review.
 
