@@ -393,14 +393,31 @@ Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` 
   scripts in the scan. It removes the temporary checkouts after the check.
   An unconfigured guard or a clean candidate lets the verifier start.
   On refusal, it judges the base versions of the candidate's changed paths,
-  including the whole base tree for the strict scanner. If the base also
-  fails, the tick logs that it refused the base and starts the verifier.
-  This permits an additional finding in a candidate whose base already
-  fails. If the base passes, the tick writes one implementation FAIL
+  including the whole base tree for the strict scanner. If both trees
+  fail, the tick offers the hook just the added lines, staging each
+  changed path afresh except deletions and `state/`. It counts repeated
+  lines, ignores moves within a file and checks an edited line in full.
+  New files and text replacing binary content are checked in full.
+  Binary content stays binary and non-regular entries keep their candidate
+  form. For each rename detected by `git diff -M`, retained lines count as
+  old only if the hook refuses them in isolation at their former path.
+  This catches findings that leave an exempt path. The base strict scanner
+  runs separately from the content it checks. The whole-tree
+  `scripts/check-secrets.sh` check does not run on added lines.
+
+  A refusal on added lines fails the attempt. Otherwise the tick retries
+  the whole candidate without pattern files. If it passes, the tick logs
+  the inherited refusal, issues a `leak_guard_masked` notice and lets the
+  verifier start. If it fails, the tick retries the base without pattern
+  files. A pass there fails the attempt. A second refusal holds the repo
+  with `leak guard: cannot attribute the refusal to a pattern`.
+
+  When the original base passes or the comparison finds a candidate
+  refusal, the tick writes one implementation FAIL
   criterion numbered after the card's last criterion, preserves the
   candidate and opens the ordinary fix loop. For a reassessed candidate
   the open fix loop closes as `fix-refused`. Neither refusal spends a
-  verifier attempt. If the guard cannot judge either tree, for example
+  verifier attempt. If the guard cannot judge any required tree, for example
   because a pattern file is unreadable, an expression is invalid, the
   dispatch base is unresolved, the checkout cannot be built or the hook
   exits unexpectedly, the tick holds the repo as

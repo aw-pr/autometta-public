@@ -4479,7 +4479,7 @@ leak_guard_install_base_scripts() {
 }
 
 # The caller captures both streams in the stage's leak-guard log. Status 1
-# means the candidate alone was refused, 3 means both trees were refused,
+# means a candidate finding, 3 means only inherited findings,
 # and the remaining non-zero statuses identify configuration faults.
 leak_guard_scan() (
   local repo="$1" yaml="$2" stage="$3" work_dir="$4" hook="$5"
@@ -4562,9 +4562,32 @@ leak_guard_scan() (
   cd "$scratch" || return 7
   case "$rc" in
     0) return 1 ;;
-    1) return 3 ;;
+    1) ;;
     *) return 8 ;;
   esac
+
+  rc=0
+  python3 -B "$script_dir/lib/leak_guard.py" added-lines "$repo" "$base" "$tree" "$hook" || rc=$?
+  case "$rc" in
+    0) ;;
+    1) return 1 ;;
+    *) return 9 ;;
+  esac
+
+  # A chained whole-tree check can refuse independently of the patterns.
+  local dir
+  for dir in "$checkout" "$base_checkout"; do
+    rm -f -- "$dir/.publish-guard.local" "$dir/.publish-guard-strict.local" || return 7
+    rc=0
+    (cd "$dir" || exit 7; "$hook") || rc=$?
+    (( rc == 0 || rc == 1 )) || return 8
+    if (( rc == 0 )); then
+      [[ "$dir" == "$checkout" ]] || return 1
+      printf '%s\n' "$tree" >&4
+      return 3
+    fi
+  done
+  return 10
 )
 
 # Only fixed descriptions may leave the guard log. A refusal is distinct from
@@ -4584,15 +4607,22 @@ candidate_leak_guard() (
     printf '%s\n' 'leak guard: cannot initialise guard log'
     return 2
   fi
-  leak_guard_scan "$repo" "$yaml" "$stage" "$work_dir" "$hooks/pre-commit" >&3 2>&1 || rc=$?
+  local candidate
+  candidate="$(leak_guard_scan "$repo" "$yaml" "$stage" "$work_dir" "$hooks/pre-commit" 4>&1 >&3 2>&1)" || rc=$?
   case "$rc" in
     0|1) return "$rc" ;;
-    3) printf '%s\n' 'leak guard refuses the dispatch base too'; return 0 ;;
+    3)
+      printf '%s\n' 'leak guard refuses the dispatch base too'
+      fix_loop_row "$yaml" "$stage" |
+        python3 -B "$script_dir/lib/lifecycle_events.py" leak-guard-masked "$repo" "$stage" "$candidate" || true
+      return 0 ;;
     4) printf '%s\n' 'leak guard: cannot read pattern file' ;;
     5) printf '%s\n' 'leak guard: invalid pattern configuration' ;;
     6) printf '%s\n' 'leak guard: missing or unresolved dispatch base' ;;
     7) printf '%s\n' 'leak guard: cannot build or remove detached checkout' ;;
     8) printf '%s\n' 'leak guard: unexpected hook exit status' ;;
+    9) printf '%s\n' 'leak guard: cannot judge added lines' ;;
+    10) printf '%s\n' 'leak guard: cannot attribute the refusal to a pattern' ;;
     *) printf '%s\n' 'leak guard: cannot judge candidate' ;;
   esac
   return 2
@@ -6947,7 +6977,7 @@ write_leak_guard_verdict() {
   if ! jq -n \
       --arg stage "$stage" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --argjson id "$((last_criterion + 1))" \
-      --arg evidence "The subscriber's leak guard refused the candidate and passed the dispatch base. See state/logs/${stage}-leak-guard.log." \
+      --arg evidence "The subscriber's leak guard refused a change in the candidate. See state/logs/${stage}-leak-guard.log." \
       '{stage_id: $stage,
         verifier_identity: "Autometta tick leak guard",
         verifier_invocation: "scripts/tick.sh leak guard before verifier dispatch",

@@ -507,6 +507,14 @@ def main():
         mode, repo, *args = sys.argv[1:]
         if mode == "state":
             stage_changes(repo, json.loads(Path(args[0]).read_text()), json.loads(Path(args[1]).read_text()))
+        elif mode == "leak-guard-masked":
+            stage, tree = args
+            row = json.load(sys.stdin)
+            episode = [row.get("run_id"), row.get("started_at"), row.get("fixer_round"), tree]
+            emit(repo, "leak_guard_masked", episode, stage, run_id=row.get("run_id"),
+                 summary="Leak guard masked: the dispatch base already holds findings; this candidate adds none",
+                 evidence=str(Path(repo) / "state/logs" / f"{stage}-leak-guard.log"),
+                 wake_action=False)
         elif mode == "card-changed":
             revision, stage, run_id, summary, card = args
             emit(repo, CARD_CHANGED_SINCE_QUEUE, revision, stage, run_id=run_id or None,

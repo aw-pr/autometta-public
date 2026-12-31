@@ -722,6 +722,11 @@ The same hooks deliver routine lifecycle notices after pending escalations:
   same stage and run. A requeue that removes the loop produces no close notice.
 - A fixer reports `fixer_started` on registration and `fixer_finished` when heartbeat reaps it. The latter reports the fixer's claim, with collection pending. The collector emits `fixer_collected` after deciding the round, with the claim, collection outcome, refusal reason if any and round directory. The collection notice wakes no chat.
 - Worker and verifier starts, recorded after dispatch registration.
+- One `leak_guard_masked` notice per candidate when the guard refuses the
+  dispatch base too and the candidate adds no finding. It names the stage
+  and points to `state/logs/<stage-id>-leak-guard.log`. A verifier restart
+  shares the notice. A fixer round makes a new candidate. The notice wakes
+  no chat and a failure to write it does not prevent verification.
 - Worker and verifier exits, recorded when heartbeat reaps the process. If the
   tick collects a verdict first, it records the verifier's exit at collection
   using the active registry entry. A fresh envelope or verifier artefact supplies
