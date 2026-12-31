@@ -165,26 +165,71 @@ extract_stage_id() {
 
 fresh_card_test() {
   python3 -I - "$@" <<'PY'
+from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 repo, card = (Path(arg).resolve() for arg in sys.argv[1:3])
 stage = sys.argv[3]
-receipt = json.loads((repo / "state" / "card-tests" / (stage + ".json")).read_bytes())
-head = subprocess.check_output(["git", "-C", repo, "rev-parse", "--verify", "HEAD"],
-                               env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
-valid = (receipt["stage_id"] == stage and receipt["card"] == card.relative_to(repo).as_posix()
-         and receipt["base_commit"] == head.decode().strip()
-         and receipt["card_sha256"] == hashlib.sha256(card.read_bytes()).hexdigest()
-         and isinstance(receipt["checked_at"], str)
-         and isinstance(receipt["results"], list) and receipt["results"]
-         and all(row["status"] in ("PASS", "WARN", "GAP") and isinstance(row["check"], str)
-                 and isinstance(row["reason"], str) for row in receipt["results"]))
-sys.exit(0 if valid else 1)
+git = ["git", "-C", repo]
+env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+head = subprocess.check_output([*git, "rev-parse", "--verify", "HEAD"], env=env).decode().strip()
+expected = {
+    "stage_id": stage,
+    "card": card.relative_to(repo).as_posix(),
+    "base_commit": head,
+    "card_sha256": hashlib.sha256(card.read_bytes()).hexdigest(),
+}
+
+worktrees = {repo}
+listing = subprocess.run([*git, "worktree", "list", "--porcelain", "-z"],
+                         env=env, stdout=subprocess.PIPE)
+if listing.returncode == 0:
+    prefix = b"worktree "
+    worktrees.update(Path(os.fsdecode(field[len(prefix):]))
+                     for field in listing.stdout.split(b"\0") if field.startswith(prefix))
+
+
+def receipt_rank(receipt):
+    checked_at = receipt.get("checked_at")
+    results = receipt.get("results")
+    passes = (isinstance(checked_at, str) and isinstance(results, list) and bool(results)
+              and all(isinstance(row, dict) and row.get("status") in ("PASS", "WARN", "GAP")
+                      and isinstance(row.get("check"), str) and isinstance(row.get("reason"), str)
+                      for row in results))
+    utc_seconds = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
+    if isinstance(checked_at, str) and re.fullmatch(utc_seconds, checked_at):
+        try:
+            datetime.strptime(checked_at, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            pass
+        else:
+            return (1, checked_at, not passes)
+    # An undated failure wins over any dated receipt, and an undated pass loses.
+    return (0 if passes else 2, "", not passes)
+
+
+deciding_rank = None
+for worktree in worktrees:
+    path = worktree / "state" / "card-tests" / (stage + ".json")
+    try:
+        if not path.is_file():
+            continue
+        receipt = json.loads(path.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        continue
+    if not isinstance(receipt, dict) or any(receipt.get(key) != value for key, value in expected.items()):
+        continue
+    rank = receipt_rank(receipt)
+    if deciding_rank is None or rank > deciding_rank:
+        deciding_rank = rank
+
+sys.exit(0 if deciding_rank is not None and not deciding_rank[2] else 1)
 PY
 }
 

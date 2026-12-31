@@ -241,10 +241,13 @@ or prove the digest matches the file. Use the contract gate and card lint for
 that check. Strict lint applies the same admission rules, so a card that
 passes it is not refused here for its Gate, Path claims, Depends on or
 Dispatch line. `add-stage` also warns when the card has no fresh passing
-`autometta card-test` receipt, and ends the preparation meter if one was
-started for this card. Neither blocks the insertion. In a repository with a
-`.autometta-vendor` stamp, `add-stage` refuses a card while the committed
-`templates/verifier-prompt.md` is out of date. Run `autometta refresh-repo REPO`
+`autometta card-test` receipt. The receipt may be in any worktree of the same
+repository. The newest receipt for the target's current commit and the card
+bytes being queued decides. A receipt in a separate clone does not count.
+`add-stage` ends the preparation meter if one was started for this card.
+The receipt warning and the preparation meter do not block insertion. In a
+repository with a `.autometta-vendor` stamp, `add-stage` refuses a card while the
+committed `templates/verifier-prompt.md` is out of date. Run `autometta refresh-repo REPO`
 and commit the refreshed files, then queue the card again. Do this in every
 stamped subscriber after an upgrade that changes the prompt. A repository with
 no stamp gets a warning and the card is queued. Claims are a dispatch precondition,
