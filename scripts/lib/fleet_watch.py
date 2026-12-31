@@ -43,6 +43,8 @@ QUOTA_STALE = env_seconds("FLEET_WATCH_QUOTA_STALE_SECONDS", 15 * 60)
 DRAIN_WARN = env_seconds("FLEET_WATCH_DRAIN_WARN_SECONDS", 2 * 3600)
 PARKED_WAIT = env_seconds("FLEET_WATCH_PARKED_SECONDS", 3600)
 QUESTION_WAIT = env_seconds("FLEET_WATCH_QUESTION_SECONDS", 300)
+FLEET_OWNER_SILENCE = 60 * 60
+HELD_CALL_WAIT = 15 * 60
 CAP_WARN_PERCENT = 85
 SESSION_WINDOWS_SHOWN = 4
 QUOTA_LINE = re.compile(r"^(\S+Z) quota claude: 5-hour ([0-9.]+)% used, resets (\S+?Z)")
@@ -311,17 +313,74 @@ def transcript_tail(session):
     return b""
 
 
-def open_question(session, now):
-    questions_open = {}
-    answered = set()
-    message_id = None
+def transcript_rows(session):
     for line in transcript_tail(session).splitlines():
         try:
             entry = json.loads(line)
         except (ValueError, RecursionError):
             continue
-        if not isinstance(entry, dict) or entry.get("isSidechain"):
+        if isinstance(entry, dict) and not entry.get("isSidechain"):
+            yield entry
+
+
+def last_turn(rows):
+    dated_turns = (epoch(entry.get("timestamp")) for entry in rows
+                   if entry.get("type") in ("user", "assistant") and isinstance(entry.get("message"), dict))
+    return max((at for at in dated_turns if at is not None), default=None)
+
+
+def held_call(rows, now):
+    latest = next((entry["message"] for entry in reversed(rows)
+                   if entry.get("type") == "assistant" and isinstance(entry.get("message"), dict)), None)
+    if latest is None:
+        return None
+    message_id = latest.get("id")
+    calls, started, answered = {}, set(), set()
+    for entry in rows:
+        if entry.get("type") == "call-started":
+            tool_id = entry.get("toolUseId")
+            if isinstance(tool_id, str):
+                started.add(tool_id)
+        message = entry.get("message")
+        if not isinstance(message, dict) or not isinstance(message.get("content"), list):
             continue
+        latest_assistant = entry.get("type") == "assistant" and (
+            message is latest or (isinstance(message_id, str) and message.get("id") == message_id))
+        for block in message["content"]:
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type")
+            if entry.get("type") == "user" and kind == "tool_result":
+                tool_id = block.get("tool_use_id")
+                if isinstance(tool_id, str):
+                    answered.add(tool_id)
+            elif latest_assistant and kind == "tool_use":
+                tool_id = block.get("id")
+                if isinstance(tool_id, str):
+                    calls[tool_id] = (epoch(entry.get("timestamp")), block.get("name"))
+
+    outstanding = calls.keys() - answered
+    if outstanding & started:
+        return None
+    candidates = (call for tool_id, call in calls.items()
+                  if tool_id in outstanding and call[0] is not None and now - call[0] >= HELD_CALL_WAIT
+                  and isinstance(call[1], str) and call[1] and call[1] != "AskUserQuestion")
+    return min(candidates, key=lambda call: call[0], default=None)
+
+
+def report_held_call(view, call, now, signal):
+    if call is not None:
+        at, tool = call
+        tool = tool.encode("utf-8", errors="replace").decode("utf-8")
+        view["held_call"] = dict(tool=tool, seconds=int(now - at))
+        signal("chat-held-at-prompt", f"{tool} since {iso_time(math.floor(at))}, probably a permission prompt")
+
+
+def open_question(rows, now):
+    questions_open = {}
+    answered = set()
+    message_id = None
+    for entry in rows:
         message = entry.get("message")
         if not isinstance(message, dict):
             continue
@@ -405,7 +464,22 @@ def settled_escalation(item, stage):
     return completed is not None and completed >= item["created"]
 
 
-def repo_row(name, repo, wake_owners, pending_escalations, now, signals, chat_questions=None):
+def pause_subject(budget):
+    reason = budget.get("paused_reason")
+    if not isinstance(reason, str) or not reason.strip():
+        return "reason not recorded"
+    if reason.startswith("quota reserve: "):
+        return "quota reserve"
+    if reason == "scheduled start" or reason.startswith("scheduled start: "):
+        return "scheduled start"
+    windows = budget.get("pause_windows")
+    if isinstance(windows, list) and any(isinstance(window, dict) and window.get("reason") == reason
+                                         for window in windows):
+        return "provider limit"
+    return "unrecognised reason"
+
+
+def repo_row(name, repo, wake_owners, pending_escalations, now, signals, chat_status=None):
     def signal(kind, subject="", watch=True):
         signals.append(dict(scope=name, signal=kind, subject=str(subject), watch=watch))
 
@@ -449,8 +523,7 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals, chat_qu
     if isinstance(paused_until, (int, float)) and paused_until > now:
         row["paused_seconds"] = int(paused_until - now)
         row["paused_reason"] = budget.get("paused_reason")
-        signal("paused", "quota reserve" if "quota reserve" in str(budget.get("paused_reason")) else "provider limit",
-               watch=False)
+        signal("paused", pause_subject(budget), watch=False)
     hold = hold_view(budget.get("operator_hold"), now)
     row["hold"] = hold
     if hold:
@@ -531,8 +604,8 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals, chat_qu
         uncovered = any(run_id not in run_owners for run_id in work_runs)
     if owner["state"] != "live" and uncovered:
         signal("no-live-owner")
-    if chat_questions is None:
-        chat_questions = {}
+    if chat_status is None:
+        chat_status = {}
     views = [("", registered_owner, owner)] + [
         (run_id, registered_runs[run_id], view) for run_id, view in run_owners.items()]
     for subject, registered, view in views:
@@ -548,13 +621,16 @@ def repo_row(name, repo, wake_owners, pending_escalations, now, signals, chat_qu
             session = registered.get("session")
             if not isinstance(session, str):
                 continue
-            if session not in chat_questions:
-                question = chat_questions[session] = open_question(session, now)
+            if session not in chat_status:
+                rows = list(transcript_rows(session))
+                question = open_question(rows, now)
+                chat_status[session] = (question, held_call(rows, now))
                 if question:
                     signal("chat-waiting-on-operator", question["text"])
-            question = chat_questions[session]
+            question, call = chat_status[session]
             if question:
                 view["question"] = question
+            report_held_call(view, call, now, signal)
     return row
 
 
@@ -578,8 +654,8 @@ def fleet_picture(args):
     wakes = read_json(home / "wakeups" / "state.json") or {}
     wake_owners = wakes.get("owners") or {}
     # Preserve per-repo question signals on fleets without run slots.
-    chat_questions = {} if any(run_slots(wake_owners, os.path.realpath(repo)) for _, repo in enabled) else None
-    rows = [repo_row(name, repo, wake_owners, pending_escalations, now, signals, chat_questions)
+    chat_status = {} if any(run_slots(wake_owners, os.path.realpath(repo)) for _, repo in enabled) else None
+    rows = [repo_row(name, repo, wake_owners, pending_escalations, now, signals, chat_status)
             for name, repo in enabled]
 
     known = {os.path.realpath(repo) for _, repo in enabled}
@@ -588,11 +664,23 @@ def fleet_picture(args):
             signal("escalation-outside-enabled-repos" if item["repo"] not in disabled
                    else "escalation-on-disabled-repo", item["id"])
 
-    fleet_owner = owner_view(wake_owners.get("fleet"), now)
+    registered_fleet_owner = wake_owners.get("fleet")
+    fleet_owner = owner_view(registered_fleet_owner, now)
     if fleet_owner["state"] != "live":
         signal("fleet-owner-missing")
-    elif fleet_owner["lease_seconds"] < LEASE_WARN:
-        signal("fleet-lease-ending")
+    else:
+        if fleet_owner["lease_seconds"] < LEASE_WARN:
+            signal("fleet-lease-ending")
+        fleet_owner["last_turn_seconds"] = None
+        if fleet_owner["family"] == "claude":
+            transcript = list(transcript_rows(registered_fleet_owner.get("session")))
+            at = last_turn(transcript)
+            if at is not None:
+                age = now - at
+                fleet_owner["last_turn_seconds"] = int(age)
+                if age > FLEET_OWNER_SILENCE:
+                    signal("fleet-owner-silent", f"last turn {iso_time(math.floor(at))}")
+            report_held_call(fleet_owner, held_call(transcript, now), now, signal)
     if wakes and not wakes.get("enabled"):
         signal("wakeups-disabled")
     attempts = [a for a in wakes.get("attempts") or [] if now - (a.get("at") or 0) < 86400]
@@ -664,7 +752,12 @@ def render(picture):
     tick = "never" if picture["tick_age_seconds"] is None else span(picture["tick_age_seconds"]) + " ago"
     drain = "none" if picture["drain_seconds_left"] is None else span(picture["drain_seconds_left"]) + " left"
     wakes = picture["wakeups"]
-    out.append(f"tick {tick} | drain {drain} | fleet owner {owner_text(picture['fleet_owner'])} | "
+    fleet_owner = picture["fleet_owner"]
+    fleet_owner_text = owner_text(fleet_owner)
+    if fleet_owner["state"] == "live":
+        age = fleet_owner["last_turn_seconds"]
+        fleet_owner_text += ", last turn " + ("unknown" if age is None else f"{span(age)} ago")
+    out.append(f"tick {tick} | drain {drain} | fleet owner {fleet_owner_text} | "
                f"wakes {wakes['hour']}/{wakes['limits']['hourly_cap']} hour "
                f"{wakes['day']}/{wakes['limits']['daily_cap']} day "
                f"(routine {wakes['routine_hour']}/{wakes['limits']['routine_hourly_cap']}, "
