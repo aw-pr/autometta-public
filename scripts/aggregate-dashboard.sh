@@ -407,7 +407,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
                      else "waiting" end)
                else (.status // "pending") end),
         worker:(.worker // null), verifier:(.verifier // null),
-        started_at:(.started_at // null), completed_at:(.completed_at // null), tokens:(.tokens // 0),
+        queued_at:(.queued_at // null), started_at:(.started_at // null), completed_at:(.completed_at // null), tokens:(.tokens // 0),
         worker_tokens:(.worker_tokens // null), verifier_tokens:(.verifier_tokens // null),
         commit:(.commit // null), verifier_artefact:(.verifier_artefact // null),
         integration:(.integration // null), required_action:(.required_action // null),
@@ -1125,17 +1125,23 @@ fi
 page_size_default="${AUTOMETTA_DASHBOARD_PAGE_SIZE:-10}"
 [[ "$page_size_default" =~ ^[0-9]+$ ]] || page_size_default=10
 
+new_tmp throughput_file
+if ! python3 -B "$script_dir/lib/throughput.py" "$repos_array_file" "$controller_home" "$now_epoch" \
+    > "$throughput_file" 2>/dev/null; then
+  printf '{"state_error":"throughput unavailable"}\n' > "$throughput_file"
+fi
+
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 new_tmp data_tmp
 jq -n --arg generated_at "$generated_at" --slurpfile repos_file "$repos_array_file" \
-  --argjson by_model "$by_model_json" --argjson by_day "$by_day_json" \
+  --slurpfile throughput_file "$throughput_file" --argjson by_model "$by_model_json" --argjson by_day "$by_day_json" \
   --argjson fleet_totals "$fleet_totals_json" --argjson spend "$spend_json" \
   --argjson drain "$drain_json" --arg scope "$scope_name" \
   --argjson page_size_default "$page_size_default" \
   '$repos_file[0] as $repos |
    {generated_at:$generated_at,scope:$scope,page_size_default:$page_size_default,
     repos:$repos,by_model:$by_model,by_day:$by_day,
-    fleet_totals:$fleet_totals,spend:$spend,drain:$drain,
+    fleet_totals:$fleet_totals,spend:$spend,drain:$drain,throughput:$throughput_file[0],
     drain_active:$drain.active,drain_cap:$drain.cap,drain_expires_at:$drain.expires_at}' > "$data_tmp"
 mv "$data_tmp" "$data_json"
 
