@@ -31,6 +31,8 @@ Usage:
   autometta add-stage <repo-path> <stage-card-path>
   autometta card-test REPO CARD [--timeout SECS]
   autometta run-checks --out FILE CARD [CARD ...]
+  autometta chat-evidence run REPO STAGE [--check N --criterion C] [--again REASON] [--timeout SECS]
+  autometta chat-evidence check REPO STAGE
     Repeat the same call while it exits 3.
   autometta status
   autometta hold REPO [--at UTC | --on-next-pause]
@@ -183,6 +185,9 @@ case "$command_name" in
     ;;
   run-checks)
     run_script run-checks.sh "$@"
+    ;;
+  chat-evidence)
+    run_script chat-evidence.sh "$@"
     ;;
   add-stage)
     if [[ $# -ne 2 ]]; then

@@ -166,7 +166,11 @@ For an `environment-reverify` stop, check the reason in `ruling.json` and the
 observations in `evidence.md` under `state/uat/<stage>/referee/<round>/` named
 in the notice. Record proof separately that the prerequisite now holds, such
 as a successful interpreter check or a fresh load reading showing quieter
-conditions. Leave the case parked if you cannot confirm it. Follow the
+conditions. If the verifier's seat could not run Check N for criterion C,
+run `autometta chat-evidence run REPO STAGE --check N --criterion C` from
+the chat. Inspect the receipt and output as described in
+`docs/chat-evidence.md`. Leave the case parked if you cannot confirm the
+prerequisite. Follow the
 ownership procedure above and run
 `autometta phat-controller reassess REPO STAGE DECISION.json` with that
 round's unchanged `decision.json` to request independent verification of

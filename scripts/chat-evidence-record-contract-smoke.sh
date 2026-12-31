@@ -529,6 +529,8 @@ def case_verifier_told_malformed():
 
 def silent(s, when):
     for text in s.prompt():
+        for place in (SCRATCH, ROOT):  # where the host put the fixture and the checkout is not the dispatch's wording
+            text = text.replace(str(place), "")
         require("chat evidence" not in text.lower() and "chat-evidence" not in text.lower(),
                 f"{when}: the dispatch mentions chat evidence")
 
