@@ -21,7 +21,7 @@
 - **Scope:** scripts/merged-checks.sh, scripts/merged-checks-keeps-red-output-contract-smoke.sh
 - **Pairing rationale:** Sol 6.2 at medium effort for one copy step and a few report lines in one script. Opus 5.6 judges it from the other family.
 - **Open decisions:** none
-- **Cold read:** pending
+- **Cold read:** GPT-6.1 Sol, 31 December 2026, at 0544a016; findings folded in
 
 ## Surfacing concern
 
@@ -53,7 +53,7 @@ Do not read anything else unless you need to; keep your context lean.
 | Interrupted during the sweep, or a sweep that did not complete | DIR is empty, as today |
 | A log that cannot be copied | The pass goes on and its exit status does not change. The report names the smoke as not kept |
 
-The report gains one short introductory line and up to four lines, after the smoke table and before the closing sentence. A line with nothing to name is left out. Each holds its names in backticks, separated by a comma and a space, in the order of the sweep:
+The report gains one short introductory line, which ends in a colon, and up to four lines. They stand after the smoke table and directly before the closing sentence, with one blank line before the introduction, after it and after the names. A line with nothing to name is left out. Each holds its names in backticks, separated by a comma and a space, in the order of the sweep:
 
 ```text
 - newly red: `smoke-logs/added-smoke.log`, `smoke-logs/earlier-smoke.log`
@@ -86,20 +86,20 @@ The report gains one short introductory line and up to four lines, after the smo
 
 The worker and the verifier run every Check from the checkout root, one at a time, and each exits 0 on the candidate. Named cases belong to Check 1.
 
-1. **Every red smoke's output is kept and named (P-20261228-4dc2).** `kept`: three kinds of red, byte for byte, each named in its group, no absolute path in the report, and the sources untouched. `groups`: two smokes in each other group, and a LIVE by another name.
+1. **Every red smoke's output is kept and named (P-20261228-4dc2).** `kept`: three kinds of red, byte for byte, each named in its group, the added lines in their place and form, no absolute path in the report, and the sources untouched. `groups`: two smokes in each other group, and a LIVE by another name.
 2. **A pass with no red smoke is as it was.** `no_red` and `no_frozen_smoke`.
 3. **A lost log is said, and costs nothing else.** `lost_log`.
-4. **An interrupted pass leaves what the table says.** `stopped_later` and `stopped_in_the_sweep`.
+4. **An interrupted pass leaves what the table says.** `stopped_later`; `stopped_in_the_sweep`, with one red smoke already finished; and `failed_sweep`, where every smoke has run and the sweep then exits non-zero or leaves a row out.
 5. **Nothing else moves.** Checks 4 to 6 are green, and the verifier confirms from the diff that the table, count and exit code paths are unchanged.
 6. **Scope.** The verifier measures the working tree against the run worktree's `HEAD`, new files included, with `git diff --name-only HEAD -- . ':(exclude)state'` and `git status --short --untracked-files=all -- . ':(exclude)state'`. Only the files in Scope changed. This list is the whole of the criterion. Put anything further in `additional_findings`.
 
 ## Contract test
 
 - **Test file:** `scripts/merged-checks-keeps-red-output-contract-smoke.sh`
-- **Assertions digest:** `sha256:581d8fc3b545e4e2000e6760a885782b918692af35b2d597f9beefdba6d8e9e2`
-- **Oracle proof:** Red on `a0b780d3`, exit 1, first at `kept: the report directory holds {}`. `groups`, `lost_log` and `stopped_later` are red there too; `no_red`, `no_frozen_smoke` and `stopped_in_the_sweep` pass on it. A disposable stand-in passes every case. Ten altered stand-ins each fail the case meant for them: only newly red logs, a copy decoded as text, absolute names, a folder on every pass, a lost log that ends the pass, a lost log not mentioned, a hard-coded `live`, names out of order, empty groups shown, and a copy made after the second runs
+- **Assertions digest:** `sha256:c0b346a3cd266643dba2584b0ded9c6bd646ad614d92af3179f19c4286afb0d0`
+- **Oracle proof:** Red on `a0b780d3`, exit 1, first at `kept: the report directory holds {}`. `groups`, `lost_log` and `stopped_later` are red there too; `no_red`, `no_frozen_smoke`, `failed_sweep` and `stopped_in_the_sweep` pass on it. A disposable stand-in passes every case. Seventeen altered stand-ins each fail the case meant for them: only newly red logs, a copy decoded as text, absolute names, a folder on every pass, a lost log that ends the pass, a lost log not mentioned, a hard-coded `live`, names out of order, empty groups shown, a copy made after the second runs, logs saved from a failed sweep, logs copied while the sweep runs, a folder made before the sweep, no introductory line, names before the table, and names of the first and of the last group separated otherwise
 - **Residual risk:** An interruption while the logs are being copied can leave some of them. A log can hold temporary paths the smoke printed; DIR is already refused inside a checkout, so it is not committed by accident.
-- **Preparation receipt:** On the stand-in every Check exits 0, and so do `scripts/run-checks-contract-smoke.sh` and `scripts/batch-preparation-scripts-contract-smoke.sh`, which are left out of Checks because they cover the other two scripts. The guidance smokes that lint names read skills and documents this card does not change. The parent runs card-test on the commit it queues
+- **Preparation receipt:** On the stand-in every Check exits 0. Checks 1 to 3 were run again on the final text of the test; the files Checks 4 to 6 read have not changed since their run. So do `scripts/run-checks-contract-smoke.sh` and `scripts/batch-preparation-scripts-contract-smoke.sh`, which are left out of Checks because they cover the other two scripts. The guidance smokes that lint names read skills and documents this card does not change. The parent runs card-test on the commit it queues
 
 ## Out of scope
 

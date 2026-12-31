@@ -76,7 +76,9 @@ def kept(base):
 def named(result, group):
     lines = [line for line in result.stdout.splitlines() if line.startswith(f"- {group}: ")]
     require(len(lines) < 2, f"{group}: named on {len(lines)} lines")
-    return re.findall(r"`([^`]+)`", lines[0]) if lines else []
+    names = re.findall(r"`([^`]+)`", lines[0]) if lines else []
+    require(not lines or lines[0] == f"- {group}: " + ", ".join(f"`{name}`" for name in names), f"{group}: not a list by comma and space: {lines}")
+    return names
 
 
 def reds(name):
@@ -102,7 +104,16 @@ def case_kept():
         require(named(result, group) == [f"smoke-logs/{name}-smoke.log" for name in names], f"{group}: names {named(result, group)}")
     require("not kept" not in result.stdout, "a log that was kept is reported as lost")
     require("5 contract smokes, 2 newly red" in result.stdout, "the counts moved")
-    require(result.stdout.rindex("smoke-logs/") < result.stdout.index("The operator decides"), "the names come after the closing sentence")
+    lines = result.stdout.splitlines()
+    first = lines.index(next(line for line in lines if line.startswith("- newly red: ")))
+    table = max(number for number, line in enumerate(lines) if line.startswith("| "))
+    require(lines[table].startswith("| bash scripts/earlier-smoke.sh |"), f"the last table row is {lines[table]!r}")
+    # A blank line, the introduction, a blank line, the names, a blank line, the closing sentence.
+    require(table + 4 == first and lines[table + 1] == lines[first - 1] == "" and re.fullmatch(r"[A-Z][^|`]*:", lines[first - 2]),
+            f"no introductory line between the smoke table and the names: {lines[table:first + 1]}")
+    require([line.partition(":")[0] for line in lines[first:first + 3]] == ["- newly red", "- also red on live", "- passed when run again alone"]
+            and lines[first + 3] == "" and lines[first + 4:] == ["The operator decides what the reported reds mean for the cutover."],
+            f"the names do not stand together before the closing sentence: {lines[first:]}")
     require(not re.search(r"(?<![\w.])/(?:tmp|private|Users|home|var)\b", result.stdout) and str(scratch) not in result.stdout,
             "the report holds an absolute path")
     after = [git(base / name, "status", "--porcelain", "--ignored") + git(base / name, "rev-parse", "HEAD") for name in ("live", "clone")]
@@ -140,15 +151,20 @@ def case_no_red():
     require("smoke-logs" not in result.stdout, "a pass with no red smoke names a log")
 
 
-def case_lost_log():
-    # The sweep's own copies of two logs have gone by the time they are read.
-    base = reds("lost")
+def after_the_sweep(base, lines, filter=""):
+    """The scripts, with a baseline that runs whole and then does what LINES say."""
     scripts = base / "scripts"
     shutil.copytree(root / "scripts", scripts, symlinks=True)
     (scripts / "batch-baseline.sh").rename(scripts / "batch-baseline-real.sh")
     (scripts / "batch-baseline.sh").write_text(
-        '#!/usr/bin/env bash\nrc=0\nbash "$(dirname "${BASH_SOURCE[0]}")/batch-baseline-real.sh" "$@" || rc=$?\n'
-        'rm "${TMPDIR:?}"/batch-baseline-logs-*/{earlier,always}-smoke.log || exit 9\nexit "$rc"\n')
+        f'#!/usr/bin/env bash\nset -o pipefail\nrc=0\nbash "$(dirname "${{BASH_SOURCE[0]}}")/batch-baseline-real.sh" "$@" {filter} || rc=$?\n{lines}\n')
+    return scripts
+
+
+def case_lost_log():
+    # The sweep's own copies of two logs have gone by the time they are read.
+    base = reds("lost")
+    scripts = after_the_sweep(base, 'rm "${TMPDIR:?}"/batch-baseline-logs-*/{earlier,always}-smoke.log || exit 9\nexit "$rc"')
     result = run(base, scripts)
     require(result.returncode == 0, f"exit {result.returncode}: {result.stderr.strip()[-200:]}")
     require(named(result, "newly red") == ["smoke-logs/added-smoke.log"], f"newly red: names {named(result, 'newly red')}")
@@ -158,9 +174,20 @@ def case_lost_log():
     require(not {"smoke-logs/earlier-smoke.log", "smoke-logs/always-smoke.log"} & set(kept(base)), "a log was made up")
 
 
-def stopped(name, body):
+def case_failed_sweep():
+    """Every smoke has run and left its log, and then the sweep fails or a row is missing."""
+    logs = 'ls "${TMPDIR:?}"/batch-baseline-logs-*/always-smoke.log >"$(dirname "${BASH_SOURCE[0]}")/seen" || exit 0\n'
+    for name, lines, filter in (("failed", logs + "exit 9", ""), ("short", logs + 'exit "$rc"', "| sed '$d'")):
+        base = reds(name)
+        result = run(base, after_the_sweep(base, lines, filter))
+        require((base / "scripts/seen").read_text().count("always") == 1, f"{name}: the fixture's sweep left no log")
+        require(result.returncode not in (0, 143) and not result.stdout, f"{name}: exit {result.returncode}: {result.stdout[-200:]}")
+        require(kept(base) == {} and not list((base / "out").iterdir()), f"{name}: the report directory holds {kept(base)}")
+
+
+def stopped(name, body, others={}):
     started = scratch / f"{name}-started"
-    base = world(name, smoke("slow", body.format(started=started, seen=scratch / f"{name}-seen")), {"tick.txt": "new\n"})
+    base = world(name, {**others, **smoke("slow", body.format(started=started, seen=scratch / f"{name}-seen"))}, {"tick.txt": "new\n"})
     process = subprocess.Popen(args(base), cwd=base, stdin=subprocess.DEVNULL, text=True, start_new_session=True,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     deadline = time.monotonic() + 120
@@ -183,8 +210,11 @@ def case_stopped_later():
 
 
 def case_stopped_in_the_sweep():
-    files = stopped("sweep", 'echo first; touch "{started}"; sleep 60')
-    require(files == {}, f"stopped during the sweep: the report directory holds {files}")
+    """One red smoke has finished when the sweep is stopped."""
+    done = scratch / "early-done"
+    files = stopped("sweep", f'until test -e "{done}"; do sleep 0.1; done; sleep 1; touch "{{started}}"; sleep 60',
+                    smoke("early", f'echo early; touch "{done}"; exit 1'))
+    require(files == {} and not list((scratch / "sweep/out").iterdir()), f"stopped during the sweep: the report directory holds {files}")
 
 
 cases = {name[5:]: value for name, value in list(globals().items()) if name.startswith("case_")}
