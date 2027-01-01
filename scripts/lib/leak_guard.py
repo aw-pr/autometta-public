@@ -49,13 +49,37 @@ def partition(old, new):
             counts[line] -= 1
             target = kept
         target.append(line if last else line + b"\n")
-    delta = b"".join(added)
-    if b"\0" in new and b"\0" not in delta:
-        delta = b"\0\n" + delta
-    return delta, b"".join(kept)
+    return b"".join(added), b"".join(kept)
 
 
-def changes(repo, base, tree, judge):
+def changes(repo, base, tree, configs, judge):
+    strict = PATTERNS[1]
+    probe = b"scan.txt"
+
+    def blob(data):
+        return git(repo, "hash-object", "-w", "--stdin", data=data).strip()
+
+    def binary(data, oid):
+        # Use a neutral name so a path refusal or exemption cannot decide this.
+        return (strict in configs and b"\0" in data and
+                judge([(b"100644", oid, probe)], {strict: b"^\n"}) == 0)
+
+    def strict_content(path, data, whole, skipped):
+        # Selecting lines can move a late NUL into grep's binary sample.
+        # Change only the strict scanner's copy. The index stays byte-exact.
+        if strict not in configs or not data:
+            return {}
+        if skipped:
+            return {path: b"\0\n" + data}
+        if b"\0" in data and data != whole:
+            size = whole.index(b"\0")
+            for line in (b"\n", b"x\n", b"0\n"):
+                if not judge([(b"100644", blob(line), probe)], {strict: configs[strict]}):
+                    return {path: line * (size // len(line) + 1) + data}
+            raise ValueError("cannot pad text without a strict finding")
+        return {}
+
+    entries, copies = [], {}
     diff = git(repo, "diff", "--raw", "--no-abbrev", "-z", "-M", "--diff-filter=d",
                base, tree, "--", ".", ":(exclude)state")
     fields = iter(diff.split(b"\0"))
@@ -69,16 +93,25 @@ def changes(repo, base, tree, judge):
         if mode.startswith(b"100") and old_mode.startswith(b"100"):
             old = git(repo, "cat-file", "blob", before)
             new = git(repo, "cat-file", "blob", after)
-            if b"\0" not in old or b"\0" in new:
+            skipped = binary(new, after)
+            if skipped or not binary(old, before):
                 delta, kept = partition(old, new)
-                # An exemption may have ended at the rename. Test only the
-                # retained lines, in isolation from all other old findings.
                 if renamed and kept:
-                    retained = git(repo, "hash-object", "-w", "--stdin", data=kept).strip()
-                    if judge([(old_mode, retained, source)]) == 0:
-                        delta = new
-                after = git(repo, "hash-object", "-w", "--stdin", data=delta).strip()
-        yield mode, after, path
+                    retained = blob(kept)
+                    previous = [(old_mode, retained, source)]
+                    current = [(mode, retained, path)]
+                    name_refused = judge(previous, {})
+                    for name, patterns_for_scan in configs.items():
+                        scan = {name: patterns_for_scan}
+                        content = strict_content(source, kept, new, skipped) if name == strict else {}
+                        if not name_refused and judge(previous, scan, content):
+                            continue
+                        if judge(current, scan, {path: content[source]} if content else {}):
+                            return 1
+                copies.update(strict_content(path, delta, new, skipped))
+                after = blob(delta)
+        entries.append((mode, after, path))
+    return judge(entries, configs, copies)
 
 
 def added_lines(repo, base, tree, hook, scratch):
@@ -103,7 +136,7 @@ def added_lines(repo, base, tree, hook, scratch):
         script.write_bytes(git(repo, "cat-file", "blob", f"{base}:{SCANNER}"))
         script.chmod(0o700)
 
-    def judge(entries):
+    def judge(entries, active, copies=None):
         # An unborn HEAD makes every entry newly staged. Keep executables
         # separate from content so only the base scanner can run, and the
         # strict scan sees precisely the same paths as the staged scan.
@@ -119,7 +152,9 @@ def added_lines(repo, base, tree, hook, scratch):
                              for mode, oid, name in entries)
             git(root, "update-index", "-z", "--index-info", data=index)
             git(root, "checkout-index", "--all", "--prefix=content/")
-            for name, data in configs.items():
+            for name, data in (copies or {}).items():
+                (content / os.fsdecode(name)).write_bytes(data)
+            for name, data in active.items():
                 (root / name).write_bytes(data)
                 path = content / name
                 path.unlink(missing_ok=True)
@@ -135,7 +170,7 @@ def added_lines(repo, base, tree, hook, scratch):
                 raise ValueError("unexpected hook status")
             return rc
 
-    return judge(list(changes(repo, base, tree, judge)))
+    return changes(repo, base, tree, configs, judge)
 
 
 class CardRefusal(ValueError):

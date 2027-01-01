@@ -399,10 +399,14 @@ Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` 
   changed path afresh except deletions and `state/`. It counts repeated
   lines, ignores moves within a file and checks an edited line in full.
   New files and text replacing binary content are checked in full.
-  Binary content stays binary and non-regular entries keep their candidate
-  form. For each rename detected by `git diff -M`, retained lines count as
-  old only if the hook refuses them in isolation at their former path.
-  This catches findings that leave an exempt path. The base strict scanner
+  A version is binary if the strict scanner skips the whole file. The
+  scanner still skips added lines from a binary candidate and reads every
+  added line from text, even when it contains a NUL byte. Non-regular
+  entries keep their candidate form. For each rename detected by
+  `git diff -M`, the tick asks the hook about the retained lines one scan
+  at a time. A scan that accepts them at the old path and refuses them at
+  the new path has found a new finding. A refusal at the old path without
+  pattern files counts as acceptance by each scan. The base strict scanner
   runs separately from the content it checks. The whole-tree
   `scripts/check-secrets.sh` check does not run on added lines.
 
