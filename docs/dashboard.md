@@ -136,9 +136,14 @@ status, amber for `in_progress`, grey for `pending`, red for `failed`,
 findable among a run's worth of green.
 
 Clicking a Per stage row, or a bar in the stage chart, expands the stage card
-that drove it. Card text travels in the payload because a `file://` page cannot
-fetch a sibling file; `scripts/attach-card-text.py` attaches it inside the
-aggregator's write path, capped at 400 lines.
+that drove it. The aggregator writes card text to per-repo files in `cards/`
+beside the payload, capped at 400 lines per card.
+The Dashboard loads the repo's JSON file when a card is opened, or its
+JavaScript file when the page is opened via `file://`.
+Card rows in the payload carry `worker_effort` and `verifier_effort`.
+Each field holds the declared thinking effort or `default` when the card has
+no usable override. It is `null` when the card could not be read or the cap
+was reached without finding a valid declaration.
 
 A stage records its own token totals when it completes, so one that stalled
 reports zero. The table and charts fall back to the cost log for those, and mark
@@ -148,6 +153,7 @@ The dashboard files live at `~/.autometta/dashboard/`:
 
 - `data.json` - aggregated state from all subscribers
 - `data.js` - the same object assigned to `window.AUTOMETTA_DATA` for `file://`
+- `cards/` - a JSON and JavaScript file per repo, keyed by stage ID
 - `index.html` - page entry point
 - `dashboard.js` - vanilla JS renderer
 - `dashboard.css` - dark theme
@@ -170,7 +176,8 @@ SHA256 hash; a mismatch fails the install loudly.
 1. Runs `scripts/aggregate-dashboard.sh`, which walks
    `~/.autometta/subscribers/*.yaml` (excluding `template.yaml`),
    reads each repo's state, agent registry, heartbeat and cost log, and emits
-   fresh `data.json` and `data.js` siblings. A broken `state.yaml` produces a
+   fresh `data.json` and `data.js` siblings and the per-repo card files in
+   `cards/`. A broken `state.yaml` produces a
    red `state_error` row without stopping other subscribers from rendering.
    A heartbeat older than `AUTOMETTA_HEARTBEAT_ALIVE_MAX_AGE` seconds (default
    600) is not trusted for liveness, so a watchdog that has stopped cannot

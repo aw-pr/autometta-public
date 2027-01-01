@@ -36,6 +36,7 @@
     // the DOM: a poll re-renders every table, and a reader mid-way through a
     // stage card should not have it collapse under them every few seconds.
     expanded: Object.create(null),
+    cardFiles: Object.create(null),
     // Per-table column filters, table key -> column index -> text. Held here
     // for the same reason as `expanded`: a poll must not wipe a search.
     filters: Object.create(null),
@@ -449,18 +450,24 @@
   }
 
   function roleEffortLabel(stage, role) {
-    var text = stage.card_text;
-    var value = "?", title = "Thinking effort unavailable: card could not be read";
-    if (typeof text === "string" && text && text.indexOf("could not read ") !== 0) {
+    var effort = stage[role + "_effort"];
+    if (!Object.prototype.hasOwnProperty.call(stage, "worker_effort") &&
+        !Object.prototype.hasOwnProperty.call(stage, "verifier_effort")) {
+      var text = stage.card_text;
       var name = role === "worker" ? "Worker" : "Verifier";
-      var match = text.match(new RegExp("^- \\*\\*" + name + " effort:\\*\\* (.*)$", "m"));
-      if (match && /^(low|medium|high|xhigh|max)$/.test(match[1])) {
-        value = match[1];
-        title = "Card-declared " + role + " thinking effort; historical attempts may differ";
-      } else if (!/\.\.\. \d+ more line\(s\)/.test(text)) {
-        value = "default";
-        title = "No usable card effort override; the provider or CLI configuration supplies the default";
+      if (typeof text === "string" && text && text.indexOf("could not read ") !== 0) {
+        var match = text.match(new RegExp("^- \\*\\*" + name + " effort:\\*\\* (.*)$", "m"));
+        if (match && /^(low|medium|high|xhigh|max)$/.test(match[1])) effort = match[1];
+        else if (!/\.\.\. \d+ more line\(s\)/.test(text)) effort = "default";
       }
+    }
+    var value = "?", title = "Thinking effort unavailable: card could not be read";
+    if (["low", "medium", "high", "xhigh", "max"].includes(effort)) {
+      value = effort;
+      title = "Card-declared " + role + " thinking effort; historical attempts may differ";
+    } else if (effort === "default") {
+      value = effort;
+      title = "No usable card effort override; the provider or CLI configuration supplies the default";
     }
     return ' <span class="usage-muted role-effort" title="' + esc(title) + '">(' + value + ')</span>';
   }
@@ -854,13 +861,17 @@
       if (target && state.expanded[stateKey]) {
         target.hidden = false;
         row.classList.add("open");
+        readCardForRow(target);
       }
       row.onclick = function () {
         if (!target) return;
         target.hidden = !target.hidden;
         row.classList.toggle("open", !target.hidden);
         if (target.hidden) delete state.expanded[stateKey];
-        else state.expanded[stateKey] = true;
+        else {
+          state.expanded[stateKey] = true;
+          readCardForRow(target);
+        }
       };
     });
   }
@@ -878,10 +889,15 @@
 
   // A changing token cell must not send the reader back to line one of a card.
   function setTableHtml(wrap, html) {
-    if (wrap.dashboardHtml === html) return false;
+    if (wrap.dashboardHtml === html) {
+      // A new payload can arrive while a restored row still says "loading".
+      wrap.querySelectorAll("tr.expand-row:not([hidden])").forEach(readCardForRow);
+      return false;
+    }
     var positions = Object.create(null);
     wrap.querySelectorAll("pre.card-text").forEach(function (card) {
-      positions[card.closest("tr").getAttribute("data-expand-for")] = [card.scrollTop, card.scrollLeft];
+      positions[card.closest("tr").getAttribute("data-expand-for")] =
+        card.dashboardScrollPosition || [card.scrollTop, card.scrollLeft];
     });
     wrap.innerHTML = html;
     wrap.dashboardHtml = html;
@@ -889,7 +905,14 @@
     bindExpanders(wrap);
     wrap.querySelectorAll("pre.card-text").forEach(function (card) {
       var pos = positions[card.closest("tr").getAttribute("data-expand-for")];
-      if (pos) { card.scrollTop = pos[0]; card.scrollLeft = pos[1]; }
+      if (!pos) return;
+      if (card.dataset && card.dataset.cardLoading === "") {
+        // The loading placeholder has no scroll range to restore yet.
+        card.dashboardScrollPosition = pos;
+      } else {
+        card.scrollTop = pos[0];
+        card.scrollLeft = pos[1];
+      }
     });
     return true;
   }
@@ -1195,6 +1218,7 @@
     target.hidden = false;
     row.classList.add("open");
     state.expanded[wrap.id + "\u0000" + key] = true;
+    readCardForRow(target);
     row.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
@@ -1575,6 +1599,15 @@
     return { html: text, sort: rounds, cls: "fix-loops-cell" };
   }
 
+  function cardTextFor(repo, stage, files) {
+    if (Object.prototype.hasOwnProperty.call(stage, "card_text")) return stage.card_text;
+    files = files || state.cardFiles;
+    if (!Object.prototype.hasOwnProperty.call(files, repo) || files[repo].loading) return "loading card...";
+    var file = files[repo];
+    if (file.cards && Object.prototype.hasOwnProperty.call(file.cards, stage.id)) return file.cards[stage.id];
+    return "card not read";
+  }
+
   function renderStagesTable(repos) {
     renderStageOrder();
     var rows = stageOrder() === "repo" ? stageRowsByRepo(repos) : stageRowsByRecency(repos);
@@ -1600,10 +1633,14 @@
       // The same answer the TUI's detail pane gives: the card is the prompt the
       // worker was handed, so "why did it do that" is usually read from it
       // rather than inferred from the row above.
+      var cardRepo = Object.prototype.hasOwnProperty.call(s, "card_text")
+        ? "" : ' data-card-repo="' + esc(row.repo) + '"';
+      var file = state.cardFiles[row.repo];
+      var cardLoading = cardRepo && (!file || file.loading) ? " data-card-loading" : "";
       var expand =
         '<div class="card-path">' + esc(cardPath) + "</div>" +
         (s.status === "unqueued" ? unqueuedNote(s) : stageUsageDetails(byName[row.repo] || {}, s)) +
-        '<pre class="card-text">' + esc(s.card_text || "card not read") + "</pre>";
+        '<pre class="card-text"' + cardRepo + cardLoading + ">" + esc(cardTextFor(row.repo, s)) + "</pre>";
       // Older snapshots can give a pending status without a queue position.
       return { cls: row.groupStart ? "group-start" : "", expand: expand, pinned: !activeQueue && !!row.queuePos,
                pendingWithoutQueue: !activeQueue && byName[row.repo].queue == null && s.status === "pending",
@@ -1854,6 +1891,9 @@
   }
 
   function render(data) {
+    if (!state.data || state.data.generated_at !== data.generated_at) {
+      state.cardFiles = Object.create(null);
+    }
     state.data = data;
     initialiseRepoSelection(data);
     var scoped = data.scope && data.scope !== "fleet";
@@ -1884,10 +1924,46 @@
   var POLL_MS = 5000;
   var isFile = window.location.protocol === "file:";
 
-  function loadViaFetch() {
-    return fetch("data.json", { cache: "no-store" }).then(function (r) {
+  function loadViaFetch(path) {
+    return fetch(path || "data.json", { cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
+    });
+  }
+
+  function loadCardScript(path, repo) {
+    return new Promise(function (resolve, reject) {
+      var el = document.createElement("script");
+      el.src = path + "?t=" + Date.now();
+      el.onload = function () {
+        el.parentNode.removeChild(el);
+        var files = window.AUTOMETTA_CARDS;
+        if (files && Object.prototype.hasOwnProperty.call(files, repo)) resolve(files[repo]);
+        else reject(new Error("card script defined no cards for " + repo));
+      };
+      el.onerror = function () {
+        el.parentNode.removeChild(el);
+        reject(new Error("could not read " + path));
+      };
+      document.head.appendChild(el);
+    });
+  }
+
+  function readCardForRow(row) {
+    var card = row.querySelector("pre[data-card-repo]");
+    if (!card) return;
+    var repo = card.getAttribute("data-card-repo");
+    var files = state.cardFiles;
+    if (files[repo]) return;
+    files[repo] = { loading: true };
+    var path = "cards/" + repo.replace(/[^A-Za-z0-9._-]/gu, "_");
+    var request = isFile
+      ? loadCardScript(path + ".js", repo)
+      : loadViaFetch(path + ".json");
+    request.catch(function () { return null; }).then(function (cards) {
+      if (files !== state.cardFiles) return;
+      files[repo] = { cards: cards };
+      renderStagesTable(visibleRepos());
     });
   }
 

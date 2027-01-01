@@ -167,9 +167,11 @@ write_state
 printf 'fleet pass: the card text travels\n'
 AUTOMETTA_HOME="$controller" "$aggregate" > /dev/null
 fleet_json="$controller/dashboard/data.json"
-check "an unqueued card carries its text" \
-  "$(eq 'true' "$(jq -r '[.repos[] | select(.name == "subject") | .unqueued_cards[] |
-    select(.id == "12-drafted") | .card_text | startswith("# Stage card 12-drafted")] | all' "$fleet_json")")"
+check "an unqueued card's text lives beside the fleet payload" \
+  "$(eq 'true' "$(jq -r --slurpfile cards "${fleet_json%/*}/cards/subject.json" '
+    any(.repos[] | select(.name == "subject") | .unqueued_cards[];
+      .id == "12-drafted" and (has("card_text") | not)) and
+    ($cards[0]["12-drafted"] | startswith("# Stage card 12-drafted"))' "$fleet_json")")"
 
 # ---------------------------------------------------------------------------
 printf 'page: rows, order and the switch\n'
@@ -221,7 +223,7 @@ assert.match(text(drafted.cells[4]), /^GPT-6\.2 Astra \(default\)/, 'and its ver
 assert.equal(drafted.pinned, false, 'an unqueued card is never pinned as queued');
 assert.match(drafted.expand, /Not queued: the tick will not dispatch this card/, 'the opened row says why it is idle');
 assert.match(drafted.expand, /Card last changed 2026-11-28T09:00:00Z/, 'and when the card last changed');
-assert.match(drafted.expand, /# Stage card 12-drafted/, 'and shows the card');
+assert.match(drafted.expand, /loading card\.\.\./, 'and shows that the card text is pending');
 
 assert.equal(api.stageRowsByRepo(subject).map(row => row.stage.id).join(' '),
   '11-waiting 12-drafted 10-landed 17-custom-glob 16-stalled-once', 'the by-repo order reads the same clock');
