@@ -314,7 +314,7 @@ def sourced(fleet, script, *argv):
 def pauses(work):
     """Each pause the harness can write, written by the code that writes it."""
     fleet = Fleet(work, "pauses")
-    limit = "You have hit your session limit. The quota reserve: nothing left; a scheduled start would help"
+    limit = "You've hit your session limit. The quota reserve: nothing left; a scheduled start would help"
     log = fleet.base / "worker.log"
     log.write_text(limit + "\n")
     start = datetime.fromtimestamp(NOW + 7200, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")

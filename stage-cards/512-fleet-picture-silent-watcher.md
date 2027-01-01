@@ -125,7 +125,7 @@ This list is the whole of the criteria. Put anything further in `additional_find
 ## Contract test
 
 - **Test file:** `scripts/fleet-picture-silent-watcher-contract-smoke.sh`
-- **Assertions digest:** `sha256:f98959b4f215796e5609c0bd6e8cb5164f2bdd65ec8b4eb6b970f400f1c5f737`
+- **Assertions digest:** `sha256:aae4ccb763942bb463f66cbf2f215a36a2135320ace21375f24d2c6429fb82ee`
 - **Oracle proof:** At `a0b780d3` Check 1 exits 1. First failure, `last_turn: fleet_owner.last_turn_seconds is None, not about 1200`. Seven cases are red there, each at its own missing piece. `not_held` and `reads_only` pass as controls. All nine pass on a disposable stand-in of about a hundred lines. Forty single changes to it each turned a case red: both waits moved each way, each kind of row counted wrongly as a turn, an unknown read as silent, a running call or a queued neighbour called held, each subject carrying an age, each signal on the wrong side of the digest, each threshold at its exact second, the oldest call and the newest turn chosen by place instead of time, the held call left off each kind of owner, and each pause label and their order. The pauses in the test are written by `scripts/hold.sh`, `scripts/budget.sh` and the tick's own refusal handler. Author scratch, not committed.
 - **Residual risk:** A watcher that is resting on purpose until its session window resets also reads as silent after an hour. A chat running a Claude Code older than the `call-started` row could be named while one long call runs. A held Codex chat is not seen. The tick still raises `fleet-unwatched` only for a missing owner, so a silent one is seen by whoever reads the picture.
 - **Neighbours left out:** `scripts/reassessment-smoke.sh`, `scripts/fixer-role-contract-smoke.sh`, `scripts/fleet-spinup-trust-and-run-chats-contract-smoke.sh`, `scripts/fleet-run-stop-time-and-keep-awake-contract-smoke.sh` and `scripts/operator-accept-and-role-routes-contract-smoke.sh` also name the picture. They exit 0 on the stand-in and stay out to keep a run of the Checks short. The others strict lint names share only a landed card with one of these files.
@@ -149,3 +149,8 @@ Run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is this 
 ## Family-specific notes
 
 Use Bash 3.2, Git, jq, yq and Python 3. Homes, repos and transcripts are disposable stand-ins. Never point the script at a live `$AUTOMETTA_HOME`.
+
+## Correction, 1 January 2027
+
+The frozen fixture wrote the refusal as "You have hit your session limit". Providers write "You've hit your session limit", and card 500 now names a limit only from a closing error in a provider's own form. The two cards were built in separate clones, so this showed first on the merged code. The fixture uses the provider's wording. No assertion or criterion changes.
+Digest before `sha256:f98959b4f215796e5609c0bd6e8cb5164f2bdd65ec8b4eb6b970f400f1c5f737`. Digest after `sha256:aae4ccb763942bb463f66cbf2f215a36a2135320ace21375f24d2c6429fb82ee`.
