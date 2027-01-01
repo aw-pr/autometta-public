@@ -225,6 +225,7 @@ autometta web --interval 30    # rebuild the data at most every 30 seconds
 | `/api/health` | `ok`, and the payload's `generated_at` and `age_seconds` |
 | `/api/agents` | One row for each registered agent whose process is alive |
 | `/api/escalations` | One row for each pending escalation, with the first line of its body |
+| `/cards/NAME.json` | One repo's card text, keyed by stage id, as the aggregator wrote it beside the payload. Read by a page when a card is opened |
 
 The payload is rebuilt when a request for it finds it older than the interval
 (5 seconds by default). Requests that arrive together share one rebuild, and a

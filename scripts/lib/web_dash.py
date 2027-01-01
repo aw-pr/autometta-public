@@ -24,6 +24,8 @@ import webbrowser
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 PAGES = SCRIPTS.parent / "dashboard"
+# Card text sits beside the payload, one file per repo, named as attach-card-text.py names it.
+CARD_FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*\.json")
 BUILD_TIMEOUT_SECONDS = 600
 FLEET_HEAVY = {"throughput", "by_day", "by_model"}
 SANDBOX = "/usr/bin/sandbox-exec"
@@ -170,6 +172,16 @@ class Payload:
                          for repo in fleet["repos"]]
         answers = {"fleet": body, "runs": encode(runs), "throughput": encode(fleet["throughput"])}
         self.answers, self.generated_at = answers, fleet["generated_at"]
+
+    def card_file(self, path):
+        """The bytes of the card file a request path names, or None."""
+        name = path[len("/cards/"):]
+        if not CARD_FILE.fullmatch(name):
+            return None
+        try:
+            return (self.directory / "cards" / name).read_bytes()
+        except OSError:
+            return None
 
     def copy_controller_inputs(self):
         (self.private_home / "subscribers").mkdir(parents=True)
@@ -371,6 +383,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply_json(200, {"agents": live_agents(self.server.home, self.server.repo)})
         elif path == "/api/escalations":
             self.reply_json(200, {"pending": pending_escalations(self.server.home, self.server.repo)})
+        elif path.startswith("/cards/"):
+            self.reply_cards(path)
         else:
             self.reply_page(path)
 
@@ -394,6 +408,14 @@ class Handler(BaseHTTPRequestHandler):
         else:
             name = "fleet" if path == "/data.json" else path.rpartition("/")[2]
             self.reply(200, "application/json", answers[name])
+
+    def reply_cards(self, path):
+        _, _, error = self.server.payload.refresh()
+        body = None if error is not None else self.server.payload.card_file(path)
+        if body is None:
+            self.reply_json(404, {"error": "not found"})
+        else:
+            self.reply(200, "application/json", body)
 
     def reply_page(self, path):
         target = page_file(path) if path.startswith("/") else None

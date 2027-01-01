@@ -203,6 +203,24 @@ printf 'PASS: an unknown page is refused with the usage\n'
 
 grep -q 'href="throughput.html"' "$root/dashboard/index.html" || fail 'the main page has no link to Throughput'
 grep -q 'href="index.html"' "$root/dashboard/throughput.html" || fail 'Throughput has no link back'
+for page in index throughput live; do
+  grep -q 'href="app.html"' "$root/dashboard/$page.html" || fail "$page.html has no link to the one-page view"
+done
+
+mkdir -p "$tmp/webhome/web/cards"
+printf '{"01-a":"text"}' >"$tmp/webhome/web/cards/odd_name.json"
+printf 'secret' >"$tmp/webhome/web/data.json"
+python3 - "$root" "$tmp/webhome" <<'PY' || fail 'the web server does not serve exactly the card files'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/scripts/lib")
+import web_dash
+payload = web_dash.Payload(Path(sys.argv[2]), None, 5)
+assert payload.card_file("/cards/odd_name.json") == b'{"01-a":"text"}'
+for path in ("/cards/../data.json", "/cards/odd_name.js", "/cards/.hidden.json", "/cards/a/b.json", "/cards/missing.json", "/cards/"):
+    assert payload.card_file(path) is None, path
+PY
+printf 'PASS: the web server serves a repo card file and nothing else under cards/\n'
 if command -v node >/dev/null 2>&1; then
   node --check "$root/dashboard/throughput.js" || fail 'throughput.js does not parse'
   node --check "$root/dashboard/app.js" || fail 'app.js does not parse'
