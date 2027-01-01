@@ -15,14 +15,9 @@
 # Sourced by tick.sh to classify provider refusals. The dashboard scanner
 # uses its own banner rule in scan-usage-limits.sh.
 
-# Matched case-insensitively against the whole log.
+# Matched case-insensitively against the closing error.
 USAGE_LIMIT_PATTERN='session[ _-]limit|usage[ _-]limit|limit reached|hit your .{0,24}limit|reached your .{0,24}limit|too many requests|rate[ _-]limit|overloaded_error|quota exceeded|credit balance|insufficient credit|at capacity|HTTP 429|status 429|"code": *429'
 
-# Lines that merely *name* this machinery are not refusals. This is a narrow
-# first pass; the completion signal supplied to usage_limit_hit is the
-# load-bearing distinction between a provider refusal and completed work that
-# discussed one. Applied after USAGE_LIMIT_PATTERN, never instead of it.
-USAGE_LIMIT_EXCLUDE='scan-usage-limits|usage-limit\.sh|USAGE_LIMIT_|usage_limit_|--usage-limit'
 PROVIDER_CONTENT_REFUSAL_PATTERN='^ERROR: This content was flagged for possible cybersecurity risk[.]($| .+)'
 
 # A reset named shortly before the refusal was parsed has already happened.
@@ -45,43 +40,57 @@ USAGE_LIMIT_INSTANT_SECONDS=60
 # shellcheck disable=SC2034 # read by tick.sh, which sources this file
 USAGE_LIMIT_MAX_REWINDS=2
 
+# Hold a possible Codex trailer until the number confirms it. A lone
+# heading or number must still displace any earlier error.
+provider_closing_error() {
+  local log_path="${1:-}" completion_signal="${2:-}"
+  [[ -f "$log_path" && ! -f "$completion_signal" ]] || return 1
+  LC_ALL=C awk '
+    { sub(/\r$/, "") }
+    /^[[:space:]]*$/ || /^hook: / || /^SessionEnd hook \[/ { next }
+    /^Total tokens: [0-9]+[[:space:]]*$/ { next }
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+([.][0-9]+)?Z[[:space:]]+(ERROR|WARN)[[:space:]]/ { next }
+    {
+      if (heading && /^[[:space:]]*[0-9]+(,[0-9][0-9][0-9])*[[:space:]]*$/) {
+        heading = 0
+        next
+      }
+      if (heading) last = "tokens used"
+      heading = /^[[:space:]]*tokens used[[:space:]]*$/
+      if (!heading) last = $0
+    }
+    END { if (!heading && last != "") print last }
+  ' "$log_path" | LC_ALL=C grep -iE \
+    "^(ERROR: |You've (hit|reached) your |API Error([: ]|$)|Credit balance |(Claude AI )?(usage|session|weekly|5-hour) limit reached|([a-z_][a-z0-9_.]*)?(Error|Exception): |verify-sdk.*: )"
+}
+
+provider_limit_error() {
+  grep -iqE "$USAGE_LIMIT_PATTERN" <<<"$1" &&
+    ! grep -iqE "$PROVIDER_CONTENT_REFUSAL_PATTERN" <<<"$1"
+}
+
 # usage_limit_hit <log_path> [completion_signal]
-# Exit 0 and print the first matching line when the log carries a refusal.
-# Exit 1 otherwise (including a missing log or a completed role). Provider
-# refusals do not produce a worker handoff or verifier artefact; finished work
-# does, even when its source, prompt or commit subject contains limit wording.
+# Print only a closing refusal from an unfinished role. All misses return 1.
 usage_limit_hit() {
-  local log_path="${1:-}"
-  local completion_signal="${2:-}"
-  [[ -n "$log_path" && -f "$log_path" ]] || return 1
-  [[ -z "$completion_signal" || ! -f "$completion_signal" ]] || return 1
   local hit
-  hit="$(grep -iE "$USAGE_LIMIT_PATTERN" "$log_path" 2>/dev/null \
-         | grep -ivE "$USAGE_LIMIT_EXCLUDE" 2>/dev/null \
-         | grep -vE -e $'^ *[0-9]+\t' -e "$PROVIDER_CONTENT_REFUSAL_PATTERN" \
-         | head -n 1 || true)"
-  [[ -n "$hit" ]] || return 1
+  hit="$(provider_closing_error "$@")" || return 1
+  provider_limit_error "$hit" || return 1
   printf '%s\n' "$hit"
 }
 
-# Match the last substantive record, skipping a complete Codex usage trailer.
+provider_connection_error() {
+  [[ -n "$1" ]] || return 1
+  grep -iqE "$PROVIDER_CONTENT_REFUSAL_PATTERN" <<<"$1" && return 1
+  grep -iqE \
+    -e '(status( code)?|HTTP(/[0-9.]+)?|error( code)?|exception|verify-sdk[^:]*):? +50[234]([^[:alnum:]_]|$)' \
+    -e '502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout' \
+    -e 'stream disconnected before completion|error sending request|no such host|dns error' \
+    -e 'connection (error|refus(ed|al)|reset|closed?|timed?[ -]?out)|unable to connect|fetch failed' \
+    -e 'ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT' <<<"$1"
+}
+
 provider_content_refusal() {
-  local log_path="$1"
-  [[ -f "$log_path" ]] || return 1
-  awk -v refusal_pattern="$PROVIDER_CONTENT_REFUSAL_PATTERN" '
-    /[^[:space:]]/ {
-      sub(/\r$/, "")
-      before_trailer = previous
-      previous = last
-      last = $0
-    }
-    END {
-      if (previous ~ /^[[:space:]]*tokens used[[:space:]]*$/ &&
-          last ~ /^[[:space:]]*[0-9]+(,[0-9][0-9][0-9])*[[:space:]]*$/)
-        last = before_trailer
-      exit (last !~ refusal_pattern)
-    }
-  ' "$log_path"
+  provider_closing_error "$1" | grep -iE "$PROVIDER_CONTENT_REFUSAL_PATTERN" >/dev/null
 }
 
 # usage_limit_reset_epoch <refusal_line> [now_epoch]

@@ -259,6 +259,14 @@
             "pattern": "^wip/[0-9]{2,}[a-z]*-[a-z0-9-]+-attempt-[1-9][0-9]*$",
             "description": "Append-only local branch pinning wip_commit for the latest verifier-FAILed attempt. Requeue and retention never delete wip refs."
           },
+          "connection_retries": {
+            "type": "integer", "minimum": 0, "maximum": 2,
+            "description": "Lost connection retries shared by worker and verifier in this attempt. Absent means zero."
+          },
+          "connection_retry_at": {
+            "type": "integer", "minimum": 0,
+            "description": "Earliest epoch second for another dispatch of this stage after a lost connection."
+          },
           "limit_rewinds": {
             "type": "integer",
             "minimum": 0,

@@ -98,7 +98,7 @@ The worker and the verifier run all six Checks from the checkout root, one at a 
 ## Contract test
 
 - **Test file:** `scripts/smokes-ignore-load-and-the-clock-contract-smoke.sh`
-- **Assertions digest:** `sha256:84ed3b3766359ec6251c03f3fd8de80ae75e57c3a28abcd2928ec601e9524294`
+- **Assertions digest:** `sha256:4e327f9be1edc12593b4b02112e04a5b40aa235ddfa3122b7df55646dcb47981`
 - **Oracle proof:** At `b14ff905` Check 1 exits 1 at `pipe: mcp-isolation-smoke.sh exits 1 with a prompt larger than a pipe: FAIL: worker dispatch carries --strict-mcp-config (no)`, which is the reported failure. `slow` fails with the same message, `clock` at 15:50 with `(4) an instant codex refusal did not pause dispatch`, and `amended` with `limit-refusal-keeps-work-smoke.sh is not amended`. `bites` is a control and passes on the base. All five cases pass on a stand-in, on the host and in the Codex worker sandbox. Twelve altered stand-ins each turned red the case they should: `pipefail` or a `printf` pipe put back, a capture not written whole in either smoke, a reset ten minutes old, a fixed late reset, four hours for three, no note, a note without its correction, an edited history, and two smokes made unable to fail. The logs are author scratch, not committed.
 - **Regression list:** Base and stand-in were compared (`reg438.log`, author scratch). `limit-refusal-reset-contract-smoke.sh`, `limit-refusal-keeps-work-smoke.sh`, `mcp-isolation-smoke.sh`, `claude-chrome-smoke.sh` and `smoke-isolation-contract-smoke.sh` exit 0 on both. The last is the only test that runs two of the changed smokes. This card gives no full-suite baseline.
 - **Residual risk:** `amended` pins today's digest, so a later authorised amendment of card 168's block turns it red. `effort-flags-smoke.sh`, `state-writable-smoke.sh` and `local-route-smoke.sh` keep the slow-stub fault, and `local-route-smoke.sh` the pipe fault as well. Card 415 claims all three for another purpose and keeps their stubs as they are, so no card repairs these faults yet.
@@ -123,3 +123,9 @@ Record revision, command, exit and the printed result line for each Check and fo
 ## Family-specific notes
 
 Use Bash 3.2, Git, jq, yq and Python 3. Every home, quota snapshot and repo is disposable, and no agent or network is used. Check 3 sets `TZ` to make the time of day.
+
+## Amendment, 1 January 2027
+
+Card 500 amends `scripts/smokes-ignore-load-and-the-clock-contract-smoke.sh`. On 31 December 2026 the operator approved the recommendations with "yes lets do all those" and the frozen test changes with "okay take you recoendation and run yolo".
+The amended case now checks the chain of dated digest changes from card 438 to the current block. This lets card 168 change its fixture while preserving the original history check.
+Digest before `sha256:84ed3b3766359ec6251c03f3fd8de80ae75e57c3a28abcd2928ec601e9524294`. Digest after `sha256:4e327f9be1edc12593b4b02112e04a5b40aa235ddfa3122b7df55646dcb47981`.

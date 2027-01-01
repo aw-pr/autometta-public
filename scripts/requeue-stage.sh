@@ -314,7 +314,7 @@ yq -o=json '.' "$state_yaml" | jq --arg id "$stage_id" '
       | if .id == $id then
           .status = "pending"
           | .auto_retries = 0
-          | del(.retry_commit)
+          | del(.retry_commit, .connection_retries, .connection_retry_at)
           | if .stacked != null and .dispatch_base_tip == .stacked.cut_commit
             then del(.dispatch_base_tip) else . end
           | del(.stack_snapshot)

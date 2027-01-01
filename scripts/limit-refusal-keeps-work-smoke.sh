@@ -165,6 +165,7 @@ work_then_limit_line() {
     for i in $(seq 1 300); do printf 'tool call %d: edited docs/partial.md and ran the checks\n' "$i"; done
     printf -- '- when the user asked for "30%% session limit saved" by day, encode the threshold\n'
     for i in $(seq 301 600); do printf 'tool call %d: edited docs/partial.md and ran the checks\n' "$i"; done
+    printf "You've hit your session limit\n"
   } > "$dir/state/logs/$stage-worker.log"
 }
 

@@ -114,16 +114,21 @@ def amended():
     require(done.returncode == 0, f"cannot digest {LIMIT}")
     printed = done.stdout.strip().removeprefix("sha256:")
     require(printed != BEFORE, f"{LIMIT} is not amended")
-    require(printed == AFTER, f"{LIMIT} is not amended as card 438 says: {printed}")
     text = (root / "stage-cards" / OWNER).read_text()
     line = "- **Assertions digest:** sha256:"
-    require(text.count(line + AFTER + "\n") == 1, f"{OWNER} does not declare the new digest")
-    note = re.search(r"\n## Amendment, \d{1,2} [A-Z][a-z]+ \d{4}\n(?:(?!\n#).)*\Z", text, flags=re.S)
-    require(note, f"{OWNER} does not end with a dated Amendment section")
+    require(text.count(line + printed + "\n") == 1, f"{OWNER} does not declare the digest {printed}")
+    notes = list(re.finditer(r"\n## Amendment, \d{1,2} [A-Z][a-z]+ \d{4}\n(?:(?!\n#).)*", text, flags=re.S))
+    require(notes and notes[-1].end() == len(text), f"{OWNER} does not end with a dated Amendment section")
+    steps = [re.findall(r"Digest before `sha256:(\w+)`\. Digest after `sha256:(\w+)`\.", entry[0]) for entry in notes]
+    require(all(len(step) == 1 for step in steps), f"an Amendment on {OWNER} does not name one digest before and one after")
+    steps = [step[0] for step in steps]
+    require(steps[0] == (BEFORE, AFTER) and all(a[1] == b[0] for a, b in zip(steps, steps[1:])) and steps[-1][1] == printed,
+            f"{LIMIT} is not amended as card 438 and the Amendments after it say: {printed}")
+    note = notes[0]
     for want in ("ard 438", "P-20261223-5577", "approced all you list", LIMIT, "3:49 PM", "No assertion changes.",
                  "This supersedes the statement in the Oracle proof above that the refusal lines carry no reset clock.", BEFORE, AFTER):
         require(want in note[0], f"the Amendment on {OWNER} does not name {want}")
-    earlier = text[:note.start()].replace(line + AFTER, line + BEFORE).rstrip("\n")
+    earlier = text[:note.start()].replace(line + printed, line + BEFORE).rstrip("\n")
     require(hashlib.sha256(earlier.encode()).hexdigest() == OWNER_BEFORE, f"{OWNER} changed outside its digest line and new Amendment")
 
 cases = [pipe, slow, clock, amended, bites]

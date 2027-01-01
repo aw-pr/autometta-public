@@ -1327,7 +1327,8 @@ handle_limit_refusal() {
   local role="$3"
   local log_path="$4"
   local hit identity family pause pause_started_epoch reset_epoch reset_source window
-  hit="$(usage_limit_hit "$log_path")" || return 1
+  hit="${5:-}"
+  if [[ -z "$hit" ]]; then hit="$(usage_limit_hit "$log_path")" || return 1; fi
   identity="$(state_json "$repo_root/state/state.yaml" 2>/dev/null | jq -r --arg id "$stage_id" --arg role "$role" \
     '.stages[] | select(.id == $id) | .[$role] // empty')" || identity=""
   family="$(agent_family_for_identity "$identity")"
@@ -1692,6 +1693,45 @@ account_interrupted_role() {
   fi
 }
 
+# Used by both pending selectors and by the current verifier. Invalid
+# deadlines impose no wait, even when jq would order them above a number.
+connection_wait_filter='def waiting_for_connection:
+  .connection_retry_at | if type == "number" then . == floor and . > $now else false end;'
+
+# Return 1 for ordinary exit handling, 2 if recording a retry failed.
+retry_lost_connection() {
+  local repo="$1" yaml="$2" stage="$3" role="$4" row="$5" error="$6"
+  local retry deadline
+  provider_connection_error "$error" || return 1
+  retry="$(jq -er '
+    if has("connection_retries") then .connection_retries else 0 end
+    | select(. == 0 or . == 1) | . + 1' <<<"$row")" || return 1
+  if [[ "$role" == worker ]]; then
+    preserve_failed_work "$repo" "$yaml" "$stage" "" "lost connection, no dispatch envelope" "lost connection" || return 1
+    if ! record_limit_resume "$repo" "$yaml" "$stage"; then
+      rm -f "$repo/state/worker-sessions/$stage.json"
+      log "stage $stage starts afresh: could not record the preserved session"
+    fi
+  fi
+  account_interrupted_role "$repo" "$yaml" "$stage" "$role" aborted || return 2
+  deadline=$(( $(date -u +%s) + 300 ))
+  # The ledger deduplicates by dispatch. Retire its PID in the same write
+  # as the retry so a restarted tick cannot spend the allowance twice.
+  state_apply_json "$yaml" '
+    (.stages[] | select(.id == $id)) |= (
+      .connection_retries = $retry | .connection_retry_at = $deadline
+      | if $role == "worker" then
+          .status = "pending" | .worker_pid = null | .started_at = null
+        else
+          .verifier_pid = null | .verifier_started_at = null
+          | .verifier_attempts = ([((.verifier_attempts // 0) - 1), 0] | max)
+        end)
+    | if $role == "worker" then .current_stage = null else . end' \
+    --arg id "$stage" --arg role "$role" --argjson retry "$retry" --argjson deadline "$deadline" || return 2
+  log "stage $stage $role lost connection, retry $retry at $deadline: $error"
+  return 0
+}
+
 # Stage ids end up in jq filters, yq selectors, log paths, and on-disk
 # filenames. Reject anything that is not the documented kebab-slug shape so
 # the rest of the script can treat the value as a safe identifier. Matches
@@ -1783,8 +1823,8 @@ select_next_dispatchable_stage() {
     esac
     printf '%s\n' "$stage_id"
     [[ -n "${4:-}" ]] || return 0
-  done < <(state_json "$state_yaml" | jq -r \
-    '.stages[] | select(.status == "pending") | [.id, (.gate.type // ""), (.gate.stage_id // "")] | @tsv')
+  done < <(state_json "$state_yaml" | jq -r --argjson now "$(date -u +%s)" \
+    "$connection_wait_filter"'.stages[] | select(.status == "pending" and (waiting_for_connection | not)) | [.id, (.gate.type // ""), (.gate.stage_id // "")] | @tsv')
 }
 
 pipeline_claims_overlap() {
@@ -1867,10 +1907,10 @@ pipeline_pairing_disabled_refresh() {
 
 pipeline_adjacent_pending_stage() {
   local state_yaml="$1" head_stage="$2"
-  state_json "$state_yaml" | jq -r --arg id "$head_stage" '
+  state_json "$state_yaml" | jq -r --arg id "$head_stage" --argjson now "$(date -u +%s)" "$connection_wait_filter"'
     (.stages | map(.id) | index($id)) as $i
     | if $i == null then empty else .stages[$i + 1]
-      | select(.status == "pending") | .id
+      | select(.status == "pending" and (waiting_for_connection | not)) | .id
       end'
 }
 
@@ -8275,8 +8315,9 @@ _process_repo_locked() {
         # its stage has written one, and a stage whose subject matter is rate
         # limiting would otherwise match the refusal pattern from its own
         # output, get rewound, and loop forever losing completed work.
-        if [[ ! -f "$expected_worker_envelope" ]] \
-           && usage_limit_hit "$worker_log_path" >/dev/null; then
+        local worker_error
+        worker_error="$(provider_closing_error "$worker_log_path" "$expected_worker_envelope")" || worker_error=""
+        if provider_limit_error "$worker_error"; then
           local limit_elapsed limit_when limit_rewinds=0 limit_rewind=false limit_preserved=false
           limit_elapsed="$(log_written_seconds_after_start "$worker_log_path" "$started_at")" \
             || limit_elapsed=""
@@ -8302,7 +8343,7 @@ _process_repo_locked() {
           fi
           if [[ "$limit_rewind" == true ]]; then
             account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" worker refused || return 1
-            handle_limit_refusal "$repo_root" "$current_stage" worker "$worker_log_path" || return 1
+            handle_limit_refusal "$repo_root" "$current_stage" worker "$worker_log_path" "$worker_error" || return 1
             if [[ "$limit_preserved" == true ]] &&
                ! record_limit_resume "$repo_root" "$state_yaml" "$current_stage"; then
               rm -f "$repo_root/state/worker-sessions/$current_stage.json"
@@ -8319,6 +8360,11 @@ _process_repo_locked() {
             commit_state_branch "$repo_root"
             return 0
           fi
+        elif retry_lost_connection "$repo_root" "$state_yaml" "$current_stage" worker "$current_row" "$worker_error"; then
+          commit_state_branch "$repo_root"
+          return 0
+        elif [[ $? != 1 ]]; then
+          return 1
         fi
 
         if [[ ! -f "$expected_worker_envelope" ]] &&
@@ -8456,7 +8502,9 @@ _process_repo_locked() {
         stale_verifier_started_at="$(jq -r '.verifier_started_at // empty' <<<"$current_row")"
         # A later match may be the verifier's own output. Only an instant
         # refusal returns the attempt reserved at spawn.
-        if usage_limit_hit "$stale_verifier_log_path" >/dev/null; then
+        local verifier_error
+        verifier_error="$(provider_closing_error "$stale_verifier_log_path" "$expected_verifier_artefact")" || verifier_error=""
+        if provider_limit_error "$verifier_error"; then
           local refusal_elapsed refund_attempt=false
           if [[ "$current_stage" != "$loop_stage" ]] &&
              refusal_elapsed="$(log_written_seconds_after_start "$stale_verifier_log_path" "$stale_verifier_started_at")" &&
@@ -8464,7 +8512,7 @@ _process_repo_locked() {
             refund_attempt=true
           fi
           account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" verifier refused || return 1
-          handle_limit_refusal "$repo_root" "$current_stage" verifier "$stale_verifier_log_path" || return 1
+          handle_limit_refusal "$repo_root" "$current_stage" verifier "$stale_verifier_log_path" "$verifier_error" || return 1
           state_apply_json "$state_yaml" \
             '(.stages[] | select(.id == $id)) |=
               (.verifier_pid = null | if $refund then
@@ -8473,6 +8521,12 @@ _process_repo_locked() {
             --arg id "$current_stage" --argjson refund "$refund_attempt"
           commit_state_branch "$repo_root"
           return 0
+        elif [[ "$current_stage" != "$loop_stage" ]] &&
+             retry_lost_connection "$repo_root" "$state_yaml" "$current_stage" verifier "$current_row" "$verifier_error"; then
+          commit_state_branch "$repo_root"
+          return 0
+        elif [[ $? != 1 ]]; then
+          return 1
         fi
 
         if is_instant_dispatch_configuration_fault \
@@ -8527,6 +8581,9 @@ _process_repo_locked() {
             --arg id "$current_stage"
           verifier_pid=""
         fi
+      fi
+      if jq -e --argjson now "$(date -u +%s)" "$connection_wait_filter waiting_for_connection" <<<"$current_row" >/dev/null; then
+        return 0
       fi
       # Bound verifier re-dispatch. A verifier that crashes without writing
       # its artefact would otherwise be re-spawned every tick until the
