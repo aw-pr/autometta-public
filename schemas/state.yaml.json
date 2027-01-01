@@ -234,6 +234,18 @@
             "type": "boolean",
             "description": "Marks a stage counted in the current run of consecutive failures; stale marks are cleared on the first subsequent counted failure after a reset."
           },
+          "evidence_wait": {
+            "type": "object",
+            "description": "The current worker attempt awaits chat evidence before verifier dispatch. An empty candidate tree means the check could not identify it.",
+            "additionalProperties": false,
+            "required": ["worker_started_at", "candidate_tree", "since", "escalation"],
+            "properties": {
+              "worker_started_at": {"type": "string", "format": "date-time"},
+              "candidate_tree": {"type": "string", "pattern": "^([0-9a-f]{40})?$"},
+              "since": {"type": "string", "format": "date-time"},
+              "escalation": {"type": "string", "minLength": 1}
+            }
+          },
           "reassessment": {
             "type": "object",
             "required": ["candidate", "archive", "card_sha256", "handoff_sha256", "implementation_attempt", "verifier_floor"],

@@ -2070,6 +2070,89 @@ gui_battery_dispatch_gate() {
   fi
 }
 
+ack_evidence_wait() {
+  local id="$1" note="$2" dir
+  [[ -n "$id" && "$id" != */* ]] || return 1
+  dir="$(escalations_dir)" || return 1
+  [[ -f "$dir/processed/$id.md" ]] || escalations_main ack "$id" "$note" ||
+    [[ -f "$dir/processed/$id.md" ]]
+}
+
+settle_evidence_wait() {
+  local yaml="$1" id="$2" note="$3"
+  [[ -n "$id" ]] || return 0
+  ack_evidence_wait "$id" "$note" || return 1
+  state_apply_json "$yaml" 'del(.stages[] | select(.evidence_wait.escalation == $id) | .evidence_wait)' --arg id "$id"
+}
+
+settle_ended_evidence_waits() {
+  local yaml="$1" ended id
+  grep -q 'evidence_wait' "$yaml" || return 0
+  ended="$(state_json "$yaml" | jq -r '.stages[] | select(.evidence_wait != null and
+    (.status != "in_progress" or .started_at != .evidence_wait.worker_started_at)) | .evidence_wait.escalation')" || return 1
+  while IFS= read -r id; do
+    settle_evidence_wait "$yaml" "$id" "The worker attempt ended." || return 1
+  done <<<"$ended"
+}
+
+chat_evidence_dispatch_gate() {
+  local repo="$1" stage="$2" card="$3" row="$4" yaml="$1/state/state.yaml"
+  local lines old answer="" rc=0 tree reason request path id
+  old="$(jq -r '.evidence_wait.escalation // empty' <<<"$row")" || return 1
+  # An ordinary card must not depend on the run tree being readable.
+  if ! lines="$(python3 -I -B - "$script_dir/lib" "$card" <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from chat_evidence import field_lines
+print("\n".join(field_lines(Path(sys.argv[2]).read_text())))
+PY
+  )"; then
+    lines="Could not read the card's Chat evidence lines."
+  elif [[ -z "$lines" ]]; then
+    settle_evidence_wait "$yaml" "$old" "The card no longer declares Chat evidence."
+    return $?
+  fi
+
+  answer="$("$script_dir/chat-evidence.sh" check "$repo" "$stage" 2>/dev/null)" || rc=$?
+  if ! jq -se 'length == 1 and (.[0] | type == "object" and (.status | type == "string"))' \
+      <<<"$answer" >/dev/null 2>&1; then
+    answer='{}'
+  fi
+  case "$rc:$(jq -r '.status // empty' <<<"$answer")" in
+    0:valid|3:none)
+      settle_evidence_wait "$yaml" "$old" "$(jq -r '.receipt // .reason' <<<"$answer")"
+      return $? ;;
+  esac
+
+  tree="$(jq -r '.candidate_tree // ""' <<<"$answer")"
+  reason="$(jq -r '.reason // "No readable answer from chat-evidence check"' <<<"$answer")"
+  log "stage $stage waiting for chat evidence: ${reason%%$'\n'*}"
+  charge_held_start "$repo"
+  if [[ -n "$old" ]] && jq -e --arg tree "$tree" '
+      .started_at == .evidence_wait.worker_started_at and .evidence_wait.candidate_tree == $tree' \
+      <<<"$row" >/dev/null; then
+    return 1
+  fi
+
+  printf -v request '%s\n\nautometta chat-evidence run %q %q\n\n%s' "$reason" "$repo" "$stage" "$lines"
+  if ! path="$(escalation_write "$repo" "$stage" evidence-wanted "Stage $stage needs chat evidence" "" "$request")"; then
+    log "stage $stage could not write evidence-wanted escalation, will retry"
+    return 1
+  fi
+  id="${path##*/}"
+  id="${id%.md}"
+  if { [[ -n "$old" ]] && ! ack_evidence_wait "$old" "The candidate changed."; } ||
+     ! state_apply_json "$yaml" '(.stages[] | select(.id == $stage)) |=
+       (.evidence_wait = {worker_started_at:.started_at, candidate_tree:$tree, since:$now, escalation:$id})' \
+       --arg stage "$stage" --arg tree "$tree" --arg now "$(date -u +%FT%TZ)" --arg id "$id"; then
+    ack_evidence_wait "$id" "Could not record the wait, the tick will retry." || true
+    return 1
+  fi
+  python3 -B "$script_dir/lib/lifecycle_events.py" evidence-wanted "$repo" "$stage" "$path" || true
+  return 1
+}
+
 spawn_worker_for_stage() {
   local card_path="$1" repo_root="$2" work_dir="$3"
   local -a resume_args=()
@@ -7956,6 +8039,7 @@ _process_repo_locked() {
       ;;
   esac
 
+  settle_ended_evidence_waits "$state_yaml" || return 1
   local loop_stage loop_row start_tick_kind=work state_before_dispatch
   local collecting_reassessment=false current_stage
   state_before_dispatch="$(cksum < "$state_yaml")"
@@ -8649,7 +8733,8 @@ _process_repo_locked() {
         commit_state_branch "$repo_root"
         return 0
       fi
-      if ! gui_battery_dispatch_gate "$repo_root" "$current_stage" "$card_path"; then
+      if ! gui_battery_dispatch_gate "$repo_root" "$current_stage" "$card_path" ||
+         ! chat_evidence_dispatch_gate "$repo_root" "$current_stage" "$card_path" "$current_row"; then
         budget_increment_tick "$repo_root" "$start_tick_kind"
         commit_state_branch "$repo_root"
         return 0

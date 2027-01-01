@@ -19,6 +19,7 @@ QUOTA_CLEARED = "quota_window_cleared"
 CARD_CHANGED_SINCE_QUEUE = "card_changed_since_queue"
 BLOCKED_STATUSES = ("stalled", "verifier_failed", "failed")
 QUEUE_SUCCESSOR = "queue-successor"
+EVIDENCE_WANTED = "evidence_wanted"
 
 
 def fleet_broadcast(record):
@@ -90,7 +91,7 @@ def records(repos):
 def actionable(record):
     if record.get("kind") == CARD_CHANGED_SINCE_QUEUE:
         return False
-    return (record.get("kind") in ("stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_finished")
+    return (record.get("kind") in ("stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_finished", EVIDENCE_WANTED)
             or str(record.get("result", "")).lower() in ("fail", "partial", "unknown", "failed", "verifier_failed", "stalled"))
 
 
@@ -298,6 +299,13 @@ def stage_notice_episode(kind, stage):
 
 
 def stage_wake_episode(kind, stage):
+    if kind == EVIDENCE_WANTED:
+        wait = stage.get("evidence_wait")
+        if (stage.get("status") != "in_progress" or not isinstance(wait, dict)
+                or wait.get("worker_started_at") != stage.get("started_at")
+                or not is_timestamp(wait.get("since")) or not wait.get("escalation")):
+            return None
+        return [stage.get("run_id"), wait["worker_started_at"], wait["candidate_tree"], wait["escalation"]]
     notice = stage_notice_episode(kind, stage)
     if kind == "stage_blocked":
         if stage.get("status") not in BLOCKED_STATUSES or not any(
@@ -507,6 +515,13 @@ def main():
         mode, repo, *args = sys.argv[1:]
         if mode == "state":
             stage_changes(repo, json.loads(Path(args[0]).read_text()), json.loads(Path(args[1]).read_text()))
+        elif mode == "evidence-wanted":
+            stage, path = args
+            row = next(s for s in read_queue_state(repo)["stages"] if s["id"] == stage)
+            episode = stage_wake_episode(EVIDENCE_WANTED, row)
+            if episode and row["evidence_wait"]["escalation"] == Path(path).stem:
+                emit(repo, EVIDENCE_WANTED, episode, stage, run_id=row.get("run_id"),
+                     summary="Verifier waiting for chat evidence", evidence=path, wake_action=True)
         elif mode == "leak-guard-masked":
             stage, tree = args
             row = json.load(sys.stdin)

@@ -599,6 +599,29 @@ The quota reader's `unknown (snapshot stale)` had the same root cause on the nig
 
 ### Escalations
 
+When a card declares [Chat evidence](chat-evidence.md), the tick checks it
+after the hold and battery gates, before reserving a verifier attempt. If
+the check cannot confirm a valid receipt, the tick records `evidence_wait`
+on the current `in_progress` stage and raises one `evidence-wanted`
+escalation and one wake notice. The orchestration chat reads the commands
+and runs `autometta chat-evidence run REPO STAGE`. If the tick cannot write
+the escalation, it defers dispatch and tries again on the next fire.
+
+With no chat present the wait has no time limit. Later polls cost no clock
+ticks, attempts or failures. A running tail carries on, but no new tail
+starts. A dependant still on its head's snapshot waits for replay before
+the tick asks for evidence. An operator hold still allows verification of
+work in flight. It defers a reassessment or the first verifier of a replayed
+dependant before the evidence check.
+
+On a valid receipt, including a recorded miss, the tick acknowledges the
+request with the receipt path, clears the wait and continues to verifier
+dispatch in the same fire. Removing the declaration also releases the wait.
+Acknowledgement alone leaves the wait in place. A changed candidate gets
+a fresh request if it lacks evidence. Leaving `in_progress` or changing
+`started_at` ends the old wait on the next fire that passes budget checks,
+even under an operator hold. The tick leaves prior acknowledgements intact.
+
 After each repo transition, including a halted return or error, the tick scans
 for `failed`, `verifier_failed` and `stalled` stages and repo halts. Each episode
 writes one Markdown file under `$AUTOMETTA_HOME/escalations/pending/`

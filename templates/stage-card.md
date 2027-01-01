@@ -25,6 +25,12 @@ Stage card template, part of the dispatch-contract pattern library. Reusable in 
     - **Operator criteria:** 2, 9
 The verifier records OPERATOR for these criteria. The landing notice names them for the operator to check. Omit the line when the verifier judges every criterion. -->
 
+<!-- Optional. Use one line per command when only a terminal chat can
+measure a criterion reliably. For example
+    - **Chat evidence:** criterion 2: npm run measure-frames
+The orchestration chat runs the commands for the candidate before verification.
+If no chat is present, the stage and the queue behind it wait. -->
+
 <!--
 Dispatch happens in an ephemeral worktree cut from the base branch (`git worktree add ../<repo>-run-<stage-id> -b autometta/<stage-id> <base-branch>`), never in the shared checkout; on PASS the orchestrator fast-forward-merges the run branch back into the base branch (or pushes it, if base moved, and notes that in HANDOFF). Pin both fields to branch names, never commit SHAs. -->
 

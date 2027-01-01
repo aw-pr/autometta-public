@@ -24,10 +24,28 @@ commas and the colon are trimmed. Spaces inside commands are preserved.
 Several commands may serve the same criterion. Never repeat a command.
 
 Fenced examples, HTML comments and other sections do not count. Any malformed
-field line invalidates the declaration, even alongside a good one. The verifier
+field line invalidates the declaration, even alongside a good one. Card lint
+reports the parser's reason or lists each missing criterion number. The tick
+waits on malformed declarations. A verifier started by hand
 records a card FAIL for every readable criterion number across these lines.
 For each line without a positive number after the keyword, it adds one card
 FAIL after the last criterion and quotes the line in `breaks`.
+
+## Answer an evidence request
+
+The tick raises `evidence-wanted` once per waiting attempt and candidate.
+The orchestration chat checks the current card and stage, then uses
+`autometta chat-evidence run REPO STAGE` from a terminal. Without a chat
+the stage and queue wait indefinitely. Acknowledging the request alone
+does not release the verifier.
+
+The next eligible tick settles the request and starts verification on a
+valid receipt, even when a measurement missed its target. A missing, stale,
+partial, altered or unreadable result keeps the wait open. If a fixer changes
+the candidate, the loop stays open and the chat measures the new candidate.
+A reassessment can reuse a valid result for the same candidate and attempt.
+The tick settles the old request when the candidate changes, the attempt
+ends or the declaration is removed.
 
 ## Run from the chat
 

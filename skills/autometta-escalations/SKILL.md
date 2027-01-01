@@ -254,6 +254,19 @@ closing the episode. A refusal is a reason to inspect the reported condition.
    chat may already have acted, so re-check current state before a mutation.
    Take a `review-due` escalation to `autometta-weekly-review` and acknowledge
    it at the end of that review.
+
+   Handle `evidence-wanted` before the failure procedure below. As the
+   orchestration chat, match the id to the stage's current `evidence_wait`,
+   read the card's commands and run `autometta chat-evidence run REPO STAGE`
+   from a terminal in the approved environment. Use the subscriber checkout
+   for REPO. A recorded miss (exit 1) goes to the verifier too. On refusal
+   (exit 2), check the reason against the card and current attempt. Leave
+   the wait open until the cause is resolved. See `docs/chat-evidence.md`.
+
+   The tick settles the request on a valid receipt, a change of candidate,
+   the end of the attempt or removal of the declaration. A new candidate
+   may need a fresh measurement after a fix. Acknowledgement alone leaves
+   the queue waiting. No fixer, referee or requeue is needed for the wait.
 2. **Read each one, with its evidence.** `scripts/escalations.sh show <id>`
    names the worker envelope, the verifier artefact, the UAT folder and the
    logs. Open them alongside the summary. Read `Attempt:`,

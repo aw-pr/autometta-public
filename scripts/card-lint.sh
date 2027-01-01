@@ -26,7 +26,6 @@ done
 source "$script_dir/resolve-root.sh"
 python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$script_dir/lib/reassessment.py" \
     "$(autometta_controller_home)" "$@" <<'PY'
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -51,9 +50,9 @@ for argument in card_arguments:
         print(f"card-lint: no such card: {argument}", file=sys.stderr)
         sys.exit(2)
 
-reassessment_spec = importlib.util.spec_from_file_location("reassessment", sys.argv[4])
-reassessment = importlib.util.module_from_spec(reassessment_spec)
-reassessment_spec.loader.exec_module(reassessment)
+sys.path.insert(0, str(Path(sys.argv[4]).parent))
+import reassessment
+from chat_evidence import parse_field
 
 
 def repository_root(card_path):
@@ -144,6 +143,17 @@ def declared_seat_gaps(metadata_rows, check_count, findings):
         else:
             gaps[number] = cause
     return [dict(check=number, cause=cause) for number, cause in gaps.items()]
+
+
+def lint_chat_evidence(card, criteria, findings):
+    specs, reason = parse_field(card)
+    if reason:
+        findings.append(("chat-evidence", reason))
+        return
+    known = {number for number, _ in criteria}
+    for number in dict.fromkeys(n for spec in specs for n in spec["criteria"]):
+        if str(number) not in known:
+            findings.append(("chat-evidence", f"criterion {number} does not appear in Acceptance criteria"))
 
 
 def declared_host_access(lines, metadata_rows, findings):
@@ -1288,6 +1298,7 @@ def lint_card(argument):
              for _, command, *_ in checks):
         findings.append(("scope-base", scope_guidance))
     criteria = list(criterion_items(lines))
+    lint_chat_evidence(card, criteria, findings)
     findings.extend(criterion_scope_findings(criteria, set(reassessment.operator_criteria(Path(card_path)))))
     seat_gaps = declared_seat_gaps(metadata_rows, len(checks), findings)
     host_access = declared_host_access(lines, metadata_rows, findings)
