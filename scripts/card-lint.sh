@@ -1192,7 +1192,8 @@ def claimed_paths(claims_value, scope_value):
 # The tick, queue admission, budget, gate, credentials, publishing and the form of stored state.
 NEVER_SMALL = (
     "scripts/tick.sh", "scripts/add-stage.sh", "scripts/budget.sh", "scripts/check-contract-test-gate.sh",
-    "scripts/auth-route.sh", "op-refs.sh", "scripts/install-guards.sh", "schemas/", "scripts/hooks/", "scripts/git-hooks/",
+    "scripts/auth-route.sh", "op-refs.sh", "scripts/install-guards.sh", "scripts/publish-guard-strict-scan.sh",
+    "schemas/", "scripts/hooks/", "scripts/git-hooks/",
 )
 
 

@@ -123,7 +123,8 @@ def case_unfilled_template_line():
 
 def case_never_small():
     for path in ("scripts/tick.sh", "scripts/add-stage.sh", "scripts/budget.sh", "scripts/check-contract-test-gate.sh",
-                 "scripts/auth-route.sh", "op-refs.sh", "scripts/install-guards.sh", "schemas/budget.json", "schemas",
+                 "scripts/auth-route.sh", "op-refs.sh", "scripts/install-guards.sh", "scripts/publish-guard-strict-scan.sh",
+                 "schemas/budget.json", "schemas",
                  "scripts/hooks/escalation-context.py", "scripts/git-hooks/pre-push", "scripts"):
         for field in ("Path claims", "Scope"):
             findings = lint("small", f"{TOOL}, {path}", field)["findings"]
@@ -131,7 +132,7 @@ def case_never_small():
             expect(findings == [["preparation", want]], f"{field} {path}: {findings}")
     for value in (None, "standard", "full"):
         expect(lint(value, "scripts/tick.sh")["findings"] == [], f"{value}: the tick is refused")
-    for path in ("scripts/tick.sh.md", "scripts/tick-profile.sh", "schemas-old/a.json", "docs/tick-loop.md"):
+    for path in ("scripts/tick.sh.md", "scripts/tick-profile.sh", "scripts/publish-guard-strict-smoke.sh", "schemas-old/a.json", "docs/tick-loop.md"):
         expect(lint("small", path)["findings"] == [], f"{path}: an ordinary claim is refused")
 
 
