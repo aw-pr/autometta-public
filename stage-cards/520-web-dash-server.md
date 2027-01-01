@@ -125,3 +125,16 @@ Run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is this 
 ## Family-specific notes
 
 Use Bash 3.2, Git, jq, yq and Python 3 with its standard library. Every controller home, repo and port in the test is disposable. No network beyond loopback and no live credentials.
+
+## Referee ruling
+
+Round 1 (amend).
+Criteria: 5, 10
+Reason: The required, unchanged aggregator uses here-strings. On this host Bash 3.2 backs them with temporary files outside the chosen scratch directory and unlinks them before the receiving command reads them. Allow only that shell behaviour. The original FAIL stands for 166e2912 because its aggregator writes ordinary scratch files outside web/ and its single-repo build can update subscriber state. The repairs are held separately in 8ffc4360.
+Previous digest: sha256:bad9cffcec8812e5e536372e7e6c85d6c1b19bf8f40ea2658693f1a071c1f989
+Current digest: sha256:bad9cffcec8812e5e536372e7e6c85d6c1b19bf8f40ea2658693f1a071c1f989
+Ruling: state/uat/520-web-dash-server/referee/1/ruling.json
+Criterion: 5
+Reads now: Read-only. Any method but `GET` and `HEAD` gets 405. The server writes nowhere but `web/` under the controller home.
+Reads after: Read-only. Any method but `GET` and `HEAD` gets 405. The server and the processes it starts write only under `web/` in the controller home. The sole exception is a temporary file that Bash 3.2 itself creates in the system temporary directory to implement a here-string (`<<<`) in the unchanged `scripts/aggregate-dashboard.sh` and unlinks before the receiving command reads it. All application scratch files, outputs and caches must stay under `web/`, even if later removed. No request may modify a subscriber's files, including its agent registry.
+The referee decided this reading and flagged it for the operator.
