@@ -240,8 +240,11 @@ exemption for a card with executable acceptance.
    Leave `Oracle proof`, baseline counts, `Cold read` and preparation lines
    marked `pending`. Fill in each entry only once its evidence exists.
 
-   Use `git log` to find the last five cards that landed on each file this
-   card changes. Include their Checks wherever they exercise that file.
+   Lint's `neighbour-checks` note names the six tests most carried by the
+   last five cards that landed on each file this card changes; `git log`
+   finds the same cards by hand. Rehearse those tests once before queueing.
+   Add one of their Checks to this card only where it guards something this
+   change could break. A `small` card gets no note.
 
    If the card changes how a command is called, include every smoke that
    stubs that command in its Checks.
