@@ -45,7 +45,7 @@ function shape(raw, live) {
     for (const s of r.unqueued_cards || []) stages.push({ repo: r.name, id: s.id, status: "unqueued", worker: seat(s.worker), verifier: seat(s.verifier), modified: s.card_modified_at });
   }
   const t = raw.throughput || {};
-  return { generated_at: raw.generated_at, repos, stages, quota, agents: live.agents || agents, escalations: live.escalations,
+  return { generated_at: raw.generated_at, repos, stages, quota, agents: live.agents || agents, escalations: live.escalations ?? raw.escalations ?? null,
     cards: t.cards || [], weekly: t.weekly || [], verifiers: t.verifiers || [], routes: t.routes || [], throughput_error: t.state_error, spend_today: raw.spend || {} };
 }
 
@@ -234,7 +234,7 @@ function nowTab(main) {
       ${agents.length ? `<table><tbody>${agents.map(a => `<tr><td><i class="dot run"></i>${esc(a.stage)}</td><td class="muted">${a.repo}</td><td>${a.role}</td><td class="muted">${esc(a.identity.replace(/\s*<.*/, ""))}</td><td class="n">${ago(a.started_at)}</td><td class="n muted">${a.tokens ? tok(a.tokens) : ""}</td><td class="n faint">${a.last_tool ? "last " + esc(a.last_tool) + " " + ago(a.last_at) + " ago" : ""}</td></tr>`).join("")}</tbody></table>` : ""}
       <h2 style="margin-top:14px">Queued <small>${queue.length || "nothing"}</small></h2>
       ${queue.length ? `<table><tbody>${queue.map(s => `<tr><td><i class="dot warn"></i>${esc(s.id)}</td><td class="muted">${s.repo}</td><td class="muted">${esc(s.worker)} → ${esc(s.verifier)}</td><td class="n faint">queued ${ago(s.queued)} ago</td></tr>`).join("")}</tbody></table>` : ""}
-      <h2 style="margin-top:14px">Waiting on you <small>${D.escalations ? esc_.length || "nothing" : "not known here: escalations need autometta web"}</small></h2>
+      <h2 style="margin-top:14px">Waiting on you <small>${D.escalations ? esc_.length || "nothing" : "not known: the escalations folder could not be read"}</small></h2>
       ${esc_.length ? `<table><tbody>${esc_.map(e => `<tr><td><i class="dot warn"></i>${esc(e.kind)}</td><td class="muted">${e.repo}</td><td>${esc(e.summary)}</td><td class="n faint">${ago(e.created)} ago</td></tr>`).join("")}</tbody></table>` : ""}
     </section>
     <section class="panel c4"><h2>Allowance <small>provider-reported</small></h2>

@@ -1131,10 +1131,22 @@ if ! python3 -B "$script_dir/lib/throughput.py" "$repos_array_file" "$controller
   printf '{"state_error":"throughput unavailable"}\n' > "$throughput_file"
 fi
 
+# null means the folder could not be read, which is not the same as empty.
+new_tmp escalations_file
+if ! python3 -B -c 'import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from web_dash import pending_escalations
+only = Path(sys.argv[3]).resolve() if sys.argv[3] else None
+json.dump(pending_escalations(Path(sys.argv[2]), only), sys.stdout)' \
+    "$script_dir/lib" "$controller_home" "$only_filter" > "$escalations_file" 2>/dev/null; then
+  printf 'null\n' > "$escalations_file"
+fi
+
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 new_tmp data_tmp
 jq -n --arg generated_at "$generated_at" --slurpfile repos_file "$repos_array_file" \
-  --slurpfile throughput_file "$throughput_file" --argjson by_model "$by_model_json" --argjson by_day "$by_day_json" \
+  --slurpfile throughput_file "$throughput_file" --slurpfile escalations_file "$escalations_file" --argjson by_model "$by_model_json" --argjson by_day "$by_day_json" \
   --argjson fleet_totals "$fleet_totals_json" --argjson spend "$spend_json" \
   --argjson drain "$drain_json" --arg scope "$scope_name" \
   --argjson page_size_default "$page_size_default" \
@@ -1142,6 +1154,7 @@ jq -n --arg generated_at "$generated_at" --slurpfile repos_file "$repos_array_fi
    {generated_at:$generated_at,scope:$scope,page_size_default:$page_size_default,
     repos:$repos,by_model:$by_model,by_day:$by_day,
     fleet_totals:$fleet_totals,spend:$spend,drain:$drain,throughput:$throughput_file[0],
+    escalations:$escalations_file[0],
     drain_active:$drain.active,drain_cap:$drain.cap,drain_expires_at:$drain.expires_at}' > "$data_tmp"
 mv "$data_tmp" "$data_json"
 

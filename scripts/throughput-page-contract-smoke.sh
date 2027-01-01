@@ -104,8 +104,17 @@ expect() {
   printf 'PASS: %s\n' "$name"
 }
 
+mkdir -p "$AUTOMETTA_HOME/escalations/pending"
+printf -- '---\nrepo: %s\nstage: 01-light\nkind: stalled\ncreated: 2026-12-31T10:00:00Z\n---\nThe worker went quiet\n' "$tmp/alpha" \
+  > "$AUTOMETTA_HOME/escalations/pending/one.md"
 aggregate "$tmp/fleet"
 data="$tmp/fleet/data.json"
+jq -e '.escalations == [{id:"one",repo:"alpha",stage:"01-light",kind:"stalled",created:"2026-12-31T10:00:00Z",summary:"The worker went quiet"}]' \
+  "$data" >/dev/null || { jq '.escalations' "$data" >&2; fail 'the payload does not list the pending escalation'; }
+printf 'PASS: the payload lists pending escalations\n'
+aggregate "$tmp/scoped" --only "$tmp/beta"
+jq -e '.escalations == []' "$tmp/scoped/data.json" >/dev/null || fail 'a scoped payload lists another repo'"'"'s escalation'
+printf 'PASS: a scoped payload keeps to its own escalations\n'
 expect "$data" 'a card carries its phases, once per dispatch id' '
   card("alpha"; "01-light") | .run_id == "run-1" and .status == "completed" and .worker_s == 600 and .verifier_s == 300
   and .fixer_s == 0 and .queue_wait_s == 300 and .between_s == 300 and .worker_usd == 1 and .worker_attempts == 1

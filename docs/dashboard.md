@@ -467,8 +467,10 @@ of the data.
 | Spend | Spend grouped by day, repo, model or role |
 
 Phase detail covers the payload's 30-day throughput window, whatever range
-is chosen. Pending escalations come from `autometta web`; on a static server
-the page says they are not known. The model and role groups count tokens,
+is chosen. Pending escalations come from the payload's `escalations` list, or from
+`autometta web` where that is serving; the page says so when neither can be
+read. In the payload `escalations` is `null` when the pending folder
+could not be read. The model and role groups count tokens,
 because cost is recorded per card.
 
 ## Throughput page
@@ -645,6 +647,9 @@ only a `state_error`, and the page says so.
   "drain_cap": null,
   "drain_expires_at": null,
   "drain": {"active": false, "cap": null, "expires_at": null, "repos": []},
+  "escalations": [
+    {"id": "...", "repo": "alpha", "stage": "01-light", "kind": "stalled", "created": "...", "summary": "..."}
+  ],
   "spend": {
     "scope": "today_utc",
     "input_tokens": 1000,
