@@ -257,6 +257,27 @@ function nowTab(main) {
 }
 
 /* ---------- Cards ---------- */
+// Card text sits beside the payload, one file per repo, and is read when a card is opened.
+const cardFiles = {};
+function cardText(repo, id) {
+  const file = cardFiles[repo];
+  if (!file || file.stamp !== D.generated_at) {
+    if (!file || !file.loading) loadCards(repo);
+    return file && file.cards && typeof file.cards[id] === "string" ? file.cards[id] : "loading card...";
+  }
+  return file.cards && typeof file.cards[id] === "string" ? file.cards[id] : "card not read";
+}
+function loadCards(repo) {
+  const stamp = D.generated_at, name = repo.replace(/[^A-Za-z0-9._-]/g, "_"), old = cardFiles[repo];
+  const done = cards => { cardFiles[repo] = { stamp, cards }; if (S.tab === "cards" && !busy()) render(); };
+  cardFiles[repo] = { loading: true, cards: old && old.cards };
+  if (!isFile) { fetch(`cards/${name}.json`, { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(done, () => done(null)); return; }
+  const script = document.createElement("script");
+  script.src = `cards/${name}.js?t=${Date.now()}`;
+  script.onload = () => { script.remove(); done((window.AUTOMETTA_CARDS || {})[repo] || null); };
+  script.onerror = () => { script.remove(); done(null); };
+  document.head.appendChild(script);
+}
 const when = s => s.end || s.start || s.queued || s.modified;
 function cardsTab(main) {
   const phase = Object.fromEntries(D.cards.map(c => [c.repo + "/" + c.stage, c]));
@@ -276,7 +297,8 @@ function cardsTab(main) {
       <div class="chips">${chip("recent", "Recent")}${chip("active", "Running and queued")}${chip("failed", "Failed")}${chip("landed", "Landed")}${chip("unqueued", "Unqueued")}</div></div>
     <table><thead><tr><th>Card</th><th>Repo</th><th>Status</th><th>Worker → verifier</th><th class="n" data-sort="attempts">Attempts${arrow("attempts")}</th><th>Time by phase</th><th class="n" data-sort="tokens">Tokens${arrow("tokens")}</th><th class="n" data-sort="usd">Est. cost${arrow("usd")}</th><th class="n">When</th></tr></thead><tbody>
     ${rows.slice(0, S.limit).map(s => { const p = phase[s.repo + "/" + s.id], [label, dot] = status(s);
-      return `<tr><td>${esc(s.id)}</td><td class="muted">${s.repo}</td><td><i class="dot ${dot}"></i>${label}${s.verdict && s.status !== "completed" ? ` <span class="faint">${s.verdict}</span>` : ""}</td><td class="muted">${esc(s.worker || "–")} → ${esc(s.verifier || "–")}</td><td class="n">${s.attempts ?? ""}${s.fix ? ` <span class="faint" title="fix rounds">+${s.fix} fix</span>` : ""}</td><td>${p ? phaseBar(p) : ""}</td><td class="n">${s.tokens ? tok(s.tokens) : ""}</td><td class="n">${s.usd ? usd(s.usd) : ""}</td><td class="n faint">${when(s) ? ago(when(s)) + " ago" : ""}</td></tr>`; }).join("") || `<tr><td colspan="9" class="muted">No cards match.</td></tr>`}
+      const key = s.repo + "/" + s.id, open = S.open === key;
+      return `<tr class="click${open ? " open" : ""}" data-card="${esc(key)}"><td>${esc(s.id)}</td><td class="muted">${s.repo}</td><td><i class="dot ${dot}"></i>${label}${s.verdict && s.status !== "completed" ? ` <span class="faint">${s.verdict}</span>` : ""}</td><td class="muted">${esc(s.worker || "–")} → ${esc(s.verifier || "–")}</td><td class="n">${s.attempts ?? ""}${s.fix ? ` <span class="faint" title="fix rounds">+${s.fix} fix</span>` : ""}</td><td>${p ? phaseBar(p) : ""}</td><td class="n">${s.tokens ? tok(s.tokens) : ""}</td><td class="n">${s.usd ? usd(s.usd) : ""}</td><td class="n faint">${when(s) ? ago(when(s)) + " ago" : ""}</td></tr>${open ? `<tr><td colspan="9"><pre class="card-text">${esc(cardText(s.repo, s.id))}</pre></td></tr>` : ""}`; }).join("") || `<tr><td colspan="9" class="muted">No cards match.</td></tr>`}
     </tbody></table>
     ${rows.length > S.limit ? `<button class="more" id="more">Show more (${rows.length - S.limit} left)</button>` : ""}</section>`;
 }
@@ -368,7 +390,7 @@ document.addEventListener("click", e => {
   const t = e.target, d = t.dataset || {};
   if (t.id === "pick-open") { $("pop") ? closePop() : picker(); return; }
   if (!t.closest("#pick")) closePop();
-  const tab = t.closest("[data-tab]"), repo = t.closest("tr[data-repo]"), sort = t.closest("th[data-sort]");
+  const tab = t.closest("[data-tab]"), repo = t.closest("tr[data-repo]"), sort = t.closest("th[data-sort]"), card = t.closest("tr[data-card]");
   if (tab) { e.preventDefault(); S.tab = tab.dataset.tab; S.limit = 30; }
   else if (d.range != null) S.range = +d.range;
   else if (d.measure) S.measure = d.measure;
@@ -377,6 +399,7 @@ document.addEventListener("click", e => {
   else if (d.unit) S.unit = d.unit;
   else if (t.id === "more") S.limit += 50;
   else if (repo) S.repos = [repo.dataset.repo];
+  else if (card) S.open = S.open === card.dataset.card ? null : card.dataset.card;
   else if (sort) { const k = sort.dataset.sort; S.sort = S.sort?.[0] !== k ? [k, 1] : S.sort[1] > 0 ? [k, -1] : null; }
   else return;
   render();

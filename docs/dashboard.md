@@ -470,7 +470,7 @@ of the data.
 |---|---|
 | Flow | Time per phase by day (per card, total hours or share), each phase's median and trend, outcomes by day and over fourteen weeks, first verdict by verifier and by preparation route |
 | Now | Running agents, the queue, pending escalations, allowance, today's spend and one row per repo; clicking a repo scopes every view to it |
-| Cards | One search box over card, repo, model and status, with five groups: recent, running and queued, failed, landed and unqueued |
+| Cards | One search box over card, repo, model and status, with five groups: recent, running and queued, failed, landed and unqueued; clicking a row opens the card's text, read from `cards/` |
 | Spend | Spend grouped by day, repo, model or role |
 
 Flow draws days from the payload's 30-day card list at 7d and 30d, and

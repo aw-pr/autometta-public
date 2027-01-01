@@ -77,3 +77,5 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--surface-2); 
 #tip { position: fixed; z-index: 9; pointer-events: none; background: #000; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; white-space: pre-line; opacity: 0; max-width: 320px; }
 .problem { background: rgba(235,98,99,.1); border: 1px solid rgba(235,98,99,.4); color: #f5b5b5; border-radius: 6px; padding: 5px 10px; margin-bottom: 12px; font-size: 12px; }
 .classic { color: var(--faint); font-size: 12px; margin-top: 16px; } .classic a { color: var(--muted); margin-left: 10px; }
+tr.open td { background: var(--surface-2); }
+.card-text { margin: 4px 0 8px; padding: 12px; max-height: 60vh; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
