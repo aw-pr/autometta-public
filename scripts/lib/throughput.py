@@ -228,6 +228,19 @@ def phase_totals(rows):
     return hours, known
 
 
+def week_counts(rows):
+    """Sums a page can add across repos and weeks, which the percentages and medians are not."""
+    hours, known = phase_totals(rows)
+    return {
+        "cards": len(rows),
+        "judged": sum(row["first_verdict"] is not None for row in rows),
+        "first_pass": sum(row["first_verdict"] == "pass" for row in rows),
+        "fix_loops": sum(row["fix_rounds"] > 0 for row in rows),
+        "referees": sum(row["_referee"] for row in rows),
+        "phase_hours": hours, "phase_known": known,
+    }
+
+
 def card_test_seconds(repo_path, stage_id):
     try:
         receipt = json.loads((Path(repo_path) / "state" / "card-tests" / "timing" / f"{stage_id}.json").read_bytes())
@@ -279,7 +292,11 @@ def build(repos, controller_home, now):
         start = first_week + timedelta(weeks=offset)
         year, week, _ = start.isocalendar()
         rows = [row for row in built if start <= row["_first"] < start + timedelta(weeks=1)]
-        weekly.append({"week": f"{year}-W{week:02d}", "starts": start.strftime("%Y-%m-%d"), **summarise(rows)})
+        by_repo = defaultdict(list)
+        for row in rows:
+            by_repo[row["repo"]].append(row)
+        weekly.append({"week": f"{year}-W{week:02d}", "starts": start.strftime("%Y-%m-%d"), **summarise(rows),
+                       "by_repo": [{"repo": name, **week_counts(by_repo[name])} for name in sorted(by_repo)]})
 
     recent = [row for row in built if row["_first"] >= window_start]
     summary = summarise(recent)

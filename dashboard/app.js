@@ -171,13 +171,23 @@ function flow(main) {
   };
   const pct = v => fmt(v) + "%", m1 = v => fmt(v, v < 10 ? 1 : 0) + " min";
   const shown = PHASES.filter(([k]) => S.waiting || !WAITING.has(k)).map(([key, label]) => ({ key, label }));
-  const phaseRows = buckets.map(b => {
-    const values = {}, total = sum(shown.map(s => sum(b.cards.map(c => c[s.key + "_s"]))));
+  // Past 30 days the payload keeps weekly sums per repo in place of the cards themselves.
+  const long = (!S.range || S.range > 30) && D.weekly.some(w => w.by_repo), unit = long ? "week" : "day";
+  const weeks = D.weekly.map(w => {
+    const rows = (w.by_repo || []).filter(r => inRepos(r.repo)), add = k => sum(rows.map(r => r[k]));
+    const phase = k => ({ secs: sum(rows.map(r => r.phase_hours[k])) * 3600, known: sum(rows.map(r => r.phase_known[k])) });
+    const n = add("cards"), judged = add("judged"), share = (part, whole) => whole ? part / whole * 100 : null;
+    return { key: w.starts, n, phase, tip: `week of ${w.starts} · ${n} cards`, s: { first: share(add("first_pass"), judged), fix: share(add("fix_loops"), n), referee: share(add("referees"), n) } };
+  });
+  const spans = long ? weeks : buckets.map(b => ({ key: b.key, n: b.cards.length, s: b.s, tip: `${b.key} · ${b.cards.length} cards`,
+    phase: k => { const known = b.cards.filter(c => c[k + "_s"] != null); return { secs: sum(known.map(c => c[k + "_s"])), known: known.length }; } }));
+  const phaseRows = spans.map(b => {
+    const parts = Object.fromEntries(shown.map(s => [s.key, b.phase(s.key)])), total = sum(shown.map(s => parts[s.key].secs)), values = {};
     for (const s of shown) {
-      const known = b.cards.filter(c => c[s.key + "_s"] != null), secs = sum(known.map(c => c[s.key + "_s"]));
-      values[s.key] = S.measure === "card" ? (known.length ? secs / known.length / 60 : 0) : S.measure === "hours" ? secs / 3600 : total ? secs / total * 100 : 0;
+      const { secs, known } = parts[s.key];
+      values[s.key] = S.measure === "card" ? (known ? secs / known / 60 : 0) : S.measure === "hours" ? secs / 3600 : total ? secs / total * 100 : 0;
     }
-    return { key: b.key, values, tip: `${b.key} · ${b.cards.length} cards` };
+    return { key: b.key, values, tip: b.tip };
   });
   const tick = S.measure === "card" ? v => fmt(v, v < 10 && v % 1 ? 1 : 0) + " min" : S.measure === "hours" ? v => fmt(v, v < 10 && v % 1 ? 1 : 0) + " h" : v => fmt(v) + "%";
   const totalSecs = sum(PHASES.map(([k]) => sum(cards.map(c => c[k + "_s"]))));
@@ -186,7 +196,7 @@ function flow(main) {
     const series = buckets.map(b => { const h = b.cards.filter(c => c[k + "_s"] > 0); return h.length ? median(h.map(c => c[k + "_s"])) / 60 : null; });
     return `<tr><td><i class="dot" style="background:${col(k)};border-radius:2px"></i>${l}</td><td class="n">${known.length ? fmt(hit.length / known.length * 100) + "%" : "–"}</td><td class="n">${hit.length ? mins(median(hit.map(c => c[k + "_s"]))) : "–"}</td><td class="n">${fmt(secs / 3600, 1)} h</td><td class="n muted">${totalSecs ? fmt(secs / totalSecs * 100) + "%" : "–"}</td><td>${spark(series, col(k), 120, 22)}</td><td class="faint">${known.length < cards.length ? `recorded for ${known.length} of ${cards.length}` : ""}</td></tr>`;
   }).join("");
-  const wk = D.weekly.map(w => ({ key: w.starts, values: { first: w.first_pass_pct, fix: w.fix_loop_pct, referee: w.referee_pct, cards: w.cards, run: w.median_run_min }, tip: `${w.week} · ${w.cards} cards` }));
+  const wk = weeks.map(w => ({ key: w.key, values: { cards: w.n }, tip: w.tip }));
   const recent = [...cards].sort((a, b) => b.first_dispatch.localeCompare(a.first_dispatch)).slice(0, 10);
   main.innerHTML = `
     <div class="kpis" style="margin-bottom:12px">
@@ -198,16 +208,15 @@ function flow(main) {
       ${kpi("Median cost per card", now.cost, usd, "cost", false, "list-rate estimate")}
     </div>
     <div class="grid">
-      <section class="panel c12"><h2>Where a card's time goes, day by day <small>${S.range !== days ? "phase detail is kept for 30 days" : "by first dispatch"}</small>
+      <section class="panel c12"><h2>Where a card's time goes, ${unit} by ${unit} <small>by first dispatch${long ? "; the tiles and tables below cover the last 30 days" : ""}</small>
         <div class="seg" id="measure">${seg([["card", "Per card"], ["hours", "Total hours"], ["share", "Share"]], S.measure, "measure")}</div>
         <label><input type="checkbox" id="waiting" ${S.waiting ? "checked" : ""}> include waiting</label></h2>
         ${legend(shown.map(s => [s.key, s.label]))}<div id="phase-chart"></div></section>
       <section class="panel c7"><h2>Each phase <small>last ${days} days</small></h2>
         <table><thead><tr><th>Phase</th><th class="n" title="Share of cards that spent any time here">Cards</th><th class="n" title="Median over the cards that used the phase">Median</th><th class="n">Total</th><th class="n">Share</th><th>Median by day</th><th></th></tr></thead><tbody>${table}</tbody></table></section>
-      <section class="panel c5"><h2>Outcomes by day</h2>
+      <section class="panel c5"><h2>Outcomes by ${unit}</h2>
         ${legend([["", "First verdict PASS", "var(--verifier)"], ["", "Needed a fix loop", "var(--fixer)"], ["", "Went to a referee", "var(--referee)"]])}<div id="quality"></div></section>
-      <section class="panel c7"><h2>Fourteen weeks <small>whole fleet; cards per week, then outcomes</small></h2><div id="wk-cards"></div>
-        ${legend([["", "First verdict PASS", "var(--verifier)"], ["", "Needed a fix loop", "var(--fixer)"], ["", "Went to a referee", "var(--referee)"]])}<div id="wk-quality"></div></section>
+      <section class="panel c7"><h2>Cards per week <small>fourteen weeks, by first dispatch</small></h2><div id="wk-cards"></div></section>
       <section class="panel c5"><h2>First verdict by verifier <small>30 days, whole fleet</small></h2>
         <table><tbody>${D.verifiers.filter(v => v.n >= 3).map(v => `<tr><td>${v.model}</td><td class="n faint">n=${v.n}</td><td style="width:45%"><div class="meter"><i style="width:${v.first_pass_pct}%;background:var(--verifier)"></i></div></td><td class="n">${fmt(v.first_pass_pct)}%</td></tr>`).join("")}</tbody></table>
         <h2 style="margin-top:14px">By preparation route</h2>
@@ -215,11 +224,10 @@ function flow(main) {
       <section class="panel c12"><h2>Latest cards <small>time in each phase</small><a href="#" data-tab="cards" style="margin-left:auto;color:var(--brand-soft);font-weight:400">All cards →</a></h2>
         <table><tbody>${recent.map(c => `<tr><td>${esc(c.stage)}</td><td class="muted">${c.repo}</td><td style="width:40%">${phaseBar(c)}</td><td class="n">${mins(sum(RUN.map(k => c[k + "_s"])))}</td><td class="n muted">${usd(sum(RUN.map(k => c[k + "_usd"])))}</td><td class="n faint">${ago(c.first_dispatch)} ago</td></tr>`).join("")}</tbody></table></section>
     </div>`;
-  columns($("phase-chart"), phaseRows, shown, { label: "Time per phase by day", tick, unit: "day", top: S.measure === "share" ? 100 : 0, h: 250 });
-  lines($("quality"), buckets.filter(b => b.cards.length).map(b => ({ key: b.key, values: { first: b.s.first, fix: b.s.fix, referee: b.s.referee }, tip: `${b.key} · ${b.cards.length} cards` })),
-    [{ key: "first", label: "First verdict PASS", colour: "var(--verifier)" }, { key: "fix", label: "Needed a fix loop", colour: "var(--fixer)" }, { key: "referee", label: "Went to a referee", colour: "var(--referee)" }], { label: "Outcomes by day", tick: pct, top: 100, unit: "day", h: 236 });
-  columns($("wk-cards"), wk, [{ key: "cards", label: "Cards", colour: "var(--brand)" }], { label: "Cards per week", tick: v => fmt(v), unit: "week", h: 130 });
-  lines($("wk-quality"), wk, [{ key: "first", label: "First verdict PASS", colour: "var(--verifier)" }, { key: "fix", label: "Needed a fix loop", colour: "var(--fixer)" }, { key: "referee", label: "Went to a referee", colour: "var(--referee)" }], { label: "Outcomes by week", tick: pct, top: 100, unit: "week", h: 200 });
+  columns($("phase-chart"), phaseRows, shown, { label: "Time per phase by " + unit, tick, unit, top: S.measure === "share" ? 100 : 0, h: 250 });
+  lines($("quality"), spans.filter(b => b.n).map(b => ({ key: b.key, values: { first: b.s.first, fix: b.s.fix, referee: b.s.referee }, tip: b.tip })),
+    [{ key: "first", label: "First verdict PASS", colour: "var(--verifier)" }, { key: "fix", label: "Needed a fix loop", colour: "var(--fixer)" }, { key: "referee", label: "Went to a referee", colour: "var(--referee)" }], { label: "Outcomes by " + unit, tick: pct, top: 100, unit, h: 236 });
+  columns($("wk-cards"), wk, [{ key: "cards", label: "Cards", colour: "var(--brand)" }], { label: "Cards per week", tick: v => fmt(v), unit: "week", h: 250 });
 }
 
 /* ---------- Now ---------- */

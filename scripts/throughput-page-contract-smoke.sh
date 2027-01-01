@@ -140,6 +140,13 @@ expect "$data" 'cards group by route' '
 expect "$data" 'fourteen weeks, empty ones null' '
   (.weekly | length) == 14 and ([.weekly[].cards] | add) == 5
   and all(.weekly[] | select(.cards == 0); .first_pass_pct == null and .median_run_min == null and .prep_run_ratio == null)'
+expect "$data" 'each week splits by repo into counts that add up' '
+  ([.weekly[].by_repo[].cards] | add) == 5
+  and all(.weekly[]; .cards == ([.by_repo[].cards] | add // 0))
+  and all(.weekly[] | select(.cards == 0); .by_repo == [])
+  and ([.weekly[].by_repo[].repo] | unique) == ["alpha", "beta"]
+  and all(.weekly[].by_repo[]; .phase_known.worker == .cards and .first_pass <= .judged and .judged <= .cards
+      and (.phase_hours | keys) == ["between", "fixer", "prep", "queue_wait", "referee", "verifier", "worker"])'
 expect "$data" 'verifier rates and phase hours' '
   (.verifiers | map({key: .model, value: [.n, .first_pass_pct]}) | from_entries) == {"claude-opus-5-6": [1, 100], "gpt-6.1-sol": [1, 0]}
   and .phase_known.prep == 3 and .phase_hours.queue_wait == 0.08 and .summary.prep_known == 3'

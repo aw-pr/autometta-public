@@ -466,8 +466,9 @@ of the data.
 | Cards | One search box over card, repo, model and status, with five groups: recent, running and queued, failed, landed and unqueued |
 | Spend | Spend grouped by day, repo, model or role |
 
-Phase detail covers the payload's 30-day throughput window, whatever range
-is chosen. Pending escalations come from the payload's `escalations` list, or from
+Flow draws days from the payload's 30-day card list at 7d and 30d, and
+weeks from `weekly[].by_repo` at 90d and All. Its tiles and tables always
+cover the last 30 days. Pending escalations come from the payload's `escalations` list, or from
 `autometta web` where that is serving; the page says so when neither can be
 read. In the payload `escalations` is `null` when the pending folder
 could not be read. The model and role groups count tokens,
@@ -494,6 +495,12 @@ the 14-week panel count every such card; the `cards` list keeps the newest 600.
 | Week by week | `weekly`: 14 ISO weeks, one measure per panel |
 | Where the hours go | `phase_hours`, with the number of cards behind each phase in `phase_known` |
 | First verdict by verifier model | `verifiers`: the result of each card's first verifier dispatch. Anything but `pass` counts against the rate, aborted and refused dispatches included |
+
+Each `weekly` row also carries `by_repo`: one entry per repo with cards that
+week, holding counts (`cards`, `judged`, `first_pass`, `fix_loops`,
+`referees`) and the `phase_hours` and `phase_known` sums. A page can add
+these across repos and weeks, which it cannot do with the row's percentages
+and medians.
 
 Run time is the wall clock of worker, verifier, fixer and referee added
 together. Time between phases is first dispatch to completion, less that. A card
