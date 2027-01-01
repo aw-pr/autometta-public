@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dashboard.sh — regenerate ~/.autometta/dashboard/{data.json,
-# index.html, dashboard.js, dashboard.css, throughput.*, icons, vendor/chart.min.js} and
+# index.html, dashboard.js, dashboard.css, throughput.*, app.*, icons, vendor/chart.min.js} and
 # optionally open the page in the default browser.
 #
 # --watch keeps regenerating on an interval instead of once. The page polls
@@ -36,7 +36,7 @@ usage() {
   printf 'Usage: autometta dashboard [--repo <repo-path>] [--page <name>] [--open]\n'
   printf '                          [--watch] [--serve] [--interval <secs>] [--port <port>]\n'
   printf '\n'
-  printf '  --page      the page to open: dashboard (default) or throughput\n'
+  printf '  --page      the page to open: dashboard (default), throughput or app\n'
   printf '  --watch     regenerate data.json every <interval> seconds (default 5) until interrupted\n'
   printf '  --serve     --watch plus a local http server, so the page polls by fetch rather than\n'
   printf "              by re-reading data.js off a file:// origin\n"
@@ -71,6 +71,7 @@ while [[ $# -gt 0 ]]; do
       case "$2" in
         dashboard) page_file=index.html ;;
         throughput) page_file=throughput.html ;;
+        app) page_file=app.html ;;
         *)
           printf 'autometta dashboard: unknown page: %s\n' "$2" >&2
           usage >&2
@@ -123,7 +124,7 @@ mkdir -p "$dashboard_dir/vendor"
 # Copy static assets. Source of truth is the repo's dashboard/ directory;
 # the controller home is a regenerated mirror.
 src_dir="$autometta_root/dashboard"
-for asset in index.html dashboard.js dashboard.css \
+for asset in index.html dashboard.js dashboard.css app.html app.js app.css \
   throughput.html throughput.js throughput.css manifest.webmanifest \
   logo.png logo-a.png logo-32.png logo-180.png logo-192.png logo-512.png; do
   if [[ -f "$src_dir/$asset" ]]; then

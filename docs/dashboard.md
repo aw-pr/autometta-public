@@ -31,6 +31,7 @@ autometta dashboard --repo <path>      # the same page scoped to one subscriber
 autometta dashboard --watch            # regenerate every 5s until interrupted
 autometta dashboard --serve --open     # live view: regenerate, serve, and open it
 autometta dashboard --open --page throughput   # open the Throughput page instead
+autometta dashboard --open --page app          # open the one-page view instead
 ```
 
 `--repo` narrows the walk to one subscriber and writes the pair to
@@ -151,6 +152,7 @@ The dashboard files live at `~/.autometta/dashboard/`:
 - `dashboard.js` - vanilla JS renderer
 - `dashboard.css` - dark theme
 - `throughput.html`, `throughput.js`, `throughput.css` - the Throughput page
+- `app.html`, `app.js`, `app.css` - the one-page view
 - `vendor/chart.min.js` - Chart.js 4.4.0, vendored at install time
 
 Both the aggregator and `scripts/attach-card-text.py` replace `data.json` and
@@ -444,6 +446,30 @@ a query string on a file URL; where it does not, `generated_at` never advances
 and the page reads "unchanged" indefinitely, which looks exactly like an idle
 fleet. The freshness marker therefore names the transport it is on, and
 `--serve` exists to avoid the question entirely.
+
+## One-page view
+
+`app.html` is one page over the same payload, meant to replace the three
+pages above as it grows. The earlier pages stay until it covers what they
+show. Open it with `--page app`, or at `/app.html` on either server.
+
+The header holds everything that scopes the page: four views, one repo
+picker and one range. The choice is kept in the address, so a bookmark
+reopens the same view. The strip beside the tabs shows what is running,
+queued and waiting on the operator, the subscription allowance and the age
+of the data.
+
+| View | Shows |
+|---|---|
+| Flow | Time per phase by day (per card, total hours or share), each phase's median and trend, outcomes by day and over fourteen weeks, first verdict by verifier and by preparation route |
+| Now | Running agents, the queue, pending escalations, allowance, today's spend and one row per repo; clicking a repo scopes every view to it |
+| Cards | One search box over card, repo, model and status, with five groups: recent, running and queued, failed, landed and unqueued |
+| Spend | Spend grouped by day, repo, model or role |
+
+Phase detail covers the payload's 30-day throughput window, whatever range
+is chosen. Pending escalations come from `autometta web`; on a static server
+the page says they are not known. The model and role groups count tokens,
+because cost is recorded per card.
 
 ## Throughput page
 

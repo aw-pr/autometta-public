@@ -172,6 +172,11 @@ for asset in throughput.js throughput.css index.html; do
 done
 page --repo "$tmp/beta" --page throughput || fail '--repo with --page exited non-zero'
 opened_is "$AUTOMETTA_HOME/dashboard/repos/beta/throughput.html" '--page works with --repo'
+page --page app || fail "--page app exited non-zero: $(cat "$tmp/err")"
+opened_is "$AUTOMETTA_HOME/dashboard/app.html" '--page app opens the one-page view'
+for asset in app.js app.css; do
+  [[ -s "$AUTOMETTA_HOME/dashboard/$asset" ]] || fail "$asset was not copied"
+done
 page || fail 'the default page exited non-zero'
 opened_is "$AUTOMETTA_HOME/dashboard/index.html" 'the default page is unchanged'
 if page --page nonsense; then fail 'an unknown page was accepted'; fi
@@ -184,5 +189,6 @@ grep -q 'href="throughput.html"' "$root/dashboard/index.html" || fail 'the main 
 grep -q 'href="index.html"' "$root/dashboard/throughput.html" || fail 'Throughput has no link back'
 if command -v node >/dev/null 2>&1; then
   node --check "$root/dashboard/throughput.js" || fail 'throughput.js does not parse'
+  node --check "$root/dashboard/app.js" || fail 'app.js does not parse'
 fi
 printf 'throughput-page-contract-smoke: PASS\n'
