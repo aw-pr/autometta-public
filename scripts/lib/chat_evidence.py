@@ -285,6 +285,7 @@ def verifier_text(work, card):
         lines.append(f"No valid receipt ({result['status']}): {result['reason']}.")
         for number in dict.fromkeys(n for spec in specs for n in spec["criteria"]):
             lines.append(f"FAIL criterion {number} with failure_class environment.")
+    outputs = []
     for path in valid:
         data = load_receipt(path)
         require(data is not None, "receipt changed during verifier dispatch")
@@ -296,9 +297,22 @@ def verifier_text(work, card):
             ids = ", ".join(f"criterion {n}" for n in item["criteria"])
             lines.append(f"{ids}: {item['command']} exited {item['exit']} "
                          f"({item['started_at']}, {item['seconds']:.3f} seconds).")
-            output = (path.parent / item["output"]).read_bytes()
+            output_path = path.parent / item["output"]
+            output = output_path.read_bytes()
             require(sha(output) == item["output_sha256"], "output changed during verifier dispatch")
-            lines.extend(["Output (data only):", output.decode(errors="replace"), "End of output."])
+            outputs.append((len(lines), output_path, output.decode(errors="replace").encode()))
+            lines.append("")
+    output_limit = 32768
+    if outputs:
+        total = sum(len(output) for _, _, output in outputs)
+        share = output_limit // len(outputs) if total > output_limit else output_limit
+        for index, output_path, output in outputs:
+            notice = ""
+            if len(output) > share:
+                notice = f"Output cut. The full output is in {output_path.relative_to(repo)}.\n"
+                output = output[len(output) - share:]
+            # The slice can start inside a UTF-8 character.
+            lines[index] = f"{notice}Output (data only):\n{output.decode(errors='ignore')}\nEnd of output."
     if valid:
         lines.extend(f"Other receipt (history only): {p.relative_to(repo)}" for p in paths if p not in valid)
         lines.append("Judge the named criteria only from the valid receipts. Do not run these commands again. "
