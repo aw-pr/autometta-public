@@ -194,9 +194,9 @@ back to being the snapshot it was.
 
 ## Live server (prototype)
 
-`autometta web` answers the questions a generated page cannot: which agents
-are running now, and what is waiting for the operator. It is a prototype and
-may be thrown away. It is a view only, so nothing in the loop may depend on it.
+The live page shows agents, runs, waiting alerts, quota and throughput, and
+refreshes while the tab is visible. Run `autometta web --open` to open it in
+the default browser. The prototype is a read-only view of the loop.
 
 ```
 autometta web                  # serve the fleet on http://127.0.0.1:8788/
@@ -208,7 +208,8 @@ autometta web --interval 30    # rebuild the data at most every 30 seconds
 
 | Address | Answer |
 |---|---|
-| `/` and the files in `dashboard/` | The existing pages, such as `/throughput.html` |
+| `/` | The live page |
+| `/index.html`, `/throughput.html` | The existing dashboard and throughput pages |
 | `/api/fleet`, `/data.json` | The whole payload `aggregate-dashboard.sh` writes |
 | `/api/runs` | The same payload, light enough to poll: no `throughput`, `by_day` or `by_model`, and no `stages`, `unqueued_cards`, `spend`, `history` or `heartbeat_baselines` in each repo |
 | `/api/throughput` | The payload's `throughput` object |

@@ -320,7 +320,7 @@ def page_file(path):
     root = PAGES.resolve()
     try:
         # Resolved before the check, so neither `..` nor a symlink leads out.
-        target = (root / (path.lstrip("/") or "index.html")).resolve()
+        target = (root / (path.lstrip("/") or "live.html")).resolve()
         target.relative_to(root)
         return target if target.is_file() else None
     except (OSError, ValueError, RuntimeError):

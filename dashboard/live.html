@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fleet live · Autometta</title>
+  <link rel="stylesheet" href="live.css">
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div class="header-top">
+        <span class="brand">Autometta</span>
+        <nav aria-label="Dashboard pages">
+          <a href="index.html">Dashboard</a>
+          <a href="throughput.html">Throughput</a>
+        </nav>
+      </div>
+      <div class="page-title">
+        <h1>Fleet live</h1>
+        <p id="connection" data-state="waiting">No reply yet</p>
+      </div>
+    </header>
+    <div id="content"></div>
+  </main>
+  <script src="live.js"></script>
+  <script>AutomettaLive.start();</script>
+</body>
+</html>
