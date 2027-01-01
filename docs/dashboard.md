@@ -192,6 +192,56 @@ Both are foreground processes that end with the terminal, in the same shape as
 not the daemon the design rules out: stop the process and the page simply goes
 back to being the snapshot it was.
 
+## Live server (prototype)
+
+`autometta web` answers the questions a generated page cannot: which agents
+are running now, and what is waiting for the operator. It is a prototype and
+may be thrown away. It is a view only, so nothing in the loop may depend on it.
+
+```
+autometta web                  # serve the fleet on http://127.0.0.1:8788/
+autometta web --open           # and open the page in the default browser
+autometta web --repo <path>    # one enabled subscriber instead of the fleet
+autometta web --port 0         # pick a free port; the first line names it
+autometta web --interval 30    # rebuild the data at most every 30 seconds
+```
+
+| Address | Answer |
+|---|---|
+| `/` and the files in `dashboard/` | The existing pages, such as `/throughput.html` |
+| `/api/fleet`, `/data.json` | The whole payload `aggregate-dashboard.sh` writes |
+| `/api/runs` | The same payload, light enough to poll: no `throughput`, `by_day` or `by_model`, and no `stages`, `unqueued_cards`, `spend`, `history` or `heartbeat_baselines` in each repo |
+| `/api/throughput` | The payload's `throughput` object |
+| `/api/health` | `ok`, and the payload's `generated_at` and `age_seconds` |
+| `/api/agents` | One row for each registered agent whose process is alive |
+| `/api/escalations` | One row for each pending escalation, with the first line of its body |
+
+The payload is rebuilt when a request for it finds it older than the interval
+(5 seconds by default). Requests that arrive together share one rebuild, and a
+server nobody is asking does no work. Agents and escalations are read afresh on
+each request. If a rebuild fails, the payload addresses answer 503 and the
+reason is printed in the server's terminal.
+
+The server is read-only and bound to 127.0.0.1, with no option to bind anything
+else. It refuses every method but `GET` and `HEAD`, and any request whose `Host`
+is not `127.0.0.1` or `localhost` with its own port. It writes only to `web/`
+under the controller home. A build works there on private copies of the
+controller files it reads, such as the subscriber list and any drain, and with
+`--repo` on a copy of the agent registry, so an expired drain or a running agent
+is reported but never changed. On macOS `sandbox-exec` also refuses a build any
+write outside `web/`. Where that cannot start (another system, or inside another
+sandbox) the server says so in its terminal and relies on the copies. The one
+exception is Bash 3.2 itself, which passes short strings to commands through
+files in the system temporary directory, deleted before the command reads them.
+
+It does not serve `data.js`: another site's page could load a script and read
+the fleet's data from it. The pages fetch `data.json` instead, so the missing
+script does no harm.
+
+The charts on the main page need `dashboard/vendor/chart.min.js`, which an
+install fetches and a checkout does not track. The server runs in the
+foreground until it is interrupted.
+
 ## Live updates
 
 The page polls for new data every five seconds and re-renders only when

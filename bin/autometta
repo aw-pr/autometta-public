@@ -77,6 +77,7 @@ Usage:
   autometta check-build
   autometta dashboard [--repo <repo-path>] [--page <dashboard|throughput>] [--open]
                       [--watch] [--serve] [--interval <secs>] [--port <port>]
+  autometta web [--port N] [--interval SECS] [--repo PATH] [--open]
   autometta failures (<repo-path> | --fleet) [--json]
   autometta first-attempts <repo-path> [--json] [--since <n>]
   autometta retro-grade [--last N] [--dry-run]
@@ -263,6 +264,9 @@ case "$command_name" in
     ;;
   dashboard)
     run_script dashboard.sh "$@"
+    ;;
+  web)
+    run_script web-dash.sh "$@"
     ;;
   retro-grade)
     run_script retro-grade.sh "$@"
