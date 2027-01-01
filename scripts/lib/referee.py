@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from leak_guard import commit_card, commit_log
 from reassessment import (check_preserved, contents, episode, field, git, receipt_path,
                           require, sha, stage_state)
 
@@ -280,20 +281,32 @@ def tightened(old, new):
     return all(any(line == old_line for line in remaining) for old_line in frozen)
 
 
-def commit_files(undo, root, changes, message, trailers, author):
+def commit_files(undo, root, changes, message, trailers, author, *, primary_head=None, run_log=None):
     paths = [str(path.relative_to(root)) for path in changes]
-    before = git(root, "rev-parse", "HEAD").decode().strip()
+    if primary_head:
+        before, branch = primary_head.splitlines()
+    else:
+        before, branch = git(root, "rev-parse", "HEAD").decode().strip(), "HEAD"
     git(root, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", *paths)
     require(not git(root, "--literal-pathspecs", "status", "--porcelain", "--", *paths),
             "refusing to commit paths with existing changes")
-    undo.callback(git, root, "--literal-pathspecs", "restore", "--source=" + before,
-                  "--staged", "--worktree", "--", *paths)
-    for path, data in changes.items():
-        replace_bytes(path, data)
-    git(root, "--literal-pathspecs", "commit", "--only", "--author=" + author,
-        "-m", message, "-m", trailers, "--", *paths)
-    after = git(root, "rev-parse", "HEAD").decode().strip()
-    undo.callback(git, root, "update-ref", "HEAD", before, after)
+    if primary_head:
+        card, = changes
+        undo.callback(replace_bytes, card, card.read_bytes())
+        replace_bytes(card, changes[card])
+        after = commit_card(root, card, primary_head, author, message, trailers)
+        undo.callback(git, root, "--literal-pathspecs", "restore", "--source=" + before,
+                      "--staged", "--", *paths)
+    else:
+        undo.callback(git, root, "--literal-pathspecs", "restore", "--source=" + before,
+                      "--staged", "--worktree", "--", *paths)
+        for path, data in changes.items():
+            replace_bytes(path, data)
+        subprocess.run(["git", "--literal-pathspecs", "commit", "--only", "--author=" + author,
+                        "-m", message, "-m", trailers, "--", *paths], cwd=root, check=True,
+                       stdout=run_log, stderr=run_log)
+        after = git(root, "rev-parse", "HEAD").decode().strip()
+    undo.callback(git, root, "update-ref", branch, before, after)
     return after
 
 
@@ -384,8 +397,7 @@ def approve_amendment(repo, stage, card, state, row, plan, number, note, author,
     if row.get("reassessment"):
         pin = "refs/autometta/reassessments/" + stage + "/" + Path(row["reassessment"]["archive"]).name
         require(git(repo, "rev-parse", pin).decode().strip() == data["candidate"], "reassessment ref changed")
-    require(git(repo, "symbolic-ref", "--short", "HEAD").decode().strip() == row["base_branch"],
-            "primary checkout left the base branch")
+    head = primary_head(repo, row)
     ruling = str(path.relative_to(repo))
     original, approval = parked_card(repo, card, record["stage"], data, ruling, ruling_sha)
     old = field(original, "Assertions digest")
@@ -404,11 +416,17 @@ def approve_amendment(repo, stage, card, state, row, plan, number, note, author,
             section = ruling_section(data, old, old, ruling, approval)
             updated = card.read_bytes() + ("\n" + section + "\n").encode()
             commit_files(undo, repo, {card: updated}, f"{stage}: approve amendment for referee round {number}",
-                         trailers, author)
+                         trailers, author, primary_head=head)
         decision = publish_decision(undo, repo, folder, plan, data, data["candidate"], old, old,
                                     approval=approval, resume=resume)
         undo.pop_all()
     return repo / decision
+
+
+def primary_head(repo, row):
+    head = git(repo, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD").decode().strip()
+    require(head.splitlines()[-1] == "refs/heads/" + row["base_branch"], "primary checkout left the base branch")
+    return head
 
 
 def apply(repo, stage, work, card, state, row, plan, stepped_identity):
@@ -451,8 +469,7 @@ def apply(repo, stage, work, card, state, row, plan, stepped_identity):
         return dict(result, next="fix", brief=str(rel_folder / "brief.md"))
 
     if kind != "reverify":
-        require(git(repo, "symbolic-ref", "--short", "HEAD").decode().strip() == row["base_branch"],
-                "primary checkout left the base branch")
+        head = primary_head(repo, row)
     if kind == "amend" and dispatch["referee_authority"] == "park":
         return dict(result, proposal=proposal_text(data, ruling))
     require(kind != "amend" or dispatch["referee_authority"] == "decide-and-flag", "amendment authority missing")
@@ -472,9 +489,11 @@ def apply(repo, stage, work, card, state, row, plan, stepped_identity):
             trailers = "Autometta-Referee: " + data["referee_identity"]
             if change:
                 trailers += f"\nAutometta-Contract-Amended: {old} {new}"
-                candidate = commit_files(undo, work, {test: replacement.read_bytes(), run_card: updated},
-                                         message, trailers, data["referee_identity"])
-            commit_files(undo, repo, {card: updated}, message, trailers, data["referee_identity"])
+                with commit_log(repo, stage) as log:
+                    candidate = commit_files(undo, work, {test: replacement.read_bytes(), run_card: updated},
+                                             message, trailers, data["referee_identity"], run_log=log)
+            commit_files(undo, repo, {card: updated}, message, trailers, data["referee_identity"],
+                         primary_head=head)
         decision = publish_decision(undo, repo, folder, plan, data, candidate, old, new)
         if kind != "reverify":
             result.update(flagged=True, new_digest=new)
@@ -490,6 +509,13 @@ def parse_time(value):
 def main():
     command, root, *args = sys.argv[1:]
     repo = Path(root).resolve()
+
+    def primary_card(path):
+        # Resolve the checkout alias without following links inside the checkout.
+        if Path(path).is_relative_to(repo):
+            return Path(path)
+        return repo / Path(path).relative_to(root)
+
     if command == "dispatch-fields":
         print(json.dumps(read_dispatch(repo, args[0], json.load(sys.stdin))["stage"]))
         return
@@ -528,15 +554,15 @@ def main():
     if command == "approve-amendment":
         stage, card, number, note, author, trailers = args
         state, row = stage_state(repo, stage)
-        print(approve_amendment(repo, stage, Path(card), state, row, json.load(sys.stdin),
+        print(approve_amendment(repo, stage, primary_card(card), state, row, json.load(sys.stdin),
                                 int(number), note, author, trailers))
         return
     stage, work, card, extra = args
     state, row = stage_state(repo, stage)
     if command == "prepare":
-        result = prepare(repo, stage, Path(work), Path(card), Path(extra), state, row)
+        result = prepare(repo, stage, Path(work), primary_card(card), Path(extra), state, row)
     else:
-        result = apply(repo, stage, Path(work), Path(card), state, row, json.load(sys.stdin), extra)
+        result = apply(repo, stage, Path(work), primary_card(card), state, row, json.load(sys.stdin), extra)
     print(json.dumps(result))
 
 

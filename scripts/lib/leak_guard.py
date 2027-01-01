@@ -2,9 +2,11 @@
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -12,9 +14,9 @@ SCANNER = "scripts/publish-guard-strict-scan.sh"
 PATTERNS = (".publish-guard.local", ".publish-guard-strict.local")
 
 
-def git(repo, *args, data=None):
-    return subprocess.run(["git", *args], cwd=repo, input=data, stdout=subprocess.PIPE,
-                          check=True).stdout
+def git(repo, *args, data=None, env=None, log=None):
+    return subprocess.run(["git", *args], cwd=repo, input=data, env=env,
+                          stdout=subprocess.PIPE, stderr=log, check=True).stdout
 
 
 def patterns(repo):
@@ -136,15 +138,106 @@ def added_lines(repo, base, tree, hook, scratch):
     return judge(list(changes(repo, base, tree, judge)))
 
 
+class CardRefusal(ValueError):
+    """A fixed description safe to report outside the hook log."""
+
+
+@contextmanager
+def commit_log(repo, stage):
+    name = Path("state/logs") / f"{stage}-leak-guard.log"
+    try:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        with (repo / name).open("ab") as log:
+            yield log
+    except CardRefusal as error:
+        raise ValueError(f"{error}. See {name}") from error
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError(f"Git or an operator hook refused the commit. See {name}") from error
+
+
+@contextmanager
+def card_checkout(repo, scratch, base, branch, tree, hook, log):
+    if not (os.access(hook, os.X_OK) and any(os.path.lexists(repo / p) for p in PATTERNS)):
+        yield repo
+        return
+
+    # Run separately so the comparison's scratch object store cannot affect the commit.
+    result = subprocess.run([sys.executable, "-B", __file__, "added-lines", repo, base, tree, hook],
+                            stdout=log, stderr=log)
+    if result.returncode:
+        cause = "refused the added lines" if result.returncode == 1 else "could not judge the added lines"
+        raise CardRefusal(f"The publish guard {cause}")
+
+    work = scratch / "checkout"
+    git(repo, "worktree", "add", "--quiet", "--detach", "--no-checkout", work, base, log=log)
+    try:
+        git(work, "read-tree", "--reset", "-u", tree, log=log)
+        # Branch protection and Git's expected-old check must cover the commit itself.
+        git(work, "symbolic-ref", "HEAD", branch, log=log)
+        yield work
+    finally:
+        git(repo, "worktree", "remove", "--force", work, log=log)
+
+
+def commit_card(repo, card, head, author, message, trailers):
+    repo = repo.resolve()
+    rel = card.resolve().relative_to(repo)
+    base, branch = head.splitlines()
+    with commit_log(repo, card.stem) as log, tempfile.TemporaryDirectory() as directory:
+        scratch = Path(directory).resolve()
+        path = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks", log=log)
+        hooks = Path(os.fsdecode(path.rstrip(b"\n")))
+        # A private index includes earlier edits to the card, never other staged work.
+        index = dict(os.environ, GIT_INDEX_FILE=str(scratch / "index"))
+        git(repo, "read-tree", base, env=index, log=log)
+        git(repo, "--literal-pathspecs", "add", "--", rel, env=index, log=log)
+        tree = git(repo, "write-tree", env=index, log=log).decode().strip()
+        after = None
+        try:
+            with card_checkout(repo, scratch, base, branch, tree, hooks / "pre-commit", log) as work:
+                current = git(repo, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD", log=log)
+                if current.decode().strip() != head:
+                    raise CardRefusal("The branch moved before the commit")
+                subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "commit", "--author=" + author,
+                                "-m", message, "-m", trailers], cwd=work, check=True,
+                               env=index if work == repo else None, stdout=log, stderr=log)
+                commit, parent, committed = git(work, "rev-parse", "HEAD", "HEAD^", "HEAD^{tree}",
+                                                 log=log).decode().splitlines()
+                if parent != base:
+                    if committed == tree:
+                        git(repo, "update-ref", branch, parent, commit, log=log)
+                    raise CardRefusal("The branch moved during the commit")
+                after = commit
+                if committed != tree:
+                    raise CardRefusal("An operator hook changed the staged card commit")
+            git(repo, "--literal-pathspecs", "restore", "--staged", "--source=" + after, "--", rel, log=log)
+        except Exception:
+            if after:
+                git(repo, "update-ref", branch, base, after, log=log)
+            raise
+        return after
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["added-lines"])
-    parser.add_argument("repo", type=Path)
-    parser.add_argument("base")
-    parser.add_argument("tree")
-    parser.add_argument("hook", type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    added = commands.add_parser("added-lines")
+    added.add_argument("repo", type=Path)
+    added.add_argument("base")
+    added.add_argument("tree")
+    added.add_argument("hook", type=Path)
+    commit = commands.add_parser("commit-card")
+    commit.add_argument("repo", type=Path)
+    commit.add_argument("card", type=Path)
+    commit.add_argument("head")
+    commit.add_argument("author")
+    commit.add_argument("message")
+    commit.add_argument("trailers")
     args = parser.parse_args()
     try:
+        if args.command == "commit-card":
+            commit_card(args.repo, args.card, args.head, args.author, args.message, args.trailers)
+            return 0
         with tempfile.TemporaryDirectory() as directory:
             return added_lines(args.repo.resolve(), args.base, args.tree, args.hook.absolute(),
                                Path(directory).resolve())

@@ -1055,8 +1055,15 @@ loop the usual repair guards apply.
 
 If a repair verb refuses to start a fixer (including one requested in a
 referee's brief) or to reassess a fixed candidate, the closed loop keeps
-the message in `fix_loop.refusal`. The tick redacts local paths and folds
-the message onto one line, using the exit status if the verb was silent.
+the message in `fix_loop.refusal`. The same field carries the reason for
+a refused ruling or, if the loop closes on a refused fixer round, that
+round's reason. This applies whatever refused the work. A refused ruling
+leaves the original closing reason, such as `class`, in place. A refused
+note counts as a refused round and the loop can try again. A loop that
+closes as `passed` carries no refusal.
+
+The tick redacts local paths and folds the message onto one line, using
+the exit status if the verb was silent.
 The same line ends the closing log entry, appears as `refusal` on the
 `fix_loop_closed` event and accompanies the `verifier_failed` escalation.
 Exit 75 and dispatch gates hold the round without recording a refusal.
@@ -1636,6 +1643,17 @@ that every previous byte is still an exact prefix, restoring the file and
 refusing otherwise, so nothing that goes through `rebrief` or
 `propose-amendment` can soften a criterion. `push` has no policy of its own
 and does exactly what `git-push-check` says.
+
+Rulings, approvals, parked proposals, re-briefs and fixer notes use the
+same card commit. With either local publish guard pattern file and an
+executable operator `pre-commit` hook, the controller checks the added
+lines against the current branch tip. A finding or a guard that cannot
+judge stops the commit. On a pass, Git commits in a clean worktree on
+that branch. Otherwise, if the hook or both pattern files are absent,
+Git commits in the primary checkout. The operator's hooks run in either
+case. A refusal names the cause and points to
+`state/logs/<stage-id>-leak-guard.log`, the only record of hook output.
+See the card commit rules in `docs/dispatch-contract.md`.
 
 **The verbs.** `scripts/phat-controller.sh <verb>`, also reached as
 `autometta phat-controller <verb>`:

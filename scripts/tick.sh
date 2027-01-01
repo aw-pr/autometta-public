@@ -5617,6 +5617,12 @@ fix_loop_referee_handoff() {
         echo open; return ;;
       running) echo open; return ;;
       ruled) next="$(jq -r .next <<<"$result")" ;;
+      refused)
+        if jq -e '.referee_pid != null and .fix_loop.state == "open"' <<<"$row" >/dev/null; then
+          reason="$(jq -r '.reason // empty' <<<"$result")"
+          fix_loop_record_refusal "$repo" "$stage" "$reason" "referee exited $rc" || return 1
+        fi
+        echo park; return ;;
       *) echo park; return ;;
     esac
     [[ "$next" == reassess || "$next" == fix ]] || { echo park; return; }
@@ -5684,24 +5690,28 @@ fix_loop_close() {
   opened="$(jq -r '.fix_loop | select(.state == "open") | .opened_at' <<<"$row")" || return 1
   [[ -n "$opened" ]] || return 0
   rounds="$(jq -r '.fixer_round // 0' <<<"$row")" || return 1
-  refusal="$(jq -r '.fix_loop.refusal // empty' <<<"$row")" || return 1
+  # Only a terminal collection counts. A later ruling or repair refusal takes precedence.
+  refusal="$(jq -r --arg reason "$reason" '.fix_loop |
+    if $reason == "passed" then empty
+    else .refusal // (.collection | select(.outcome == "refused") | .reason // empty) end' <<<"$row")" || return 1
   state_apply_json "$yaml" '
     (.stages[] | select(.id == $id)) |= (
       .fix_loop |= (.state = "closed" | .reason = $reason | .spend_tokens = $spent
+        | if $refusal == "" then del(.refusal) else .refusal = $refusal end
         | del(.collection, .refused_round, .fixer_timed_out, .failure_streaks, .referee_next, .reassessment_refused)
         | if $reason == "forecast" then . else del(.forecast) end)
       | if $reason == "passed" then . else .status = "verifier_failed" end)
     | if .current_stage == $id and $reason != "passed" then .current_stage = null else . end' \
-    --arg id "$stage" --arg reason "$reason" --argjson spent "$spent" || return 1
+    --arg id "$stage" --arg reason "$reason" --argjson spent "$spent" --arg refusal "$refusal" || return 1
   python3 -B "$script_dir/lib/repair_activity.py" tick-release "$repo" "$stage" ||
     log "fix loop: could not release the tick's claim on $stage" || true
   if [[ "$reason" != passed ]]; then
     stage_record_failure "$repo" "$yaml" "$stage" || return 1
   fi
   fix_loop_event "$repo" "$stage" "$opened" fix_loop_closed \
-    "$(jq -c --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" \
+    "$(jq -c --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" --arg refusal "$refusal" \
       '{reason:$reason, rounds:$rounds, spend_tokens:$spend}
-        + (.fix_loop | {reassessment_refused, refusal} | map_values(values))
+        + (.fix_loop | {reassessment_refused, refusal:($refusal | select(length > 0) // null)} | map_values(values))
         + (if $reason == "forecast" then {forecast:.fix_loop.forecast} else {} end)' <<<"$row")"
   log "stage $stage closed its fix loop: $reason ($rounds rounds, $spent tokens)${refusal:+: $refusal}"
 }

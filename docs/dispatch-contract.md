@@ -429,6 +429,38 @@ Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` 
   `state/logs/<stage-id>-leak-guard.log`; the FAIL evidence points to that
   log without quoting its contents.
 
+- **Controller card commits.** The controller uses the same added-lines
+  comparison for a referee ruling, approval, parked proposal, re-brief or
+  fixer note. It prepares just the card against the current branch tip.
+  With an executable operator `pre-commit` hook and either local pattern
+  file, the hook must accept the added lines. An existing finding alone
+  does not block the commit. A new finding or a guard that cannot judge
+  refuses it. On acceptance Git commits in a clean temporary worktree
+  attached to the primary checkout's branch, without copying the local
+  pattern files. Without an executable hook or with neither pattern file,
+  Git commits in the primary checkout. The operator's hooks and branch
+  protections apply in both cases. The corrected test still commits in
+  the run worktree and the operator's `accept` merge is separate.
+
+  A ruling requires the base branch and a clean card before writing.
+  `rebrief` and `propose-amendment` append on the checked-out branch and
+  include earlier edits to the card. A branch move, a Git error or a
+  hook refusal stops the commit. The controller preserves the branch
+  move and existing work, including the index. Only those two manual
+  verbs leave refused text on disk for review. A later failure applying
+  a ruling undoes its commit. On success the branch, index and card agree.
+  The controller removes the temporary worktree in either case.
+
+  Only `state/logs/<stage-id>-leak-guard.log` receives hook output.
+  The refusal names the cause and this log on one line, without quoting
+  matches or patterns. A refused ruling carries it as `reason` and the
+  loop closes with its original reason. A refused fixer note carries it
+  as the round's `reason` and the loop can continue. The closed loop
+  records a refused ruling or the refused round it closes on in
+  `fix_loop.refusal`, whatever the cause. The same line reaches the
+  closing log entry, `fix_loop_closed` event and escalation. A loop
+  that passes carries no refusal.
+
 - **At commit (backstop).** The orchestrator can chain the staged gate into pre-commit alongside the publish-guard scan. Because the orchestrator is the only party that commits (step 7), this covers every stage that lands.
 
 Scaffolding changes that preserve the frozen block keep its digest unchanged and pass. The freeze check does not execute assertions: run the card's acceptance commands separately.
