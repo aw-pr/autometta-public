@@ -138,3 +138,16 @@ Criterion: 5
 Reads now: Read-only. Any method but `GET` and `HEAD` gets 405. The server writes nowhere but `web/` under the controller home.
 Reads after: Read-only. Any method but `GET` and `HEAD` gets 405. The server and the processes it starts write only under `web/` in the controller home. The sole exception is a temporary file that Bash 3.2 itself creates in the system temporary directory to implement a here-string (`<<<`) in the unchanged `scripts/aggregate-dashboard.sh` and unlinks before the receiving command reads it. All application scratch files, outputs and caches must stay under `web/`, even if later removed. No request may modify a subscriber's files, including its agent registry.
 The referee decided this reading and flagged it for the operator.
+
+## Referee ruling
+
+Round 2 (amend).
+Criteria: 5, 10
+Reason: Round 1 covered Bash here-strings in the aggregator but missed equivalent shell redirections in two unchanged helpers. Extend the same unlink condition to those sites only. The FAIL stands on 166e2912 for external scratch and subscriber registry writes. Both 166e2912 and the held repair 2dfe2e70 also leave a path for a request to retire an expired controller drain.
+Previous digest: sha256:bad9cffcec8812e5e536372e7e6c85d6c1b19bf8f40ea2658693f1a071c1f989
+Current digest: sha256:bad9cffcec8812e5e536372e7e6c85d6c1b19bf8f40ea2658693f1a071c1f989
+Ruling: state/uat/520-web-dash-server/referee/2/ruling.json
+Criterion: 5
+Reads now: Read-only. Any method but `GET` and `HEAD` gets 405. The server and the processes it starts write only under `web/` in the controller home. The sole exception is a temporary file that Bash 3.2 itself creates in the system temporary directory to implement a here-string (`<<<`) in the unchanged `scripts/aggregate-dashboard.sh` and unlinks before the receiving command reads it. All application scratch files, outputs and caches must stay under `web/`, even if later removed. No request may modify a subscriber's files, including its agent registry.
+Reads after: Read-only. Any method but `GET` and `HEAD` gets 405. The server and the processes it starts write only under `web/` in the controller home. The sole exception is a temporary file that Bash 3.2 itself creates in the system temporary directory to implement one of the following redirections during aggregation and unlinks before the receiving command reads it. The permitted redirections are the existing here-strings in `scripts/aggregate-dashboard.sh`, the vendor list here-document and diff here-string in `scripts/vendor-set.sh`, and the `file_mtime_iso` here-document in `scripts/scan-usage-limits.sh`, all in the unchanged scripts. All application scratch files, outputs and caches must stay under `web/`, even if later removed. No request may modify a subscriber's files, including its agent registry.
+The referee decided this reading and flagged it for the operator.
