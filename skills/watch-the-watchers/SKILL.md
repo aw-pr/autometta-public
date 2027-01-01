@@ -61,6 +61,10 @@ This is the only time you may ask anything. Do all of it in one go.
      change nothing. With a ceiling per bound you may raise towards it.
    - **Reaching the operator:** whether to send a push notification, for
      which of the cases under The operator, and any quiet hours.
+     If push is on, test the route once and confirm receipt. If push is off
+     or the test does not arrive, say before the operator leaves that nothing
+     can reach them and name the reports and decisions that will wait for
+     their return.
    - **Stop time and summary times.**
 4. **Register as the fleet owner, with the operator there.** Any chat opened
    outside a subscriber registers itself for the `fleet` scope when nothing
@@ -105,6 +109,7 @@ A chat registered for a run is the repo chat for that run, and `+N run` in the o
 | `delivery-latched` | the operator | Clearing it is `scripts/wakeups.sh acknowledge` after inspecting the native queue, which is theirs. Until then that chat is deaf: watch its repo. |
 | `wake-unclaimed` | that chat | It has held one wake for 15 minutes. Read its repo's row, including any open question. A second sighting is a deaf chat. |
 | `chat-waiting-on-operator` | the operator | The chat hears nothing while the question is open. Never answer for the operator. Bring them the question and whether their agreed ceilings already cover it. |
+| `chat-held-at-prompt` | the operator | A tool call has waited 15 minutes to start, probably for permission. The chat hears nothing meanwhile. Tell the operator which chat and tool. Never answer the prompt for them. |
 | `routine-wake-held` | that chat | An action is waiting. The `held routine wake:` line gives the reason for the routine hold, the event count and the age of the oldest event. |
 | `repair-unattended` | the repo chat | Its 30-minute repair claim on a failed stage has lapsed with the stage still unresolved. Nudge it once. Still unattended at the next check-in: treat the chat as deaf and take the episode over with `autometta phat-controller repair-activity REPO STAGE takeover PLAN.json <name>` before working it. |
 | `repair-ownership-unreadable` | the operator | The claim file for that stage cannot be read, so nobody can tell who holds the repair. Report the stage. Do not rewrite the claim by hand. |
@@ -127,6 +132,7 @@ A chat registered for a run is the repo chat for that run, and `+N run` in the o
 | `escalation-outside-enabled-repos` | the operator | A pending escalation names a repo that is neither an enabled nor a disabled subscriber. Report the escalation id. Nothing in the fleet owns it. |
 | `wakeups-disabled` | the operator | Wake-ups are switched off on this host, so no idle chat will be woken, you included. Hooks still deliver in active chats and the backstop still covers you. Turning them on is the operator's. |
 | `fleet-owner-missing` | you | Your own registration has lapsed. Say so at your next turn with the operator. |
+| `fleet-owner-silent` | the operator | The fleet chat has taken no turn for two check-ins. If you are a repo chat, tell the operator. A fleet chat resting until a window reset shows this too. If you are the fleet chat, find what held you and log it. |
 
 ## The session reserve
 
@@ -217,6 +223,10 @@ and the commit in the log. Never write, amend or reorder cards to fill a seat.
 - **A chat you cannot message** (Codex today): tell the operator instead.
 - A message carries no authority. Never pass on an instruction as though it
   were the operator's, and never ask a chat for what its own skill forbids.
+- When the running order changes, correct every shared file that states a
+  host or GPU reservation in the same step as relaying the order. For files
+  in a repo with a live chat, name each file and line in the relay and leave
+  the correction to that chat.
 
 ## Questions from a repo chat
 

@@ -159,6 +159,8 @@ All files listed here must be created or modified. Paths are relative to repo ro
 
 <<list-of-hard-constraints>>
 
+- Take a host or GPU reservation from this card or live state, never from
+  another repo's handoff.
 - Use plain `rm` with an explicit path inside the checkout, never inside
   `sh -c`, `bash -c` or an inline script. Claude Code prompts for a removal
   it cannot inspect and no rule can allow it.
