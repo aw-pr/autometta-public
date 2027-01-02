@@ -276,6 +276,22 @@ function phaseCost(days) {
   return { n, by: Object.assign(chat, Object.fromEntries(RUN.map(k => [k, by(k)]))), receipts: receipts.length, unpriced: receipts.filter(r => !r.priced).length,
     span: span ? `last ${span} days` : "fourteen weeks" };
 }
+// Cost per day up to 30 days and per week past that, split into carding, the paid run phases and attending.
+function costSpans(days) {
+  const long = (!days || days > 30) && D.weekly.some(w => (w.by_repo || []).some(r => r.phase_usd));
+  const chat = (from, to) => { const r = receiptsIn(from, to); return { prep: sum(r.map(carding)), attend: sum(r.map(x => x.attendance_usd)) }; };
+  if (long) return { unit: "week", rows: D.weekly.filter(w => !days || Date.parse(w.starts) + 7 * DAY > since(days)).map(w => {
+    const rows = (w.by_repo || []).filter(r => inRepos(r.repo)), from = Date.parse(w.starts);
+    return { key: w.starts, tip: "week of " + w.starts, values: Object.assign(chat(from, from + 7 * DAY), Object.fromEntries(RUN.map(k => [k, sum(rows.map(r => (r.phase_usd || {})[k]))]))) };
+  }) };
+  const span = Math.min(days || 30, 30), from = since(span), cards = D.cards.filter(c => inRepos(c.repo) && Date.parse(c.first_dispatch) >= from), keys = [];
+  for (let t = from + DAY; t <= NOW + DAY - 1; t += DAY) keys.push(dayKey(Math.min(t, NOW)));
+  return { unit: "day", rows: [...new Set(keys)].map(key => {
+    const day = cards.filter(c => dayKey(Date.parse(c.first_dispatch)) === key), t = Date.parse(key);
+    return { key, tip: key, values: Object.assign(chat(t, t + DAY), Object.fromEntries(RUN.map(k => [k, sum(day.map(c => c[k + "_usd"]))]))) };
+  }) };
+}
+const COST_SERIES = [["prep", "Carding"], ["worker", "Worker"], ["verifier", "Verifier"], ["fixer", "Fixer"], ["referee", "Referee"], ["attend", "Attending", "var(--faint)"]];
 function costPills(cost) {
   const total = sum(Object.values(cost.by)), label = Object.assign(Object.fromEntries(PHASES), { prep: "Carding", attend: "Attending" });
   const pill = (k, name, v) => `<span class="pill" title="${usd(v)} in total, ${total ? fmt(v / total * 100) : 0}% of the cost">${k ? `<i style="background:${k === "attend" ? "var(--faint)" : col(k)}"></i>` : ""}${name} <b>${usd(cost.n ? v / cost.n : null)}</b><small>${total ? fmt(v / total * 100) : 0}%</small></span>`;
@@ -342,7 +358,8 @@ function spendTab(main) {
   }
   const total = sum(Object.values(groups)), tusd = sum(rows.map(s => s.usd)), ttok = sum(rows.map(s => s.tokens));
   let body;
-  if (S.by === "day") body = `<div id="spend-chart"></div>`;
+  const split = S.by === "day" && unit === "usd";
+  if (S.by === "day") body = (split ? legend(COST_SERIES.map(([k, l, c]) => [k, l, c])) : "") + `<div id="spend-chart"></div>`;
   else { const list = Object.entries(groups).sort((a, b) => b[1] - a[1]), top = list.slice(0, 14), rest = sum(list.slice(14).map(x => x[1])); if (rest) top.push([`${list.length - 14} more`, rest]);
     body = `<table><tbody>${top.map(([k, v]) => `<tr><td style="width:24%">${esc(k)}</td><td><div class="meter"><i style="width:${v / top[0][1] * 100}%"></i></div></td><td class="n" style="width:9%">${f(v)}</td><td class="n muted" style="width:6%">${fmt(v / total * 100)}%</td></tr>`).join("")}</tbody></table>`; }
   main.innerHTML = `<div class="kpis" style="margin-bottom:12px">
@@ -353,7 +370,10 @@ function spendTab(main) {
     ${costPills(phaseCost(S.range))}
     <section class="panel"><h2>Spend by <div class="seg" style="margin-left:0">${seg([["day", "Day"], ["repo", "Repo"], ["model", "Model"], ["role", "Role"]], S.by, "by")}</div>
       ${unit === S.unit ? `<div class="seg">${seg([["usd", "$ estimate"], ["tokens", "Tokens"]], S.unit, "unit")}</div>` : `<small style="margin-left:auto">tokens only: cost is recorded per card, not per seat</small>`}</h2>${body}</section>`;
-  if (S.by === "day") {
+  if (split) {
+    const spans = costSpans(S.range);
+    columns($("spend-chart"), spans.rows, COST_SERIES.map(([key, label, colour]) => ({ key, label, colour })), { label: "Cost over time by phase", tick: usd, unit: spans.unit, h: 300 });
+  } else if (S.by === "day") {
     const start = S.range ? from : Math.min(...rows.map(s => Date.parse(when(s)))), week = !S.range || S.range > 30, key = week ? weekKey : dayKey, agg = {};
     for (const [k, v] of Object.entries(groups)) agg[key(Date.parse(k))] = (agg[key(Date.parse(k))] || 0) + v;
     const out = []; for (let t = start; t <= NOW; t += week ? 7 * DAY : DAY) out.push(key(t)); if (!out.includes(key(NOW))) out.push(key(NOW));
