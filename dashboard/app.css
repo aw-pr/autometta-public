@@ -79,3 +79,9 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--surface-2); 
 .classic { color: var(--faint); font-size: 12px; margin-top: 16px; } .classic a { color: var(--muted); margin-left: 10px; }
 tr.open td { background: var(--surface-2); }
 .card-text { margin: 4px 0 8px; padding: 12px; max-height: 60vh; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+.pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 12px; }
+.pill-l { color: var(--muted); font-size: 12px; margin-right: 4px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 12px; color: var(--muted); }
+.pill b { color: var(--text); font-weight: 650; font-size: 13px; }
+.pill small { color: var(--faint); }
+.pill i { width: 9px; height: 9px; border-radius: 2px; }

@@ -177,19 +177,19 @@ function flow(main) {
     const rows = (w.by_repo || []).filter(r => inRepos(r.repo)), add = k => sum(rows.map(r => r[k]));
     const phase = k => ({ secs: sum(rows.map(r => r.phase_hours[k])) * 3600, known: sum(rows.map(r => r.phase_known[k])) });
     const n = add("cards"), judged = add("judged"), share = (part, whole) => whole ? part / whole * 100 : null;
-    return { key: w.starts, n, phase, tip: `week of ${w.starts} · ${n} cards`, s: { first: share(add("first_pass"), judged), fix: share(add("fix_loops"), n), referee: share(add("referees"), n) } };
+    return { key: w.starts, n, phase, usd: k => sum(rows.map(r => (r.phase_usd || {})[k])), tip: `week of ${w.starts} · ${n} cards`, s: { first: share(add("first_pass"), judged), fix: share(add("fix_loops"), n), referee: share(add("referees"), n) } };
   });
-  const spans = long ? weeks : buckets.map(b => ({ key: b.key, n: b.cards.length, s: b.s, tip: `${b.key} · ${b.cards.length} cards`,
+  const spans = long ? weeks : buckets.map(b => ({ key: b.key, n: b.cards.length, s: b.s, usd: k => sum(b.cards.map(c => c[k + "_usd"])), tip: `${b.key} · ${b.cards.length} cards`,
     phase: k => { const known = b.cards.filter(c => c[k + "_s"] != null); return { secs: sum(known.map(c => c[k + "_s"])), known: known.length }; } }));
   const phaseRows = spans.map(b => {
     const parts = Object.fromEntries(shown.map(s => [s.key, b.phase(s.key)])), total = sum(shown.map(s => parts[s.key].secs)), values = {};
     for (const s of shown) {
       const { secs, known } = parts[s.key];
-      values[s.key] = S.measure === "card" ? (known ? secs / known / 60 : 0) : S.measure === "hours" ? secs / 3600 : total ? secs / total * 100 : 0;
+      values[s.key] = S.measure === "cost" ? (b.n && RUN.includes(s.key) ? b.usd(s.key) / b.n : 0) : S.measure === "card" ? (known ? secs / known / 60 : 0) : S.measure === "hours" ? secs / 3600 : total ? secs / total * 100 : 0;
     }
     return { key: b.key, values, tip: b.tip };
   });
-  const tick = S.measure === "card" ? v => fmt(v, v < 10 && v % 1 ? 1 : 0) + " min" : S.measure === "hours" ? v => fmt(v, v < 10 && v % 1 ? 1 : 0) + " h" : v => fmt(v) + "%";
+  const tick = S.measure === "cost" ? usd : S.measure === "card" ? v => fmt(v, v < 10 && v % 1 ? 1 : 0) + " min" : S.measure === "hours" ? v => fmt(v, v < 10 && v % 1 ? 1 : 0) + " h" : v => fmt(v) + "%";
   const totalSecs = sum(PHASES.map(([k]) => sum(cards.map(c => c[k + "_s"]))));
   const table = PHASES.map(([k, l]) => {
     const known = cards.filter(c => c[k + "_s"] != null), hit = known.filter(c => c[k + "_s"] > 0), secs = sum(known.map(c => c[k + "_s"]));
@@ -207,9 +207,10 @@ function flow(main) {
       ${kpi("Median preparation", now.prep, m1, "prep", false, `recorded for ${now.prepKnown} of ${now.n}`)}
       ${kpi("Median cost per card", now.cost, usd, "cost", false, "list-rate estimate")}
     </div>
+    ${costPills(phaseCost(S.range))}
     <div class="grid">
-      <section class="panel c12"><h2>Where a card's time goes, ${unit} by ${unit} <small>by first dispatch${long ? "; the tiles and tables below cover the last 30 days" : ""}</small>
-        <div class="seg" id="measure">${seg([["card", "Per card"], ["hours", "Total hours"], ["share", "Share"]], S.measure, "measure")}</div>
+      <section class="panel c12"><h2>Where a card's ${S.measure === "cost" ? "money" : "time"} goes, ${unit} by ${unit} <small>by first dispatch${long ? "; the tiles and tables below cover the last 30 days" : ""}</small>
+        <div class="seg" id="measure">${seg([["card", "Time per card"], ["cost", "Cost per card"], ["hours", "Total hours"], ["share", "Share"]], S.measure, "measure")}</div>
         <label><input type="checkbox" id="waiting" ${S.waiting ? "checked" : ""}> include waiting</label></h2>
         ${legend(shown.map(s => [s.key, s.label]))}<div id="phase-chart"></div></section>
       <section class="panel c7"><h2>Each phase <small>last ${days} days</small></h2>
@@ -224,7 +225,7 @@ function flow(main) {
       <section class="panel c12"><h2>Latest cards <small>time in each phase</small><a href="#" data-tab="cards" style="margin-left:auto;color:var(--brand-soft);font-weight:400">All cards →</a></h2>
         <table><tbody>${recent.map(c => `<tr><td>${esc(c.stage)}</td><td class="muted">${c.repo}</td><td style="width:40%">${phaseBar(c)}</td><td class="n">${mins(sum(RUN.map(k => c[k + "_s"])))}</td><td class="n muted">${usd(sum(RUN.map(k => c[k + "_usd"])))}</td><td class="n faint">${ago(c.first_dispatch)} ago</td></tr>`).join("")}</tbody></table></section>
     </div>`;
-  columns($("phase-chart"), phaseRows, shown, { label: "Time per phase by " + unit, tick, unit, top: S.measure === "share" ? 100 : 0, h: 250 });
+  columns($("phase-chart"), phaseRows, shown, { label: (S.measure === "cost" ? "Cost" : "Time") + " per phase by " + unit, tick, unit, top: S.measure === "share" ? 100 : 0, h: 250 });
   lines($("quality"), spans.filter(b => b.n).map(b => ({ key: b.key, values: { first: b.s.first, fix: b.s.fix, referee: b.s.referee }, tip: b.tip })),
     [{ key: "first", label: "First verdict PASS", colour: "var(--verifier)" }, { key: "fix", label: "Needed a fix loop", colour: "var(--fixer)" }, { key: "referee", label: "Went to a referee", colour: "var(--referee)" }], { label: "Outcomes by " + unit, tick: pct, top: 100, unit, h: 236 });
   columns($("wk-cards"), wk, [{ key: "cards", label: "Cards", colour: "var(--brand)" }], { label: "Cards per week", tick: v => fmt(v), unit: "week", h: 250 });
@@ -254,6 +255,22 @@ function nowTab(main) {
       <table><thead><tr><th>Repo</th><th>State</th><th class="n">Running</th><th class="n">Queued</th><th class="n">Unqueued</th><th class="n">Last tick</th><th class="n">Today</th><th class="n">7 days</th></tr></thead><tbody>
       ${repos.map(r => `<tr class="click" data-repo="${r.name}"><td><i class="dot ${r.light || ""}"></i>${r.name}</td><td class="muted">${esc(r.halted ? "halted: " + r.halt_reason : r.paused_until ? "paused: " + r.paused_reason : r.light === "green" ? "" : r.light_reason)}</td><td class="n">${r.in_flight || ""}</td><td class="n">${r.queue_depth || ""}</td><td class="n muted">${r.unqueued || ""}</td><td class="n muted">${ago(r.last_tick_at)}</td><td class="n">${r.today_tokens ? tok(r.today_tokens) : ""}</td><td class="n">${r.seven_day_cost_usd_est ? usd(r.seven_day_cost_usd_est) : ""}</td></tr>`).join("")}
       </tbody></table></section></div>`;
+}
+
+// What the run cost in each paid phase. Preparation is an orchestration chat and is not priced per card.
+function phaseCost(days) {
+  const long = (!days || days > 30) && D.weekly.some(w => (w.by_repo || []).some(r => r.phase_usd)), from = since(days);
+  if (long) {
+    const rows = D.weekly.filter(w => Date.parse(w.starts) + 7 * DAY > from).flatMap(w => (w.by_repo || []).filter(r => inRepos(r.repo)));
+    return { n: sum(rows.map(r => r.cards)), by: Object.fromEntries(RUN.map(k => [k, sum(rows.map(r => (r.phase_usd || {})[k]))])), span: days ? `last ${days} days` : "fourteen weeks" };
+  }
+  const span = Math.min(days || 30, 30), cards = D.cards.filter(c => inRepos(c.repo) && Date.parse(c.first_dispatch) >= since(span));
+  return { n: cards.length, by: Object.fromEntries(RUN.map(k => [k, sum(cards.map(c => c[k + "_usd"]))])), span: `last ${span} days` };
+}
+function costPills(cost) {
+  const total = sum(Object.values(cost.by)), label = Object.fromEntries(PHASES);
+  const pill = (dot, name, v) => `<span class="pill" title="${usd(v)} in total, ${total ? fmt(v / total * 100) : 0}% of the run cost">${dot}${name} <b>${usd(cost.n ? v / cost.n : null)}</b><small>${total ? fmt(v / total * 100) : 0}%</small></span>`;
+  return `<div class="pills"><span class="pill-l">Cost per card, ${cost.span}</span>${RUN.map(k => pill(`<i style="background:${col(k)}"></i>`, label[k], cost.by[k])).join("")}${pill("", "All phases", total)}</div>`;
 }
 
 /* ---------- Cards ---------- */
@@ -323,6 +340,7 @@ function spendTab(main) {
       <div class="kpi"><div class="l">Tokens</div><div class="v">${tok(ttok)}</div><div class="d">cached reads included</div></div>
       <div class="kpi"><div class="l">List-rate estimate</div><div class="v">${usd(tusd)}</div><div class="d">not a bill</div></div>
       <div class="kpi"><div class="l">Per card</div><div class="v">${usd(rows.length ? tusd / rows.length : null)}</div><div class="d">mean, ${tok(rows.length ? ttok / rows.length : null)} tokens</div></div></div>
+    ${costPills(phaseCost(S.range))}
     <section class="panel"><h2>Spend by <div class="seg" style="margin-left:0">${seg([["day", "Day"], ["repo", "Repo"], ["model", "Model"], ["role", "Role"]], S.by, "by")}</div>
       ${unit === S.unit ? `<div class="seg">${seg([["usd", "$ estimate"], ["tokens", "Tokens"]], S.unit, "unit")}</div>` : `<small style="margin-left:auto">tokens only: cost is recorded per card, not per seat</small>`}</h2>${body}</section>`;
   if (S.by === "day") {

@@ -238,6 +238,7 @@ def week_counts(rows):
         "fix_loops": sum(row["fix_rounds"] > 0 for row in rows),
         "referees": sum(row["_referee"] for row in rows),
         "phase_hours": hours, "phase_known": known,
+        "phase_usd": {role: round(sum(row[role + "_usd"] or 0 for row in rows), 2) for role in ROLES},
     }
 
 
