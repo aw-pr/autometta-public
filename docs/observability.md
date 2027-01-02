@@ -122,7 +122,7 @@ null, including verdict failure classes.
 - **The tickers** open through `autometta attach <repo>` and suit a passive watch of one repo, its controller log, or the fleet page. They are where heartbeat flags, hold, pause and drain rows, and spend and loss appear.
 - **`autometta tui <repo>`** is the detailed live view for the current run, card history and pending escalations, with fix-loop counters and per-dispatch tokens.
 - **`autometta failures <repo>`** (or `--fleet`) is the reach-for surface when the question is what failed, how often and what it cost.
-- **The HTML dashboard** from `autometta dashboard --open` is the broad fleet and trend view when a browser is more useful than a terminal.
+- **The HTML dashboard** from `autometta dashboard --open` is the broad fleet and trend view when a browser is more useful than a terminal. It opens on Flow: where each card's time and cost went, phase by phase, day by day. Now, Cards and Spend are the other tabs.
 - **The escalations folder** is how the tick reaches the operator without an attached session: `scripts/escalations.sh list` and the SessionStart hook show what is pending (see `docs/tick-loop.md`, "Escalations").
 
 Cat Herdr reads the Autometta home (`subscribers/*.yaml`, `escalations/pending`, `lifecycle-events/`, `wakeups/state.json`) and each repo's `state/state.yaml`, `state/budget.json`, `state/cost-log.jsonl`, `state/active-agents/` and stage cards. It does not read the heartbeat report or the dashboard aggregate, which sets the split:

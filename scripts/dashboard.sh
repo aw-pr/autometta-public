@@ -36,7 +36,7 @@ usage() {
   printf 'Usage: autometta dashboard [--repo <repo-path>] [--page <name>] [--open]\n'
   printf '                          [--watch] [--serve] [--interval <secs>] [--port <port>]\n'
   printf '\n'
-  printf '  --page      the page to open: dashboard (default), throughput or app\n'
+  printf '  --page      the page to open: app (default, the one-page view), dashboard or throughput\n'
   printf '  --watch     regenerate data.json every <interval> seconds (default 5) until interrupted\n'
   printf '  --serve     --watch plus a local http server, so the page polls by fetch rather than\n'
   printf "              by re-reading data.js off a file:// origin\n"
@@ -44,7 +44,7 @@ usage() {
   printf '  --port      port for --serve (default 8787, env: AUTOMETTA_DASHBOARD_PORT)\n'
 }
 
-page_file=index.html
+page_file=app.html
 open_after=false
 repo_target=""
 watch=false

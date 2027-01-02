@@ -145,7 +145,7 @@ expect "$data" 'each week splits by repo into counts that add up' '
   and all(.weekly[]; .cards == ([.by_repo[].cards] | add // 0))
   and all(.weekly[] | select(.cards == 0); .by_repo == [])
   and ([.weekly[].by_repo[].repo] | unique) == ["alpha", "beta"]
-  and all(.weekly[].by_repo[]; .phase_known.worker == .cards and .first_pass <= .judged and .judged <= .cards
+  and all(.weekly[].by_repo[]; (.phase_usd | keys) == ["fixer", "referee", "verifier", "worker"] and .phase_known.worker == .cards and .first_pass <= .judged and .judged <= .cards
       and (.phase_hours | keys) == ["between", "fixer", "prep", "queue_wait", "referee", "verifier", "worker"])'
 expect "$data" 'verifier rates and phase hours' '
   (.verifiers | map({key: .model, value: [.n, .first_pass_pct]}) | from_entries) == {"claude-opus-5-6": [1, 100], "gpt-6.1-sol": [1, 0]}
@@ -194,7 +194,9 @@ for asset in app.js app.css; do
   [[ -s "$AUTOMETTA_HOME/dashboard/$asset" ]] || fail "$asset was not copied"
 done
 page || fail 'the default page exited non-zero'
-opened_is "$AUTOMETTA_HOME/dashboard/index.html" 'the default page is unchanged'
+opened_is "$AUTOMETTA_HOME/dashboard/app.html" 'the default page is the one-page view'
+page --page dashboard || fail "--page dashboard exited non-zero: $(cat "$tmp/err")"
+opened_is "$AUTOMETTA_HOME/dashboard/index.html" '--page dashboard opens the earlier Dashboard'
 if page --page nonsense; then fail 'an unknown page was accepted'; fi
 [[ ! -e "$tmp/opened" ]] || fail 'an unknown page still opened something'
 grep -q 'unknown page: nonsense' "$tmp/err" || fail 'the refusal does not name the page'

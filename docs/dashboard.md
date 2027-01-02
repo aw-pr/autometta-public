@@ -26,12 +26,12 @@ and correctly reports zero spend.
 
 ```
 autometta dashboard                    # regenerate the fleet page
-autometta dashboard --open             # regenerate and open in default browser
+autometta dashboard --open             # regenerate and open the one-page view
 autometta dashboard --repo <path>      # the same page scoped to one subscriber
 autometta dashboard --watch            # regenerate every 5s until interrupted
 autometta dashboard --serve --open     # live view: regenerate, serve, and open it
-autometta dashboard --open --page throughput   # open the Throughput page instead
-autometta dashboard --open --page app          # open the one-page view instead
+autometta dashboard --open --page dashboard    # open the earlier Dashboard instead
+autometta dashboard --open --page throughput   # open the earlier Throughput page instead
 ```
 
 `--repo` narrows the walk to one subscriber and writes the pair to
@@ -459,7 +459,14 @@ fleet. The freshness marker therefore names the transport it is on, and
 
 `app.html` is one page over the same payload, meant to replace the three
 pages above as it grows. The earlier pages stay until it covers what they
-show. Open it with `--page app`, or at `/app.html` on either server.
+show. It is the page `autometta dashboard --open` opens, and `/app.html` on either server.
+
+Flow and Spend carry a row of pills with the cost per card in each paid
+phase (worker, verifier, fixer, referee) and its share of the run cost, from
+the per-role dollars in `throughput.cards` up to 30 days and from
+`weekly[].by_repo[].phase_usd` past that. Flow's chart has a "Cost per card"
+measure beside the time ones. Preparation is an orchestration chat and is not
+priced per card.
 
 The header holds everything that scopes the page: four views, one repo
 picker and one range. The choice is kept in the address, so a bookmark
