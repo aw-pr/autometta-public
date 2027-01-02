@@ -90,6 +90,17 @@ def prep(repo, card, until, seconds, route):
     "{not json", "[]", json.dumps({"card": "03-bare", "until": "whenever", "seconds": 5}),
     prep(tmp / "elsewhere", "02-full", 40, 3600, None),
 ]) + "\n")
+receipts = tmp / "alpha" / "state" / "prep-receipts"
+receipts.mkdir(parents=True, exist_ok=True)
+stamp = lambda days: (base + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+role = lambda dollars, tokens: {"total_cost_usd_est": dollars, "total_tokens": tokens}
+(receipts / "b1.json").write_text(json.dumps({"since": stamp(-1), "until": stamp(0), "complete": True, "pricing_complete": True,
+    "roles": {"preparation": role(6.5, 1000), "cold-read": role(1.25, 200), "attendance": role(0, 0)}}))
+(receipts / "b1-hand-back.json").write_text(json.dumps({"since": stamp(0), "until": stamp(1), "complete": True, "pricing_complete": False,
+    "roles": {"attendance": role(2, 300)}}))
+(receipts / "old.json").write_text(json.dumps({"since": stamp(-400), "until": stamp(-399), "roles": {"preparation": role(9, 9)}}))
+(receipts / "broken.json").write_text("{not json")
+(receipts / "no-roles.json").write_text(json.dumps({"until": stamp(0)}))
 PY
 
 aggregate() {
@@ -147,6 +158,10 @@ expect "$data" 'each week splits by repo into counts that add up' '
   and ([.weekly[].by_repo[].repo] | unique) == ["alpha", "beta"]
   and all(.weekly[].by_repo[]; (.phase_usd | keys) == ["fixer", "referee", "verifier", "worker"] and .phase_known.worker == .cards and .first_pass <= .judged and .judged <= .cards
       and (.phase_hours | keys) == ["between", "fixer", "prep", "queue_wait", "referee", "verifier", "worker"])'
+expect "$data" 'carding and attending receipts are listed with their cost' '
+  (.receipts | map(.name)) == ["b1", "b1-hand-back"]
+  and (.receipts[0] | .repo == "alpha" and .priced and .preparation_usd == 6.5 and .cold_read_usd == 1.25 and .attendance_usd == 0 and .preparation_tokens == 1000)
+  and (.receipts[1] | (.priced | not) and .attendance_usd == 2 and .preparation_usd == 0 and .attendance_tokens == 300)'
 expect "$data" 'verifier rates and phase hours' '
   (.verifiers | map({key: .model, value: [.n, .first_pass_pct]}) | from_entries) == {"claude-opus-5-6": [1, 100], "gpt-6.1-sol": [1, 0]}
   and .phase_known.prep == 3 and .phase_hours.queue_wait == 0.08 and .summary.prep_known == 3'

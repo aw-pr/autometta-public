@@ -259,6 +259,36 @@ def check_count(repo_path, card):
     return sum(bool(line.strip()) for line in section.group(1).splitlines()) if section else None
 
 
+RECEIPT_ROLES = {"preparation": "preparation", "cold-read": "cold_read", "attendance": "attendance"}
+
+
+def preparation_receipts(repos, since):
+    """What each orchestration chat recorded spending on carding and attending, per receipt.
+
+    A receipt covers a batch, so its cost belongs to a span of time, not to one card.
+    """
+    found = []
+    for repo in repos:
+        for path in sorted((Path(repo["repo_path"]) / "state" / "prep-receipts").glob("*.json")):
+            try:
+                receipt = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                continue
+            roles = receipt.get("roles") if isinstance(receipt, dict) else None
+            until = parse_time(receipt.get("until")) if isinstance(roles, dict) else None
+            if until is None or until < since:
+                continue
+            row = {"repo": repo["name"], "name": path.stem, "since": receipt.get("since"), "until": receipt.get("until"),
+                   "priced": receipt.get("pricing_complete") is True and receipt.get("complete") is True}
+            for role, key in RECEIPT_ROLES.items():
+                figures = roles.get(role) if isinstance(roles.get(role), dict) else {}
+                dollars = figures.get("total_cost_usd_est", figures.get("cost_usd_est"))
+                row[key + "_usd"] = round(amount(dollars) or 0, 2)
+                row[key + "_tokens"] = int(amount(figures.get("total_tokens")) or 0)
+            found.append(row)
+    return sorted(found, key=lambda row: (row["until"], row["repo"], row["name"]))
+
+
 def build(repos, controller_home, now):
     prep_by_repo, prep_by_card = preparation_records(controller_home)
     monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -314,6 +344,7 @@ def build(repos, controller_home, now):
         "cards": [{key: value for key, value in row.items() if not key.startswith("_")} for row in shown],
         "weekly": weekly, "routes": routes, "verifiers": verifiers,
         "phase_hours": hours, "phase_known": known,
+        "receipts": preparation_receipts(repos, min(first_week, window_start)),
     }
 
 

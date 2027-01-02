@@ -46,7 +46,7 @@ function shape(raw, live) {
   }
   const t = raw.throughput || {};
   return { generated_at: raw.generated_at, repos, stages, quota, agents: live.agents || agents, escalations: live.escalations ?? raw.escalations ?? null,
-    cards: t.cards || [], weekly: t.weekly || [], verifiers: t.verifiers || [], routes: t.routes || [], throughput_error: t.state_error, spend_today: raw.spend || {} };
+    cards: t.cards || [], receipts: t.receipts || [], weekly: t.weekly || [], verifiers: t.verifiers || [], routes: t.routes || [], throughput_error: t.state_error, spend_today: raw.spend || {} };
 }
 
 /* ---------- shared pieces ---------- */
@@ -177,15 +177,15 @@ function flow(main) {
     const rows = (w.by_repo || []).filter(r => inRepos(r.repo)), add = k => sum(rows.map(r => r[k]));
     const phase = k => ({ secs: sum(rows.map(r => r.phase_hours[k])) * 3600, known: sum(rows.map(r => r.phase_known[k])) });
     const n = add("cards"), judged = add("judged"), share = (part, whole) => whole ? part / whole * 100 : null;
-    return { key: w.starts, n, phase, usd: k => sum(rows.map(r => (r.phase_usd || {})[k])), tip: `week of ${w.starts} · ${n} cards`, s: { first: share(add("first_pass"), judged), fix: share(add("fix_loops"), n), referee: share(add("referees"), n) } };
+    return { key: w.starts, n, phase, usd: k => k === "prep" ? sum(receiptsIn(Date.parse(w.starts), Date.parse(w.starts) + 7 * DAY).map(carding)) : sum(rows.map(r => (r.phase_usd || {})[k])), tip: `week of ${w.starts} · ${n} cards`, s: { first: share(add("first_pass"), judged), fix: share(add("fix_loops"), n), referee: share(add("referees"), n) } };
   });
-  const spans = long ? weeks : buckets.map(b => ({ key: b.key, n: b.cards.length, s: b.s, usd: k => sum(b.cards.map(c => c[k + "_usd"])), tip: `${b.key} · ${b.cards.length} cards`,
+  const spans = long ? weeks : buckets.map(b => ({ key: b.key, n: b.cards.length, s: b.s, usd: k => k === "prep" ? sum(receiptsIn(Date.parse(b.key), Date.parse(b.key) + DAY).map(carding)) : sum(b.cards.map(c => c[k + "_usd"])), tip: `${b.key} · ${b.cards.length} cards`,
     phase: k => { const known = b.cards.filter(c => c[k + "_s"] != null); return { secs: sum(known.map(c => c[k + "_s"])), known: known.length }; } }));
   const phaseRows = spans.map(b => {
     const parts = Object.fromEntries(shown.map(s => [s.key, b.phase(s.key)])), total = sum(shown.map(s => parts[s.key].secs)), values = {};
     for (const s of shown) {
       const { secs, known } = parts[s.key];
-      values[s.key] = S.measure === "cost" ? (b.n && RUN.includes(s.key) ? b.usd(s.key) / b.n : 0) : S.measure === "card" ? (known ? secs / known / 60 : 0) : S.measure === "hours" ? secs / 3600 : total ? secs / total * 100 : 0;
+      values[s.key] = S.measure === "cost" ? (s.key === "prep" || RUN.includes(s.key) ? b.usd(s.key) : 0) : S.measure === "card" ? (known ? secs / known / 60 : 0) : S.measure === "hours" ? secs / 3600 : total ? secs / total * 100 : 0;
     }
     return { key: b.key, values, tip: b.tip };
   });
@@ -209,8 +209,8 @@ function flow(main) {
     </div>
     ${costPills(phaseCost(S.range))}
     <div class="grid">
-      <section class="panel c12"><h2>Where a card's ${S.measure === "cost" ? "money" : "time"} goes, ${unit} by ${unit} <small>by first dispatch${long ? "; the tiles and tables below cover the last 30 days" : ""}</small>
-        <div class="seg" id="measure">${seg([["card", "Time per card"], ["cost", "Cost per card"], ["hours", "Total hours"], ["share", "Share"]], S.measure, "measure")}</div>
+      <section class="panel c12"><h2>${S.measure === "cost" ? "Where the money goes" : "Where a card's time goes"}, ${unit} by ${unit} <small>${S.measure === "cost" ? "runs by first dispatch, carding by the day its receipt closed" : "by first dispatch"}${long ? "; the tiles and tables below cover the last 30 days" : ""}</small>
+        <div class="seg" id="measure">${seg([["card", "Time per card"], ["cost", "Cost"], ["hours", "Total hours"], ["share", "Share"]], S.measure, "measure")}</div>
         <label><input type="checkbox" id="waiting" ${S.waiting ? "checked" : ""}> include waiting</label></h2>
         ${legend(shown.map(s => [s.key, s.label]))}<div id="phase-chart"></div></section>
       <section class="panel c7"><h2>Each phase <small>last ${days} days</small></h2>
@@ -257,20 +257,30 @@ function nowTab(main) {
       </tbody></table></section></div>`;
 }
 
-// What the run cost in each paid phase. Preparation is an orchestration chat and is not priced per card.
+// Carding and attending are orchestration chats. Their cost comes from the receipts a chat takes
+// for a batch, so it belongs to a span of time and is shared over the cards dispatched in it.
+const carding = r => (r.preparation_usd || 0) + (r.cold_read_usd || 0);
+const receiptsIn = (from, to) => D.receipts.filter(r => inRepos(r.repo) && Date.parse(r.until) >= from && Date.parse(r.until) < to);
 function phaseCost(days) {
-  const long = (!days || days > 30) && D.weekly.some(w => (w.by_repo || []).some(r => r.phase_usd)), from = since(days);
+  const long = (!days || days > 30) && D.weekly.some(w => (w.by_repo || []).some(r => r.phase_usd));
+  const span = long ? days : Math.min(days || 30, 30), from = long && !days ? Date.parse(D.weekly[0].starts) : since(span);
+  const receipts = receiptsIn(from, Infinity), chat = { prep: sum(receipts.map(carding)), attend: sum(receipts.map(r => r.attendance_usd)) };
+  let n, by;
   if (long) {
     const rows = D.weekly.filter(w => Date.parse(w.starts) + 7 * DAY > from).flatMap(w => (w.by_repo || []).filter(r => inRepos(r.repo)));
-    return { n: sum(rows.map(r => r.cards)), by: Object.fromEntries(RUN.map(k => [k, sum(rows.map(r => (r.phase_usd || {})[k]))])), span: days ? `last ${days} days` : "fourteen weeks" };
+    n = sum(rows.map(r => r.cards)); by = k => sum(rows.map(r => (r.phase_usd || {})[k]));
+  } else {
+    const cards = D.cards.filter(c => inRepos(c.repo) && Date.parse(c.first_dispatch) >= from);
+    n = cards.length; by = k => sum(cards.map(c => c[k + "_usd"]));
   }
-  const span = Math.min(days || 30, 30), cards = D.cards.filter(c => inRepos(c.repo) && Date.parse(c.first_dispatch) >= since(span));
-  return { n: cards.length, by: Object.fromEntries(RUN.map(k => [k, sum(cards.map(c => c[k + "_usd"]))])), span: `last ${span} days` };
+  return { n, by: Object.assign(chat, Object.fromEntries(RUN.map(k => [k, by(k)]))), receipts: receipts.length, unpriced: receipts.filter(r => !r.priced).length,
+    span: span ? `last ${span} days` : "fourteen weeks" };
 }
 function costPills(cost) {
-  const total = sum(Object.values(cost.by)), label = Object.fromEntries(PHASES);
-  const pill = (dot, name, v) => `<span class="pill" title="${usd(v)} in total, ${total ? fmt(v / total * 100) : 0}% of the run cost">${dot}${name} <b>${usd(cost.n ? v / cost.n : null)}</b><small>${total ? fmt(v / total * 100) : 0}%</small></span>`;
-  return `<div class="pills"><span class="pill-l">Cost per card, ${cost.span}</span>${RUN.map(k => pill(`<i style="background:${col(k)}"></i>`, label[k], cost.by[k])).join("")}${pill("", "All phases", total)}</div>`;
+  const total = sum(Object.values(cost.by)), label = Object.assign(Object.fromEntries(PHASES), { prep: "Carding", attend: "Attending" });
+  const pill = (k, name, v) => `<span class="pill" title="${usd(v)} in total, ${total ? fmt(v / total * 100) : 0}% of the cost">${k ? `<i style="background:${k === "attend" ? "var(--faint)" : col(k)}"></i>` : ""}${name} <b>${usd(cost.n ? v / cost.n : null)}</b><small>${total ? fmt(v / total * 100) : 0}%</small></span>`;
+  const note = cost.receipts ? `carding and attending from ${cost.receipts} chat receipt${cost.receipts === 1 ? "" : "s"}${cost.unpriced ? `, ${cost.unpriced} unpriced` : ""}` : "no carding receipts in this span";
+  return `<div class="pills"><span class="pill-l">Cost per card dispatched, ${cost.span}</span>${["prep", ...RUN, "attend"].map(k => pill(k, label[k], cost.by[k])).join("")}${pill("", "Everything", total)}<span class="pill-l">${note}</span></div>`;
 }
 
 /* ---------- Cards ---------- */

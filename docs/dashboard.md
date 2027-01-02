@@ -465,8 +465,16 @@ Flow and Spend carry a row of pills with the cost per card in each paid
 phase (worker, verifier, fixer, referee) and its share of the run cost, from
 the per-role dollars in `throughput.cards` up to 30 days and from
 `weekly[].by_repo[].phase_usd` past that. Flow's chart has a "Cost per card"
-measure beside the time ones. Preparation is an orchestration chat and is not
-priced per card.
+measure beside the time ones.
+
+Carding and attending are orchestration chats, and their cost is the largest
+part. It comes from `throughput.receipts`: one row for each
+`state/prep-receipts/*.json` a chat took with `autometta prep-usage`, with the
+dollars and tokens of its `preparation`, `cold-read` and `attendance` roles.
+A receipt covers a batch, so the pills share its cost over the cards
+dispatched in the range, and the Cost chart places it on the day the receipt
+closed. A batch with no receipt is not counted, and the pills say how many
+receipts they rest on.
 
 The header holds everything that scopes the page: four views, one repo
 picker and one range. The choice is kept in the address, so a bookmark
