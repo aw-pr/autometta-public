@@ -12,7 +12,7 @@ You freeze the acceptance test before work starts. One agent writes the code. Th
 
 *A real overnight run in [Cat Herdr](https://github.com/aw-pr/cat-herdr), an optional terminal dashboard. This 82-second time-lapse covers 8 hours 20 minutes on 30 and 31 December 2026 and starts with the first of 16 cards already landed. The screens are as recorded. The caption line was added afterwards. [Still image](docs/images/dashboard.png)*
 
-[![Two pages of Autometta's built-in dashboard. Flow, over 30 days and 564 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card by phase and time per phase by day. Spend, over seven days and 123 cards: each day's cost stacked by carding, worker, verifier, fixer, referee and attending, with carding about half of the 11.51 dollars spent per card dispatched.](docs/images/dashboard-pages.png)](docs/images/flow.png)
+![Two pages of Autometta's built-in dashboard. Flow, over 30 days and 564 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card by phase and time per phase by day. Spend, over seven days and 123 cards: each day's cost stacked by carding, worker, verifier, fixer, referee and attending, with carding about half of the 11.51 dollars spent per card dispatched.](docs/images/dashboard-pages.png)
 
 *The built-in dashboard, from `autometta dashboard --open`, on one machine on 2 January 2027. Left, Flow: where each card's time went over 30 days. Right, Spend: each day's cost by phase over seven days, at list rates, with carding the largest part. Full size: [Flow](docs/images/flow.png), [Spend](docs/images/spend.png).*
 
