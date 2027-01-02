@@ -8,9 +8,9 @@ You freeze the acceptance test before work starts. One agent writes the code. Th
 
 [One card](#one-card) · [How it compares](#how-it-compares) · [How it works](#how-it-works) · [Evidence and limits](#evidence-and-limits) · [Get started](#get-started) · [Documentation](#documentation)
 
-<a href="docs/images/flow.png"><img src="docs/images/flow.png" width="420" alt="The Flow page of Autometta's dashboard over 30 days and 564 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card for carding, worker, verifier, fixer, referee and attending, time per phase by day, and outcomes by day."></a>
+<a href="docs/images/flow.png"><img src="docs/images/flow.png" width="410" alt="The Flow page of Autometta's dashboard over 30 days and 564 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card for carding, worker, verifier, fixer, referee and attending, time per phase by day, and outcomes by day."></a> <a href="docs/images/spend.png"><img src="docs/images/spend.png" width="410" alt="The Spend page of Autometta's dashboard over seven days and 123 cards: each day's cost stacked by carding, worker, verifier, fixer, referee and attending. Carding is about half of the 11.50 dollars spent per card dispatched."></a>
 
-*The built-in dashboard's Flow page, from `autometta dashboard --open`: where each card's time and money went over 30 days on one machine, 2 January 2027. Select the image to enlarge it.*
+*The built-in dashboard, from `autometta dashboard --open`, on one machine on 2 January 2027. Left, Flow: where each card's time went over 30 days. Right, Spend: each day's cost by phase over seven days, at list rates, with carding the largest part. Select either image to enlarge it.*
 
 ![Cat Herdr shows one overnight Autometta run of 16 cards. For each card, one model family writes the change and the other checks it. Some changes are rejected, repaired and checked again, a referee rules twice, and all 16 cards finish.](docs/images/demo-run.gif)
 
