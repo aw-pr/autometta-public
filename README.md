@@ -8,6 +8,10 @@ You freeze the acceptance test before work starts. One agent writes the code. Th
 
 [One card](#one-card) · [How it compares](#how-it-compares) · [How it works](#how-it-works) · [Evidence and limits](#evidence-and-limits) · [Get started](#get-started) · [Documentation](#documentation)
 
+<a href="docs/images/flow.png"><img src="docs/images/flow.png" width="420" alt="The Flow page of Autometta's dashboard over 30 days and 563 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card for worker, verifier, fixer and referee, time per phase by day, and outcomes by day."></a>
+
+*The built-in dashboard's Flow page, from `autometta dashboard --open`: where each card's time and money went over 30 days on one machine, 2 January 2027. Select the image to enlarge it.*
+
 ![Cat Herdr shows one overnight Autometta run of 16 cards. For each card, one model family writes the change and the other checks it. Some changes are rejected, repaired and checked again, a referee rules twice, and all 16 cards finish.](docs/images/demo-run.gif)
 
 *A real overnight run in [Cat Herdr](https://github.com/aw-pr/cat-herdr), an optional terminal dashboard. This 82-second time-lapse covers 8 hours 20 minutes on 30 and 31 December 2026 and starts with the first of 16 cards already landed. The screens are as recorded. The caption line was added afterwards. [Still image](docs/images/dashboard.png)*
@@ -151,7 +155,7 @@ autometta status
 autometta graph --repo /path/to/target-repo
 autometta tui /path/to/target-repo
 autometta attach /path/to/target-repo
-autometta dashboard --open
+autometta dashboard --open      # Flow, Now, Cards and Spend on one page
 ```
 
 After updating this checkout, rerun `scripts/install-homebrew-local.sh`, then `autometta --version` and `autometta check-build`. Pulling source or `brew update` alone does not refresh the installed toolchain. See [deployment](docs/deployment.md) for subscriber refresh and build provenance.
