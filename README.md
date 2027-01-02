@@ -12,10 +12,6 @@ You freeze the acceptance test before work starts. One agent writes the code. Th
 
 *A real overnight run in [Cat Herdr](https://github.com/aw-pr/cat-herdr), an optional terminal dashboard. This 82-second time-lapse covers 8 hours 20 minutes on 30 and 31 December 2026 and starts with the first of 16 cards already landed. The screens are as recorded. The caption line was added afterwards. [Still image](docs/images/dashboard.png)*
 
-![The Flow page of Autometta's built-in dashboard over 30 days and 565 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card for carding, worker, verifier, fixer, referee and attending, the time each card spent in each phase day by day, a table of each phase, outcomes by day, cards per week over fourteen weeks, first verdicts by verifier model and results by preparation route.](docs/images/flow.png)
-
-*The built-in dashboard's Flow page, from `autometta dashboard --open`, on one machine on 2 January 2027: where each card's time and money went over 30 days, at list rates.*
-
 ## Why bother
 
 The interesting engineering problem starts when an agent says it is done. Did it fix the bug or change the test? Did the fix ever make it onto your branch?
@@ -144,10 +140,6 @@ brew install aw-pr/cat-herdr/cat-herdr
 cat-herdr
 ```
 
-![Cat Herdr listing two chats above an Autometta run unfolded into its stage cards](docs/images/cat-herdr-runs.png)
-
-*Cat Herdr with demo sessions and a demo run, December 2026.*
-
 The built-in views work without Cat Herdr. Use them for heartbeat flags, holds, pauses, drains, spend, fix-loop counters, tokens per dispatch, the fleet-watch digest and the tick log. [Observability](docs/observability.md#what-an-operator-now-has) says which view answers which question.
 
 ```sh
@@ -157,6 +149,10 @@ autometta tui /path/to/target-repo
 autometta attach /path/to/target-repo
 autometta dashboard --open      # Flow, Now, Cards and Spend on one page
 ```
+
+![The Flow page of Autometta's built-in dashboard over 30 days and 565 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card for carding, worker, verifier, fixer, referee and attending, the time each card spent in each phase day by day, a table of each phase, outcomes by day, cards per week over fourteen weeks, first verdicts by verifier model and results by preparation route.](docs/images/flow.png)
+
+*The built-in dashboard's Flow page, from `autometta dashboard --open`, on one machine on 2 January 2027: where each card's time and money went over 30 days, at list rates.*
 
 After updating this checkout, rerun `scripts/install-homebrew-local.sh`, then `autometta --version` and `autometta check-build`. Pulling source or `brew update` alone does not refresh the installed toolchain. See [deployment](docs/deployment.md) for subscriber refresh and build provenance.
 
