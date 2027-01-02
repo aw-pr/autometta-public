@@ -8,7 +8,7 @@ You freeze the acceptance test before work starts. One agent writes the code. Th
 
 [One card](#one-card) · [How it compares](#how-it-compares) · [How it works](#how-it-works) · [Evidence and limits](#evidence-and-limits) · [Get started](#get-started) · [Documentation](#documentation)
 
-<a href="docs/images/flow.png"><img src="docs/images/flow.png" width="420" alt="The Flow page of Autometta's dashboard over 30 days and 563 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card for worker, verifier, fixer and referee, time per phase by day, and outcomes by day."></a>
+<a href="docs/images/flow.png"><img src="docs/images/flow.png" width="420" alt="The Flow page of Autometta's dashboard over 30 days and 564 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card for carding, worker, verifier, fixer, referee and attending, time per phase by day, and outcomes by day."></a>
 
 *The built-in dashboard's Flow page, from `autometta dashboard --open`: where each card's time and money went over 30 days on one machine, 2 January 2027. Select the image to enlarge it.*
 
