@@ -26,10 +26,12 @@ and correctly reports zero spend.
 
 ```
 autometta dashboard                    # regenerate the fleet page
-autometta dashboard --open             # regenerate and open in default browser
+autometta dashboard --open             # regenerate and open the one-page view
 autometta dashboard --repo <path>      # the same page scoped to one subscriber
 autometta dashboard --watch            # regenerate every 5s until interrupted
 autometta dashboard --serve --open     # live view: regenerate, serve, and open it
+autometta dashboard --open --page dashboard    # open the earlier Dashboard instead
+autometta dashboard --open --page throughput   # open the earlier Throughput page instead
 ```
 
 `--repo` narrows the walk to one subscriber and writes the pair to
@@ -134,9 +136,14 @@ status, amber for `in_progress`, grey for `pending`, red for `failed`,
 findable among a run's worth of green.
 
 Clicking a Per stage row, or a bar in the stage chart, expands the stage card
-that drove it. Card text travels in the payload because a `file://` page cannot
-fetch a sibling file; `scripts/attach-card-text.py` attaches it inside the
-aggregator's write path, capped at 400 lines.
+that drove it. The aggregator writes card text to per-repo files in `cards/`
+beside the payload, capped at 400 lines per card.
+The Dashboard loads the repo's JSON file when a card is opened, or its
+JavaScript file when the page is opened via `file://`.
+Card rows in the payload carry `worker_effort` and `verifier_effort`.
+Each field holds the declared thinking effort or `default` when the card has
+no usable override. It is `null` when the card could not be read or the cap
+was reached without finding a valid declaration.
 
 A stage records its own token totals when it completes, so one that stalled
 reports zero. The table and charts fall back to the cost log for those, and mark
@@ -146,9 +153,12 @@ The dashboard files live at `~/.autometta/dashboard/`:
 
 - `data.json` - aggregated state from all subscribers
 - `data.js` - the same object assigned to `window.AUTOMETTA_DATA` for `file://`
+- `cards/` - a JSON and JavaScript file per repo, keyed by stage ID
 - `index.html` - page entry point
 - `dashboard.js` - vanilla JS renderer
 - `dashboard.css` - dark theme
+- `throughput.html`, `throughput.js`, `throughput.css` - the Throughput page
+- `app.html`, `app.js`, `app.css` - the one-page view
 - `vendor/chart.min.js` - Chart.js 4.4.0, vendored at install time
 
 Both the aggregator and `scripts/attach-card-text.py` replace `data.json` and
@@ -166,13 +176,14 @@ SHA256 hash; a mismatch fails the install loudly.
 1. Runs `scripts/aggregate-dashboard.sh`, which walks
    `~/.autometta/subscribers/*.yaml` (excluding `template.yaml`),
    reads each repo's state, agent registry, heartbeat and cost log, and emits
-   fresh `data.json` and `data.js` siblings. A broken `state.yaml` produces a
+   fresh `data.json` and `data.js` siblings and the per-repo card files in
+   `cards/`. A broken `state.yaml` produces a
    red `state_error` row without stopping other subscribers from rendering.
    A heartbeat older than `AUTOMETTA_HEARTBEAT_ALIVE_MAX_AGE` seconds (default
    600) is not trusted for liveness, so a watchdog that has stopped cannot
    keep a dead agent showing as live.
 2. Copies the static assets (`index.html`, `dashboard.js`,
-   `dashboard.css`, `vendor/chart.min.js`) from the autometta install
+   `dashboard.css`, `throughput.*`, `vendor/chart.min.js`) from the autometta install
    into `~/.autometta/dashboard/`.
 3. With `--open`, launches the local file via `open` (macOS) or
    `xdg-open` (linux).
@@ -189,6 +200,58 @@ Both are foreground processes that end with the terminal, in the same shape as
 `autometta tui`. Nothing supervises them and nothing restarts them, so this is
 not the daemon the design rules out: stop the process and the page simply goes
 back to being the snapshot it was.
+
+## Live server (prototype)
+
+The live page shows agents, runs, waiting alerts, quota and throughput, and
+refreshes while the tab is visible. Run `autometta web --open` to open it in
+the default browser. The prototype is a read-only view of the loop.
+
+```
+autometta web                  # serve the fleet on http://127.0.0.1:8788/
+autometta web --open           # and open the page in the default browser
+autometta web --repo <path>    # one enabled subscriber instead of the fleet
+autometta web --port 0         # pick a free port; the first line names it
+autometta web --interval 30    # rebuild the data at most every 30 seconds
+```
+
+| Address | Answer |
+|---|---|
+| `/` | The live page |
+| `/index.html`, `/throughput.html` | The existing dashboard and throughput pages |
+| `/api/fleet`, `/data.json` | The whole payload `aggregate-dashboard.sh` writes |
+| `/api/runs` | The same payload, light enough to poll: no `throughput`, `by_day` or `by_model`, and no `stages`, `unqueued_cards`, `spend`, `history` or `heartbeat_baselines` in each repo |
+| `/api/throughput` | The payload's `throughput` object |
+| `/api/health` | `ok`, and the payload's `generated_at` and `age_seconds` |
+| `/api/agents` | One row for each registered agent whose process is alive |
+| `/api/escalations` | One row for each pending escalation, with the first line of its body |
+| `/cards/NAME.json` | One repo's card text, keyed by stage id, as the aggregator wrote it beside the payload. Read by a page when a card is opened |
+
+The payload is rebuilt when a request for it finds it older than the interval
+(5 seconds by default). Requests that arrive together share one rebuild, and a
+server nobody is asking does no work. Agents and escalations are read afresh on
+each request. If a rebuild fails, the payload addresses answer 503 and the
+reason is printed in the server's terminal.
+
+The server is read-only and bound to 127.0.0.1, with no option to bind anything
+else. It refuses every method but `GET` and `HEAD`, and any request whose `Host`
+is not `127.0.0.1` or `localhost` with its own port. It writes only to `web/`
+under the controller home. A build works there on private copies of the
+controller files it reads, such as the subscriber list and any drain, and with
+`--repo` on a copy of the agent registry, so an expired drain or a running agent
+is reported but never changed. On macOS `sandbox-exec` also refuses a build any
+write outside `web/`. Where that cannot start (another system, or inside another
+sandbox) the server says so in its terminal and relies on the copies. The one
+exception is Bash 3.2 itself, which passes short strings to commands through
+files in the system temporary directory, deleted before the command reads them.
+
+It does not serve `data.js`: another site's page could load a script and read
+the fleet's data from it. The pages fetch `data.json` instead, so the missing
+script does no harm.
+
+The charts on the main page need `dashboard/vendor/chart.min.js`, which an
+install fetches and a checkout does not track. The server runs in the
+foreground until it is interrupted.
 
 ## Live updates
 
@@ -392,6 +455,96 @@ and the page reads "unchanged" indefinitely, which looks exactly like an idle
 fleet. The freshness marker therefore names the transport it is on, and
 `--serve` exists to avoid the question entirely.
 
+## One-page view
+
+`app.html` is one page over the same payload, meant to replace the three
+pages above as it grows. The earlier pages stay until it covers what they
+show. It is the page `autometta dashboard --open` opens, and `/app.html` on either server.
+
+Flow and Spend carry a row of pills with the cost per card in each paid
+phase (worker, verifier, fixer, referee) and its share of the run cost, from
+the per-role dollars in `throughput.cards` up to 30 days and from
+`weekly[].by_repo[].phase_usd` past that. Flow's chart has a "Cost per card"
+measure beside the time ones.
+
+Carding and attending are orchestration chats, and their cost is the largest
+part. It comes from `throughput.receipts`: one row for each
+`state/prep-receipts/*.json` a chat took with `autometta prep-usage`, with the
+dollars and tokens of its `preparation`, `cold-read` and `attendance` roles.
+A receipt covers a batch, so the pills share its cost over the cards
+dispatched in the range, and the Cost chart places it on the day the receipt
+closed. A batch with no receipt is not counted, and the pills say how many
+receipts they rest on.
+
+The header holds everything that scopes the page: four views, one repo
+picker and one range. The choice is kept in the address, so a bookmark
+reopens the same view. The strip beside the tabs shows what is running,
+queued and waiting on the operator, the subscription allowance and the age
+of the data.
+
+| View | Shows |
+|---|---|
+| Flow | Time per phase by day (per card, total hours or share), each phase's median and trend, outcomes by day and over fourteen weeks, first verdict by verifier and by preparation route |
+| Now | Running agents, the queue, pending escalations, allowance, today's spend and one row per repo; clicking a repo scopes every view to it |
+| Cards | One search box over card, repo, model and status, with five groups: recent, running and queued, failed, landed and unqueued; clicking a row opens the card's text, read from `cards/` |
+| Spend | Spend grouped by day, repo, model or role |
+
+Flow draws days from the payload's 30-day card list at 7d and 30d, and
+weeks from `weekly[].by_repo` at 90d and All. Its tiles and tables always
+cover the last 30 days. Pending escalations come from the payload's `escalations` list, or from
+`autometta web` where that is serving; the page says so when neither can be
+read. In the payload `escalations` is `null` when the pending folder
+could not be read. The model and role groups count tokens,
+because cost is recorded per card.
+
+## Throughput page
+
+`throughput.html` shows what each phase of a card costs in time and money, so a
+change to how cards are prepared can be judged by readings. It draws the
+payload's `throughput` object, built by `scripts/lib/throughput.py`, from the
+same `data.json` and `data.js` as the main page. The two pages link to each
+other. `--page throughput` opens it, with `--repo` and `--serve` as usual; an
+unknown page name is refused. It follows the system's light or dark setting,
+with a button to override it.
+
+A card belongs to the day and week of its first dispatch. The 30-day panels and
+the 14-week panel count every such card; the `cards` list keeps the newest 600.
+
+| Panel | Reads |
+|---|---|
+| Tiles | `summary`: medians, first verdicts and preparation time over run time for the 30 days |
+| One card, end to end | The newest 25 of `cards`: seconds and dollars per role from `state/cost-log.jsonl`, completion and `queued_at` from `state/state.yaml`, preparation from `prep-meter/history.jsonl` in the controller home |
+| By route | `routes`: the same figures grouped by the route on the preparation record; cards without one are `unrecorded` |
+| Week by week | `weekly`: 14 ISO weeks, one measure per panel |
+| Where the hours go | `phase_hours`, with the number of cards behind each phase in `phase_known` |
+| First verdict by verifier model | `verifiers`: the result of each card's first verifier dispatch. Anything but `pass` counts against the rate, aborted and refused dispatches included |
+
+Each `weekly` row also carries `by_repo`: one entry per repo with cards that
+week, holding counts (`cards`, `judged`, `first_pass`, `fix_loops`,
+`referees`) and the `phase_hours` and `phase_known` sums. A page can add
+these across repos and weeks, which it cannot do with the row's percentages
+and medians.
+
+Run time is the wall clock of worker, verifier, fixer and referee added
+together. Time between phases is first dispatch to completion, less that. A card
+that has not completed has none. A preparation record is matched to a card by
+stage id. A record from the same repo wins, so a card prepared in one checkout
+and run in another still finds its record.
+
+A figure nothing recorded is `null` in the payload and "not recorded" on the
+page. These are unavailable until something records them:
+
+- **Preparation, its ratio to run time, and routes** need closed intervals in
+  `prep-meter/history.jsonl`. Cards queued before that file existed stay unknown.
+- **Queue wait** needs `queued_at` on the stage. It is also unknown when a
+  requeue stamped `queued_at` after the first worker had started.
+- **Card test** needs `total_seconds` in `state/card-tests/timing/<stage>.json`.
+- **Preparation in dollars** is not recorded per card at all.
+
+A cost log that cannot be opened puts its repo in `unavailable_repos`, and the
+page says those cards are missing. If the whole object cannot be built it holds
+only a `state_error`, and the page says so.
+
 ## Four breakdowns
 
 1. **Per repo.** One card per subscriber: tokens spent, token cap,
@@ -524,6 +677,9 @@ fleet. The freshness marker therefore names the transport it is on, and
   "drain_cap": null,
   "drain_expires_at": null,
   "drain": {"active": false, "cap": null, "expires_at": null, "repos": []},
+  "escalations": [
+    {"id": "...", "repo": "alpha", "stage": "01-light", "kind": "stalled", "created": "...", "summary": "..."}
+  ],
   "spend": {
     "scope": "today_utc",
     "input_tokens": 1000,

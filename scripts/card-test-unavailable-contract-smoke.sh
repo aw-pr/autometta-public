@@ -93,7 +93,12 @@ Replay fixture checks.
         return run.returncode, {row["check"]:row for row in receipt["results"]}
 
     def rows(result, number, status, evidence):
-        for prefix in ("check-", "sandbox-check-"):
+        prefixes = ("check-", "sandbox-check-")
+        if (status, evidence) == ("PASS", "expected green, exit 0"):
+            # A green that passes in the seat is not run again on the host.
+            expect(f"check-{number} not repeated", f"check-{number}" not in result, result.get(f"check-{number}"))
+            prefixes = ("sandbox-check-",)
+        for prefix in prefixes:
             row = result.get(prefix+str(number), {})
             expect(prefix+str(number), row.get("status") == status and evidence in row.get("reason",""), row or result.get("lint"))
 

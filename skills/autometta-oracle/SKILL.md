@@ -30,6 +30,17 @@ Surfacing concern. Decide this first.
 
 ## Keep proof proportional
 
+The card's [route](../autometta-card-review/SKILL.md#choose-the-route-first)
+sets how much proof it needs. A small card stops at one frozen test, its
+base red and one positive control.
+
+Until 14 January 2027,
+[Lighter preparation](../autometta-card-review/SKILL.md#lighter-preparation-on-trial-to-14-january-2027)
+applies wherever this skill asks for more: no frozen wording test for a
+prose-only card, one altered stand-in per negative or control case, proof
+run in series through the host's queue, and `card-test` once on the final
+commit.
+
 Use the shared preparation allowance in `autometta-card-review`; this skill
 gets no separate budget. A larger test, reference implementation, code map
 or conventions survey needs a named risk on the card first. Describe which
@@ -229,8 +240,11 @@ exemption for a card with executable acceptance.
    Leave `Oracle proof`, baseline counts, `Cold read` and preparation lines
    marked `pending`. Fill in each entry only once its evidence exists.
 
-   Use `git log` to find the last five cards that landed on each file this
-   card changes. Include their Checks wherever they exercise that file.
+   Lint's `neighbour-checks` note names the six tests most carried by the
+   last five cards that landed on each file this card changes; `git log`
+   finds the same cards by hand. Rehearse those tests once before queueing.
+   Add one of their Checks to this card only where it guards something this
+   change could break. A `small` card gets no note.
 
    If the card changes how a command is called, include every smoke that
    stubs that command in its Checks.
@@ -281,6 +295,13 @@ the production range, and retain the behavioural assertions across later tuning.
   screenshot probe of edge pixels at several angles in both engines. Compare
   the pixels with a known-good renderer in each engine and include a control
   whose unsupported crop fails the probe.
+- To check that a card leaves a picture unchanged, compare it with the picture
+  from the base build served in the same run. If a hash literal is unavoidable,
+  say on the card that a later approved picture change supersedes it.
+- For a card that changes rendered output, freeze at least one case on a first
+  visit with no saved settings.
+- If a card changes the opening state or a preset, list the frozen picture
+  contracts that seed other values and rerun them.
 - When the card requires steady layout, sample the main figure's document
   position across every changing state at each tested width.
 - For responsive hydration, compare horizontal position and width before and

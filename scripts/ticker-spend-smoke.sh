@@ -31,10 +31,10 @@ jq -n --arg log "$repo/state/logs/live.log" --arg now "$(date -u +%Y-%m-%dT%H:%M
     elapsed_seconds:90,log_size:20,log_path:$log,flags:[]}]}' > "$repo/state/heartbeat.json"
 
 output="$(AUTOMETTA_HOME="$controller" PHAT_CONTROLLER_HOME="$controller" "$script_dir/agent-ticker.sh" "$repo" --once)"
-printf '%s\n' "$output" | grep -Fq 'window: 250 / 1000 tokens (25%)'
-printf '%s\n' "$output" | grep -Fq 'today: $2 est  |  7d: $5 est'
-printf '%s\n' "$output" | grep -Fq 'mean cache hit today: 60%  |  last hour: 175 tokens/h'
-printf '%s\n' "$output" | grep -Eq 'tokens:1234[[:space:]]'
+grep -Fq 'window: 250 / 1000 tokens (25%)' <<<"$output"
+grep -Fq 'today: $2 est  |  7d: $5 est' <<<"$output"
+grep -Fq 'mean cache hit today: 60%  |  last hour: 175 tokens/h' <<<"$output"
+grep -Eq 'tokens:1234[[:space:]]' <<<"$output"
 
 # A large historical prefix must not change the figures or make refresh cost
 # proportional to the whole ledger: the ticker reads only the final 5,000 rows.

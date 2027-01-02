@@ -166,7 +166,11 @@ For an `environment-reverify` stop, check the reason in `ruling.json` and the
 observations in `evidence.md` under `state/uat/<stage>/referee/<round>/` named
 in the notice. Record proof separately that the prerequisite now holds, such
 as a successful interpreter check or a fresh load reading showing quieter
-conditions. Leave the case parked if you cannot confirm it. Follow the
+conditions. If the verifier's seat could not run Check N for criterion C,
+run `autometta chat-evidence run REPO STAGE --check N --criterion C` from
+the chat. Inspect the receipt and output as described in
+`docs/chat-evidence.md`. Leave the case parked if you cannot confirm the
+prerequisite. Follow the
 ownership procedure above and run
 `autometta phat-controller reassess REPO STAGE DECISION.json` with that
 round's unchanged `decision.json` to request independent verification of
@@ -250,6 +254,19 @@ closing the episode. A refusal is a reason to inspect the reported condition.
    chat may already have acted, so re-check current state before a mutation.
    Take a `review-due` escalation to `autometta-weekly-review` and acknowledge
    it at the end of that review.
+
+   Handle `evidence-wanted` before the failure procedure below. As the
+   orchestration chat, match the id to the stage's current `evidence_wait`,
+   read the card's commands and run `autometta chat-evidence run REPO STAGE`
+   from a terminal in the approved environment. Use the subscriber checkout
+   for REPO. A recorded miss (exit 1) goes to the verifier too. On refusal
+   (exit 2), check the reason against the card and current attempt. Leave
+   the wait open until the cause is resolved. See `docs/chat-evidence.md`.
+
+   The tick settles the request on a valid receipt, a change of candidate,
+   the end of the attempt or removal of the declaration. A new candidate
+   may need a fresh measurement after a fix. Acknowledgement alone leaves
+   the queue waiting. No fixer, referee or requeue is needed for the wait.
 2. **Read each one, with its evidence.** `scripts/escalations.sh show <id>`
    names the worker envelope, the verifier artefact, the UAT folder and the
    logs. Open them alongside the summary. Read `Attempt:`,

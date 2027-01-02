@@ -136,12 +136,12 @@ expect_only() {
   rc=$?
   set -e
   [[ "$rc" == 1 ]] || fail "157: --strict exits $rc on $id, want 1: $out"
-  printf '%s\n' "$out" | grep -Eq "^card-lint: ERROR .*/$id\.md: $check: " \
+  grep -Eq "^card-lint: ERROR .*/$id\.md: $check: " <<<"$out" \
     || fail "157: $id does not report '$check': $out"
   [[ "$(printf '%s\n' "$out" | grep -c '^card-lint: ERROR ')" == 1 ]] \
     || fail "157: $id reports more than the one '$check' finding: $out"
   out="$("$lint" "$card" 2>&1)" || fail "157: default mode exits non-zero on $id"
-  printf '%s\n' "$out" | grep -Eq "^card-lint: WARN .*/$id\.md: $check: " \
+  grep -Eq "^card-lint: WARN .*/$id\.md: $check: " <<<"$out" \
     || fail "157: default mode does not warn '$check' on $id: $out"
 }
 
@@ -149,7 +149,7 @@ make_test 20-good
 good_card 20-good tests/20-good-smoke.sh "\`$(digest_of 20-good)\`"
 out="$("$lint" --strict "$repo/stage-cards/20-good.md")" \
   || fail "157: a card that passes every check is refused: $out"
-printf '%s\n' "$out" | grep -Eq '^card-lint: OK .*/20-good\.md$' \
+grep -Eq '^card-lint: OK .*/20-good\.md$' <<<"$out" \
   || fail "157: a clean card does not print an OK line: $out"
 (cd / && "$lint" --strict "$repo/stage-cards/20-good.md" >/dev/null) \
   || fail "157: the lint depends on the directory it is started from"
@@ -226,7 +226,7 @@ usage_rc=$?
 missing_rc=$?
 set -e
 [[ "$both_rc" == 1 ]] || fail "157: one bad card among two does not fail --strict"
-printf '%s\n' "$both" | grep -Eq '^card-lint: OK .*/20-good\.md$' \
+grep -Eq '^card-lint: OK .*/20-good\.md$' <<<"$both" \
   || fail "157: the good card is not reported when linted beside a bad one"
 [[ "$usage_rc" == 2 ]] || fail "157: no arguments should exit 2, got $usage_rc"
 [[ "$missing_rc" == 2 ]] || fail "157: a card that does not exist should exit 2, got $missing_rc"
@@ -249,13 +249,14 @@ variant 43-fable-worker \
   '- **Verifier:** Claude Sonnet 5.5 <claude-sonnet-5-5@local>' '- **Verifier:** Claude Fable 5.1 <claude-fable-5-1@local>'
 frontier_out="$("$lint" --strict "$repo/stage-cards/43-fable-worker.md")" \
   || fail "frontier-tier: a Fable or Astra pin fails --strict; it must only advise"
-printf '%s\n' "$frontier_out" | grep -q 'NOTE .*frontier-tier: GPT-6 Astra .* is the Worker' \
+grep -q 'NOTE .*frontier-tier: GPT-6 Astra .* is the Worker' <<<"$frontier_out" \
   || fail "frontier-tier: an Astra worker carries no note: $frontier_out"
-printf '%s\n' "$frontier_out" | grep -q 'NOTE .*frontier-tier: Claude Fable .* is the Verifier' \
+grep -q 'NOTE .*frontier-tier: Claude Fable .* is the Verifier' <<<"$frontier_out" \
   || fail "frontier-tier: a Fable verifier carries no note: $frontier_out"
-printf '%s\n' "$frontier_out" | grep -Eq '^card-lint: OK ' \
+grep -Eq '^card-lint: OK ' <<<"$frontier_out" \
   || fail "frontier-tier: a card with only notes is not reported OK: $frontier_out"
-if "$lint" --strict "$repo/stage-cards/42-high.md" | grep -q NOTE; then
+seen="$("$lint" --strict "$repo/stage-cards/42-high.md")"
+if grep -q NOTE <<<"$seen"; then
   fail "frontier-tier: a card with no frontier pin carries a note"
 fi
 
@@ -264,7 +265,7 @@ variant 44-sol62-verifier \
   '- **Verifier:** Claude Sonnet 5.5 <claude-sonnet-5-5@local>' '- **Verifier:** GPT-6.2 Sol <gpt-6-2-sol@local>'
 sol62_out="$("$lint" --strict "$repo/stage-cards/44-sol62-verifier.md" 2>&1)" \
   && [[ "$sol62_out" != *verifier-model* ]] \
-  && printf '%s\n' "$sol62_out" | grep -Eq '^card-lint: OK ' \
+  && grep -Eq '^card-lint: OK ' <<<"$sol62_out" \
   || fail "a GPT-6.2 Sol verifier must be reported OK under --strict without a verifier-model note: $sol62_out"
 
 # Version advice is independent of tier advice and never rewrites a seat.

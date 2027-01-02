@@ -215,8 +215,9 @@ Run `bash ok.sh tilde-fenced`.
                      "sandbox tool dot", "sandbox bin-tool arg", "sandbox own-dir", "sandbox ok redirected",
                      "sandbox ok $T $T ./..."],
             f"the commands that ran differ from the rows, or an assignment did not reach its command: {ran}")
-    require(sorted(line for line in ran if "ok nested" in line) == ["host ok nested", "sandbox ok nested"],
-            f"the listed command did not run once per seat: {ran}")
+    require(sorted(line for line in ran if "ok nested" in line) == ["sandbox ok nested"],
+            f"the listed command did not run once, in the seat: {ran}")
+    require(status(rows, "sandbox-check-1") == "PASS" and "check-1" not in rows, f"the listed command's rows: {rows}")
     require(rc == 0, f"card-test exit {rc} with only PASS and WARN rows")
     code, out = s.lint(card)
     require(code == 0 and out.strip() == f"card-lint: OK {card}", f"plain strict lint output changed: {out}")

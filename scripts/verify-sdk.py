@@ -24,6 +24,7 @@ from typing import Any
 # customisable, so it has to be found next to this script or the SDK route
 # dies on `verifier schema not found` in every repo but autometta itself.
 AUTOMETTA_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(AUTOMETTA_ROOT / "scripts"))
 # The registry belongs to the repo being verified, i.e. cwd, captured once at
 # import time so a later os.chdir elsewhere in this process can't move it.
 REPO_ROOT = Path.cwd()
@@ -550,6 +551,11 @@ def contract_check_context(card: Path, base_tip: str | None = None, *, reassesse
     )
     if attempt > 1 and verdict == "pass" and code == 0:
         receipt += f"Earlier candidate runs refused the check. Candidate run {attempt} passed.\n"
+    from lib.chat_evidence import verifier_text
+    try:
+        receipt += verifier_text(root, card)
+    except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+        return receipt + f"Chat evidence unavailable: {exc}\n", 1
     if (root / "state/uat" / card.stem / "reassessments").is_dir():
         from lib.reassessment import verifier_context
         try:

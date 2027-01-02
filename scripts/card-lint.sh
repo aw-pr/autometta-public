@@ -19,10 +19,13 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
+for card in "$@"; do
+  [[ ! -f "$card" ]] || python3 -B "$script_dir/lib/prep-meter.py" observe "$(dirname -- "$card")" "$card" --by card-lint >/dev/null 2>&1 || true
+done
+
 source "$script_dir/resolve-root.sh"
 python3 -I -B - "$strict" "$json" "$script_dir/check-contract-test-gate.sh" "$script_dir/lib/reassessment.py" \
     "$(autometta_controller_home)" "$@" <<'PY'
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -47,9 +50,9 @@ for argument in card_arguments:
         print(f"card-lint: no such card: {argument}", file=sys.stderr)
         sys.exit(2)
 
-reassessment_spec = importlib.util.spec_from_file_location("reassessment", sys.argv[4])
-reassessment = importlib.util.module_from_spec(reassessment_spec)
-reassessment_spec.loader.exec_module(reassessment)
+sys.path.insert(0, str(Path(sys.argv[4]).parent))
+import reassessment
+from chat_evidence import parse_field
 
 
 def repository_root(card_path):
@@ -140,6 +143,17 @@ def declared_seat_gaps(metadata_rows, check_count, findings):
         else:
             gaps[number] = cause
     return [dict(check=number, cause=cause) for number, cause in gaps.items()]
+
+
+def lint_chat_evidence(card, criteria, findings):
+    specs, reason = parse_field(card)
+    if reason:
+        findings.append(("chat-evidence", reason))
+        return
+    known = {number for number, _ in criteria}
+    for number in dict.fromkeys(n for spec in specs for n in spec["criteria"]):
+        if str(number) not in known:
+            findings.append(("chat-evidence", f"criterion {number} does not appear in Acceptance criteria"))
 
 
 def declared_host_access(lines, metadata_rows, findings):
@@ -593,6 +607,49 @@ def worker_commit_section(sections):
             if any(instructs_commit(p) for body in bodies for p in instruction_paragraphs(body)):
                 return heading
     return None
+
+
+amendment_subject = re.compile(
+    r"\bamended\s+(?:frozen\s+)?(?:(?:contracts?|tests?|smokes?|cases?|assertions?|oracles?|\d+[a-z]*)\b|\x00)"
+    r"|\bunit\s+(?:suite|test\s+suite|tests)\b",
+    re.IGNORECASE,
+)
+amendment_admission = re.compile(
+    r"\b(?:not|never)\s+(?:yet\s+)?(?:been\s+)?run\b"
+    r"(?:\s*$|\s+(?:yet|because|for|before|together)\b"
+    r"|\s+(?:on|against)\s+(?:(?:a|the)\s+)?(?:merged\s+)?stand-ins?\b)",
+    re.IGNORECASE,
+)
+amendment_clause_break = re.compile(
+    r"[;:]|,(?!\s*(?:\d|\x00))|\b(?:but|while|though|although|whereas)\b"
+    r"|\band\s+(?=(?:the|its|no|every|all|other)\b)|$",
+    re.IGNORECASE,
+)
+
+
+def unrun_amendments(sections):
+    prefixes = ("contract test", "review evidence", "amended frozen contracts")
+    for heading, bodies in sections.items():
+        if not heading.lower().startswith(prefixes):
+            continue
+        for body in bodies:
+            for paragraph in instruction_paragraphs(body):
+                text = paragraph
+                # Keep offsets so a finding can quote the original clause.
+                for start, end, _, _ in reversed(inline_code_spans(text, skip_unmatched=True)):
+                    text = text[:start] + "\x00" * (end - start) + text[end:]
+                text = re.sub(r'"(?:\\.|[^"\\])*"|“[^”]*”', lambda match: "\x01" * len(match[0]), text)
+                text = text.replace("**", "  ").replace("__", "  ")
+                sentence_start = 0
+                for sentence in re.split(r"[.!?](?=\s|$)", text):
+                    if not re.search(r"\bcoverage\s+exception\b", sentence, re.IGNORECASE):
+                        clause_start = 0
+                        for boundary in amendment_clause_break.finditer(sentence):
+                            clause = sentence[clause_start:boundary.start()]
+                            if amendment_subject.search(clause) and amendment_admission.search(clause):
+                                yield paragraph[sentence_start + clause_start:sentence_start + boundary.start()].strip()
+                            clause_start = boundary.end()
+                    sentence_start += len(sentence) + 1
 
 
 def index_step(deliverables):
@@ -1126,10 +1183,35 @@ def neighbour_cards(root, card_path, claim):
             break
 
 
-def neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sections, test_file):
-    claims = dict.fromkeys(os.path.normpath(claim.strip())
-                           for value in (claims_value, scope_value)
-                           for claim in (value or "").split(",") if claim.strip())
+def claimed_paths(claims_value, scope_value):
+    return dict.fromkeys(os.path.normpath(claim.strip())
+                         for value in (claims_value, scope_value)
+                         for claim in (value or "").split(",") if claim.strip())
+
+
+# The tick, queue admission, budget, gate, credentials, publishing and the form of stored state.
+NEVER_SMALL = (
+    "scripts/tick.sh", "scripts/add-stage.sh", "scripts/budget.sh", "scripts/check-contract-test-gate.sh",
+    "scripts/auth-route.sh", "op-refs.sh", "scripts/install-guards.sh", "scripts/publish-guard-strict-scan.sh",
+    "schemas/", "scripts/hooks/", "scripts/git-hooks/",
+)
+
+
+def preparation_findings(preparation, claims):
+    # An unfilled template line already earns the placeholder finding.
+    if preparation is None or re.search(r"<<.*>>", preparation):
+        return
+    if preparation not in ("small", "standard", "full"):
+        yield ("preparation", "choose small, standard or full for Preparation")
+    if preparation != "small":
+        return
+    for claim in claims:
+        if any(claim == "." or f"{claim}/".startswith(f"{path.rstrip('/')}/") or path.startswith(f"{claim}/")
+               for path in NEVER_SMALL):
+            yield ("preparation", f"'{claim}' is never a small change; choose standard or full for Preparation")
+
+
+def neighbour_checks_notes(claims, root, card_path, card, sections, test_file):
     own_test = os.path.normpath(test_file) if test_file is not None else None
     commands = list(check_row_commands(sections))
     named_commands = {" ".join(command.split()) for command in commands}
@@ -1171,9 +1253,11 @@ def neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sec
 
         if carried:
             ordered = sorted(carried, key=lambda test: (-len(carried[test]), test))
-            listed = ", ".join(f"{test} ({', '.join(carried[test])})" for test in ordered)
+            listed = ", ".join(f"{test} ({', '.join(carried[test])})" for test in ordered[:6])
+            if len(ordered) > 6:
+                listed += f" and {len(ordered) - 6} more"
             advice = " Name a plain command whole, in backticks." if carries_plain_command else ""
-            yield ("neighbour-checks", f"{claim}: {listed}. Add to Checks, or name on the card with the reason for leaving out.{advice}")
+            yield ("neighbour-checks", f"{claim}: {listed}. Rehearse these once before queueing. Add one to Checks only if it guards something this change could break.{advice}")
 
 
 notes = {}
@@ -1215,6 +1299,7 @@ def lint_card(argument):
              for _, command, *_ in checks):
         findings.append(("scope-base", scope_guidance))
     criteria = list(criterion_items(lines))
+    lint_chat_evidence(card, criteria, findings)
     findings.extend(criterion_scope_findings(criteria, set(reassessment.operator_criteria(Path(card_path)))))
     seat_gaps = declared_seat_gaps(metadata_rows, len(checks), findings)
     host_access = declared_host_access(lines, metadata_rows, findings)
@@ -1382,6 +1467,8 @@ def lint_card(argument):
     commit_section = worker_commit_section(sections)
     if commit_section:
         findings.append(("worker-commit", f"In {commit_section}, leave the changes uncommitted because the tick commits on PASS."))
+    for clause in unrun_amendments(sections):
+        findings.append(("unrun-amendment", f"'{clause}': run the test on the merged stand-ins or name the operator's coverage exception in the same sentence."))
     deliverables = section_with_prefix(sections, "Deliverables") or []
     command = index_step(deliverables)
     if command is not None:
@@ -1443,9 +1530,13 @@ def lint_card(argument):
     findings.extend(claimed_owner_findings(claims_value, root, test_file))
     scope_value = metadata_value(lines, "Scope")
     findings.extend(digest_pin_findings(claims_value, scope_value, checks, root, test_file))
-    neighbour_notes = list(neighbour_checks_notes(claims_value, scope_value, root, card_path, card, sections, test_file))
-    if neighbour_notes:
-        notes.setdefault(argument, []).extend(neighbour_notes)
+    named_paths = claimed_paths(claims_value, scope_value)
+    preparation = metadata_value(metadata, "Preparation")
+    findings.extend(preparation_findings(preparation, named_paths))
+    if preparation != "small":
+        neighbour_notes = list(neighbour_checks_notes(named_paths, root, card_path, card, sections, test_file))
+        if neighbour_notes:
+            notes.setdefault(argument, []).extend(neighbour_notes)
 
     plan = {
         "checks": checks,
@@ -1459,6 +1550,8 @@ def lint_card(argument):
         plan["criterion_commands"] = list(criterion_commands(lines, checks, root, card_path))
         plan["requires_fields"] = requires_fields(lines)
         plan["host_access"] = host_access
+        if preparation in ("small", "standard", "full"):
+            plan["preparation"] = preparation
     return findings, plan
 
 

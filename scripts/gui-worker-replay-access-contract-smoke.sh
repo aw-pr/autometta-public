@@ -90,8 +90,7 @@ def replay(metadata="", worker=SOL, verifier=OPUS, scripts=root / "scripts", **s
     expect(receipt.is_file(), f"card-test left no receipt: {proc.stderr.strip()[-300:]}")
     rows = {row["check"]: row for row in json.loads(receipt.read_text())["results"]}
     receipt.unlink()
-    expect("check-1" in rows and rows["check-1"]["status"] == "PASS" and rows["check-2"]["status"] == "PASS",
-           f"control: the host rows are not PASS: {rows}")
+    expect("check-2" in rows and rows["check-2"]["status"] == "PASS", f"control: the red's host row is not PASS: {rows}")
     return proc.returncode, rows, Path("profiles").read_text().split()
 
 
@@ -100,12 +99,15 @@ def full(label, result):
     expect(used == [FULL] * 2, f"{label}: the worker's Checks ran under {used}")
     for check in ("sandbox-check-1", "sandbox-check-2"):
         expect(rows[check]["status"] == "PASS" and "danger-full-access" in rows[check]["reason"], f"{label}: {check}: {rows[check]}")
+    expect("check-1" not in rows, f"{label}: a green that passed in the seat ran again on the host: {rows.get('check-1')}")
     expect(code == 0, f"{label}: exit {code}")
 
 
 def narrow(label, result):
     code, rows, used = result
-    expect(used == [WORKSPACE] * 2, f"{label}: the worker's Checks ran under {used}")
+    # The green fails in the seat, passes on the host and fails in the seat again. The red runs once on each.
+    expect(used == [WORKSPACE] * 3, f"{label}: the worker's Checks ran under {used}")
+    expect(rows.get("check-1", {}).get("status") == "PASS", f"{label}: the green's host row is not PASS: {rows}")
     expect(rows["sandbox-check-1"]["status"] == "FAIL" and "danger-full-access" not in rows["sandbox-check-1"]["reason"],
            f"{label}: {rows['sandbox-check-1']}")
     expect(code == 1, f"{label}: exit {code}")
@@ -133,9 +135,9 @@ def case_not_gui():
 
 
 def case_claude_worker():
-    """A Claude worker has no Codex sandbox to lift, so the Codex verifier's rows stay as they are."""
+    """A Claude worker has no Codex sandbox to lift, so its Checks run with the Codex verifier's access."""
     narrow("no line", replay(worker=OPUS, verifier=SOL_VERIFIER))
-    narrow("with the line", replay(GUI.format("true"), worker=OPUS, verifier=SOL_VERIFIER))
+    full("with the line", replay(GUI.format("true"), worker=OPUS, verifier=SOL_VERIFIER))
 
 
 def case_same_rule():

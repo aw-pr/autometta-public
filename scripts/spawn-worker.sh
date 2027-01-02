@@ -395,6 +395,13 @@ main() {
     if [[ "$role" == worker ]] && lessons="$("$script_dir/proposals.sh" match "$work_dir" "$card_path" --role worker 2>/dev/null)"; then
       prompt+="$lessons"
     fi
+    if [[ "$role" == worker && -f "$state_path" ]]; then
+      local retry_commit
+      retry_commit="$(STAGE_ID="$stage_id" yq -r '.stages[] | select(.id == strenv(STAGE_ID)) | .retry_commit // ""' "$state_path")"
+      if [[ "$retry_commit" =~ ^[0-9a-f]{40}$ ]]; then
+        prompt+=$'\n\n'"Commit $retry_commit holds the previous worker's unverified work."
+      fi
+    fi
   fi
   log_path="$logs_dir/${stage_id}-${role}.log"
 

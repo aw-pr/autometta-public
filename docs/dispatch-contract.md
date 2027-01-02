@@ -91,6 +91,7 @@ them; the template itself writes `Recovery attempts`, `Recovery attempt`,
 | `Fixes`, `Supersedes` | None | The stage id this card repairs or replaces. Feeds the fact ledger. |
 | `Proposal` | None | The `P-YYYYMMDD-xxxx` id from `memory/proposals.jsonl` when the card lands an approved harness proposal. |
 | `Capabilities` | None | Exact comma-separated tags for live lesson matching. |
+| `Preparation` | Treated as `standard` | `small`, `standard` or `full`: the preparation route the card took. Lint refuses `small` on a card that claims the tick, queue admission, budget, contract gate, credential, publishing, hook or schema files, and gives a `small` card no `neighbour-checks` note. |
 | `Requires GUI` | Sandboxed | `true` when a role must reach the window server. Grants that agent full machine access. |
 | `Requires host access` | Sandboxed | `verifier` grants full host access to the single Codex CLI verifier of this stage, subject to the operator's sandbox settings. Use when the acceptance command needs the process table. |
 | `Host access reason` | None | A nonblank reason in Metadata, required when declaring `Requires host access`. |
@@ -393,14 +394,35 @@ Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` 
   scripts in the scan. It removes the temporary checkouts after the check.
   An unconfigured guard or a clean candidate lets the verifier start.
   On refusal, it judges the base versions of the candidate's changed paths,
-  including the whole base tree for the strict scanner. If the base also
-  fails, the tick logs that it refused the base and starts the verifier.
-  This permits an additional finding in a candidate whose base already
-  fails. If the base passes, the tick writes one implementation FAIL
+  including the whole base tree for the strict scanner. If both trees
+  fail, the tick offers the hook just the added lines, staging each
+  changed path afresh except deletions and `state/`. It counts repeated
+  lines, ignores moves within a file and checks an edited line in full.
+  New files and text replacing binary content are checked in full.
+  A version is binary if the strict scanner skips the whole file. The
+  scanner still skips added lines from a binary candidate and reads every
+  added line from text, even when it contains a NUL byte. Non-regular
+  entries keep their candidate form. For each rename detected by
+  `git diff -M`, the tick asks the hook about the retained lines one scan
+  at a time. A scan that accepts them at the old path and refuses them at
+  the new path has found a new finding. A refusal at the old path without
+  pattern files counts as acceptance by each scan. The base strict scanner
+  runs separately from the content it checks. The whole-tree
+  `scripts/check-secrets.sh` check does not run on added lines.
+
+  A refusal on added lines fails the attempt. Otherwise the tick retries
+  the whole candidate without pattern files. If it passes, the tick logs
+  the inherited refusal, issues a `leak_guard_masked` notice and lets the
+  verifier start. If it fails, the tick retries the base without pattern
+  files. A pass there fails the attempt. A second refusal holds the repo
+  with `leak guard: cannot attribute the refusal to a pattern`.
+
+  When the original base passes or the comparison finds a candidate
+  refusal, the tick writes one implementation FAIL
   criterion numbered after the card's last criterion, preserves the
   candidate and opens the ordinary fix loop. For a reassessed candidate
   the open fix loop closes as `fix-refused`. Neither refusal spends a
-  verifier attempt. If the guard cannot judge either tree, for example
+  verifier attempt. If the guard cannot judge any required tree, for example
   because a pattern file is unreadable, an expression is invalid, the
   dispatch base is unresolved, the checkout cannot be built or the hook
   exits unexpectedly, the tick holds the repo as
@@ -410,6 +432,38 @@ Changed candidates are test paths named by stage cards and `scripts/*-smoke.sh` 
   status in an open fix loop. Hook output is kept only in
   `state/logs/<stage-id>-leak-guard.log`; the FAIL evidence points to that
   log without quoting its contents.
+
+- **Controller card commits.** The controller uses the same added-lines
+  comparison for a referee ruling, approval, parked proposal, re-brief or
+  fixer note. It prepares just the card against the current branch tip.
+  With an executable operator `pre-commit` hook and either local pattern
+  file, the hook must accept the added lines. An existing finding alone
+  does not block the commit. A new finding or a guard that cannot judge
+  refuses it. On acceptance Git commits in a clean temporary worktree
+  attached to the primary checkout's branch, without copying the local
+  pattern files. Without an executable hook or with neither pattern file,
+  Git commits in the primary checkout. The operator's hooks and branch
+  protections apply in both cases. The corrected test still commits in
+  the run worktree and the operator's `accept` merge is separate.
+
+  A ruling requires the base branch and a clean card before writing.
+  `rebrief` and `propose-amendment` append on the checked-out branch and
+  include earlier edits to the card. A branch move, a Git error or a
+  hook refusal stops the commit. The controller preserves the branch
+  move and existing work, including the index. Only those two manual
+  verbs leave refused text on disk for review. A later failure applying
+  a ruling undoes its commit. On success the branch, index and card agree.
+  The controller removes the temporary worktree in either case.
+
+  Only `state/logs/<stage-id>-leak-guard.log` receives hook output.
+  The refusal names the cause and this log on one line, without quoting
+  matches or patterns. A refused ruling carries it as `reason` and the
+  loop closes with its original reason. A refused fixer note carries it
+  as the round's `reason` and the loop can continue. The closed loop
+  records a refused ruling or the refused round it closes on in
+  `fix_loop.refusal`, whatever the cause. The same line reaches the
+  closing log entry, `fix_loop_closed` event and escalation. A loop
+  that passes carries no refusal.
 
 - **At commit (backstop).** The orchestrator can chain the staged gate into pre-commit alongside the publish-guard scan. Because the orchestrator is the only party that commits (step 7), this covers every stage that lands.
 
@@ -497,15 +551,41 @@ each affected Check. An explicit copy failure or invalid declaration earns a
 FAIL. A frozen test with no replay runner earns a WARN, and its red proof rests
 on the card's red Checks. Checks run as trusted host shell commands. When either
 seat is Codex, the command also runs under the workspace sandbox. When the
-worker is Claude and the host access line takes effect for the single Codex
-CLI verifier, that additional run uses `:danger-full-access` instead. Checks
+worker is Claude, that additional run uses `:danger-full-access` if dispatch
+grants its Codex verifier `Requires GUI` or the host access line takes effect. Checks
 for a Codex worker use `:danger-full-access` when dispatch grants `Requires GUI`
 and `:workspace` otherwise. An unavailable sandbox earns a WARN.
 Each check has a 600-second timeout, adjustable with `--timeout SECS`.
 
+Card-test runs a Check once where one run settles it. With a Codex seat, a
+green Check runs in the sandbox first and, if it passes there, is not run on
+the host, so it has a `sandbox-check-N` row and no `check-N` row. A green
+that does not pass in the sandbox runs on the host and then in the sandbox
+again, so the two rows can tell a seat gap from a failure. A green with a
+declared seat gap runs on the host first and then in the sandbox, so the gap
+never hides a failure on the host. A red Check also runs on the host and then
+in the sandbox, because a command can fail in the sandbox for the sandbox's
+own reasons. A red Check that is the frozen test run again takes the
+`frozen-test` row's result and says so. It still runs when the frozen test
+ran without dependencies the Check would be given. With no sandbox available
+every Check runs on the host.
+
+Beside the receipt, `state/card-tests/timing/<stage-id>.json` records
+`total_seconds`, `load_1m_at_start` and, for each row, its `seconds` and the
+one-minute `load_1m` when it finished. The receipt's own form is unchanged.
+A `checks-time` WARN says when one pass over the Checks took longer than the
+300 seconds after which `run-checks` stops starting Checks in card mode.
+
 If Playwright reports that `config.webServer` failed to start, the exit code
 does not prove the expected red. A sandbox Check earns GAP if its host Check
 passed. All other such reds, including the frozen test, earn WARN.
+
+A `check-N-types` WARN reports Swift or TypeScript compiler errors about types
+that already exist in a host Check that failed as expected. The frozen test
+can earn the same advisory as `frozen-test-types`. Card-test reads the full
+output and reports up to three new errors per row, counting any others.
+If the card leaves the signature unchanged, review the test against the
+dispatch base and correct its use of the existing type.
 
 For a Codex verifier, card-test also replays commands named in the numbered
 acceptance criteria, after the Checks rows and before checking input symbols.
@@ -557,6 +637,43 @@ Read the results in order. A FAIL gives exit 1. The receipt at
 Under `outputs` it keeps the end of what each command printed, when captured.
 Queue insertion warns when the receipt is missing, unreadable, stale or
 contains a FAIL. A fresh receipt containing only PASS and WARN is quiet.
+
+### One queue for heavy test runs
+
+Preparation runs tests on the machine that is also running workers and
+verifiers. Several chats proving cards at once can overload it: smokes that
+pass alone go red, and a sound candidate can fail verification. So heavy test
+runs from every chat on the host wait in one queue, kept in the controller
+home, and go in order of arrival.
+
+There are two kinds of slot, one of each by default. A sweep starts many tests
+at once: `batch-baseline.sh` and `merged-checks.sh`. A single run starts one
+test at a time: `card-test`. These three take a slot themselves, so a chat that
+only calls them needs to do nothing. Wrap anything else that is heavy, such as
+a hand-run `run-checks` or a repo's own browser or build suite during a
+rehearsal:
+
+```sh
+autometta heavy-slot --kind sweep --label "237 rehearsal" -- npm run test:e2e
+```
+
+A run that waits says what holds the slot and how many are ahead of it. On a
+busy host, one whose one-minute load is above `heavy_slot_busy_load`, a sweep
+also waits while a verifier or referee is running in a subscribed repo, for up
+to `heavy_slot_verifier_wait_seconds`. A run that has waited
+`heavy_slot_wait_seconds` goes ahead without a slot and says so: the queue
+protects the host and is never a reason for work to stop.
+
+Three callers never queue. A dispatched worker, verifier, fixer or referee is
+let straight through, as is any command it starts. A command already inside a
+slot does not wait for its own slot. A seat that cannot write the controller
+home, such as a Codex sandbox, runs as before, and so does one whose
+controller home has no `config.yaml`, such as a test fixture.
+
+`<controller home>/heavy-slots/history.jsonl` gains one line per run with
+`waited_s` and `ran_s` apart, the one-minute load at the start and the exit
+status, so time spent queueing is not mistaken for time spent testing. The
+keys are in [deployment](deployment.md).
 
 ### When a contract test is not warranted
 

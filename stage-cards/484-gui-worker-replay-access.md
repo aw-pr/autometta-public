@@ -102,7 +102,7 @@ The named cases and Checks settle criteria 1 and 2. Put anything further in `add
 ## Contract test
 
 - **Test file:** `scripts/gui-worker-replay-access-contract-smoke.sh`
-- **Assertions digest:** `sha256:76b949f92e026fd010964eafe124111db3a98f003abc8a91bf15e5e560b4d07e`
+- **Assertions digest:** `sha256:4870f676deb2fe6074a2fc52b13a819023bc034c27f838129604818ac348fe63`
 - **Oracle proof:** At `c9a50f9c` Check 1 exits 1. First failure, `gui: true: the worker's Checks ran under [':workspace', ':workspace']`; `same_rule` and `docs` fail too. `not_gui` and `claude_worker` hold today's behaviour and pass on the base. All five pass on a disposable stand-in built on card 483's. Six single changes to it each turned their case red: always full access and a wider setting that counts (`not_gui`), never full access (`gui`), a Claude worker's card lifted too (`claude_worker`), the answer taken from card-lint (`same_rule`) and the old sentence (`docs`). Author scratch, not committed: `run2-484.log`.
 - **Residual risk:** The smoke's launcher is a stand-in that records the profile, so it does not show that a real Codex accepts it. Card 354 already uses the same profile for a verifier.
 - **Preparation receipt:** Harness card. Seventy smokes were run on the stand-in: those that run card-test, run or read `scripts/spawn-worker.sh`, or read `docs/dispatch-contract.md`, Checks 3 to 14 among them. Sixty-nine exit 0. `scripts/sdk-cache-smoke.sh` exits 2, `ANTHROPIC_API_KEY not set`, on the base and the stand-in alike. `scripts/dependency-graph-smoke.sh` and `scripts/superseded-status-smoke.sh` are red on the base and were not run. The other neighbours that lint lists carry Checks of earlier cards but do not run or read what this card changes, so they were neither rehearsed nor added. Usage recorded by the parent.
@@ -126,3 +126,15 @@ Run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is this 
 ## Family-specific notes
 
 Bash, Git, jq, yq and Python 3. Repositories and the Codex sandbox launcher are fixtures. No network or live credentials.
+
+## Amendment, 31 December 2026
+
+Card 503 implements P-20261229-9972, approved by the operator with "yes to all as recommended, card the trigger and standing yes". In `scripts/gui-worker-replay-access-contract-smoke.sh`, the `claude_worker` case with `Requires GUI` now expects `:danger-full-access` in place of `:workspace` because the Checks replay follows the GUI access dispatch grants the Codex verifier. This supersedes what criterion 2 and the Constraints of card 484 say of a Claude worker's card. The assertions digest moves from `sha256:76b949f92e026fd010964eafe124111db3a98f003abc8a91bf15e5e560b4d07e` to `sha256:74b61711926f078bb021c093313464514cae10888f8490a2d8b47beb3bd33fb8`.
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/gui-worker-replay-access-contract-smoke.sh` these expectations move:
+
+- Control: host rows `check-1` and `check-2` PASS; now `check-2`, the red.
+- Under full access: 2 sandbox runs and a host row for the green; now 2 sandbox runs and no `check-1` row.
+- Under `:workspace`: 2 sandbox runs; now 3, and `check-1` is still PASS.
+
+The assertions digest moves from `sha256:74b61711926f078bb021c093313464514cae10888f8490a2d8b47beb3bd33fb8` to `sha256:4870f676deb2fe6074a2fc52b13a819023bc034c27f838129604818ac348fe63`.

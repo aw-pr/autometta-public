@@ -77,7 +77,7 @@ case_nothing_staged() {
   rc=$?
   set -e
   [ "$rc" -eq 2 ]
-  printf '%s\n' "$output" | grep -q 'no staged files to inspect'
+  grep -q 'no staged files to inspect' <<<"$output"
 }
 
 case_staged_matching_digest() {

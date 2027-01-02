@@ -1327,7 +1327,8 @@ handle_limit_refusal() {
   local role="$3"
   local log_path="$4"
   local hit identity family pause pause_started_epoch reset_epoch reset_source window
-  hit="$(usage_limit_hit "$log_path")" || return 1
+  hit="${5:-}"
+  if [[ -z "$hit" ]]; then hit="$(usage_limit_hit "$log_path")" || return 1; fi
   identity="$(state_json "$repo_root/state/state.yaml" 2>/dev/null | jq -r --arg id "$stage_id" --arg role "$role" \
     '.stages[] | select(.id == $id) | .[$role] // empty')" || identity=""
   family="$(agent_family_for_identity "$identity")"
@@ -1692,6 +1693,45 @@ account_interrupted_role() {
   fi
 }
 
+# Used by both pending selectors and by the current verifier. Invalid
+# deadlines impose no wait, even when jq would order them above a number.
+connection_wait_filter='def waiting_for_connection:
+  .connection_retry_at | if type == "number" then . == floor and . > $now else false end;'
+
+# Return 1 for ordinary exit handling, 2 if recording a retry failed.
+retry_lost_connection() {
+  local repo="$1" yaml="$2" stage="$3" role="$4" row="$5" error="$6"
+  local retry deadline
+  provider_connection_error "$error" || return 1
+  retry="$(jq -er '
+    if has("connection_retries") then .connection_retries else 0 end
+    | select(. == 0 or . == 1) | . + 1' <<<"$row")" || return 1
+  if [[ "$role" == worker ]]; then
+    preserve_failed_work "$repo" "$yaml" "$stage" "" "lost connection, no dispatch envelope" "lost connection" || return 1
+    if ! record_limit_resume "$repo" "$yaml" "$stage"; then
+      rm -f "$repo/state/worker-sessions/$stage.json"
+      log "stage $stage starts afresh: could not record the preserved session"
+    fi
+  fi
+  account_interrupted_role "$repo" "$yaml" "$stage" "$role" aborted || return 2
+  deadline=$(( $(date -u +%s) + 300 ))
+  # The ledger deduplicates by dispatch. Retire its PID in the same write
+  # as the retry so a restarted tick cannot spend the allowance twice.
+  state_apply_json "$yaml" '
+    (.stages[] | select(.id == $id)) |= (
+      .connection_retries = $retry | .connection_retry_at = $deadline
+      | if $role == "worker" then
+          .status = "pending" | .worker_pid = null | .started_at = null
+        else
+          .verifier_pid = null | .verifier_started_at = null
+          | .verifier_attempts = ([((.verifier_attempts // 0) - 1), 0] | max)
+        end)
+    | if $role == "worker" then .current_stage = null else . end' \
+    --arg id "$stage" --arg role "$role" --argjson retry "$retry" --argjson deadline "$deadline" || return 2
+  log "stage $stage $role lost connection, retry $retry at $deadline: $error"
+  return 0
+}
+
 # Stage ids end up in jq filters, yq selectors, log paths, and on-disk
 # filenames. Reject anything that is not the documented kebab-slug shape so
 # the rest of the script can treat the value as a safe identifier. Matches
@@ -1783,8 +1823,8 @@ select_next_dispatchable_stage() {
     esac
     printf '%s\n' "$stage_id"
     [[ -n "${4:-}" ]] || return 0
-  done < <(state_json "$state_yaml" | jq -r \
-    '.stages[] | select(.status == "pending") | [.id, (.gate.type // ""), (.gate.stage_id // "")] | @tsv')
+  done < <(state_json "$state_yaml" | jq -r --argjson now "$(date -u +%s)" \
+    "$connection_wait_filter"'.stages[] | select(.status == "pending" and (waiting_for_connection | not)) | [.id, (.gate.type // ""), (.gate.stage_id // "")] | @tsv')
 }
 
 pipeline_claims_overlap() {
@@ -1867,10 +1907,10 @@ pipeline_pairing_disabled_refresh() {
 
 pipeline_adjacent_pending_stage() {
   local state_yaml="$1" head_stage="$2"
-  state_json "$state_yaml" | jq -r --arg id "$head_stage" '
+  state_json "$state_yaml" | jq -r --arg id "$head_stage" --argjson now "$(date -u +%s)" "$connection_wait_filter"'
     (.stages | map(.id) | index($id)) as $i
     | if $i == null then empty else .stages[$i + 1]
-      | select(.status == "pending") | .id
+      | select(.status == "pending" and (waiting_for_connection | not)) | .id
       end'
 }
 
@@ -2028,6 +2068,89 @@ gui_battery_dispatch_gate() {
     charge_held_start "$repo_root"
     return 1
   fi
+}
+
+ack_evidence_wait() {
+  local id="$1" note="$2" dir
+  [[ -n "$id" && "$id" != */* ]] || return 1
+  dir="$(escalations_dir)" || return 1
+  [[ -f "$dir/processed/$id.md" ]] || escalations_main ack "$id" "$note" ||
+    [[ -f "$dir/processed/$id.md" ]]
+}
+
+settle_evidence_wait() {
+  local yaml="$1" id="$2" note="$3"
+  [[ -n "$id" ]] || return 0
+  ack_evidence_wait "$id" "$note" || return 1
+  state_apply_json "$yaml" 'del(.stages[] | select(.evidence_wait.escalation == $id) | .evidence_wait)' --arg id "$id"
+}
+
+settle_ended_evidence_waits() {
+  local yaml="$1" ended id
+  grep -q 'evidence_wait' "$yaml" || return 0
+  ended="$(state_json "$yaml" | jq -r '.stages[] | select(.evidence_wait != null and
+    (.status != "in_progress" or .started_at != .evidence_wait.worker_started_at)) | .evidence_wait.escalation')" || return 1
+  while IFS= read -r id; do
+    settle_evidence_wait "$yaml" "$id" "The worker attempt ended." || return 1
+  done <<<"$ended"
+}
+
+chat_evidence_dispatch_gate() {
+  local repo="$1" stage="$2" card="$3" row="$4" yaml="$1/state/state.yaml"
+  local lines old answer="" rc=0 tree reason request path id
+  old="$(jq -r '.evidence_wait.escalation // empty' <<<"$row")" || return 1
+  # An ordinary card must not depend on the run tree being readable.
+  if ! lines="$(python3 -I -B - "$script_dir/lib" "$card" <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from chat_evidence import field_lines
+print("\n".join(field_lines(Path(sys.argv[2]).read_text())))
+PY
+  )"; then
+    lines="Could not read the card's Chat evidence lines."
+  elif [[ -z "$lines" ]]; then
+    settle_evidence_wait "$yaml" "$old" "The card no longer declares Chat evidence."
+    return $?
+  fi
+
+  answer="$("$script_dir/chat-evidence.sh" check "$repo" "$stage" 2>/dev/null)" || rc=$?
+  if ! jq -se 'length == 1 and (.[0] | type == "object" and (.status | type == "string"))' \
+      <<<"$answer" >/dev/null 2>&1; then
+    answer='{}'
+  fi
+  case "$rc:$(jq -r '.status // empty' <<<"$answer")" in
+    0:valid|3:none)
+      settle_evidence_wait "$yaml" "$old" "$(jq -r '.receipt // .reason' <<<"$answer")"
+      return $? ;;
+  esac
+
+  tree="$(jq -r '.candidate_tree // ""' <<<"$answer")"
+  reason="$(jq -r '.reason // "No readable answer from chat-evidence check"' <<<"$answer")"
+  log "stage $stage waiting for chat evidence: ${reason%%$'\n'*}"
+  charge_held_start "$repo"
+  if [[ -n "$old" ]] && jq -e --arg tree "$tree" '
+      .started_at == .evidence_wait.worker_started_at and .evidence_wait.candidate_tree == $tree' \
+      <<<"$row" >/dev/null; then
+    return 1
+  fi
+
+  printf -v request '%s\n\nautometta chat-evidence run %q %q\n\n%s' "$reason" "$repo" "$stage" "$lines"
+  if ! path="$(escalation_write "$repo" "$stage" evidence-wanted "Stage $stage needs chat evidence" "" "$request")"; then
+    log "stage $stage could not write evidence-wanted escalation, will retry"
+    return 1
+  fi
+  id="${path##*/}"
+  id="${id%.md}"
+  if { [[ -n "$old" ]] && ! ack_evidence_wait "$old" "The candidate changed."; } ||
+     ! state_apply_json "$yaml" '(.stages[] | select(.id == $stage)) |=
+       (.evidence_wait = {worker_started_at:.started_at, candidate_tree:$tree, since:$now, escalation:$id})' \
+       --arg stage "$stage" --arg tree "$tree" --arg now "$(date -u +%FT%TZ)" --arg id "$id"; then
+    ack_evidence_wait "$id" "Could not record the wait, the tick will retry." || true
+    return 1
+  fi
+  python3 -B "$script_dir/lib/lifecycle_events.py" evidence-wanted "$repo" "$stage" "$path" || true
+  return 1
 }
 
 spawn_worker_for_stage() {
@@ -2913,6 +3036,10 @@ rebase_disjoint_run_branch() {
   if [[ -n "${6:-}" ]]; then
     printf '%s\n' "$base_tip" > "$6.onto.tmp" && mv "$6.onto.tmp" "$6.onto" || return 1
   fi
+  if [[ -n "${7:-}" ]]; then
+    landing_step "$work_dir" "$7" onto "$run_tip" "$base_tip" || return 1
+    local -x GIT_REFLOG_ACTION="${7##*/}"
+  fi
   git -c maintenance.auto=false -C "$work_dir" rebase "$base_tip" >/dev/null 2>&1 || rebase_rc=$?
   if (( rebase_rc != 0 )); then
     git -c maintenance.auto=false -C "$work_dir" rebase --abort >/dev/null 2>&1 || true
@@ -3019,6 +3146,184 @@ verifier_tree_listing() (
     awk -F '\t' '$2 !~ /^"?state(\/|$)/'
 )
 
+# The verifier record describes the input. This private, atomic receipt names
+# the staged tree, then the original commit and each intended rebase target.
+# The receipt name also marks Git's ref updates, including the interval before
+# the tick can read back a newly created commit id.
+landing_step() {
+  python3 -I - "$@" <<'PYLAND'
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+work, receipt, step, *args = sys.argv[1:]
+os.chdir(work)
+receipt = Path(receipt)
+ledger = Path("memory/facts.jsonl")
+
+
+def require(condition):
+    if not condition:
+        sys.exit(1)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args]).rstrip(b"\n")
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def contents(path):
+    require(not path.is_symlink())
+    return path.read_bytes() if path.exists() else b""
+
+
+def replace(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+    os.replace(out.name, path)
+
+
+def save(**fields):
+    record.update(fields)
+    payload = json.dumps(record, sort_keys=True).encode()
+    replace(receipt, sha(payload).encode() + b"\n" + payload)
+
+
+def prefix(data):
+    return [len(data), sha(data)]
+
+
+def before_commit(listing, verified):
+    if "ledger" not in record:
+        require(listing == verified)
+        return
+
+    def without_ledger(lines):
+        return [line for line in lines.split(b"\n") if not line.endswith(b"\tmemory/facts.jsonl")]
+
+    require(without_ledger(listing) == without_ledger(verified))
+    require(not ledger.parent.is_symlink())
+    data = contents(ledger)
+    size, digest = record["ledger"]
+    require(sha(data[:size]) == digest)
+    mode = record["mode"]
+    if mode is not None:
+        require(ledger.is_file() and ledger.stat().st_mode == mode)
+        if len(data) > size:
+            with ledger.open("r+b") as out:
+                out.truncate(size)
+    elif ledger.exists():
+        require(data and not ledger.stat().st_mode & 0o111)
+        ledger.unlink()
+
+
+def recover(branch, base, verifier):
+    saved = Path(verifier).read_bytes()
+    require(sha(saved) == record["verifier"])
+    listing = os.fdopen(3, "rb").read()
+    head = git("rev-parse", "HEAD").decode()
+    run = git("rev-parse", branch).decode()
+    original, onto = record["original"], record["onto"]
+    rebase = receipt.parent / "rebase-merge"
+    require(not (receipt.parent / "rebase-apply").exists())
+    if not rebase.exists():
+        require(git("symbolic-ref", "HEAD").decode() == branch and head == run)
+        if not original and head == record["verified"]:
+            before_commit(listing, saved.split(b"\n", 1)[1])
+            return
+
+    # Check the index as well as the files before any abort or reset.
+    require(not git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)state"))
+    entries = git("-c", "core.quotePath=true", "ls-tree", "-r", "HEAD").splitlines()
+    tree = b"\n".join(line for line in entries if line.split(b"\t", 1)[1].lstrip(b'"').split(b"/", 1)[0] != b"state")
+    require(listing.rstrip(b"\n") == (head.encode() + b"\n" + tree).rstrip(b"\n"))
+    action = receipt.name
+    if rebase.exists():
+        require(onto and run == original)
+        for name, value in (("head-name", branch), ("orig-head", original), ("onto", onto)):
+            require((rebase / name).read_text().strip() == value)
+        # Every detached commit back to the recorded target must be a pick
+        # made by this rebase. A clean checkout alone also fits a foreign commit.
+        git("merge-base", "--is-ancestor", onto, head)
+        picks = git("rev-list", "--first-parent", f"{onto}..HEAD").splitlines()
+        log = git("reflog", "show", "-n", str(len(picks) + 1), "--format=%H %gs", "HEAD").splitlines()
+        require(len(log) == len(picks) + 1 and log[-1].startswith(f"{onto} {action} (start):".encode()))
+        require(all(line.startswith(oid + f" {action} (pick):".encode()) for oid, line in zip(picks, log)))
+        git("-c", "maintenance.auto=false", "rebase", "--abort")
+    elif not original:
+        require(git("show", "-s", "--format=%P %T", head).decode() == f"{record['verified']} {record['tree']}")
+        require(git("reflog", "show", "-1", "--format=%H %gs", branch).startswith(f"{head} {action}:".encode()))
+        original = head
+    elif head != original:
+        require(onto and git("reflog", "show", "-1", "--format=%H %gs", branch)
+                == f"{head} {action} (finish): {branch} onto {onto}".encode())
+        git("merge-base", "--is-ancestor", onto, head)
+        if git("rev-parse", base).decode() != onto:
+            ancestor_rc = subprocess.run(["git", "merge-base", "--is-ancestor", head, base]).returncode
+            require(ancestor_rc in (0, 1))
+            if ancestor_rc == 1:
+                # Compare only the original work with the new base.
+                git("reset", "--keep", original)
+    print(original)
+
+
+if step == "begin":
+    verifier = Path(args[0])
+    saved = verifier.read_bytes()
+    require(not receipt.exists())
+    record = {}
+    save(episode=receipt.name, verifier=sha(saved), verified=saved.splitlines()[1].decode(),
+         tree=None, original=None, onto=None)
+    sys.exit(0)
+
+digest, _, payload = contents(receipt).partition(b"\n")
+require(sha(payload).encode() == digest)
+record = json.loads(payload)
+require(record["episode"] == receipt.name)
+if step == "resume":
+    recover(*args)
+elif step == "facts":
+    require(not ledger.parent.is_symlink())
+    mode = ledger.lstat().st_mode if ledger.exists() else None
+    require(mode is None or stat.S_ISREG(mode))
+    save(ledger=prefix(contents(ledger)), mode=mode, pending=prefix(contents(Path(args[0]))))
+elif step == "prepare":
+    save(tree=git("write-tree").decode())
+elif step == "seal":
+    if not record["original"]:
+        tip = git("rev-parse", "HEAD").decode()
+        pending = Path(args[0])
+        data = contents(pending)
+        if "pending" in record:
+            size, digest = record["pending"]
+            # A later queue entry belongs to the next landing. If the tick
+            # died after the rename, the old prefix is already gone.
+            if size and sha(data[:size]) == digest:
+                replace(pending, data[size:])
+        elif len(args) > 1:
+            # Keep the first timestamps if interrupted between the two renames.
+            measured = record["measured"].encode() if "measured" in record else Path(args[1]).read_bytes()
+            if measured and not data[record.get("offset", len(data)):].startswith(measured):
+                save(measured=measured.decode(), offset=len(data))
+                replace(pending, data + measured)
+        save(original=tip)
+    print(record["original"])
+elif step == "onto":
+    require(record["original"] == args[0])
+    save(onto=args[1])
+else:
+    sys.exit(1)
+PYLAND
+}
+
 # A matching record outlives a verifier crash, but a new worker attempt or
 # tick-owned rebase changes the key. Status 1 means the stage was stopped;
 # status 2 means the guard could not finish and no dispatch may proceed.
@@ -3027,6 +3332,7 @@ verifier_tree_listing() (
 # if a paused verdict cannot be settled yet.
 guard_verifier_tree() (
   local repo="$1" yaml="$2" stage="$3" phase="$4" work row key record saved_key="" tmp listing detail
+  local landing="" episode base resumed last_action
   work="$(worktree_path_for_stage "$repo" "$stage")" || return 2
   [[ -d "$work" ]] || return 0
   row="$(fix_loop_row "$yaml" "$stage")" || return 2
@@ -3035,6 +3341,14 @@ guard_verifier_tree() (
   if ! record="$(git -C "$work" rev-parse --path-format=absolute --git-path autometta-verifier-tree 2>/dev/null)"; then
     log "stage ${stage}: cannot locate verifier tree record"
     return 2
+  fi
+  if [[ "$phase" == consume && "${5:-}" == PASS ]]; then
+    base="$(jq -r '.base_branch // empty' <<<"$row")" || return 2
+    if [[ -n "$base" ]]; then
+      episode="$(jq -c --arg key "$key" '[$key,.id,.run_id,.repair_attempts,.limit_rewinds,.verifier_attempts,.verifier_started_at,.base_branch]' <<<"$row" |
+        git hash-object --stdin)" || return 2
+      landing="${record%/*}/autometta-landing-$episode"
+    fi
   fi
   if [[ -e "$record" ]] && ! IFS= read -r saved_key 2>/dev/null < "$record"; then
     [[ "$phase" != deferred ]] || return 3
@@ -3048,18 +3362,30 @@ guard_verifier_tree() (
     return 0
   elif [[ "$saved_key" != "$key" ]]; then
     if [[ "$phase" == consume ]]; then
-      log "stage ${stage}: no matching verifier tree record, skipping comparison"
-      return 0
-    fi
-    if tmp="$(mktemp "$record.XXXXXX" 2>/dev/null)"; then
-      trap 'rm -f "$tmp"' EXIT
-      if { printf '%s\n' "$key" && verifier_tree_listing "$work"; } >"$tmp" 2>/dev/null &&
-         mv "$tmp" "$record" 2>/dev/null; then
-        return 0
+      # A legacy verdict has no dispatch snapshot. Capture its starting
+      # point now, unless this attempt has already begun landing.
+      if [[ -n "$landing" ]]; then
+        last_action="$(git -C "$work" reflog show -1 --format=%gs HEAD)" || return 2
+        if [[ -e "$landing" || -L "$landing" || "$last_action" == "${landing##*/}"* ]]; then
+          detail="comparison unavailable"
+        fi
+      fi
+      if [[ -z "${detail:-}" ]]; then
+        log "stage ${stage}: no matching verifier tree record, skipping comparison"
+        [[ -n "$landing" ]] || return 0
       fi
     fi
-    log "dispatch deferred: cannot write verifier tree record for ${stage}"
-    return 2
+    if [[ -z "${detail:-}" ]]; then
+      tmp="$(mktemp "$record.XXXXXX" 2>/dev/null)" || return 2
+      trap 'rm -f "$tmp"' EXIT
+      if ! { printf '%s\n' "$key" && verifier_tree_listing "$work"; } >"$tmp" 2>/dev/null ||
+         ! mv "$tmp" "$record" 2>/dev/null; then
+        log "$phase deferred: cannot write verifier tree record for ${stage}"
+        return 2
+      fi
+      [[ "$phase" != dispatch ]] || return 0
+      detail=""
+    fi
   elif ! listing="$(verifier_tree_listing "$work" 2>/dev/null)" ||
        ! detail="$(awk -F '\t' '
          NR == FNR { if (FNR == 2) head = $0; if (FNR > 2) before[$2] = $1; next }
@@ -3074,8 +3400,19 @@ guard_verifier_tree() (
     if [[ -n "$recorded_head" && -n "$fresh_head" && "$recorded_head" != "$fresh_head" ]]; then
       detail=$'HEAD\ncomparison unavailable'
     fi
+  elif [[ -e "$landing" || -L "$landing" ]]; then
+    if resumed="$(landing_step "$work" "$landing" resume "refs/heads/$(run_branch_for_stage "$stage")" \
+        "refs/heads/$base" "$record" 3<<<"$listing")"; then
+      printf '%s\n%s\n' "$landing" "$resumed"
+      return 3
+    fi
+    detail="${detail:-comparison unavailable}"
   fi
   if [[ -z "$detail" ]]; then
+    if [[ -n "$landing" ]]; then
+      landing_step "$work" "$landing" begin "$record" || return 2
+      printf '%s\n' "$landing"
+    fi
     [[ "$phase" != consume ]] || return 3
     return 0
   fi
@@ -4265,7 +4602,7 @@ leak_guard_install_base_scripts() {
 }
 
 # The caller captures both streams in the stage's leak-guard log. Status 1
-# means the candidate alone was refused, 3 means both trees were refused,
+# means a candidate finding, 3 means only inherited findings,
 # and the remaining non-zero statuses identify configuration faults.
 leak_guard_scan() (
   local repo="$1" yaml="$2" stage="$3" work_dir="$4" hook="$5"
@@ -4348,9 +4685,32 @@ leak_guard_scan() (
   cd "$scratch" || return 7
   case "$rc" in
     0) return 1 ;;
-    1) return 3 ;;
+    1) ;;
     *) return 8 ;;
   esac
+
+  rc=0
+  python3 -B "$script_dir/lib/leak_guard.py" added-lines "$repo" "$base" "$tree" "$hook" || rc=$?
+  case "$rc" in
+    0) ;;
+    1) return 1 ;;
+    *) return 9 ;;
+  esac
+
+  # A chained whole-tree check can refuse independently of the patterns.
+  local dir
+  for dir in "$checkout" "$base_checkout"; do
+    rm -f -- "$dir/.publish-guard.local" "$dir/.publish-guard-strict.local" || return 7
+    rc=0
+    (cd "$dir" || exit 7; "$hook") || rc=$?
+    (( rc == 0 || rc == 1 )) || return 8
+    if (( rc == 0 )); then
+      [[ "$dir" == "$checkout" ]] || return 1
+      printf '%s\n' "$tree" >&4
+      return 3
+    fi
+  done
+  return 10
 )
 
 # Only fixed descriptions may leave the guard log. A refusal is distinct from
@@ -4370,15 +4730,22 @@ candidate_leak_guard() (
     printf '%s\n' 'leak guard: cannot initialise guard log'
     return 2
   fi
-  leak_guard_scan "$repo" "$yaml" "$stage" "$work_dir" "$hooks/pre-commit" >&3 2>&1 || rc=$?
+  local candidate
+  candidate="$(leak_guard_scan "$repo" "$yaml" "$stage" "$work_dir" "$hooks/pre-commit" 4>&1 >&3 2>&1)" || rc=$?
   case "$rc" in
     0|1) return "$rc" ;;
-    3) printf '%s\n' 'leak guard refuses the dispatch base too'; return 0 ;;
+    3)
+      printf '%s\n' 'leak guard refuses the dispatch base too'
+      fix_loop_row "$yaml" "$stage" |
+        python3 -B "$script_dir/lib/lifecycle_events.py" leak-guard-masked "$repo" "$stage" "$candidate" || true
+      return 0 ;;
     4) printf '%s\n' 'leak guard: cannot read pattern file' ;;
     5) printf '%s\n' 'leak guard: invalid pattern configuration' ;;
     6) printf '%s\n' 'leak guard: missing or unresolved dispatch base' ;;
     7) printf '%s\n' 'leak guard: cannot build or remove detached checkout' ;;
     8) printf '%s\n' 'leak guard: unexpected hook exit status' ;;
+    9) printf '%s\n' 'leak guard: cannot judge added lines' ;;
+    10) printf '%s\n' 'leak guard: cannot attribute the refusal to a pattern' ;;
     *) printf '%s\n' 'leak guard: cannot judge candidate' ;;
   esac
   return 2
@@ -4638,9 +5005,52 @@ recovery_attempt_available() {
   (( attempt < limit ))
 }
 
+keep_dead_worker_log() {
+  python3 -B - "$script_dir/lib" "$1" "$2" <<'PY'
+import filecmp
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, sys.argv[1])
+import attempt_ledger
+
+repo, stage = Path(sys.argv[2]), sys.argv[3]
+source = repo / "state" / "logs" / f"{stage}-worker.log"
+try:
+    stream = source.open("rb")
+except FileNotFoundError:
+    sys.exit(0)
+
+with stream:
+    try:
+        starts = sum(row.get("event") == "worker_started" for row in attempt_ledger.read(repo, stage))
+    except OSError:
+        starts = 0
+    directory = attempt_ledger.ledger_path(repo, stage).parent / f"attempt-{starts or 1}"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / "worker.log"
+    number = 1
+    while target.exists() or target.is_symlink():
+        if not target.is_symlink() and target.is_file() and filecmp.cmp(source, target, shallow=False):
+            break
+        number += 1
+        target = directory / f"worker-{number}.log"
+    else:
+        # Publish only a complete, independent copy without replacing a racing writer.
+        with tempfile.NamedTemporaryFile(dir=directory) as copy:
+            shutil.copyfileobj(stream, copy)
+            copy.flush()
+            os.link(copy.name, target)
+    print(target.relative_to(repo))
+PY
+}
+
 auto_retry_dead_workers() {
   local repo_root="$1" state_yaml="$2"
-  local stage stage_id worker_pid marker reason wip_commit recovery_card
+  local stage stage_id worker_pid marker reason wip_commit recovery_card kept_log
   if [[ -f "$repo_root/state/budget.json" ]] \
       && ! jq -e '.halted != true' "$repo_root/state/budget.json" >/dev/null 2>&1; then
     return 0
@@ -4670,14 +5080,21 @@ auto_retry_dead_workers() {
       continue
     fi
     wip_commit="$(state_json "$state_yaml" | jq -r --arg id "$stage_id" \
-      '.stages[] | select(.id == $id) | .wip_commit // empty')"
+      '.stages[] | select(.id == $id and .started_at != null and .wip_worker_started_at == .started_at)
+       | .wip_commit // empty')"
+    if ! kept_log="$(keep_dead_worker_log "$repo_root" "$stage_id")"; then
+      log "stage ${stage_id} automatic retry held: could not keep state/logs/${stage_id}-worker.log"
+      continue
+    fi
     if ! "$script_dir/requeue-stage.sh" --keep-budget "$repo_root" "$stage_id"; then
       log "stage ${stage_id} automatic retry failed: requeue refused (${reason}); preserved commit ${wip_commit:-none}"
       continue
     fi
     state_apply_json "$state_yaml" \
-      '(.stages[] | select(.id == $id)).auto_retries = 1' --arg id "$stage_id" || return 1
-    log "stage ${stage_id} automatic retry 1: ${reason}; preserved commit ${wip_commit:-none (clean worktree)}"
+      '(.stages[] | select(.id == $id)) |=
+        (.auto_retries = 1 | if $sha != "" then .retry_commit = $sha else . end)' \
+      --arg id "$stage_id" --arg sha "$wip_commit" || return 1
+    log "stage ${stage_id} automatic retry 1: ${reason}; preserved commit ${wip_commit:-none (clean worktree)}${kept_log:+; kept $kept_log}"
   done < <(state_json "$state_yaml" | jq -c \
     '.stages[] | select(.status == "stalled" and (.auto_retries // 0) == 0)')
   return 0
@@ -5323,6 +5740,12 @@ fix_loop_referee_handoff() {
         echo open; return ;;
       running) echo open; return ;;
       ruled) next="$(jq -r .next <<<"$result")" ;;
+      refused)
+        if jq -e '.referee_pid != null and .fix_loop.state == "open"' <<<"$row" >/dev/null; then
+          reason="$(jq -r '.reason // empty' <<<"$result")"
+          fix_loop_record_refusal "$repo" "$stage" "$reason" "referee exited $rc" || return 1
+        fi
+        echo park; return ;;
       *) echo park; return ;;
     esac
     [[ "$next" == reassess || "$next" == fix ]] || { echo park; return; }
@@ -5390,24 +5813,28 @@ fix_loop_close() {
   opened="$(jq -r '.fix_loop | select(.state == "open") | .opened_at' <<<"$row")" || return 1
   [[ -n "$opened" ]] || return 0
   rounds="$(jq -r '.fixer_round // 0' <<<"$row")" || return 1
-  refusal="$(jq -r '.fix_loop.refusal // empty' <<<"$row")" || return 1
+  # Only a terminal collection counts. A later ruling or repair refusal takes precedence.
+  refusal="$(jq -r --arg reason "$reason" '.fix_loop |
+    if $reason == "passed" then empty
+    else .refusal // (.collection | select(.outcome == "refused") | .reason // empty) end' <<<"$row")" || return 1
   state_apply_json "$yaml" '
     (.stages[] | select(.id == $id)) |= (
       .fix_loop |= (.state = "closed" | .reason = $reason | .spend_tokens = $spent
+        | if $refusal == "" then del(.refusal) else .refusal = $refusal end
         | del(.collection, .refused_round, .fixer_timed_out, .failure_streaks, .referee_next, .reassessment_refused)
         | if $reason == "forecast" then . else del(.forecast) end)
       | if $reason == "passed" then . else .status = "verifier_failed" end)
     | if .current_stage == $id and $reason != "passed" then .current_stage = null else . end' \
-    --arg id "$stage" --arg reason "$reason" --argjson spent "$spent" || return 1
+    --arg id "$stage" --arg reason "$reason" --argjson spent "$spent" --arg refusal "$refusal" || return 1
   python3 -B "$script_dir/lib/repair_activity.py" tick-release "$repo" "$stage" ||
     log "fix loop: could not release the tick's claim on $stage" || true
   if [[ "$reason" != passed ]]; then
     stage_record_failure "$repo" "$yaml" "$stage" || return 1
   fi
   fix_loop_event "$repo" "$stage" "$opened" fix_loop_closed \
-    "$(jq -c --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" \
+    "$(jq -c --arg reason "$reason" --argjson rounds "$rounds" --argjson spend "$spent" --arg refusal "$refusal" \
       '{reason:$reason, rounds:$rounds, spend_tokens:$spend}
-        + (.fix_loop | {reassessment_refused, refusal} | map_values(values))
+        + (.fix_loop | {reassessment_refused, refusal:($refusal | select(length > 0) // null)} | map_values(values))
         + (if $reason == "forecast" then {forecast:.fix_loop.forecast} else {} end)' <<<"$row")"
   log "stage $stage closed its fix loop: $reason ($rounds rounds, $spent tokens)${refusal:+: $refusal}"
 }
@@ -5768,16 +6195,19 @@ _process_verifier_artefact() {
   local artefact_abs="$repo_root/$artefact_rel"
   stacked_refuse_snapshot "$state_yaml" "$stage_id" "verifier landing" || return 1
 
-  local tree_guard_rc=0
-  guard_verifier_tree "$repo_root" "$state_yaml" "$stage_id" consume || tree_guard_rc=$?
+  local tree_guard_rc=0 overall landing="" resumed_tip="" guard_result
+  overall="$(jq -r '.overall // empty' "$artefact_abs" 2>/dev/null || true)"
+  guard_result="$(guard_verifier_tree "$repo_root" "$state_yaml" "$stage_id" consume "$overall")" || tree_guard_rc=$?
   case "$tree_guard_rc" in
-    0|3) ;;
+    0) ;;
+    3)
+      landing="${guard_result%%$'\n'*}"
+      if [[ "$guard_result" != "$landing" ]]; then resumed_tip="${guard_result#*$'\n'}"; fi
+      ;;
     1) return 0 ;;
     *) return 1 ;;
   esac
 
-  local overall
-  overall="$(jq -r '.overall // empty' "$artefact_abs" 2>/dev/null || true)"
   if [[ "$overall" != "PASS" && "$overall" != "FAIL" ]]; then
     log "verifier artefact for ${stage_id} has missing or malformed 'overall' field (got '${overall}'); treating as FAIL"
     overall="FAIL"
@@ -5891,6 +6321,10 @@ _process_verifier_artefact() {
   local commit_rc=0 made_commit
   made_commit="$(
     cd "$commit_dir" || exit 2
+    if [[ -n "$resumed_tip" ]]; then
+      printf '%s\n' committed
+      exit 0
+    fi
     local candidate dispatch_base non_state_changes scratch receipt prepared expected_tree carried_card=""
     candidate="$(jq -r '.reassessment.candidate // empty' <<<"$loop_row")" || exit 2
     non_state_changes="$(git status --porcelain -- . ':(exclude)state' || true)"
@@ -5964,7 +6398,14 @@ _process_verifier_artefact() {
     # commit, so the facts about this landing are part of it. It runs after
     # the two guards above rather than before them, so a stage with nothing
     # to commit still takes the path it always took.
-    if facts_ledger_enabled "$commit_dir"; then
+    if [[ -n "$landing" && ( -L memory || -L memory/facts.jsonl ) ]]; then
+      # Leave the link in the staged diff for the overlap check. Its target
+      # is outside the ledger bytes that recovery can safely restore.
+      log "stage ${stage_id} PASS: leaving linked fact ledger untouched"
+    elif facts_ledger_enabled "$commit_dir"; then
+      if [[ -n "$landing" ]]; then
+        landing_step "$work_dir" "$landing" facts "$(facts_pending_path "$repo_root")" || exit 2
+      fi
       facts_record_landing "$commit_dir" "$repo_root" "$state_yaml" "$stage_id" \
         "$verifier_identity" "$artefact_rel" "$card_path" "$commit_subject" "$measurements" || true
       if ! git add -- memory/facts.jsonl; then
@@ -5998,6 +6439,9 @@ _process_verifier_artefact() {
     if [[ -n "$candidate" ]]; then
       expected_tree="$(git write-tree)" || exit 2
       commit_args+=( --allow-empty )
+    elif [[ -n "$landing" ]]; then
+      landing_step "$work_dir" "$landing" prepare || exit 2
+      export GIT_REFLOG_ACTION="${landing##*/}"
     fi
     local operator_hooks hook_log="$repo_root/state/logs/${stage_id}-leak-guard.log"
     operator_hooks="$(operator_hooks_path "$repo_root")" || exit 2
@@ -6032,7 +6476,9 @@ _process_verifier_artefact() {
         printf '%s\n' "$prepared" "$carried_card" > "$receipt.tmp" && mv "$receipt.tmp" "$receipt" || exit 2
       publish_reassessment_checkout "$work_dir" "$candidate" "$prepared" "$mode" "$carried_card" || exit 2
     fi
-    facts_clear_pending "$repo_root" "${receipt:-}" || true
+    if [[ -z "$landing" ]]; then
+      facts_clear_pending "$repo_root" "${receipt:-}" || true
+    fi
     printf '%s\n' committed
   )" || commit_rc=$?
   if (( commit_rc != 0 )); then
@@ -6059,9 +6505,23 @@ _process_verifier_artefact() {
     publication="$(reassessment_episode_receipt "$repo_root" "$state_yaml" "$stage_id")" || return 1
     read -r original_tip < "$publication" || return 1
     commit_sha="$original_tip"
+  elif [[ -n "$landing" ]]; then
+    original_tip="$(
+      pending="$(facts_pending_path "$repo_root")"
+      if [[ "$made_commit" != committed && -n "$measurements" ]] && facts_ledger_enabled "$commit_dir"; then
+        measured="$(mktemp)" || exit 1
+        trap 'rm -f "$measured"' EXIT
+        facts_record_measurements "$measured" "$stage_id" \
+          "$(facts_stage_field "$state_yaml" "$stage_id" run_id)" "$measurements" "$repo_root" || true
+        landing_step "$work_dir" "$landing" seal "$pending" "$measured"
+      else
+        landing_step "$work_dir" "$landing" seal "$pending"
+      fi
+    )" || return 1
+    commit_sha="$original_tip"
   fi
   if [[ -n "$commit_sha" ]]; then
-    if [[ "$made_commit" != committed && -n "$measurements" ]] && facts_ledger_enabled "$commit_dir"; then
+    if [[ -z "$landing" && "$made_commit" != committed && -n "$measurements" ]] && facts_ledger_enabled "$commit_dir"; then
       facts_record_measurements "$(facts_pending_path "$repo_root")" "$stage_id" \
         "$(facts_stage_field "$state_yaml" "$stage_id" run_id)" "$measurements" "$repo_root" || true
     fi
@@ -6093,12 +6553,17 @@ _process_verifier_artefact() {
     local merge_result run_branch run_tip dispatch_base_tip rebase_result rebased_tip="" current_base_tip
     run_branch="$(run_branch_for_stage "$stage_id")"
     run_tip="$(cd "$repo_root" && git rev-parse -q --verify "refs/heads/${run_branch}" 2>/dev/null || true)"
-    # A reassessment can resume after the rebase but before the integration record.
+    # A landing can resume after the rebase but before the integration record.
     if [[ -n "$original_tip" && "$run_tip" != "$original_tip" ]]; then
       rebased_tip="$run_tip"
       run_tip="$original_tip"
     fi
-    merge_result="$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")"
+    if [[ -n "$resumed_tip" ]] &&
+       git -C "$repo_root" merge-base --is-ancestor "${rebased_tip:-$run_tip}" "refs/heads/$base_branch"; then
+      merge_result=merged
+    else
+      merge_result="$(finalize_run_worktree "$repo_root" "$stage_id" "$base_branch")"
+    fi
     if [[ "$merge_result" == "merged" ]]; then
       defer_teardown=true
       record_stage_integration "$state_yaml" "$stage_id" \
@@ -6110,7 +6575,7 @@ _process_verifier_artefact() {
       current_base_tip="$(git -C "$repo_root" rev-parse -q --verify "refs/heads/${base_branch}" 2>/dev/null || true)"
       rebase_result="unavailable"
       if [[ -n "$dispatch_base_tip" && -n "$current_base_tip" && "$dispatch_base_tip" != "$current_base_tip" ]]; then
-        rebase_result="$(rebase_disjoint_run_branch "$repo_root" "$work_dir" "$dispatch_base_tip" "$base_branch" "$run_branch" "$publication")" || return 1
+        rebase_result="$(rebase_disjoint_run_branch "$repo_root" "$work_dir" "$dispatch_base_tip" "$base_branch" "$run_branch" "$publication" "$landing")" || return 1
       fi
       if [[ "$rebase_result" == rebased:* ]]; then
         rebased_tip="${rebase_result#rebased:}"
@@ -6695,7 +7160,7 @@ write_leak_guard_verdict() {
   if ! jq -n \
       --arg stage "$stage" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --argjson id "$((last_criterion + 1))" \
-      --arg evidence "The subscriber's leak guard refused the candidate and passed the dispatch base. See state/logs/${stage}-leak-guard.log." \
+      --arg evidence "The subscriber's leak guard refused a change in the candidate. See state/logs/${stage}-leak-guard.log." \
       '{stage_id: $stage,
         verifier_identity: "Autometta tick leak guard",
         verifier_invocation: "scripts/tick.sh leak guard before verifier dispatch",
@@ -7574,6 +8039,7 @@ _process_repo_locked() {
       ;;
   esac
 
+  settle_ended_evidence_waits "$state_yaml" || return 1
   local loop_stage loop_row start_tick_kind=work state_before_dispatch
   local collecting_reassessment=false current_stage
   state_before_dispatch="$(cksum < "$state_yaml")"
@@ -7933,8 +8399,9 @@ _process_repo_locked() {
         # its stage has written one, and a stage whose subject matter is rate
         # limiting would otherwise match the refusal pattern from its own
         # output, get rewound, and loop forever losing completed work.
-        if [[ ! -f "$expected_worker_envelope" ]] \
-           && usage_limit_hit "$worker_log_path" >/dev/null; then
+        local worker_error
+        worker_error="$(provider_closing_error "$worker_log_path" "$expected_worker_envelope")" || worker_error=""
+        if provider_limit_error "$worker_error"; then
           local limit_elapsed limit_when limit_rewinds=0 limit_rewind=false limit_preserved=false
           limit_elapsed="$(log_written_seconds_after_start "$worker_log_path" "$started_at")" \
             || limit_elapsed=""
@@ -7960,7 +8427,7 @@ _process_repo_locked() {
           fi
           if [[ "$limit_rewind" == true ]]; then
             account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" worker refused || return 1
-            handle_limit_refusal "$repo_root" "$current_stage" worker "$worker_log_path" || return 1
+            handle_limit_refusal "$repo_root" "$current_stage" worker "$worker_log_path" "$worker_error" || return 1
             if [[ "$limit_preserved" == true ]] &&
                ! record_limit_resume "$repo_root" "$state_yaml" "$current_stage"; then
               rm -f "$repo_root/state/worker-sessions/$current_stage.json"
@@ -7977,6 +8444,11 @@ _process_repo_locked() {
             commit_state_branch "$repo_root"
             return 0
           fi
+        elif retry_lost_connection "$repo_root" "$state_yaml" "$current_stage" worker "$current_row" "$worker_error"; then
+          commit_state_branch "$repo_root"
+          return 0
+        elif [[ $? != 1 ]]; then
+          return 1
         fi
 
         if [[ ! -f "$expected_worker_envelope" ]] &&
@@ -8114,7 +8586,9 @@ _process_repo_locked() {
         stale_verifier_started_at="$(jq -r '.verifier_started_at // empty' <<<"$current_row")"
         # A later match may be the verifier's own output. Only an instant
         # refusal returns the attempt reserved at spawn.
-        if usage_limit_hit "$stale_verifier_log_path" >/dev/null; then
+        local verifier_error
+        verifier_error="$(provider_closing_error "$stale_verifier_log_path" "$expected_verifier_artefact")" || verifier_error=""
+        if provider_limit_error "$verifier_error"; then
           local refusal_elapsed refund_attempt=false
           if [[ "$current_stage" != "$loop_stage" ]] &&
              refusal_elapsed="$(log_written_seconds_after_start "$stale_verifier_log_path" "$stale_verifier_started_at")" &&
@@ -8122,7 +8596,7 @@ _process_repo_locked() {
             refund_attempt=true
           fi
           account_interrupted_role "$repo_root" "$state_yaml" "$current_stage" verifier refused || return 1
-          handle_limit_refusal "$repo_root" "$current_stage" verifier "$stale_verifier_log_path" || return 1
+          handle_limit_refusal "$repo_root" "$current_stage" verifier "$stale_verifier_log_path" "$verifier_error" || return 1
           state_apply_json "$state_yaml" \
             '(.stages[] | select(.id == $id)) |=
               (.verifier_pid = null | if $refund then
@@ -8131,6 +8605,12 @@ _process_repo_locked() {
             --arg id "$current_stage" --argjson refund "$refund_attempt"
           commit_state_branch "$repo_root"
           return 0
+        elif [[ "$current_stage" != "$loop_stage" ]] &&
+             retry_lost_connection "$repo_root" "$state_yaml" "$current_stage" verifier "$current_row" "$verifier_error"; then
+          commit_state_branch "$repo_root"
+          return 0
+        elif [[ $? != 1 ]]; then
+          return 1
         fi
 
         if is_instant_dispatch_configuration_fault \
@@ -8185,6 +8665,9 @@ _process_repo_locked() {
             --arg id "$current_stage"
           verifier_pid=""
         fi
+      fi
+      if jq -e --argjson now "$(date -u +%s)" "$connection_wait_filter waiting_for_connection" <<<"$current_row" >/dev/null; then
+        return 0
       fi
       # Bound verifier re-dispatch. A verifier that crashes without writing
       # its artefact would otherwise be re-spawned every tick until the
@@ -8250,7 +8733,8 @@ _process_repo_locked() {
         commit_state_branch "$repo_root"
         return 0
       fi
-      if ! gui_battery_dispatch_gate "$repo_root" "$current_stage" "$card_path"; then
+      if ! gui_battery_dispatch_gate "$repo_root" "$current_stage" "$card_path" ||
+         ! chat_evidence_dispatch_gate "$repo_root" "$current_stage" "$card_path" "$current_row"; then
         budget_increment_tick "$repo_root" "$start_tick_kind"
         commit_state_branch "$repo_root"
         return 0

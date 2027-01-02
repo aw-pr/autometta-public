@@ -126,12 +126,13 @@ def case_phases(s):
         phase_row(rows, prefix + "2", "wait", executable, "timed out after 8 seconds")
         phase_row(rows, prefix + "3", "wait", executable, "could not complete command (exit 126)")
         phase_row(rows, prefix + "4", "teardown", "card-test", "Permission denied")
-        require(rows[prefix + "5"] == dict(check=prefix + "5", status="PASS", reason="expected green, exit 0"),
-                f"a passing Check changed: {rows.get(prefix + '5')}")
         mismatch = rows[prefix + "6"]
         require(mismatch["status"] == "FAIL" and mismatch["reason"].startswith("expected green, exit 1")
                 and " phase, executable " not in mismatch["reason"],
                 f"an ordinary colour mismatch changed: {mismatch}")
+    require(rows["sandbox-check-5"] == dict(check="sandbox-check-5", status="PASS", reason="expected green, exit 0"),
+            f"a passing Check changed: {rows.get('sandbox-check-5')}")
+    require("check-5" not in rows, f"a green that passed in the seat ran again on the host: {rows.get('check-5')}")
     require(rc != 0, f"receipt exit {rc} with FAIL rows")
 
 

@@ -534,7 +534,7 @@ def validate_decision(repo, stage, card, state, row, decision, binding, archive)
 
 def evidence_files(repo, stage):
     root = repo / "state/uat" / stage
-    records = {"attempts.jsonl", "fix", "reassessments", "referee", "verification-history", "verifier"}
+    records = {"attempts.jsonl", "chat-evidence", "fix", "reassessments", "referee", "verification-history", "verifier"}
     pending = [root]
     files = {}
     while pending:
@@ -581,6 +581,12 @@ def checked_evidence(repo, stage, decision):
     root = repo / "state/uat" / stage
     source = (repo / decision["evidence"]).resolve(strict=True)
     require(source.is_relative_to(root.resolve()) and source.is_file(), "evidence must name a stage UAT file")
+    if source.is_relative_to(root.resolve() / "chat-evidence"):
+        if __package__:
+            from .chat_evidence import validate_evidence
+        else:
+            from chat_evidence import validate_evidence
+        validate_evidence(repo, stage, source, decision)
     require(source.stat().st_size <= 128 * 1024, "supply a short evidence index with references to larger artefacts")
     evidence = source.read_bytes()
     require(evidence.decode().strip(), "empty evidence index")

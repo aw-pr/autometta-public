@@ -329,7 +329,7 @@ plain_capture="$(LC_ALL=C NO_COLOR=1 AUTOMETTA_TICKER_COLUMNS=119 AUTOMETTA_TICK
 check "colour-locale capture still carries the live stage id" \
   "$([[ "$colour_capture" == *"$live_id"* ]] && printf ok || printf missing)"
 check "NO_COLOR capture carries no ANSI escape codes" \
-  "$(printf '%s' "$plain_capture" | LC_ALL=C grep -q $'\x1b\[' && printf 'escapes present' || printf ok)"
+  "$(LC_ALL=C grep -q $'\x1b\[' <<<"$plain_capture" && printf 'escapes present' || printf ok)"
 
 if (( fail_count > 0 )); then
   printf '\nFAIL repo-ticker smoke: %d assertion(s) failed\n' "$fail_count"

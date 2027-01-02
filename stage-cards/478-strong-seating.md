@@ -118,7 +118,7 @@ The worker and the verifier each run every Check from the checkout root. Each ex
 ## Contract test
 
 - **Test file:** `scripts/strong-seating-contract-smoke.sh`
-- **Assertions digest:** `sha256:e6450bb6595f1a2ccbdb60a175368431fb2a4714c5052cf70ec01dfdb5c9646e`
+- **Assertions digest:** `sha256:7a001fc65c13880a6d3d9980e27fdfffec2e0b2dceeab7c8c4c02599b700537e`
 - **Oracle proof:** Red was proved at `8aa16f45`, without the prerequisite cards 470 and 471: Check 1 exits 1. First failure, `strong: Worker effort: expected a silent pass, got ['effort'] and []`. `values`, `wrong_value`, `homes`, `kept`, `card_test` and `guidance` are red too, `kept` because the base prints the note beside the findings that must stay. `off` and `isolated` are controls and pass (Check 2). All nine pass on a disposable stand-in that also has the changes of 470 and 471. Thirty altered stand-ins, each breaking one rule, each turned the case that covers the rule red (`mut478.log`). The logs and the stand-in are author scratch, not committed.
 - **Regression list:** Every other Check exits 0 on the stand-in, and so do 26 more smokes that read the changed files (`reg478.tsv`, author scratch). Card-test skips Checks 3 and 4 with a WARN until both prerequisites have a queue state.
 - **Residual risk:** A card written under strong seating fails strict lint on a host without it, and after the operator turns it off. The tick does not lint, so a queued card still runs. An `xhigh` run costs more tokens per turn. The caps, the reserve and the weekly pace still bind.
@@ -145,3 +145,11 @@ The worker and the verifier each run the Checks with `scripts/run-checks.sh --ou
 ## Family-specific notes
 
 Use Bash, Git and Python 3. Everything runs offline in temporary repositories and controller homes. Do not write to the operator's own controller home.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/strong-seating-contract-smoke.sh` these expectations move:
+
+- `card_test`: `check-1`, `sandbox-check-1` and `frozen-test` PASS; now `sandbox-check-1` and `frozen-test` PASS and no `check-1` row.
+
+The assertions digest moves from `sha256:e6450bb6595f1a2ccbdb60a175368431fb2a4714c5052cf70ec01dfdb5c9646e` to `sha256:7a001fc65c13880a6d3d9980e27fdfffec2e0b2dceeab7c8c4c02599b700537e`.

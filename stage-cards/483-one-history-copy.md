@@ -101,7 +101,7 @@ The named cases and Checks settle criteria 1 to 5. Put anything further in `addi
 ## Contract test
 
 - **Test file:** `scripts/one-history-copy-contract-smoke.sh`
-- **Assertions digest:** `sha256:838438d62040e75145424f3f5df965832901b303d7cd756369b9d6b72b7dd7b7`
+- **Assertions digest:** `sha256:9bf32b4872c883724c6ee0ddf404caff449da550afd41a7d90174496d19fad16`
 - **Oracle proof:** At `c9a50f9c` Check 1 exits 1. First failure, `once: Git read the subscriber's history 8 times`; `docs` fails too. The other five cases hold today's behaviour and pass on the base. All seven pass on a disposable stand-in. Fourteen single changes to it each turned at least one case red: `once` for a copy per replay and for a second read, `history` for a shallow copy, lost tags, lost side branches and a changed `FETCH_HEAD`, `separate` for hard links and shared objects, `sources` for a refused shallow source and a lost detached `HEAD`, `receipt` for a wrong base commit, `docs` for the missing sentence, and the check of the temporary directory for a copy left behind. `unreadable` goes red when a failed copy is replaced by a shallow one. Author scratch, not committed: `run2-483.log`.
 - **Residual risk:** A run on a very large repository still pays for one full copy. The time saved is measured by hand, not frozen, because a time limit would fail on a busy host.
 - **Preparation receipt:** Harness card. The twelve existing smokes in Checks 3 to 14 exit 0 on the stand-in. Every other smoke that runs card-test or reads `docs/dispatch-contract.md` was run on the stand-in for this card and 484 together, and exits 0. `scripts/superseded-status-smoke.sh` is red on the base and was not run. The other neighbours that lint lists do not run or read what this card changes, so they were neither rehearsed nor added. Usage recorded by the parent.
@@ -126,3 +126,12 @@ Run the Checks with `scripts/run-checks.sh --out FILE CARD`, where CARD is this 
 ## Family-specific notes
 
 Bash, Git, jq, yq and Python 3. Repositories and the Codex sandbox launcher are fixtures. No network or live credentials.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/one-history-copy-contract-smoke.sh` these expectations move:
+
+- The `passes` helper: both rows PASS for every Check; now, for a green, `sandbox-check-N` PASS and no `check-N` row. The red in `history` still needs both.
+- `once`: the fixture's `take.sh` took the subscriber's objects away only on the host and did nothing in the seat; it now does so wherever it runs, which is once, in the seat. The control, the single transport and the later replay are asserted as before.
+
+The assertions digest moves from `sha256:838438d62040e75145424f3f5df965832901b303d7cd756369b9d6b72b7dd7b7` to `sha256:9bf32b4872c883724c6ee0ddf404caff449da550afd41a7d90174496d19fad16`.

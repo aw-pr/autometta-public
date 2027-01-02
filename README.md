@@ -140,10 +140,6 @@ brew install aw-pr/cat-herdr/cat-herdr
 cat-herdr
 ```
 
-![Cat Herdr listing two chats above an Autometta run unfolded into its stage cards](docs/images/cat-herdr-runs.png)
-
-*Cat Herdr with demo sessions and a demo run, December 2026.*
-
 The built-in views work without Cat Herdr. Use them for heartbeat flags, holds, pauses, drains, spend, fix-loop counters, tokens per dispatch, the fleet-watch digest and the tick log. [Observability](docs/observability.md#what-an-operator-now-has) says which view answers which question.
 
 ```sh
@@ -151,8 +147,12 @@ autometta status
 autometta graph --repo /path/to/target-repo
 autometta tui /path/to/target-repo
 autometta attach /path/to/target-repo
-autometta dashboard --open
+autometta dashboard --open      # Flow, Now, Cards and Spend on one page
 ```
+
+![The Flow page of Autometta's built-in dashboard over 30 days and 565 cards: cards dispatched, first verdict PASS rate, fix-loop rate, median run and preparation time, cost per card for carding, worker, verifier, fixer, referee and attending, the time each card spent in each phase day by day, a table of each phase, outcomes by day, cards per week over fourteen weeks, first verdicts by verifier model and results by preparation route.](docs/images/flow.png)
+
+*The built-in dashboard's Flow page, from `autometta dashboard --open`, on one machine on 2 January 2027: where each card's time and money went over 30 days, at list rates.*
 
 After updating this checkout, rerun `scripts/install-homebrew-local.sh`, then `autometta --version` and `autometta check-build`. Pulling source or `brew update` alone does not refresh the installed toolchain. See [deployment](docs/deployment.md) for subscriber refresh and build provenance.
 

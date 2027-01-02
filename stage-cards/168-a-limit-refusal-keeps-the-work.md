@@ -120,7 +120,7 @@ Baseline note, unchanged from base and not a criterion: `scripts/retry-after-rea
 ## Contract test
 
 - **Test file:** scripts/limit-refusal-keeps-work-smoke.sh
-- **Assertions digest:** sha256:3e6b5ed16b2490878313f7d91cdcaa45c16be706b3e7038eb042d8483a783dda
+- **Assertions digest:** sha256:4728d180e9139a91f69539de76419adfec861383129fe55c44b345b0552b5115
 - **Oracle proof:** red on `dev` at `8c2675d`. Status `pending`, no failure and the pause all hold today, so the first failure is `(1) the rewind did not pin the attempt's tracked deliverable on a wip/07-limited-attempt-N ref`. A non-fatal diagnostic run showed 25 red assertions across (1), (2), (3), (5), (6), (7), (8), (10) and (11). (4), (9) and the 60-second cases of (5) are regression checks and are green on the base. A throwaway reference in a scratch worktree passed every assertion, three runs in a row. It added the two constants, an elapsed-only instant check, preserve-then-rewind with a `limit_rewinds` counter, the ordered refusal checks in `ensure_run_worktree`, and a stub gotcha. With it, the eight smokes of criterion 2 stayed green. Two mutants of that reference were each caught. One also required a log of at most 512 bytes and failed at `(4) an instant codex refusal was not rewound to pending (status stalled)`. The other used `<` for the bound and failed at `(5) a codex refusal 60s after dispatch was not rewound to pending`. The reference worktree was then removed. Refusal lines carry no reset clock, so every pause is the one-hour fallback and no assertion depends on the time of day.
 
 Resume check (2026-11-15, dispatch baseline `3052ba3`): the unchanged oracle was rerun and is red at `(1) the rewind did not pin the attempt's tracked deliverable on a wip/07-limited-attempt-N ref`. Its digest still matches. The earlier reference proof and cross-family cold read above are retained; no scope or assertion changed. Cards 169 and 172 are now completed and merged. Serial dispatch keeps this card behind the already queued 173, 174 and 170; the worker and verifier must run the acceptance regressions on their actual dispatch base.
@@ -178,3 +178,9 @@ Codex verifier: every smoke in criteria 1 and 2 builds its fixtures under `mktem
 Card 438 (P-20261223-5577, approved by the operator on 23 December 2026 under the words "approced all you list") amends the Codex refusal fixture in `scripts/limit-refusal-keeps-work-smoke.sh`. The fixed 3:49 PM reset failed daily from 15:49 to 16:04 because the tick treats a reset up to 15 minutes old as already open. The fixture now names a reset three hours after its own clock. No assertion changes. This supersedes the statement in the Oracle proof above that the refusal lines carry no reset clock.
 
 Digest before `sha256:cc319b2d9266f7ee641145c543fb126b33b8e1d1eab178ae729899af5d5e66eb`. Digest after `sha256:3e6b5ed16b2490878313f7d91cdcaa45c16be706b3e7038eb042d8483a783dda`.
+
+## Amendment, 1 January 2027
+
+Card 500 amends `scripts/limit-refusal-keeps-work-smoke.sh`. On 31 December 2026 the operator approved the recommendations with "yes lets do all those" and the frozen test changes with "okay take you recoendation and run yolo".
+The mid-run fixture now ends with the session refusal. The earlier note alone no longer identifies the closing error. No assertion changes.
+Digest before `sha256:3e6b5ed16b2490878313f7d91cdcaa45c16be706b3e7038eb042d8483a783dda`. Digest after `sha256:4728d180e9139a91f69539de76419adfec861383129fe55c44b345b0552b5115`.

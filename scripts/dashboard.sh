@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dashboard.sh — regenerate ~/.autometta/dashboard/{data.json,
-# index.html, dashboard.js, dashboard.css, icons, vendor/chart.min.js} and
+# index.html, dashboard.js, dashboard.css, throughput.*, app.*, icons, vendor/chart.min.js} and
 # optionally open the page in the default browser.
 #
 # --watch keeps regenerating on an interval instead of once. The page polls
@@ -18,6 +18,9 @@
 # data.json the aggregator narrowed for it, written to a per-repo directory
 # under the controller home, so a repo view never needs its own renderer and
 # never writes inside the repo it is reporting on.
+#
+# --page picks which of the pages over that data is reported and opened. Every
+# page is copied on every run, so the links between them always resolve.
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -29,6 +32,19 @@ autometta_root="$(autometta_self_root "$script_dir")"
 controller_home="$(autometta_controller_home)"
 dashboard_dir="$controller_home/dashboard"
 
+usage() {
+  printf 'Usage: autometta dashboard [--repo <repo-path>] [--page <name>] [--open]\n'
+  printf '                          [--watch] [--serve] [--interval <secs>] [--port <port>]\n'
+  printf '\n'
+  printf '  --page      the page to open: app (default, the one-page view), dashboard or throughput\n'
+  printf '  --watch     regenerate data.json every <interval> seconds (default 5) until interrupted\n'
+  printf '  --serve     --watch plus a local http server, so the page polls by fetch rather than\n'
+  printf "              by re-reading data.js off a file:// origin\n"
+  printf '  --interval  seconds between regenerations (env: AUTOMETTA_DASHBOARD_INTERVAL)\n'
+  printf '  --port      port for --serve (default 8787, env: AUTOMETTA_DASHBOARD_PORT)\n'
+}
+
+page_file=app.html
 open_after=false
 repo_target=""
 watch=false
@@ -50,20 +66,27 @@ while [[ $# -gt 0 ]]; do
       port="$2"
       shift
       ;;
+    --page)
+      [[ $# -ge 2 ]] || { printf 'autometta dashboard: --page needs a page name\n' >&2; exit 1; }
+      case "$2" in
+        dashboard) page_file=index.html ;;
+        throughput) page_file=throughput.html ;;
+        app) page_file=app.html ;;
+        *)
+          printf 'autometta dashboard: unknown page: %s\n' "$2" >&2
+          usage >&2
+          exit 1
+          ;;
+      esac
+      shift
+      ;;
     --repo)
       [[ $# -ge 2 ]] || { printf 'autometta dashboard: --repo needs a repo path\n' >&2; exit 1; }
       repo_target="$2"
       shift
       ;;
     --help|-h)
-      printf 'Usage: autometta dashboard [--repo <repo-path>] [--open]\n'
-      printf '                          [--watch] [--serve] [--interval <secs>] [--port <port>]\n'
-      printf '\n'
-      printf '  --watch     regenerate data.json every <interval> seconds (default 5) until interrupted\n'
-      printf '  --serve     --watch plus a local http server, so the page polls by fetch rather than\n'
-      printf "              by re-reading data.js off a file:// origin\n"
-      printf '  --interval  seconds between regenerations (env: AUTOMETTA_DASHBOARD_INTERVAL)\n'
-      printf '  --port      port for --serve (default 8787, env: AUTOMETTA_DASHBOARD_PORT)\n'
+      usage
       exit 0
       ;;
     *)
@@ -101,7 +124,8 @@ mkdir -p "$dashboard_dir/vendor"
 # Copy static assets. Source of truth is the repo's dashboard/ directory;
 # the controller home is a regenerated mirror.
 src_dir="$autometta_root/dashboard"
-for asset in index.html dashboard.js dashboard.css manifest.webmanifest \
+for asset in index.html dashboard.js dashboard.css app.html app.js app.css \
+  throughput.html throughput.js throughput.css manifest.webmanifest \
   logo.png logo-a.png logo-32.png logo-180.png logo-192.png logo-512.png; do
   if [[ -f "$src_dir/$asset" ]]; then
     cp "$src_dir/$asset" "$dashboard_dir/$asset"
@@ -118,9 +142,9 @@ else
   exit 1
 fi
 
-printf 'Dashboard regenerated at %s\n' "$dashboard_dir/index.html"
+printf 'Dashboard regenerated at %s\n' "$dashboard_dir/$page_file"
 
-page_url="file://$dashboard_dir/index.html"
+page_url="file://$dashboard_dir/$page_file"
 server_pid=""
 
 if "$serve"; then
@@ -142,7 +166,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), handler).serve_
   server_pid=$!
   # shellcheck disable=SC2064
   trap "kill $server_pid 2>/dev/null || true" EXIT INT TERM
-  page_url="http://127.0.0.1:$port/index.html"
+  page_url="http://127.0.0.1:$port/$page_file"
   sleep 1
   if ! kill -0 "$server_pid" 2>/dev/null; then
     printf 'autometta dashboard: could not serve on port %s (already in use?)\n' "$port" >&2

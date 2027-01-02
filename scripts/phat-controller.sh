@@ -581,10 +581,8 @@ pc_preserve() {
 # and a specification cannot be reworded by anything that goes through this
 # function -- including by a future edit to this file that meant well.
 #
-# It stages exactly the one card path, never a broad `git add`, so an
-# operator's unrelated dirty file is never swept in. On any commit failure the
-# append stays on disk and the caller is told loudly rather than the text
-# being lost or the guard being worked around.
+# A refused re-brief or manual proposal stays on disk for review. A referee
+# or fixer restores its own snapshot on refusal.
 
 # pc_prefix_preserved <byte-count> <sha256-of-those-bytes> <file>
 # True when the file still starts with exactly those bytes. This is the whole
@@ -611,7 +609,9 @@ pc_card_append() {
 }
 
 pc_card_append_locked() {
-  pc_card_append_text "$2" "$3" && pc_card_commit "$1" "$2" "$4"
+  local head
+  head="$(git -C "$1" rev-parse HEAD --symbolic-full-name HEAD)" || return 1
+  pc_card_append_text "$2" "$3" && pc_card_commit "$1" "$2" "$4" "$head"
 }
 
 pc_card_append_text() {
@@ -631,18 +631,12 @@ pc_card_append_text() {
 }
 
 pc_card_commit() {
-  local repo_root="$1" card_path="$2" message="$3"
-  local rel_path="${card_path#"$repo_root"/}"
-  if ! (
-    cd "$repo_root" || exit 1
-    # A path-limited commit handles a tracked card in Git's temporary index.
-    if [[ "${4:-}" != tracked ]]; then git add -- "$rel_path" || exit 1; fi
-    git commit --author="$PC_AGENT_IDENTITY" -m "$message" -m "$(pc_controller_trailers)" -- "$rel_path"
-  ) >/dev/null 2>&1; then
-    log "card-append: ${rel_path} appended but could not be committed (unexpected branch, or a dirty index in ${repo_root}); left on disk for review"
+  local repo_root="$1" card_path="$2" message="$3" head="$4" reason
+  if ! reason="$(python3 -B "$script_dir/lib/leak_guard.py" commit-card "$repo_root" "$card_path" "$head" \
+      "$PC_AGENT_IDENTITY" "$message" "$(pc_controller_trailers)")"; then
+    printf 'card-append: %s\n' "$reason" >&2
     return 1
   fi
-  return 0
 }
 
 # pc_read_text <file-or-dash>
@@ -1001,10 +995,10 @@ pc_referee_collect() (
       reason="$(cat "$diagnostics/error")"; result=""
     elif jq -e 'has("proposal")' <<<"$result" >/dev/null; then
       cp -p "$card" "$diagnostics/card.before" || return 1
-      if ! pc_card_append_locked "$repo" "$card" "$(jq -r .proposal <<<"$result")" "$stage: phat-controller PROPOSED-AMENDMENT"; then
+      if ! pc_card_append_locked "$repo" "$card" "$(jq -r .proposal <<<"$result")" "$stage: phat-controller PROPOSED-AMENDMENT" 2>"$diagnostics/error"; then
         cp -p "$diagnostics/card.before" "$card" || return 1
-        git -C "$repo" restore --staged -- "${card#"$repo"/}" || return 1
-        reason="could not commit the proposed amendment"; result=""
+        reason="$(cat "$diagnostics/error")"
+        reason="${reason:-could not commit the proposed amendment}"; result=""
       fi
     fi
   fi
@@ -1208,7 +1202,7 @@ pc_record_fixed_round() {
   local scratch="$1" dest="$2" candidate="$3" started="$4" wip_ref="$5"
   shift 5
   local repo="$1" stage="$2" card="$3" envelope="$4" decision="$1/$dest/decision.json"
-  local evidence="$scratch/evidence.md" appendix round
+  local evidence="$scratch/evidence.md" appendix round head
   if [[ -z "$candidate" ]]; then
     python3 "$script_dir/lib/reassessment.py" fix-evidence-index "$repo" "$stage" "$envelope" \
       "$repo/$dest/evidence-before.json" >"$evidence" || return 3
@@ -1232,10 +1226,11 @@ pc_record_fixed_round() {
   appendix="$(jq -r --arg started "$started" --arg ref "$wip_ref" '
     "## Recovery log\n\n- Fixer round \(.fixer_round), dispatched \($started) on base \(.episode.dispatch_base). " +
     "Fixed from \(.episode.preserved) (\($ref)) in \(.candidate). \(.diagnosis). Evidence in \(.evidence)."' "$decision")" || return 1
+  head="$(git -C "$repo" rev-parse HEAD --symbolic-full-name HEAD)" || return 1
   cp -p "$card" "$scratch/card.before" || return 1
   if pc_card_append_text "$card" "$appendix" &&
      python3 "$script_dir/lib/reassessment.py" check "$@" "$decision" >/dev/null &&
-     pc_card_commit "$repo" "$card" "$stage: record fixer round $round" tracked; then
+     pc_card_commit "$repo" "$card" "$stage: record fixer round $round" "$head"; then
     return 0
   fi
   cp -p "$scratch/card.before" "$card" || return 1

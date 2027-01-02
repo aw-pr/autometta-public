@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Autometta Throughput</title>
+  <link rel="icon" href="logo.png" sizes="256x256" type="image/png" />
+  <link rel="icon" href="logo-32.png" sizes="32x32" type="image/png" />
+  <link rel="stylesheet" href="throughput.css" />
+</head>
+<body>
+  <main>
+    <header>
+      <nav><a href="app.html">One page</a><a href="index.html">Dashboard</a><span aria-current="page">Throughput</span>
+        <button type="button" id="theme"></button></nav>
+      <h1 id="page-title">Throughput</h1>
+      <p class="sub">What each phase of a card costs in time and money. Dollar figures are estimates at API list rates, not bills.</p>
+      <p class="note"><span id="generated-at">loading...</span> <span id="live-status"></span></p>
+    </header>
+    <p id="problem" class="problem" hidden></p>
+
+    <div id="content" hidden>
+      <div class="tiles" id="tiles"></div>
+
+      <section>
+        <h2>One card, end to end</h2>
+        <p class="sub" id="cards-sub"></p>
+        <div class="controls">
+          <div class="segmented" id="measure" role="group" aria-label="Measure">
+            <button type="button" data-measure="minutes">Minutes</button>
+            <button type="button" data-measure="dollars">Dollars</button>
+          </div>
+          <label id="waiting-label"><input type="checkbox" id="waiting" checked /> Include waiting</label>
+          <label id="repo-label">Repo <select id="repo"></select></label>
+        </div>
+        <p id="cards-unknown" class="unknown"></p>
+        <div id="cards"></div>
+      </section>
+
+      <section>
+        <h2>By route</h2>
+        <p class="sub">Cards first dispatched in the last <span class="window-days"></span> days, by the preparation route recorded for them.</p>
+        <p id="routes-unknown" class="unknown"></p>
+        <div id="routes"></div>
+      </section>
+
+      <section>
+        <h2>Week by week</h2>
+        <p class="sub">Cards by the ISO week of their first dispatch. The last week is still running.</p>
+        <div id="weekly"></div>
+      </section>
+
+      <section>
+        <h2>Where the hours go</h2>
+        <p class="sub">Total hours by phase over the last <span class="window-days"></span> days. Between phases is first dispatch to completion less the time a role was running.</p>
+        <p id="hours-unknown" class="unknown"></p>
+        <div id="hours"></div>
+      </section>
+
+      <section>
+        <h2>First verdict by verifier model</h2>
+        <p class="sub">Share of cards whose first verifier verdict was PASS, over the last <span class="window-days"></span> days. A low rate mixes harder cards, stricter reading and wrong FAILs.</p>
+        <div id="verifiers"></div>
+      </section>
+    </div>
+  </main>
+  <div id="tip" role="status"></div>
+
+  <script src="data.js"></script>
+  <script src="throughput.js"></script>
+</body>
+</html>

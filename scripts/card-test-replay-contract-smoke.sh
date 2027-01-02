@@ -139,8 +139,9 @@ raise SystemExit(inspect_replay())
     if not evidence.exists():
         raise SystemExit(f"FAIL: 226: observation fixture did not run: {results}")
     observations = samples()
-    expect("host-and-seat", len(observations)==6, len(observations))
-    expect("T1-fresh", len({v["tmp"] for v in observations})==6, [v["tmp"] for v in observations])
+    # The pass runs once, in the seat. The fail and the timeout run in the seat, on the host and in the seat again.
+    expect("host-and-seat", len(observations)==7, len(observations))
+    expect("T1-fresh", len({v["tmp"] for v in observations})==7, [v["tmp"] for v in observations])
     for v in observations:
         tmp = Path(v["tmp"])
         expect("T1-short", bool(re.fullmatch(r"/tmp/ac-[^/]{8}",v["tmp"])) and v["length"]<=24,v["tmp"])
@@ -152,9 +153,10 @@ raise SystemExit(inspect_replay())
                all(not tmp.is_relative_to(Path(v["env"][k])) for k in ("AUTOMETTA_HOME","PHAT_CONTROLLER_HOME")) and
                not tmp.is_relative_to(clone), v)
         expect("D1", not v["real"] and not v["files"], v)
-    for prefix in ("check-","sandbox-check-"):
+    for prefix, passed in (("check-",None),("sandbox-check-","PASS")):
         expect("T2-outcomes", [results.get(prefix+str(i),{}).get("status") for i in (1,2,3)] ==
-               ["PASS","FAIL","FAIL"] and "timed out" in results.get(prefix+"3",{}).get("reason",""),prefix)
+               [passed,"FAIL","FAIL"] and "timed out" in results.get(prefix+"3",{}).get("reason",""),prefix)
+    expect("T2-outcomes", "check-1" not in results, results.get("check-1"))
     if not work.is_relative_to(Path("/tmp").resolve()):
         rows = replay(protect=True)
     else:
@@ -183,10 +185,9 @@ raise SystemExit(inspect_replay())
     (dep/"package.txt").write_text("fixture")
     evidence.write_text("")
     rows=replay(mode=local,checks=["python3 probe.py pass"])
-    for k in ("check-1","sandbox-check-1"):
-        expect("D2-receipt", rows.get(k,{}).get("status")=="PASS",rows.get(k))
+    expect("D2-receipt", rows.get("sandbox-check-1",{}).get("status")=="PASS" and "check-1" not in rows,rows)
     got=samples()
-    expect("D2-copy",len(got)==2 and all(v["real"] and v["files"]==["package.txt"] and v["clean"]
+    expect("D2-copy",len(got)==1 and all(v["real"] and v["files"]==["package.txt"] and v["clean"]
                                           and v["excluded"] for v in got),got)
     expect("D2-source", (dep/"package.txt").read_text()=="fixture" and list(dep.iterdir())==[dep/"package.txt"],"source contents")
     (dep/"invalid").symlink_to("../fixture.txt")

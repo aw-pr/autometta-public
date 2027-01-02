@@ -235,10 +235,12 @@ check "the snapshot holds state.yaml anyway" \
   "$(eq "$(cat "$quiet/state/state.yaml")" "$(git -C "$quiet" show autometta/state:state/state.yaml 2>/dev/null || printf 'absent')")"
 check "the snapshot holds budget.json" \
   "$(eq "$(cat "$quiet/state/budget.json")" "$(git -C "$quiet" show autometta/state:state/budget.json 2>/dev/null || printf 'absent')")"
+seen="$(git -C "$quiet" ls-tree -r --name-only autometta/state)"
 check "the snapshot does not hold worker logs" \
-  "$(git -C "$quiet" ls-tree -r --name-only autometta/state | grep -q '^state/logs/' && printf 'logs captured\n' || printf 'ok\n')"
+  "$(grep -q '^state/logs/' <<<"$seen" && printf 'logs captured\n' || printf 'ok\n')"
+seen="$(git -C "$quiet" log -1 --format=%b autometta/state)"
 check "the commit body names what was captured" \
-  "$(git -C "$quiet" log -1 --format=%b autometta/state | grep -q 'captured: state/state.yaml' && printf 'ok\n' || printf 'no captured: line\n')"
+  "$(grep -q 'captured: state/state.yaml' <<<"$seen" && printf 'ok\n' || printf 'no captured: line\n')"
 
 snapshot_count() { git -C "$1" rev-list --count autometta/state; }
 before_count="$(snapshot_count "$quiet")"
@@ -407,7 +409,7 @@ check "a finished stage's worktree is removed" \
 check "a worktree with uncommitted work is left standing" \
   "$([[ -d "$(worktree_path_for_stage "$reap" 11-failed)" ]] && printf 'ok\n' || printf 'removed\n')"
 check "and reported rather than removed silently" \
-  "$(printf '%s' "$reap_out" | grep -q '11-failed: uncommitted work' && printf 'ok\n' || printf 'not reported\n')"
+  "$(grep -q '11-failed: uncommitted work' <<<"$reap_out" && printf 'ok\n' || printf 'not reported\n')"
 check "an in_progress stage is never touched" \
   "$([[ -d "$(worktree_path_for_stage "$reap" 12-live)" ]] && printf 'ok\n' || printf 'removed\n')"
 check "an unmerged run branch is left standing" \
@@ -415,7 +417,7 @@ check "an unmerged run branch is left standing" \
 check "and recorded as awaiting integration in state.yaml" \
   "$(eq awaiting "$(yq -r '.stages[] | select(.id == "13-unmerged") | .integration.state' "$reap/state/state.yaml")")"
 check "the state symlink alone is not read as uncommitted work" \
-  "$(printf '%s' "$reap_out" | grep -q '10-done: uncommitted work' && printf '10-done misread\n' || printf 'ok\n')"
+  "$(grep -q '10-done: uncommitted work' <<<"$reap_out" && printf '10-done misread\n' || printf 'ok\n')"
 # AUTOMETTA-CONTRACT-BEGIN card=stage-cards/116-the-reaper-does-not-forgive-a-real-state-directory.md
 check "a real state directory with modified content is not forgiven" \
   "$(printf '%s' "$reap_out" | grep -q '14-real-state-dir: uncommitted work' && printf 'ok\n' || printf '14-real-state-dir was not reported\n')"

@@ -117,6 +117,12 @@ def row(rows, check, status, *terms):
         expect(term in got["reason"], f"{check}: the reason does not say {term!r}: {got['reason']}")
 
 
+def seat_only(rows, number):
+    """A green that passes in the seat is not run again on the host."""
+    row(rows, f"sandbox-check-{number}", "PASS")
+    expect(f"check-{number}" not in rows, f"check-{number} repeats a green that passed in the seat: {rows.get(f'check-{number}')}")
+
+
 def case_seat_gap():
     """The host reached the assertion and the seat's server never started."""
     seats = [("timeout", TIMED_OUT), ("reported", REPORTED), ("early", EXITED), ("used", IN_USE),
@@ -192,15 +198,14 @@ def case_remotes():
         '"git@example.invalid:lab/app.git https://example.invalid/lab/app.git " || exit 2\n'
         'test "$(git remote get-url up.stream)" = ../sibling || exit 3\n')
     _, rows, _ = card_test("- green: bash remotes.sh")
-    row(rows, "check-1", "PASS")
-    row(rows, "sandbox-check-1", "PASS")
+    seat_only(rows, 1)
 
 
 def case_no_remotes():
     """A checkout without a remote still replays without one."""
     Path("repo/none.sh").write_text('test -z "$(git remote)"\n')
     _, rows, _ = card_test("- green: bash none.sh")
-    row(rows, "check-1", "PASS")
+    seat_only(rows, 1)
 
 
 def case_nothing_leaves():
@@ -229,8 +234,7 @@ def case_nothing_leaves():
         'for name in origin backup; do ! git push "$name" HEAD:refs/heads/leak 2>/dev/null || exit 5; done\n')
     _, rows, _ = card_test("- green: bash push.sh")
     expect(not contacted.exists(), f"the replay contacted a remote: {contacted.read_text() if contacted.exists() else ''}")
-    row(rows, "check-1", "PASS")
-    row(rows, "sandbox-check-1", "PASS")
+    seat_only(rows, 1)
     expect(git("config", "--local", "--list") == config, "the checkout's own config changed")
 
 

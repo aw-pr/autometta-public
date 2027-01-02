@@ -95,10 +95,14 @@ def card_test(*checks, repo="repo"):
     return proc.returncode, {row["check"]: row for row in data["results"]}
 
 
-def passes(result, *numbers):
+def passes(result, *greens, reds=()):
+    """A green that passes in the seat is not run again on the host. A red runs on both."""
     code, rows = result
-    for check in ["lint", "contract-gate", "inputs"] + [f"{seat}{n}" for n in numbers for seat in ("check-", "sandbox-check-")]:
+    for check in (["lint", "contract-gate", "inputs"] + [f"sandbox-check-{n}" for n in (*greens, *reds)]
+                  + [f"check-{n}" for n in reds]):
         expect(rows.get(check, {}).get("status") == "PASS", f"{check}: expected PASS, got {rows.get(check)}")
+    for n in greens:
+        expect(f"check-{n}" not in rows, f"check-{n} repeats a green that passed in the seat: {rows.get(f'check-{n}')}")
     expect(code == 0, f"exit {code}")
 
 
@@ -116,7 +120,7 @@ def reads_history(name="history.sh"):
 
 
 def case_once():
-    """One Git transport reads the subscriber. The first host Check then takes its objects away, and no replay needs them."""
+    """One Git transport reads the subscriber. The first Check then takes its objects away, and no replay needs them."""
     log, caller = Path("transports").absolute(), Path("repo").absolute()
     Path("bin").mkdir()
     Path("bin/git").write_text(f"""#!{sys.executable} -I
@@ -135,7 +139,7 @@ os.execv({shutil.which("git")!r}, ["git", *arguments])
     expect(log.is_file() and len(log.read_text().splitlines()) == 1, "control: the witness missed a transport")
     log.unlink()
     objects, away = Path("repo/.git/objects").absolute(), Path("away").absolute()
-    Path("repo/take.sh").write_text(f'[ -z "${{SEAT:-}}" ] || exit 0\nmv "{objects}" "{away}" && mkdir "{objects}"\n')
+    Path("repo/take.sh").write_text(f'mv "{objects}" "{away}" && mkdir "{objects}"\n')
     reads_history()
     result = card_test("- green: bash take.sh", "- green: bash history.sh")
     expect(away.is_dir(), "control: the first Check did not take the objects away")
@@ -163,7 +167,7 @@ def case_history():
     before = state()
     proc = subprocess.run([root / "scripts/card-test.sh", "repo", "stage-cards/90-example.md"], text=True, capture_output=True)
     data = json.loads(Path("repo/state/card-tests/90-example.json").read_text())
-    passes((proc.returncode, {row["check"]: row for row in data["results"]}), 1, 2)
+    passes((proc.returncode, {row["check"]: row for row in data["results"]}), 1, reds=(2,))
     expect(data["base_commit"] == head, f"the receipt names {data['base_commit']}, not {head}")
     expect(state() == before, "card-test changed the subscriber's repository")
 

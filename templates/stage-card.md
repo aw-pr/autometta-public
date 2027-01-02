@@ -20,9 +20,16 @@ Stage card template, part of the dispatch-contract pattern library. Reusable in 
 - **Supersedes:** <<stage-id this card replaces; optional, omit otherwise>>
 - **Proposal:** <<P-YYYYMMDD-xxxx id from memory/proposals.jsonl when this card lands an approved harness proposal; optional, omit otherwise>>
 - **Capabilities:** <<exact comma-separated tags for live lesson matching, such as browser-evidence; optional, omit otherwise>>
+- **Preparation:** <<small|standard|full. The route this card took (card-review skill, "Choose the route first"); optional, omit on a card written before the field existed>>
 <!-- Optional operator review. List one or more acceptance criterion numbers, separated by commas, in Metadata. For example:
     - **Operator criteria:** 2, 9
 The verifier records OPERATOR for these criteria. The landing notice names them for the operator to check. Omit the line when the verifier judges every criterion. -->
+
+<!-- Optional. Use one line per command when only a terminal chat can
+measure a criterion reliably. For example
+    - **Chat evidence:** criterion 2: npm run measure-frames
+The orchestration chat runs the commands for the candidate before verification.
+If no chat is present, the stage and the queue behind it wait. -->
 
 <!--
 Dispatch happens in an ephemeral worktree cut from the base branch (`git worktree add ../<repo>-run-<stage-id> -b autometta/<stage-id> <base-branch>`), never in the shared checkout; on PASS the orchestrator fast-forward-merges the run branch back into the base branch (or pushes it, if base moved, and notes that in HANDOFF). Pin both fields to branch names, never commit SHAs. -->
@@ -152,6 +159,8 @@ All files listed here must be created or modified. Paths are relative to repo ro
 
 <<list-of-hard-constraints>>
 
+- Take a host or GPU reservation from this card or live state, never from
+  another repo's handoff.
 - Use plain `rm` with an explicit path inside the checkout, never inside
   `sh -c`, `bash -c` or an inline script. Claude Code prompts for a removal
   it cannot inspect and no rule can allow it.

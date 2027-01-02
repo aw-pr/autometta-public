@@ -104,7 +104,7 @@ The worker and the verifier each run every Check from the checkout root. Each ex
 ## Contract test
 
 - **Test file:** `scripts/server-start-and-remotes-contract-smoke.sh`
-- **Assertions digest:** `sha256:5da1ef7db7753974e5f323dc125893ce3c7add08e24f4068be2cdd3ede251369`
+- **Assertions digest:** `sha256:85d318a70b31bc73bf5ab571cec6f04ca74ed8c85d872b0edd68fdc342e019d2`
 - **Oracle proof:** Red was proved at `8aa16f45`: Check 1 exits 1. First failure, `seat_gap: sandbox-check-1: expected GAP, got {'check': 'sandbox-check-1', 'status': 'PASS', 'reason': 'expected red, exit 1'}`. `host`, `remotes`, `nothing_leaves` and `docs` are red too. `other_reds` and `no_remotes` are controls and pass (Check 2). All seven pass on a disposable stand-in. Twenty-four altered stand-ins, each breaking one rule, each turned the case that covers the rule red (`mut471.log`, `mut471b.log`). The `reported` fixture is the end of emergence-lab card 226's receipt, and the timeout is promo-flow card 130's. The logs and the stand-in are author scratch, not committed.
 - **Regression list:** Every other Check exits 0 on the stand-in (`reg471.tsv`, author scratch).
 - **Residual risk:** Only Playwright's own messages are read, and only in the last 1,000 bytes that card-test keeps. A message that later output pushes out of those bytes is not seen, and the row is then judged by its exit code. So is a test that starts a server by other means. A test that reads a push URL sees the refusing one. A remote URL that holds a password reaches the disposable clone, as it does a run worktree.
@@ -131,3 +131,12 @@ The worker and the verifier each run the Checks with `scripts/run-checks.sh --ou
 ## Family-specific notes
 
 Use Bash, Git and Python 3. Everything runs offline. The smoke stands in for the sandbox launcher and for Playwright's output.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/server-start-and-remotes-contract-smoke.sh` these expectations move:
+
+- `remotes` and `nothing_leaves`: the `check-N` row PASS; now the `sandbox-check-N` row PASS and no `check-N` row.
+- `no_remotes`: `check-1` PASS; now `sandbox-check-1` PASS and no `check-1` row.
+
+The assertions digest moves from `sha256:5da1ef7db7753974e5f323dc125893ce3c7add08e24f4068be2cdd3ede251369` to `sha256:85d318a70b31bc73bf5ab571cec6f04ca74ed8c85d872b0edd68fdc342e019d2`.

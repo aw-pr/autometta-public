@@ -102,6 +102,8 @@ heartbeat_alive_max_age="${AUTOMETTA_HEARTBEAT_ALIVE_MAX_AGE:-600}"
 # cost a mkdir and two mktemps on every ticker refresh for files nothing read.
 aggregate_tmp=""
 cleanup() {
+  if [[ -n "${data_tmp:-}" ]]; then rm -f -- "$data_tmp"; fi
+  if [[ -n "${js_tmp:-}" ]]; then rm -f -- "$js_tmp"; fi
   case "$aggregate_tmp" in /tmp/*|/private/tmp/*|/private/var/*|/var/folders/*) rm -rf -- "$aggregate_tmp" ;; esac
 }
 trap cleanup EXIT
@@ -407,7 +409,7 @@ for subscriber_file in "$subscribers_dir"/*.yaml; do
                      else "waiting" end)
                else (.status // "pending") end),
         worker:(.worker // null), verifier:(.verifier // null),
-        started_at:(.started_at // null), completed_at:(.completed_at // null), tokens:(.tokens // 0),
+        queued_at:(.queued_at // null), started_at:(.started_at // null), completed_at:(.completed_at // null), tokens:(.tokens // 0),
         worker_tokens:(.worker_tokens // null), verifier_tokens:(.verifier_tokens // null),
         commit:(.commit // null), verifier_artefact:(.verifier_artefact // null),
         integration:(.integration // null), required_action:(.required_action // null),
@@ -1125,31 +1127,45 @@ fi
 page_size_default="${AUTOMETTA_DASHBOARD_PAGE_SIZE:-10}"
 [[ "$page_size_default" =~ ^[0-9]+$ ]] || page_size_default=10
 
+new_tmp throughput_file
+if ! python3 -B "$script_dir/lib/throughput.py" "$repos_array_file" "$controller_home" "$now_epoch" \
+    > "$throughput_file" 2>/dev/null; then
+  printf '{"state_error":"throughput unavailable"}\n' > "$throughput_file"
+fi
+
+# null means the folder could not be read, which is not the same as empty.
+new_tmp escalations_file
+if ! python3 -B -c 'import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from web_dash import pending_escalations
+only = Path(sys.argv[3]).resolve() if sys.argv[3] else None
+json.dump(pending_escalations(Path(sys.argv[2]), only), sys.stdout)' \
+    "$script_dir/lib" "$controller_home" "$only_filter" > "$escalations_file" 2>/dev/null; then
+  printf 'null\n' > "$escalations_file"
+fi
+
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-new_tmp data_tmp
+data_tmp="$(mktemp "$dashboard_dir/.data-json.XXXXXX")"
 jq -n --arg generated_at "$generated_at" --slurpfile repos_file "$repos_array_file" \
-  --argjson by_model "$by_model_json" --argjson by_day "$by_day_json" \
+  --slurpfile throughput_file "$throughput_file" --slurpfile escalations_file "$escalations_file" --argjson by_model "$by_model_json" --argjson by_day "$by_day_json" \
   --argjson fleet_totals "$fleet_totals_json" --argjson spend "$spend_json" \
   --argjson drain "$drain_json" --arg scope "$scope_name" \
   --argjson page_size_default "$page_size_default" \
   '$repos_file[0] as $repos |
    {generated_at:$generated_at,scope:$scope,page_size_default:$page_size_default,
     repos:$repos,by_model:$by_model,by_day:$by_day,
-    fleet_totals:$fleet_totals,spend:$spend,drain:$drain,
+    fleet_totals:$fleet_totals,spend:$spend,drain:$drain,throughput:$throughput_file[0],
+    escalations:$escalations_file[0],
     drain_active:$drain.active,drain_cap:$drain.cap,drain_expires_at:$drain.expires_at}' > "$data_tmp"
-mv "$data_tmp" "$data_json"
-
-new_tmp js_tmp
-{ printf 'window.AUTOMETTA_DATA = '; jq -c '.' "$data_json"; printf ';\n'; } > "$js_tmp"
-mv "$js_tmp" "$data_js"
-
-# Stage cards travel in the payload, because a file:// page cannot fetch a
-# sibling file to read one. This belongs to whoever writes the payload, not to
-# whoever renders the page: dashboard.sh attached the cards after calling this
-# script, so the next tick's fleet pass rewrote data.json without them and every
-# card on the page read "card not read" until someone ran dashboard.sh again.
+js_tmp="$(mktemp "$dashboard_dir/.data-js.XXXXXX")"
+# Put card text in cards/ beside the payload so opening a row reads only its
+# repo's text. The JavaScript copy supports file:// pages, where fetch fails.
+# Publish only after the card files and the payload's effort fields are ready.
 # --repo returns before this point, so the ticker's per-repo walk still reads
 # no card files.
-"$script_dir/attach-card-text.py" "$data_json" "$data_js"
+"$script_dir/attach-card-text.py" --split "$data_tmp" "$js_tmp"
+mv "$data_tmp" "$data_json"
+mv "$js_tmp" "$data_js"
 
 printf 'wrote %s and %s\n' "$data_json" "$data_js"

@@ -217,8 +217,9 @@ def case_card_test():
         subprocess.run([root / "scripts/card-test.sh", ".", "stage-cards/90-example.md"], capture_output=True)
         rows = {row["check"]: row for row in json.loads(Path("state/card-tests/90-example.json").read_text())["results"]}
         expect(rows["lint"]["status"] == want, f"{line}: expected {want}, got {rows['lint']}")
-        for check in ("check-1", "sandbox-check-1", "frozen-test"):
+        for check in ("sandbox-check-1", "frozen-test"):
             expect(rows[check]["status"] == "PASS", f"{line}: {check} sees the host's config: {rows[check]}")
+        expect("check-1" not in rows, f"{line}: a green that passed in the seat ran again on the host: {rows.get('check-1')}")
 
 
 def case_isolated():

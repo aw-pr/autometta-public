@@ -113,6 +113,13 @@ def kept(data, check):
     return data["outputs"][check]
 
 
+def seat_only(rows, data, *numbers):
+    for n in numbers:
+        require(status(rows, f"sandbox-check-{n}") == "PASS", f"control: {rows[f'sandbox-check-{n}']}")
+        require(f"check-{n}" not in rows and f"check-{n}" not in data["outputs"],
+                f"check-{n} repeats a green that passed in the seat")
+
+
 def case_outputs(s):
     (s.repo / "assert.sh").write_text('echo "3 failed, 2 passed"\necho "AssertionError: drop is not hybrid" >&2\nexit 1\n')
     (s.repo / "ok.sh").write_text('echo "7 passed"\n')
@@ -130,10 +137,12 @@ def case_outputs(s):
         require(rows[prefix + "1"] == dict(check=prefix + "1", status="PASS", reason="expected red, exit 1"),
                 f"the row itself changed: {rows[prefix + '1']}")
         require(kept(data, prefix + "1") == red, f"{prefix}1: the red's own words are not kept: {data['outputs'][prefix + '1']!r}")
-        require(kept(data, prefix + "2") == "7 passed", f"{prefix}2: a pass keeps no output: {data['outputs'][prefix + '2']!r}")
-        require(prefix + "3" not in data["outputs"], f"{prefix}3: a silent command has an output entry")
-        tail = kept(data, prefix + "4")
-        require(tail.endswith("\nlast line") and len(tail.encode()) <= 1000, f"{prefix}4: not a bounded tail: {len(tail)} characters")
+    require(kept(data, "sandbox-check-2") == "7 passed", f"a pass keeps no output: {data['outputs']['sandbox-check-2']!r}")
+    require(status(rows, "sandbox-check-3") == "PASS" and "sandbox-check-3" not in data["outputs"],
+            "a silent command has an output entry")
+    tail = kept(data, "sandbox-check-4")
+    require(tail.endswith("\nlast line") and len(tail.encode()) <= 1000, f"not a bounded tail: {len(tail)} characters")
+    seat_only(rows, data, 2, 3, 4)
     require(kept(data, "criterion-1-command-1") == "7 passed", "a criterion command keeps no output")
     require(set(data["outputs"]) <= set(rows), f"outputs name checks with no row: {sorted(set(data['outputs']) - set(rows))}")
     require(all(set(row) == {"check", "status", "reason"} for row in data["results"]), "a results row gained or lost a field")
@@ -160,14 +169,14 @@ def case_outputs_edges(s):
     s.git("commit", "-qm", "scripts")
     _, rows, data = receipt(s, s.write("23-edges", checks=("bash wide.sh", "bash bytes.sh", "bash blank.sh",
                                                            "no-such-tool --version", "if then")))
-    want = ["PASS", "PASS", "PASS", "FAIL", "FAIL"]
+    seat_only(rows, data, 1, 2, 3)
+    # 1,000 bytes hold 333 three-byte characters and the last byte of one more.
+    require(kept(data, "sandbox-check-1") == "\ufffd" + "\u20ac" * 333, f"a cut character: {data['outputs']['sandbox-check-1'][:9]!r}")
+    require(kept(data, "sandbox-check-2") == "\ufffd 7 passed", f"an invalid byte: {data['outputs']['sandbox-check-2']!r}")
+    require("sandbox-check-3" not in data["outputs"], "white space alone has an output entry")
     for prefix in ("check-", "sandbox-check-"):
-        got = [status(rows, f"{prefix}{n}") for n in range(1, 6)]
-        require(got == want, f"control: {prefix}rows read {got}, not {want}")
-        # 1,000 bytes hold 333 three-byte characters and the last byte of one more.
-        require(kept(data, prefix + "1") == "\ufffd" + "\u20ac" * 333, f"{prefix}1: a cut character: {data['outputs'][prefix + '1'][:9]!r}")
-        require(kept(data, prefix + "2") == "\ufffd 7 passed", f"{prefix}2: an invalid byte: {data['outputs'][prefix + '2']!r}")
-        require(prefix + "3" not in data["outputs"], f"{prefix}3: white space alone has an output entry")
+        got = [status(rows, f"{prefix}{n}") for n in (4, 5)]
+        require(got == ["FAIL", "FAIL"], f"control: {prefix}rows read {got}")
         require("no-such-tool" in kept(data, prefix + "4"), f"{prefix}4: the shell's own diagnostic is lost")
         require(prefix + "5" not in data["outputs"], f"{prefix}5: a command that never started has an output entry")
 
@@ -217,9 +226,10 @@ def case_workspace_links(s):
     workspace(s)
     use = 'test ! -L node_modules && test "$(node_modules/.bin/lib)" = original && test -f node_modules/web/package.json && grep -q changed packages/lib/value'
     for stage, metadata in (("30-declared", LOCAL), ("31-implicit", "")):
-        code, rows, _ = receipt(s, s.write(stage, metadata, checks=(use,)))
-        for check in ("check-1", "sandbox-check-1"):
-            require(status(rows, check) == "PASS", f"{stage}: {check} cannot use the workspace packages: {rows[check]}")
+        code, rows, data = receipt(s, s.write(stage, metadata, checks=(use,)))
+        require(status(rows, "sandbox-check-1") == "PASS",
+                f"{stage}: sandbox-check-1 cannot use the workspace packages: {rows['sandbox-check-1']}")
+        seat_only(rows, data, 1)
     require((s.repo / "packages/lib/value").read_text() == "original\n", "the replay wrote through a link into the subscriber")
 
 

@@ -341,6 +341,38 @@ and explicitly supply each transcript for the full scope. Run
 active card also ends it.
 A failed insertion or insertion of a different card leaves measurement active.
 
+#### Preparation history
+
+Finished intervals are kept in `prep-meter/history.jsonl` under the
+controller home (`~/.autometta` by default). One JSON line is appended when
+`add-stage` queues a card or when `prep-stop` ends an open interval.
+
+| Field | Meaning |
+|---|---|
+| `repo` | Absolute path of the repository where the card was queued or stopped |
+| `card` | Card file name without `.md` |
+| `since`, `until` | UTC ISO 8601 start and end |
+| `seconds` | Whole seconds between them |
+| `opened_by` | What gave the start: `prep-start`, `card-lint` or `card-test` |
+| `closed_by` | `queued` or `prep-stop` |
+| `sources` | The `[role, family, file]` rows given to `prep-start`, else empty |
+| `route` | The card's `- **Preparation:** <value>` metadata, else null; always null for `prep-stop` |
+
+`prep-start` is optional. The first `card-lint` or `card-test` run on a card
+leaves a marker in `prep-meter/cards/`, shared by every worktree of a clone.
+The start is the earlier of that sighting and an open `prep-start` for the
+card. A card queued from a different clone uses the marker with the same card
+name, provided only one exists. A card with no start on record gets no line.
+Time spent before the first sighting or `prep-start` is not measured, and the
+interval is elapsed time, including any idle time.
+
+Markers expire after 14 days. Recording a sighting never changes the output
+or exit status of either command, and does nothing if the controller home has
+no `config.yaml` or the card is outside a Git repository.
+
+`add-stage` also records `queued_at` on the stage in `state/state.yaml`, in
+UTC to the second. Stages queued by earlier versions do not have it.
+
 ### Session receipts
 
 `autometta prep-usage` reads explicit Claude and Codex JSONL transcript files

@@ -99,6 +99,11 @@
             "type": "string",
             "description": "Worker identity string at dispatch time, post-resolution by the agent-orchestrator skill. Format: 'Family Model X.Y <slug@local>'."
           },
+          "queued_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 UTC time at which add-stage.sh queued the stage. Absent on stages queued before this field was introduced."
+          },
           "queued_card_sha256": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
@@ -229,6 +234,18 @@
             "type": "boolean",
             "description": "Marks a stage counted in the current run of consecutive failures; stale marks are cleared on the first subsequent counted failure after a reset."
           },
+          "evidence_wait": {
+            "type": "object",
+            "description": "The current worker attempt awaits chat evidence before verifier dispatch. An empty candidate tree means the check could not identify it.",
+            "additionalProperties": false,
+            "required": ["worker_started_at", "candidate_tree", "since", "escalation"],
+            "properties": {
+              "worker_started_at": {"type": "string", "format": "date-time"},
+              "candidate_tree": {"type": "string", "pattern": "^([0-9a-f]{40})?$"},
+              "since": {"type": "string", "format": "date-time"},
+              "escalation": {"type": "string", "minLength": 1}
+            }
+          },
           "reassessment": {
             "type": "object",
             "required": ["candidate", "archive", "card_sha256", "handoff_sha256", "implementation_attempt", "verifier_floor"],
@@ -253,6 +270,14 @@
             "type": ["string", "null"],
             "pattern": "^wip/[0-9]{2,}[a-z]*-[a-z0-9-]+-attempt-[1-9][0-9]*$",
             "description": "Append-only local branch pinning wip_commit for the latest verifier-FAILed attempt. Requeue and retention never delete wip refs."
+          },
+          "connection_retries": {
+            "type": "integer", "minimum": 0, "maximum": 2,
+            "description": "Lost connection retries shared by worker and verifier in this attempt. Absent means zero."
+          },
+          "connection_retry_at": {
+            "type": "integer", "minimum": 0,
+            "description": "Earliest epoch second for another dispatch of this stage after a lost connection."
           },
           "limit_rewinds": {
             "type": "integer",
@@ -406,6 +431,11 @@
             "minimum": 0,
             "default": 0,
             "description": "Count of times `tick.sh --repair` has requeued this stage from stalled/failed back to pending. Capped at AUTOMETTA_REPAIR_ATTEMPT_CAP (default 2): a stage that stalls twice after repair stays down for the operator. Absent or missing is treated as 0."
+          },
+          "retry_commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$",
+            "description": "Commit holding the previous worker's unverified work for an automatic retry. Cleared on requeue."
           },
           "auto_retries": {
             "type": "integer",

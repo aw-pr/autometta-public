@@ -30,6 +30,10 @@ Usage:
   autometta refresh-all-repos [--dry-run]
   autometta add-stage <repo-path> <stage-card-path>
   autometta card-test REPO CARD [--timeout SECS]
+  autometta run-checks --out FILE CARD [CARD ...]
+    Repeat the same call while it exits 3.
+  autometta chat-evidence run REPO STAGE [--check N --criterion C] [--again REASON] [--timeout SECS]
+  autometta chat-evidence check REPO STAGE
   autometta status
   autometta hold REPO [--at UTC | --on-next-pause]
   autometta schedule REPO --at UTC [--reason TEXT]
@@ -41,6 +45,9 @@ Usage:
     preparation or cold-read transcript paths (claude or codex).
   autometta prep-stop                            # also stops on insertion of the active card
   autometta prep-usage --since ISO [--until ISO] --source ROLE FAMILY FILE ...
+  autometta heavy-slot [--kind sweep|single] [--label TEXT] -- COMMAND ...
+    Run a heavy test command in this machine's shared queue. card-test
+    and the batch runners take a slot themselves.
   autometta attempts show <repo> <stage>
   autometta attempts backfill <repo> [<stage>] [--write]
   autometta graph [--repo <repo-path>] [--json]   # read-only dependency readiness
@@ -68,8 +75,9 @@ Usage:
   autometta cost-tolerance show [REPO] [--json]
   autometta check-deps
   autometta check-build
-  autometta dashboard [--repo <repo-path>] [--open] [--watch] [--serve]
-                      [--interval <secs>] [--port <port>]
+  autometta dashboard [--repo <repo-path>] [--page <app|dashboard|throughput>] [--open]
+                      [--watch] [--serve] [--interval <secs>] [--port <port>]
+  autometta web [--port N] [--interval SECS] [--repo PATH] [--open]
   autometta failures (<repo-path> | --fleet) [--json]
   autometta first-attempts <repo-path> [--json] [--since <n>]
   autometta retro-grade [--last N] [--dry-run]
@@ -179,6 +187,12 @@ case "$command_name" in
   card-test)
     run_script card-test.sh "$@"
     ;;
+  run-checks)
+    run_script run-checks.sh "$@"
+    ;;
+  chat-evidence)
+    run_script chat-evidence.sh "$@"
+    ;;
   add-stage)
     if [[ $# -ne 2 ]]; then
       printf 'usage: autometta add-stage <repo-path> <stage-card-path>\n' >&2
@@ -191,6 +205,9 @@ case "$command_name" in
     ;;
   prep-start|prep-stop)
     exec python3 -B "$autometta_root/scripts/lib/prep-meter.py" "$command_name" "$@"
+    ;;
+  heavy-slot)
+    run_script heavy-slot.sh "$@"
     ;;
   prep-usage)
     exec python3 -B "$autometta_root/scripts/lib/prep-usage.py" "$@"
@@ -247,6 +264,9 @@ case "$command_name" in
     ;;
   dashboard)
     run_script dashboard.sh "$@"
+    ;;
+  web)
+    run_script web-dash.sh "$@"
     ;;
   retro-grade)
     run_script retro-grade.sh "$@"

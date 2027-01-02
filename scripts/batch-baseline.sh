@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# One queue for heavy test runs across every chat on the host (heavy-slot.sh).
+case " $* " in
+  *" --help "*|*" -h "*) ;;
+  *)
+    if [[ -z "${AUTOMETTA_HEAVY_SLOT_HELD:-}" && "${AUTOMETTA_HEAVY_SLOT:-on}" != off ]]; then
+      exec "$script_dir/heavy-slot.sh" --kind sweep --label "batch-baseline" -- "${BASH_SOURCE[0]}" "$@"
+    fi
+    ;;
+esac
+
 exec python3 -I - "$@" <<'PY'
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -194,18 +205,20 @@ def run_smoke(repo, base, smoke, workspace, env, limit, logs):
             raise RuntimeError(f"{smoke}: missing from the temporary checkout")
         try:
             output = logs / Path(smoke).with_suffix(".log").name
+            started = time.monotonic()
             with output.open("wb") as stream:
                 code = run_child(["bash", smoke], checkout, child_env, limit=limit,
                                  stdout=stream, stderr=subprocess.STDOUT)
+            elapsed = time.monotonic() - started
             if code == 0:
                 output.unlink()
-            return code
+            return code, elapsed
         except OSError as error:
             raise RuntimeError(f"{smoke}: cannot run or collect smoke: {error}") from error
 
 
 def collect_baseline(repo, base, smokes, env, jobs, limit, logs):
-    results = {}
+    results, seconds = {}, {}
     with tempfile.TemporaryDirectory(prefix="batch-baseline-") as workspace:
         with ThreadPoolExecutor(max_workers=min(jobs, len(smokes))) as pool:
             try:
@@ -214,10 +227,11 @@ def collect_baseline(repo, base, smokes, env, jobs, limit, logs):
                     for smoke in smokes
                 }
                 for future in as_completed(pending):
-                    results[pending[future]] = future.result()
+                    smoke = pending[future]
+                    results[smoke], seconds[smoke] = future.result()
             finally:
                 cancelled.set()
-    return results
+    return results, seconds
 
 
 def main():
@@ -225,6 +239,8 @@ def main():
     parser.add_argument("repo", metavar="REPO")
     parser.add_argument("--jobs", type=positive_integer, default=4)
     parser.add_argument("--timeout", type=positive_integer, default=600)
+    parser.add_argument("--seconds", metavar="FILE",
+                        help="also write each smoke and its duration to FILE, separated by a tab")
     args = parser.parse_args()
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, interrupt)
@@ -239,7 +255,7 @@ def main():
         repo, base, smokes = select_smokes(args.repo, env)
         records = known_reds(repo, base, env)
         logs = Path(tempfile.mkdtemp(prefix="batch-baseline-logs-"))
-        results = collect_baseline(repo, base, smokes, env, args.jobs, args.timeout, logs)
+        results, seconds = collect_baseline(repo, base, smokes, env, args.jobs, args.timeout, logs)
         report = [
             f"Base commit: {base}",
             f"Jobs: {args.jobs}. Timeout: {args.timeout} seconds.",
@@ -251,6 +267,9 @@ def main():
             report.extend(ownership_report(results, records))
         if interrupted is not None:
             return 128 + interrupted
+        if args.seconds is not None:
+            Path(args.seconds).write_text("".join(f"{smoke}\t{seconds[smoke]:.3f}\n" for smoke in smokes),
+                                          encoding="utf-8")
         print("\n".join(report), flush=True)
         if any(results.values()):
             print(f"Red smoke output: {logs}", file=sys.stderr)

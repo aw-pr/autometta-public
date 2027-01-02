@@ -92,7 +92,7 @@ The worker and the verifier run all five Checks from the checkout root, one at a
 ## Contract test
 
 - **Test file:** `scripts/panel-fixture-has-a-stage-record-contract-smoke.sh`
-- **Assertions digest:** `sha256:cee93aa70f4326f086cc0f443a381a0975c3ab1a27119dd810c1e22123fb73fc`
+- **Assertions digest:** `sha256:e8ce214f7ee07b2cd3b6384d39ba2908b1b23edecd76bf9428ea65f0c61f64d5`
 - **Oracle proof:** At `5994a536`, Check 1 exits 1 on the host and in the Codex sandbox: `panel: card 354's panel case exits 1: started 0 agents, not 3; owners: card 354's smoke is not amended`. Run alone, card 354's other thirteen cases pass there. `records` and `unqueued` are controls and pass on the base. With Deliverables 1 and 2 applied from this card's own text to a disposable stand-in, all four cases and card 354's full smoke pass on the host and in the Codex sandbox, and the gate command in criterion 2 exits 0. Sixteen altered stand-ins each turned their named case red: two for `panel`, six for `owners`, two for `records`, six for `unqueued`. One of the six, a refusal that writes a verdict, was red only once the write came after the panel had ended (mutant 14: green in `mut413.log`, red in `mut413b.log`). Author scratch, not committed: `mut413.log`, `mut413b.log`, `stand-sandbox.log`, `base-sandbox.log`.
 - **Residual risk:** `unqueued` does not catch a panel that starts without waiting for the record, because the refusal can stop it first (mutant 12, green in `mut413.log`), nor a verdict that the stopped panel deletes itself. For the first, card 394's `unrecorded` is the test, and it turned red on that change (`mut413c.log`). The smoke pins today's digest of card 354's block, so a later authorised amendment of that block turns `owners` red. `panel` finds the line that sets `PANEL_CODEX_SANDBOX` by its text and says so if it moves.
 - **Preparation receipt:** Harness card. Seats checked, every pin of card 354's digest and every documented way to start a panel searched for, base red, stand-in green and mutants recorded. Checks 4 and 5, `panel-failure-criteria-contract-smoke.sh` and `panel-process-group-contract-smoke.sh` exit 0 on the base and on the stand-in. Usage recorded by the parent.
@@ -115,3 +115,12 @@ Record revision, command, exit and the printed result line for each Check. The v
 ## Family-specific notes
 
 Use Bash, Git, jq, yq and Python 3 with jsonschema and yaml. Homes and agents are disposable stand-ins. No network or live credentials. Run each Check in the foreground.
+
+## Amendment, 31 December 2026
+
+The operator's tuning change of 31 December 2026, made in chat, has card-test run a Check once where one run settles it. A green Check with no declared seat gap that passes in the Codex sandbox is no longer run on the host, so it has a `sandbox-check-N` row and no `check-N` row. A green that does not pass there runs in the sandbox, on the host and in the sandbox again. In `scripts/panel-fixture-has-a-stage-record-contract-smoke.sh` these expectations move:
+
+- `owners`: card 354's smoke and its declared digest are `sha256:e8c2d5494431c57cd3e4259d9223602f55a01b8ddced8d88c9e6559a1d0ba195`; now `sha256:491aeabd4324474407e4fd98f831230ee0c31e5148794e864f7b56d0e118cec6`.
+- `owners`: card 354 ends with this card's note; now the first Amendment is that note, word for word, and a second Amendment of 31 December 2026 names both digests.
+
+The assertions digest moves from `sha256:cee93aa70f4326f086cc0f443a381a0975c3ab1a27119dd810c1e22123fb73fc` to `sha256:e8ce214f7ee07b2cd3b6384d39ba2908b1b23edecd76bf9428ea65f0c61f64d5`.

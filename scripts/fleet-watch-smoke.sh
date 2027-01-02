@@ -166,16 +166,16 @@ quiet_line="$("$watch" --since-digest "$digest" --quota-json "$tmp/quota.json" -
 [[ "$quiet_line" == "unchanged $digest at "* && "$(printf '%s\n' "$quiet_line" | wc -l | tr -d ' ')" == "1" ]] \
   || fail "an unchanged signal set printed more than one line"
 
-"$watch" --quota-json "$tmp/quota.json" --now "$now" | grep -q '^stopped .*HALT failure-cap' \
+seen="$("$watch" --quota-json "$tmp/quota.json" --now "$now")" && grep -q '^stopped .*HALT failure-cap' <<<"$seen" \
   || fail "the table does not show the halt"
-"$watch" --quota-json "$tmp/quota.json" --now "$now" | grep -q 'peak 97%, 3% unused at reset, 50m at or over the line, 1 holds, 1 limit exits' \
+seen="$("$watch" --quota-json "$tmp/quota.json" --now "$now")" && grep -q 'peak 97%, 3% unused at reset, 50m at or over the line, 1 holds, 1 limit exits' <<<"$seen" \
   || fail "the table does not show what the ended session window reached"
 [[ "$(checksum)" == "$before" ]] || fail "fleet-watch.sh changed a file"
 
 escalation held "$((now - 3600))" old-held
 changed="$("$watch" --since-digest "$digest" --quota-json "$tmp/quota.json" --now "$now")"
 [[ "$changed" != unchanged* ]] || fail "a new signal kept the old digest"
-printf '%s\n' "$changed" | grep -q 'held: escalation-waiting old-held' || fail "the new signal is not listed"
+grep -q 'held: escalation-waiting old-held' <<<"$changed" || fail "the new signal is not listed"
 
 stale="$("$watch" --json --quota-json "$tmp/quota.json" --now "$((now + 7200))")"
 printf '%s' "$stale" | jq -e '.signals | any(.scope == "fleet" and .signal == "tick-stale")' >/dev/null \

@@ -115,9 +115,9 @@ if command -v python3 >/dev/null 2>&1; then
   check_python_packages
 fi
 
-# agent-whoami is required by spawn-verifier-panel.sh to resolve panellist
-# identities. It ships from mcp-hub/scripts; if missing,
-# install it on PATH (see mcp-hub-dev-rules.md) or symlink from this repo.
+# agent-whoami resolves agent identities for spawn-verifier-panel.sh,
+# proposals.sh and facts-backfill.sh. mcp-hub's scripts/install-bin.sh puts it
+# on PATH; it is never linked by hand.
 if command -v agent-whoami >/dev/null 2>&1; then
   pass "agent-whoami"
 else

@@ -17,7 +17,7 @@ import tempfile
 import time
 import uuid
 
-from lifecycle_events import (CATCHUP_SECONDS, QUOTA_CLEARED, QUEUE_SUCCESSOR, RETENTION_SECONDS,
+from lifecycle_events import (CATCHUP_SECONDS, EVIDENCE_WANTED, QUOTA_CLEARED, QUEUE_SUCCESSOR, RETENTION_SECONDS,
                               event_id, fleet_broadcast, halt_episode, home, is_timestamp,
                               live_wake_episode, read_wake_state, records, stage_wake_episode)
 from session_context import codex_socket, interactive
@@ -48,8 +48,8 @@ MAX_MESSAGE = 3500
 KINDS = {"referee_started", "referee_finished", "fixer_started", "fixer_finished", "worker_started", "worker_finished", "verifier_started", "verifier_finished",
          "fix_loop_opened", "fix_loop_closed", "stage_landed", "stage_awaiting_integration", "stage_finished",
          "stage_blocked", "run_finished", "run_blocked", "operator_hold_changed", "operator_hold_refused",
-         QUOTA_CLEARED}
-ACTION_KINDS = {"stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_landed"}
+         QUOTA_CLEARED, EVIDENCE_WANTED}
+ACTION_KINDS = {"stage_blocked", "run_blocked", "stage_awaiting_integration", "stage_landed", EVIDENCE_WANTED}
 
 
 # The bounds an operator may set for a run, with the range each must stay in.

@@ -18,6 +18,11 @@ tick and the orchestration chat execute a plan rather than improvising one.
 
 ## 1. Decompose into cards
 
+[Choose the route first](../autometta-card-review/SKILL.md#choose-the-route-first)
+for each change before planning lanes. Leave changes that are quicker in
+chat out of the batch and tell the operator the expected preparation time
+for the remaining changes.
+
 ### Draft independent cards in parallel
 
 For a batch, use subagents by default when two or more drafts can proceed
@@ -28,6 +33,12 @@ any request for serial preparation.
 
 Prepare a batch in a fresh chat from a written handover and keep the parent
 chat short.
+
+Until 14 January 2027,
+[Lighter preparation](../autometta-card-review/SKILL.md#lighter-preparation-on-trial-to-14-january-2027)
+applies wherever the steps below ask for more. Authors draft in parallel
+and prove in series, at most two cards in proof at once, and the batch
+cites the last merged sweep for its base in place of a fresh baseline.
 
 1. The parent checks existing work, settles shared decisions and maps card
    IDs, dependencies, file ownership and any frozen cases moving between
@@ -65,6 +76,11 @@ chat short.
    in place of the old one and list the amendment, and treat any other red
    Check as a coupling to fix in the cards.
 
+   Admit no card until every contract it amends and the repo's unit suite,
+   where there is one, have run on the merged stand-ins. Compiling a contract
+   or applying its patch does not count as a run. Record each command and
+   result on the card. Only an authorised coverage exception lifts this rule.
+
    Take timing figures in a quiet, serial pass after the drafts and cold
    reads have finished.
 
@@ -99,10 +115,13 @@ authorised pairing exception. A larger test, reference implementation, code
 map or conventions survey needs a named risk on the card first.
 
 In each card's `Dispatch envelope`, tell the worker and the verifier to run
-its Checks with `scripts/run-checks.sh --out FILE CARD` and repeat the same
-call while it exits 3. The command runs the Checks one at a time. Put FILE
-in the verifier's evidence directory or the worker's temporary directory,
-never among the deliverables.
+its Checks with `autometta run-checks --out FILE CARD` and repeat the same
+call while it exits 3. Use the copy of CARD inside the run worktree. Use
+`scripts/run-checks.sh --out FILE CARD` only as a fallback in a checkout that
+holds the script, such as this repo, or where the installed launcher lacks the
+verb. The command runs the Checks one at a time. Put FILE in the verifier's
+evidence directory or the worker's temporary directory, never among the
+deliverables.
 
 **Instrumentation and alarm cards dispatch first.** The 2026-08-25 run
 queued the outlier alarm behind the heavy refactor it should have been
@@ -369,6 +388,13 @@ Run `bash scripts/merged-checks.sh --out DIR LIVE CLONE_A CLONE_B` whenever
 both clones are idle and always before a cutover. Use a fresh report
 directory outside the checkouts. Report the reds to the operator. A red
 blocks nothing by itself; the operator decides about the cutover.
+
+The command sweeps every frozen smoke first, then runs the landed Checks. A
+Check that is exactly `bash scripts/NAME-smoke.sh` takes the sweep's result
+and is not run again. The report lists each one with its cards, exit and
+seconds, and says how much time that saved. A Check with an argument or an
+environment prefix, a smoke with no frozen block and one listed in
+`scripts/known-red-smokes.tsv` still run as Checks.
 
 ## 5. Spend plan
 

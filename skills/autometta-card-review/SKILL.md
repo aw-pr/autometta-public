@@ -37,6 +37,93 @@ card is not queued for execution until it reads `none`. Known implementation
 uncertainty or an explicitly assigned evidence task is not an undecided product
 choice; record it as a risk or deliverable, not as an endless readiness blocker.
 
+## Choose the route first
+
+Choose by the size and risk of the change. Do not use its folder or judging
+seat to decide. Take the first row that fits.
+
+| Route | When it fits | What it needs |
+| --- | --- | --- |
+| In chat | The operator is present, the change is a few lines and easy to undo, and an existing test or a look by eye settles it | No card. Make the change, run the tests that cover it, and commit |
+| Small card | About 30 changed lines or fewer in named files, tests aside, and no landed frozen test changes | The steps below |
+| Any other card | Everything else | [Preparation by card tier](#preparation-by-card-tier) |
+
+A small card needs one frozen test, its base red, one positive control,
+strict lint and `card-test`.
+
+- The cold read and claims closure are optional on a small card.
+- Rehearse only the suites that read what the change touches.
+- A change to the tick, landing, queue admission, a gate, a budget,
+  credentials, publishing or the form of stored state is never small, however
+  few lines it takes.
+
+Before drafting, tell the operator the route, the expected preparation time
+in minutes, and the expected worker and verifier times alongside it. Say
+when working in chat would be quicker. If the operator names a route, use
+it. A harness change made in chat needs their yes to that change.
+
+When preparation reaches twice your estimate, or exceeds the expected
+combined worker and verifier time on a small card, stop and ask the operator
+whether to queue the card as it stands, make the change in chat, or carry on.
+
+If the reference you built to prove the test is already the finished change,
+say so and offer to land it in chat.
+
+## Lighter preparation, on trial to 14 January 2027
+
+The operator changed preparation on 31 December 2026, after a month in which
+preparing a harness card cost three to four times what running it did. Until
+14 January 2027 this section applies wherever a later section or
+`autometta-oracle` asks for more.
+
+Record the route on the card as `- **Preparation:** small`, `standard` or
+`full`. Strict lint reads it and the Throughput page compares the routes.
+
+| Route | When it fits | What it needs |
+| --- | --- | --- |
+| `small` | As in [Choose the route first](#choose-the-route-first) | The steps given there |
+| `full` | A change to the tick, landing, queue admission, a gate, a budget, credentials, publishing or the form of stored state, and a UI card that is not small | [Preparation by card tier](#preparation-by-card-tier) |
+| `standard` | Every other card, harness cards included | The `small` steps, the card's own Checks run once against a stand-in, and the tests the lint neighbour note names run once. A cold read only for a risk named on the card |
+
+On every route:
+
+- Draft in parallel and prove in series. `card-test`, `batch-baseline.sh`
+  and `merged-checks.sh` wait in the host's queue by themselves. Wrap any
+  other test run in `autometta heavy-slot`. Never start test runs from
+  several authors at once.
+- Work in this order: draft, base red, one build that passes, the cold read
+  where the route has one, fold its findings in, then the altered stand-ins
+  and `card-test`. Folding a finding in then repeats no proof.
+- Run `card-test` once, when the card and its test are final. While
+  drafting, run the frozen test and strict lint directly. Run it again only
+  if the card or its test changes, a prerequisite it names lands, or a later
+  landing touches a file the card claims or its Checks run. Another card
+  landing is otherwise no reason, and the stale receipt warning from
+  `add-stage` is then expected.
+- Do not run the whole suite for a card or to open a batch. Cite the last
+  merged sweep recorded for the base and `scripts/known-red-smokes.tsv`, and
+  run one test on the base only when its colour is in doubt. Run
+  `batch-baseline.sh` when no sweep is recorded for the base.
+- Keep Checks to the frozen test and the tests that guard what this change
+  could break. The merged sweep covers the rest. `card-test` warns when
+  the Checks take more than 300 seconds.
+- Prove each negative or control case with one altered stand-in. After an
+  edit, rerun only the case that changed. A `full` card keeps every
+  stand-in `autometta-oracle` asks for.
+- A card whose deliverables are prose alone (skill, doc or template
+  wording, with no script, schema or configuration) takes no frozen wording
+  test and no altered stand-in. Quote the wording on the card, leave
+  `Contract test` as `None` and let the verifier judge the diff.
+
+A change that re-pins a landed frozen test is never `small`. On a `small`
+card "one frozen test" means a handful of cases, not a matrix.
+
+The operator reviews this section on 14 January 2027. Go back to the
+earlier rules sooner, and tell the operator, if among the cards prepared this
+way a failed attempt traces to the card or its test on more than one card in
+five, or fewer than 65 in 100 pass at the first verdict. Count UI cards
+apart. `autometta dashboard --open --page throughput` shows both by route.
+
 ## Preparation must earn its cost
 
 The default is strict lint, one frozen case per criterion and testable
@@ -139,6 +226,8 @@ Include each subagent transcript once. Report missing usage explicitly.
 The cold read is optional on ordinary cards. The regression
 rehearsal is optional on ordinary cards. Claims closure is optional on ordinary
 cards. Full preparation is required on harness and UI cards.
+A [small card](#choose-the-route-first) follows the steps for that route,
+including for harness or UI work.
 
 For ordinary cards, these exceptions take precedence over
 claims closure in [1. Interview, briefly](#1-interview-briefly), regression
@@ -189,6 +278,10 @@ enough that its diff fits one sentence:
    Record an unavailable capability as an environment gap and preserve the
    cause separately from the result of any product assertion that ran.
 
+   Before queueing a UI card with a Codex verifier, launch every browser engine
+   the frozen spec uses from a dispatched Codex seat. `card-test` skips
+   criterion commands for a seat with `Requires GUI`.
+
    For a check or regression pass that outlasts one tool call, the card must
    tell the worker to run it in foreground groups and never wait on a
    background job or use a sleep to wait for it.
@@ -237,6 +330,10 @@ enough that its diff fits one sentence:
    defect. Record environment gaps in the baseline evidence and give each
    replay GAP a disposition before the cold read.
 
+   When a card names `autometta run-checks`, confirm before queueing that
+   `autometta run-checks --help` exits 0. An older installed launcher refuses
+   the verb until the package is reinstalled.
+
    Before a card lists as green a Check that can fail on its own time limit,
    run it ten times in a row on the base and record any misses with the load
    from `uptime`. If any run misses, leave the Check out or have its limit
@@ -273,6 +370,10 @@ enough that its diff fits one sentence:
    grep its consumers and read them. Each file the worker must touch is a
    numbered Deliverable inside Path claims. Card 113's first attempt spent
    822k tokens finding one unclaimed schema.
+
+   If a card moves code between modules, threads or workers, list every frozen
+   test that hooks, routes or patches that code, including already-red tests.
+   Record whether each test's hook still captures.
 
    For every function whose return value changes, grep the tests for
    assertions on its exact output. Name them as permitted edits or keep
@@ -398,6 +499,13 @@ run against the stand-in, subject to the authorised exception below.
 Run every command in `## Checks` as written against the stand-in, including
 any regression loop. Beyond `## Checks`, run every other test that reads,
 runs or exercises what the card changes against the stand-in.
+
+Admit a card only after every contract it amends and the repo's unit suite,
+where there is one, have run on the merged stand-ins, unless the operator
+has authorised a coverage exception. Compiling a contract or applying its
+patch does not count as a run. Record each command and result on the card,
+and name any authorised coverage exception in the same sentence as the
+gap to satisfy strict lint's `unrun-amendment` finding.
 
 For each frozen test the card amends, search the repo's tests and cards
 (`scripts/` and `stage-cards/` here) for its old digest. Run every test that

@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -eu
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# One queue for heavy test runs across every chat on the host (heavy-slot.sh).
+case " $* " in
+  *" --help "*|*" -h "*) ;;
+  *)
+    if [[ -z "${AUTOMETTA_HEAVY_SLOT_HELD:-}" && "${AUTOMETTA_HEAVY_SLOT:-on}" != off ]]; then
+      exec "$script_dir/heavy-slot.sh" --kind single --label "card-test ${2:-}" -- "${BASH_SOURCE[0]}" "$@"
+    fi
+    ;;
+esac
 source "$script_dir/resolve-root.sh"
 exec python3 -I - "$script_dir" "$(autometta_controller_home)" "$@" <<'PY'
 import argparse
@@ -35,6 +44,8 @@ env = {k: v for k, v in os.environ.items()
        and k not in ("BASH_ENV", "ENV", "CDPATH", "OLDPWD", "PWD", "REPO_ROOT",
                      "CODEX_HOME", "ZDOTDIR", "PYTHONPATH", "VIRTUAL_ENV")}
 env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+# Replayed smokes run card-test on fixtures; they must not queue behind this run.
+env["AUTOMETTA_HEAVY_SLOT_HELD"] = os.environ.get("AUTOMETTA_HEAVY_SLOT_HELD") or "card-test"
 codex = os.environ.get("AUTOMETTA_CODEX_BIN", "codex")
 OUTPUT_TAIL_BYTES = 1000
 TMUX_SOCKET_CAUSE = "no tmux socket in the Codex sandbox"
@@ -70,15 +81,42 @@ try:
     card_bytes = card.read_bytes()
 except OSError as exc:
     parser.error(str(exc))
+try:
+    subprocess.run([sys.executable, "-B", scripts / "lib/prep-meter.py", "observe", repo, card, "--by", "card-test"],
+                   stdin=subprocess.DEVNULL, capture_output=True)
+except OSError:
+    pass
 
 base = git(repo, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
 results = []
 outputs = {}
+seen_type_errors = set()
+# Kept beside the receipt, whose form frozen tests pin.
+timings = []
+started = last_row = time.monotonic()
+# run-checks.sh stops starting Checks after this long in card mode.
+CHECKS_BUDGET_SECONDS = 300
+frozen_test_file = None
+frozen_test_lacked_dependencies = False
+
+
+def load_now():
+    try:
+        return round(os.getloadavg()[0], 2)
+    except OSError:
+        return None
+
+
+load_at_start = load_now()
 
 
 def record(status, check, reason):
+    global last_row
     reason = " ".join(reason.splitlines()).strip()
+    now = time.monotonic()
     results.append(dict(check=check, status=status, reason=reason))
+    timings.append(dict(check=check, seconds=round(now - last_row, 1), load_1m=load_now()))
+    last_row = now
     print(f"{status} {check} {reason}", flush=True)
 
 
@@ -241,7 +279,11 @@ def prepare_dependencies(clone, local_env, deadline, *, allow_implicit):
     if not mode:
         if destination.is_symlink() and not Path(os.path.realpath(destination)).is_relative_to(clone):
             raise ImplicitDependenciesUnavailable("node_modules in the replay checkout links outside it")
-        if not allow_implicit or not os.path.isdir(repo / "node_modules") or os.path.exists(destination):
+        if not os.path.isdir(repo / "node_modules") or os.path.exists(destination):
+            return
+        if not allow_implicit:
+            global frozen_test_lacked_dependencies
+            frozen_test_lacked_dependencies = True
             return
 
     try:
@@ -261,7 +303,7 @@ provision_worktree_dependencies "$source_dir" "$3"
 
 
 def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=None, phase=None,
-        absence_marker=None):
+        absence_marker=None, inspect_failure=None):
     executable = argv[0]
     with replay_phase(phase or "launch", executable):
         log = tempfile.TemporaryFile()
@@ -320,6 +362,14 @@ def run(argv, clone, local_env, capture=False, start_marker=None, *, deadline=No
                 for marker in markers:
                     tail = tail.replace(marker, b"", 1)
             receipt_output = tail[-OUTPUT_TAIL_BYTES:].decode(errors="replace").strip()
+            if (inspect_failure is not None and rc > 0 and rc not in (126, 127)
+                    and not server_start_failure(receipt_output)):
+                try:
+                    log.seek(0)
+                    inspect_failure(log)
+                except OSError:
+                    # The extra scan is advisory; the replay result is already captured.
+                    pass
             return rc, output.decode(errors="replace").strip(), witness, receipt_output
 
 
@@ -452,9 +502,59 @@ def server_start_failure(output):
     return None
 
 
+COLOUR_CODE = re.compile(r"\x1b\[[0-9;:]*m")
+DIAGNOSTIC_PATH = r"(?:[A-Za-z]:)?[^\s:\x00][^:\x00]*"
+SWIFT_ERROR = re.compile(rf"{DIAGNOSTIC_PATH}\.swift:[0-9]+:[0-9]+: error: (.*)")
+SWIFT_TYPE_MISUSE = re.compile(
+    r"missing (?:argument for parameter|arguments for parameters) .+ in call"
+    r"|extra argument(?: .+)? in call"
+    r"|extra arguments at positions .+ in call"
+    r"|argument passed to call that takes no arguments"
+    r"|(?:missing|extraneous) argument labels? .+ in call"
+    r"|incorrect argument labels? in call \(have .+, expected .+\)"
+    r"|argument .+ must precede argument .+"
+    r"|cannot assign to property: .+ (?:is a 'let' constant|is a get-only property|setter is inaccessible)"
+    r"|cannot assign through subscript: subscript is get-only"
+)
+TYPESCRIPT_TYPE_MISUSE = re.compile(
+    rf"{DIAGNOSTIC_PATH}(?:\([0-9]+,[0-9]+\):|:[0-9]+:[0-9]+ -)"
+    r" error TS(?:2554|2555|2540|2542|2739|2740|2741): .+"
+)
+
+
+def type_errors(log, clone):
+    checkout_prefix = f"{clone}/"
+    for raw_line in log:
+        line = COLOUR_CODE.sub("", raw_line.decode(errors="replace").rstrip("\r\n"))
+        swift = SWIFT_ERROR.fullmatch(line)
+        if (swift and SWIFT_TYPE_MISUSE.fullmatch(swift[1])) or TYPESCRIPT_TYPE_MISUSE.fullmatch(line):
+            yield line.replace(checkout_prefix, "")
+
+
+def warn_type_errors(check, errors):
+    named = []
+    count = 0
+    for error in errors:
+        if error in seen_type_errors:
+            continue
+        seen_type_errors.add(error)
+        count += 1
+        if len(named) < 3:
+            named.append(error[:300])
+    if count:
+        reason = "compiler errors about types that already exist: " + "; ".join(named)
+        if count > len(named):
+            reason += f"; and {count - len(named)} more"
+        record("WARN", f"{check}-types", reason + ". Expected only if this card changes that signature")
+
+
 def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cause=None, host_pass=False,
            grants=(), record_result=record):
     criterion = colour is None
+    errors = []
+
+    def inspect_failure(log):
+        errors.extend(dict.fromkeys(type_errors(log, clone)))
 
     def report(status, reason, *, dependency_failure=False):
         if sandbox == "danger-full-access":
@@ -527,7 +627,8 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cau
                     raise SandboxUnavailable(str(exc))
             else:
                 rc, detail, witness, receipt_output = run(
-                    argv, clone, local_env, deadline=deadline, absence_marker=absence_marker)
+                    argv, clone, local_env, deadline=deadline, absence_marker=absence_marker,
+                    inspect_failure=inspect_failure if colour == "red" else None)
             if rc >= 0 and receipt_output:
                 outputs[check] = receipt_output
         runner = codex if sandbox else argv[0]
@@ -551,6 +652,7 @@ def replay(check, colour, command=None, *, test_file=None, sandbox=None, gap_cau
                    f"server start-up failure, not the expected red: {failure}")
         elif matched:
             report("PASS", reason)
+            warn_type_errors(check, errors)
         elif sandbox and colour == "green" and host_pass and rc == 1 and matches_gap(gap_cause, command, witness):
             report("GAP", f"{reason} (declared seat gap: {gap_cause})")
         else:
@@ -574,10 +676,14 @@ def seat_families(plan):
     return families.stdout.splitlines()
 
 
-def verifier_replay_profile(plan, verifier_family):
-    if not plan["host_access"] or verifier_family != "codex":
+def verifier_replay_profile(plan, verifier_family, *, include_gui=False):
+    if verifier_family != "codex":
         return "workspace"
-    return replay_profile("spawn-verifier.sh", "--print-host-access")
+    if include_gui and replay_profile("spawn-verifier.sh", "--print-gui-access") == "danger-full-access":
+        return "danger-full-access"
+    if plan["host_access"]:
+        return replay_profile("spawn-verifier.sh", "--print-host-access")
+    return "workspace"
 
 
 def replay_profile(script, option):
@@ -700,16 +806,74 @@ def replay_checks(checks):
             yield after if landed else before, command, None
 
 
-def run_checks(checks, *, sandbox=None, seat_gaps=(), host_passes=()):
+def frozen_test_row(command):
+    """The frozen test's own row, when a red Check is that same run again."""
+    test = frozen_test_file
+    if test is None or frozen_test_lacked_dependencies:
+        return None
+    runner = {".sh": "bash ", ".py": "python3 "}.get(Path(test).suffix)
+    same = [runner + test] if runner else [test, "./" + test]
+    if " ".join(command.split()) not in same:
+        return None
+    return next((row for row in results if row["check"] == "frozen-test" and row["status"] == "PASS"), None)
+
+
+def run_checks(checks, *, sandbox=None, seat_gaps=(), host_passes=(), only=None, record_result=record):
     prefix = "sandbox-check-" if sandbox else "check-"
     gap_causes = {gap["check"]: gap["cause"] for gap in seat_gaps}
     for number, (colour, command, warning) in enumerate(checks, 1):
+        if only is not None and number not in only:
+            continue
         check = f"{prefix}{number}"
         if warning:
-            record("WARN", check, warning)
+            record_result("WARN", check, warning)
+        elif not sandbox and colour == "red" and (row := frozen_test_row(command)):
+            if "frozen-test" in outputs:
+                outputs[check] = outputs["frozen-test"]
+            record_result("PASS", check, f"{row['reason']} (the frozen-test run above, not repeated)")
         else:
             replay(check, colour, command, sandbox=sandbox, gap_cause=gap_causes.get(number),
-                   host_pass=f"check-{number}" in host_passes)
+                   host_pass=f"check-{number}" in host_passes, record_result=record_result)
+
+
+def run_checks_in_seat(checks, profile, seat_gaps):
+    """Run each Check once where one run settles it.
+
+    A green that passes in the Codex seat is not replayed on the host: across
+    some 3,500 recorded pairs no green passed in the seat and failed on the
+    host. A red runs on the host first, because a command can fail in the
+    seat for the seat's own reasons. So does a green with a declared seat gap:
+    the gap must never hide a failure on the host.
+    """
+    numbers = range(1, len(checks) + 1)
+    hosted = {number for number in numbers if checks[number - 1][0] != "green" or checks[number - 1][2]}
+    hosted |= {gap["check"] for gap in seat_gaps}
+    run_checks(checks, seat_gaps=seat_gaps, only=hosted)
+    try:
+        for number in numbers:
+            if number not in hosted:
+                rows = []
+                run_checks(checks, sandbox=profile, seat_gaps=seat_gaps, only={number},
+                           record_result=lambda *row: rows.append(row))
+                if [status for status, _, _ in rows] == ["PASS"]:
+                    record(*rows[0])
+                    continue
+                outputs.pop(f"sandbox-check-{number}", None)
+                run_checks(checks, seat_gaps=seat_gaps, only={number})
+                hosted.add(number)
+            host_passes = {row["check"] for row in results if row["status"] == "PASS"}
+            run_checks(checks, sandbox=profile, seat_gaps=seat_gaps, host_passes=host_passes, only={number})
+    except SandboxUnavailable:
+        run_checks(checks, seat_gaps=seat_gaps, only=set(numbers) - hosted)
+        checks_time("check-")
+        raise
+
+
+def checks_time(prefix):
+    spent = sum(row["seconds"] for row in timings if row["check"].startswith(prefix))
+    if spent > CHECKS_BUDGET_SECONDS:
+        record("WARN", "checks-time", f"the Checks took {int(spent)} s here; run-checks stops starting Checks "
+               f"after {CHECKS_BUDGET_SECONDS} s, so a verifier may not reach the last of them")
 
 
 def run_criterion_commands(commands, grants, sandbox):
@@ -747,25 +911,38 @@ def check_card():
                 quiet_success=True)
     if plan is None:
         return
+    global frozen_test_file
     checks = list(replay_checks(plan["checks"]))
     test_file = plan["test_file"]
     if test_file:
         replay("frozen-test", "red", test_file=test_file)
+        frozen_test_file = test_file
     else:
         record("WARN", "frozen-test", "no frozen test named")
-    run_checks(checks, seat_gaps=plan["seat_gaps"])
     commands = plan["criterion_commands"]
+    worker_family = verifier_family = None
     if checks or commands:
         worker_family, verifier_family = seat_families(plan)
-        verifier_profile = verifier_replay_profile(plan, verifier_family)
+    seated = bool(checks) and "codex" in (worker_family, verifier_family)
+    if not seated:
+        run_checks(checks, seat_gaps=plan["seat_gaps"])
+        checks_time("check-")
+    if checks or commands:
         try:
-            if checks and "codex" in (worker_family, verifier_family):
-                host_passes = {row["check"] for row in results if row["status"] == "PASS"}
-                check_profile = verifier_profile if worker_family == "claude" else "workspace"
-                if worker_family == "codex":
-                    check_profile = replay_profile("spawn-worker.sh", "--print-gui-access")
-                run_checks(checks, sandbox=check_profile, seat_gaps=plan["seat_gaps"], host_passes=host_passes)
+            if seated:
+                try:
+                    if worker_family == "codex":
+                        check_profile = replay_profile("spawn-worker.sh", "--print-gui-access")
+                    else:
+                        check_profile = verifier_replay_profile(plan, verifier_family, include_gui=True)
+                except (subprocess.CalledProcessError, OSError):
+                    run_checks(checks, seat_gaps=plan["seat_gaps"])
+                    checks_time("check-")
+                    raise
+                run_checks_in_seat(checks, check_profile, plan["seat_gaps"])
+                checks_time("sandbox-check-")
             if commands and verifier_family == "codex":
+                verifier_profile = verifier_replay_profile(plan, verifier_family)
                 run_criterion_commands(commands, plan["requires_fields"], verifier_profile)
         except SandboxUnavailable as exc:
             record("WARN", "sandbox", str(exc))
@@ -785,14 +962,18 @@ receipt = dict(stage_id=stage, card=relative, card_sha256=hashlib.sha256(card_by
                                          if row["check"] in outputs})
 directory = repo / "state" / "card-tests"
 directory.mkdir(parents=True, exist_ok=True)
-with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as stream:
-    temporary = Path(stream.name)
-    try:
-        json.dump(receipt, stream, indent=2)
-        stream.write("\n")
-        stream.close()
-        os.replace(temporary, directory / f"{stage}.json")
-    finally:
-        temporary.unlink(missing_ok=True)
+timing = dict(stage_id=stage, checked_at=receipt["checked_at"], total_seconds=round(time.monotonic() - started, 1),
+              load_1m_at_start=load_at_start, rows=timings)
+for folder, name, content in ((directory, f"{stage}.json", receipt), (directory / "timing", f"{stage}.json", timing)):
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(content, stream, indent=2)
+            stream.write("\n")
+            stream.close()
+            os.replace(temporary, folder / name)
+        finally:
+            temporary.unlink(missing_ok=True)
 sys.exit(int(any(result["status"] == "FAIL" for result in results)))
 PY
